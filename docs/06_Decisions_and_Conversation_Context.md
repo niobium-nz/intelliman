@@ -1,0 +1,156 @@
+# intelliman: decisions and conversation context
+
+Version 0.4 | 14 December 2026, New Zealand | Approved design baseline and subsequent naming/authentication clarification
+
+## 1. Status, identity and how to use this record
+
+The owner approved the v0.3 architecture and delivery proposal, then named the application **intelliman**, selected the repository **`niobium-nz/intelliman`**, and clarified that Edge WhatsApp authentication may use persistent local files or SQLite. Version 0.4 records those decisions without reopening the approved deployment model or enlarging the production MVP.
+
+The application projects are `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server` and `Intelliman.AppHost`; the application configuration root is `Intelliman`. The current plan uses `IM-*` tracking keys. These are planning identifiers, not assumptions about GitHub issue numbers. Niobium remains the shared framework and repository-convention source, not an alternative application name.
+
+This document preserves the owner's intent and the reasons for consequential revisions. Read it with [architecture](01_Architecture.md), [implementation design](02_Implementation_Design.md), [delivery stages](03_Delivery_Plan.md), [Niobium conventions and evidence](04_Niobium_Reuse_and_Evidence.md), and the [feature development plan](05_Feature_Development_Plan.md). User-approved later clarifications supersede earlier proposals. A design decision, a documentation review, a provider discovery response and a passed application PoC are different kinds of evidence.
+
+## 2. Conversation progression and superseded assumptions
+
+| Discussion or clarification | Current accepted decision |
+| --- | --- |
+| Initial goal: read text/images from a WhatsApp group, publish to a queue, consume and post to other groups | A configurable C# application supports source watchers and destination dispatch. Reading and sending accounts can differ. |
+| The owner selected ordinary WhatsApp groups and WAHA | Integrate with existing ordinary group chats through WAHA. NOWEB is preferred; compare WEBJS only when a demonstrated blocker justifies it. |
+| Group management was added | Member lists, join-request approval and member removal remain planned; they belong to a later administration release. |
+| Independently hosted workloads and one reusable build were requested | Always-on Podman Edge, separate Preprocessor ACA when enabled, and separate Dispatcher ACA use one Server image with role configuration. |
+| Sending was previously proposed through an Edge-owned WAHA gateway | Superseded: Dispatcher owns a WAHA runtime and sender credentials in Azure and has no Edge send/pair/recovery RPC dependency. |
+| Preprocessor and Dispatcher were previously allowed to share a cloud host | Superseded: they are separate ACA resources, with independent configuration, identities, Dapr app IDs and scaling. |
+| Earlier service-tier discussion mixed Standard and Premium capabilities | Clarified to **Service Bus Basic**, ordinary queues and operation-based billing. Do not carry forward topic, deduplication, session, broker transaction or native forwarding assumptions. |
+| Earlier recovery activation came from Edge commands | Superseded: later cloud recovery uses the cloud app's own KEDA cron window plus an in-process due-work check. |
+| Earlier application persistence included SQLite and a local durable journal | Superseded for ordinary application data: Azure Table records and Azure Blob photos, with no local post/media/outbox spool. |
+| The initial production MVP included substantial reliability work | Superseded by four bounded PoC items followed by **eight production MVP items**. Reliability, performance, custom retry and advanced operations are later increments. |
+| Facebook source ownership was initially unspecified | Confirmed as public third-party Pages without administrator rights, Page-authored posts only, multiple configurable Pages, and a preference for no personal Facebook session in the running host. |
+| A public provider read succeeded for the supplied Page | Retain ScrapeCreatorsPublic as a candidate and MetaGraph as a conditional alternative; select one backend for MVP. The discovery read does not pass the Facebook application PoC. |
+| Approved naming and final Edge storage clarification | Use intelliman throughout. WAHA's local session files/vendor SQLite are allowed on Edge, and a minimal app-local SQLite authentication helper is permitted only if actually needed. No Niobium SQLite provider feature is required. |
+
+These revisions retire the relevant earlier assumptions. They do not silently remove the owner's eventual recoverability, optional preprocessing or administration goals.
+
+## 3. Functional requirements that remain in force
+
+### Sources, destinations and post meaning
+
+- The WhatsApp source account may be an ordinary member that can read visible messages but cannot post to the source group. Source administration rights are not required or assumed.
+- Destination accounts must have permission to post to their configured ordinary groups. A single logical post may be dispatched to several configured destinations.
+- A WhatsApp post is one supported message: text, or an image with its caption. A Facebook Page post may carry text and several images; preserve their association within the logical post.
+- A source-neutral contract carries provider/source identity, opaque provider post identity, timestamps, original text/caption, optional permalink, image references and the selected destination identities. Media bytes belong in Blob, not in the queue envelope.
+- There is **no source-post ordering requirement**. Do not introduce FIFO queues, Service Bus sessions, chronological barriers or a requirement that destination order match source order.
+- There is **no loop-prevention feature**. Do not add cycle detection, loop markers or route-history machinery by implication.
+- Forwarding delay is relaxed. No latency, throughput, availability or capacity SLO has been committed.
+
+The initial supported scope is original text and images. Video conversion, audio support, reactions/comments, edit/delete mirroring and impersonation are not part of the small MVP. An image that is merely a video's preview must not be substituted for an original photo post.
+
+### Account ownership and role separation
+
+`Edge` observes sources and publishes commands. It owns a reader WAHA instance only if WhatsApp watching is enabled. A Facebook-only Edge requires no WAHA process, WhatsApp account or reader credentials.
+
+`Dispatcher` owns the sending account's WAHA runtime and session in Azure. Its C# container calls that WAHA container locally. It can process a supplied dispatch command while Edge is stopped; neither the reader account nor its storage is a dependency.
+
+`Preprocessor` is optional and independently hosted. When introduced, it reads a preprocessing command, transforms text through OpenAI using the selected Niobium integration, and publishes a dispatch command. It does not own a WhatsApp session or share a container app with Dispatcher.
+
+One versioned `Intelliman.Server` image is deployed with distinct role configuration. The WAHA image is separately versioned vendor software. Disabled roles/providers do not register unrelated consumers or demand unrelated credentials.
+
+## 4. Authentication persistence: Edge and Azure are deliberately different
+
+### Edge Podman: approved local persistence
+
+The normal Edge choice is WAHA's own persistent session directory. A host-local directory such as `/srv/intelliman/test/waha-reader-sessions` can be bind-mounted to `/app/.sessions`; PROD and each actual account use different directories. That directory survives removing and recreating the container. Edge functional verification must prove that the reader reconnects with still-valid credentials after that operation. Provider revocation or an authentication challenge can still require a new QR scan. [WAHA storage](https://waha.devlike.pro/docs/how-to/storages/) [Podman mounts](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+
+WAHA vendor files, including its internal SQLite databases, are permitted on this persistent local filesystem. Keep one active runtime for the same account/session storage; do not copy the directory into the Azure sender or another environment.
+
+If the chosen Edge authentication flow requires a small application-owned SQLite helper, implement only that authentication state behind the provider boundary. It is optional, not a required new component. It does **not** require a reusable Niobium SQLite provider, a GenericDomain repository adapter, a general local data layer or an offline journal. Ordinary source observations and poll progress remain in Azure Table; durable images remain in Azure Blob.
+
+This is a narrow clarification of authentication persistence. It does not reverse the decision to avoid local post/outbox/media storage.
+
+### Azure Dispatcher: existing PoC candidate remains unchanged
+
+The sender must resume a valid independent session after ACA scales from zero. Current source-backed design proposes separate WAHA namespaces: local ephemeral main metadata, persisted NOWEB credentials/configuration, and sender persistent history Store disabled. Only the NOWEB authentication namespace is proposed for Azure Files. This remains a **candidate requiring proof**, not an accepted production filesystem recipe. [Implementation design](02_Implementation_Design.md)
+
+A full `.sessions` directory bind mount on a local Podman filesystem does not establish that the same layout is suitable for an Azure Files share. WAHA's main local SQLite uses WAL, and SQLite documents the network-filesystem constraint. Preserve the Azure storage gate and assess a supported alternative explicitly if the candidate fails. [SQLite WAL](https://www.sqlite.org/wal.html)
+
+ACA nominal `maxReplicas=1` and Single revision mode do not establish exclusive session ownership during replacements or maintenance. The minimal ownership guard must cover the whole WAHA runtime/session lifetime, including a C# crash while its WAHA sidecar survives. This is necessary hosting correctness, not a requirement to build full high availability into MVP. HTTP readiness and the protected QR endpoint must remain available independently of WhatsApp being authenticated or a sender lease being held.
+
+The first queue callback must allow ordinary sender initialization to complete within a verified bound rather than immediately failing through broker redeliveries. Authentication-required/failed state remains distinct from normal startup. The joint PoC must show one command activating a zero-replica Dispatcher and reaching WhatsApp without a preliminary HTTP wake or manual replay, with actual callback-timeout and lock-renewal behavior recorded. This remains part of the accepted normal forwarding path, not an additional retry feature.
+
+## 5. Facebook Page decisions and bounded evidence
+
+The source category is a configurable list of **public third-party Pages**, not Facebook Groups or Pages the operator administers. The supplied example is <https://www.facebook.com/CheckpointNZ/>. Read only posts authored by the configured Page, validating returned author identity rather than trusting a display name. Keep stable source identities separate from friendly URLs and provider-specific numeric identifiers.
+
+The preferred runtime direction avoids a personal Facebook login session. The selected backend still has its own credentials and access conditions:
+
+| Candidate | Current decision and condition |
+| --- | --- |
+| `ScrapeCreatorsPublic` | Evaluate the observed public-data API first. The host supplies a service API key; no personal Facebook session or target-Page administrator token is supplied. Public visibility, pagination, field/image coverage and provider continuity are explicit limits. |
+| `MetaGraph` | Conditional official alternative. Public third-party content requires approved PPCA access and business verification. Test an app/system-user token against the actual posts/images endpoints; approval and end-to-end access are not established by documentation. |
+| Direct anonymous HTML collector | No selected implementation. Do not add a custom collector or personal browser-login automation to MVP. |
+
+**Implement one backend for MVP.** Recording the second candidate and a configuration selection does not require both provider integrations. Unselected backend credentials and placeholders are not mandatory. PPCA approval gates MetaGraph, not the separate third-party API integration. [Public provider endpoint](https://docs.scrapecreators.com/v1/facebook/profile/posts/) [Meta PPCA](https://developers.facebook.com/documentation/development/features-reference/page-public-content-access)
+
+The one observed provider response contained three posts, author metadata, image references and a continuation cursor. It used one provider request credit. No image-byte download, pagination run, author-filter implementation, queue publication or WhatsApp dispatch was established by that observation. [Sanitized bounded-read evidence](evidence/facebook-public-read.md)
+
+For Graph, use the documented Page-owned `posts` edge rather than assuming the broader `feed` is Page-authored only. For either backend, preserve supported photo collections and keep ordinary repeated-poll progress in Table. The user did not accept a guarantee that all historical/deleted/unavailable content can later be recovered. [Meta Page reference](https://developers.facebook.com/docs/graph-api/reference/page/)
+
+## 6. Messaging, storage and delivery semantics
+
+Use Dapr's `pubsub.azure.servicebus.queues` component and normal CloudEvents. The business command is the CloudEvent data; avoid raw-payload exceptions and double wrapping. AppHost provisions queues and the component uses `disableEntityManagement=true`. Business code should not depend directly on the Service Bus SDK. Extend the appropriate shared Niobium transport boundary where a capability is missing. [Dapr queues](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/)
+
+Preserve Niobium's lowercase CLR command queue convention. MVP uses `DispatchPostCommand` on `dispatchpostcommand`. Optional preprocessing later adds `PreprocessPostCommand` on `preprocesspostcommand`. TEST and PROD use those same queue names in separate namespaces. Rename the application/configuration/component identities to intelliman without renaming these accepted command contracts merely for branding.
+
+Service Bus Basic has no topics, broker duplicate prevention, sessions, broker transactions or native auto-forwarding. The one-queue MVP does not provision custom failure/recovery queues. Platform redelivery and dead-letter behavior still exist; deferring custom retry does not disable them. Images remain Blob references within broker envelope limits. [Service Bus tier comparison](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-pricing-billing)
+
+The original request described sending one message to multiple channels as a transaction. The accepted practical model is one **logical dispatch operation**: successful WhatsApp sends cannot be rolled back atomically across groups. Later work records destination outcomes, checks available history where useful, and retries incomplete/uncertain destinations to pursue at-least-once delivery with best-effort duplicate reduction. Exact duplicate elimination is not required.
+
+The smaller MVP intentionally has no per-target ledger or history reconciliation. A partial fanout followed by broker redelivery can duplicate an already successful destination. No end-to-end at-least-once or outage-recovery guarantee is claimed until the corresponding later features are implemented and verified.
+
+Application Table, Blob and queue operations are separate commits. Removing a local journal accepts that an event not committed during an Edge/Internet/Azure outage can be lost. Later recovery can revisit cloud-saved work or provider content that still exists; it cannot reconstruct content that was never captured and is no longer accessible. The local authentication exception does not change this tradeoff.
+
+## 7. Optional transformation, administration and operations
+
+OpenAI rewriting is optional and introduced after Direct MVP. The separate Preprocessor takes the original post plus configured transformation profile, retains supported image references, and emits a dispatch command. The plan includes saved/versioned output so a replay need not unintentionally rewrite again. OpenAI credentials stay in that role; Dispatcher remains independent of the AI provider.
+
+Later group administration includes member lists, pending join requests, approvals and member removal where the owning account has the required group permissions. The protected operator surface authorizes the account/group/action. These capabilities do not require a WhatsApp watcher or the OpenAI release.
+
+For groups controlled by the owner, the operator manually assigns multiple owner-controlled administrator accounts so losing one account does not remove control. Reading-side account-restriction risk was explicitly accepted; there is no redundant-reader requirement. No automatic account rotation, takeover or restriction-avoidance feature is implied.
+
+Each WhatsApp-owning host has its own protected QR/status endpoint. Pairing persists that host's own session and should not be repeated merely because a container restarts. The owner requested near-expiry email notification, but there is no established universal expiry timestamp for a WhatsApp linked-device session. Later notifications therefore use observable authentication-required/failure state and clearly labelled maintenance policy, rather than inventing an expiry prediction.
+
+Later recovery is scheduled in the relevant cloud app. KEDA cron creates an active window alongside the queue scaler; a startup/periodic hosted check actually scans due work. A timer alone cannot wake zero replicas, and cron does not invoke the scan. This removes the dependency on Edge-generated recovery commands. Scheduled ACA Jobs are a different option because managed Dapr is currently unsupported there. [KEDA cron](https://keda.sh/docs/2.21/scalers/cron/) [ACA Dapr limitations](https://learn.microsoft.com/en-us/azure/container-apps/dapr-overview)
+
+## 8. Approved stage plan and the small MVP
+
+| Stage | Work items | Intended outcome |
+| --- | --- | --- |
+| M0: Core PoC | Four, IM-101 through IM-104 | Confirm inputs, prove sender/session/storage and Basic/Dapr hosting, prove selected sources and separate roles, then record the feasibility decision. |
+| M1: Production MVP | **Eight**, IM-105 through IM-112 | Minimum shared Dapr and WAHA capabilities; source-neutral composition; WhatsApp and selected Facebook watchers; independent Azure dispatch; Aspire TEST/PROD deployment; functional production pilot. |
+| M2: Reliability | Six, IM-113 through IM-118 | Durable handoffs, per-target outcomes, source reconciliation, bounded retry/DLQ handling, cloud recovery scheduling and basic notifications/status. |
+| M3: Optional AI | Three, IM-119 through IM-121 | Shared AI suitability, separate Preprocessor implementation and optional release. |
+| M4: Administration | Three, IM-122 through IM-124 | Shared WAHA administration support, authorized operations and release. |
+| M5: Operations | Two, IM-125 through IM-126 | Operator views and measured capacity/lifecycle work. |
+
+The plan has 26 executable items plus tracking epics. The functional first release follows the PoC; it does not wait for the full future system. A separate pass-through Preprocessor may be used in the PoC to establish deployment independence, but Direct production MVP does not provision the AI app or preprocessing queue.
+
+MVP excludes delivery ledgers, outboxes, source-history recovery, custom retry/backoff, automated DLQ repair, recovery sweeps, email automation, a dashboard, load/soak testing and broad operational drills. Basic input checks, authorization, configuration validation, accurate success outcomes and the minimum session-lifecycle proof remain part of the functions being delivered. They do not import a comprehensive error-handling programme.
+
+Source or hosting blockers must remain explicit at the PoC gate. A fixture, a metadata-only API success or a working alternative topology cannot silently satisfy the chosen source/hosting requirement. The owner must explicitly approve any narrower pilot that omits a required source; no such omission is inferred from the smaller MVP.
+
+## 9. Niobium, environments and infrastructure ownership
+
+Reuse the reviewed Niobium contracts, rich domains, repositories, Table/Blob services, identity patterns and shared provider boundaries. Models own their key/identity/file-reference representation; Core owns business flows; Server owns entry points and composition. Enhance Niobium where a reusable missing capability belongs there, but do not create a generic channel framework or a SQLite provider for a narrow optional Edge authentication need. Follow the exact repository conventions and version evidence recorded in document 04.
+
+Aspire AppHost owns Azure resource composition: Basic queues, storage, cloud role resources, Dapr components, identities, ingress and scale rules. Both cloud roles may scale to zero; each enabled consumer needs an explicit queue scaler. No direct application dependency on the Edge is introduced to activate Azure sending or recovery.
+
+TEST and PROD run in parallel with separate resources, grants, session stores and appropriate accounts. The same purpose-based GitHub environment setting names have different environment-scoped values. Proposed component names are `intelliman-edge-queues`, `intelliman-dispatch-queues` and `intelliman-preprocess-queues`; durable media container naming is `intelliman-media`. Actual resource prefixes/identities and deployment permissions are finalized in the appropriate implementation work.
+
+The documented Niobium development, in-scope test coverage, independent review and TEST-to-PROD delivery conventions remain applicable. This decisions record creates no implementation, workflow, deployed resource or claim of passed checks. The [examples](examples/README.md) remain illustrative until option schemas and provider/IaC composition are implemented.
+
+## 10. Evidence and next-stage inputs
+
+The approved design still requires actual account/group IDs and grants, selected Facebook backend credentials and verified Page mapping, operator authentication, environment resource identities, pinned WAHA/Dapr/package versions and the PoC results. Do not replace these with invented values. Keep TEST and PROD credentials distinct and outside the documents.
+
+The main unresolved technical gate is the Azure sender's complete persistence and ownership lifecycle. The local Podman authentication clarification is accepted and should be kept simple; it does not prove the Azure network-share candidate. The Facebook provider observation reduces uncertainty about a possible reader, but the configured application still must prove Page-authored text/image normalization and transfer through the selected architecture.
+
+Record evidence as PASS, FAIL or NOT EXECUTED with the tested version/configuration. Approval of this architecture authorizes its documented development scope; it is not evidence that the mandatory PoC or production acceptance has already succeeded.

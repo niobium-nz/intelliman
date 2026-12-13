@@ -1,0 +1,71 @@
+# v0.4 PARTIAL ACA resource properties for AppHost composition.
+# Not a full deployment manifest and not invented Aspire extension methods.
+# Dapr consumption does not itself activate a zero-replica app: KEDA is explicit.
+# The Namespace SKU is Basic, provisioned elsewhere by AppHost.
+
+# MVP: Dispatcher app (C# Server + its WAHA container + managed Dapr).
+properties:
+  configuration:
+    activeRevisionsMode: Single
+  template:
+    scale:
+      minReplicas: 0
+      maxReplicas: 1
+      rules:
+        - name: dispatch-queue
+          custom:
+            type: azure-servicebus
+            identity: "<intelliman-dispatcher-managed-identity-resource-id>"
+            metadata:
+              namespace: "<approved-prefix>-sb-test"
+              queueName: dispatchpostcommand
+              messageCount: "1"
+              activationMessageCount: "0"
+        - name: operator-http
+          http:
+            metadata:
+              concurrentRequests: "1"
+
+# The operator HTTP rule requires a protected ingress endpoint provisioned by
+# AppHost. It permits QR/status access to wake the app. Authentication and session
+# ownership are runtime concerns; maxReplicas=1/Single do not provide a mutex.
+---
+# LATER AI release only: separate Preprocessor app, no WAHA container.
+# Resource, identity and Dapr app ID differ from Dispatcher; same C# image build.
+properties:
+  configuration:
+    activeRevisionsMode: Single
+  template:
+    scale:
+      minReplicas: 0
+      maxReplicas: 1
+      rules:
+        - name: preprocessing-queue
+          custom:
+            type: azure-servicebus
+            identity: "<intelliman-preprocessor-managed-identity-resource-id>"
+            metadata:
+              namespace: "<approved-prefix>-sb-test"
+              queueName: preprocesspostcommand
+              messageCount: "1"
+              activationMessageCount: "0"
+---
+# LATER RECOVERY RELEASE ONLY: append this rule to Dispatcher's existing rules.
+# This document is one scale-rule fragment, not a complete ACA resource.
+# Illustrative daily 02:00-02:10 local active window; review actual operator needs.
+name: recovery-window
+custom:
+  type: cron
+  metadata:
+    timezone: Pacific/Auckland
+    start: "0 2 * * *"
+    end: "10 2 * * *"
+    desiredReplicas: "1"
+
+# Cron keeps the app awake during a window; it does not call a callback or publish
+# a recovery message. A later hosted service checks due work on startup and on an
+# in-process timer while awake, including when queue traffic already kept it up.
+# A timer alone cannot wake zero replicas. Scheduling uses no edge-generated
+# command. Keep queue and HTTP rules; any satisfied rule can activate the app.
+# Managed Dapr is not currently supported for ACA Jobs, so replacing this with a
+# scheduled Job is a separate design decision, not an equivalent configuration.
