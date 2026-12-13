@@ -1,0 +1,774 @@
+{
+  "design_version": "0.4",
+  "v02_retired_work_items": [
+    {
+      "old_id": "MR-001",
+      "old_title": "Confirm the production MVP scope, environment inputs and operating limits",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-101"
+      ],
+      "reason": "Inputs and the smaller release boundary.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-002",
+      "old_title": "Restore and pin the reusable Niobium package baseline",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-101"
+      ],
+      "reason": "Package restore and scaffold use the documented Niobium process.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-003",
+      "old_title": "Build the isolated end-to-end PoC harness",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-102",
+        "IM-103"
+      ],
+      "reason": "Bounded hosting, transport and source-access proofs.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-004",
+      "old_title": "Prove NOWEB pairing, source capture and history/media recovery",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-102",
+        "IM-108",
+        "IM-115"
+      ],
+      "reason": "Pairing/live capture now; history reconciliation is later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-005",
+      "old_title": "Prove Dapr queue activation and raw-input failure semantics",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-103",
+        "IM-105",
+        "IM-111",
+        "IM-116"
+      ],
+      "reason": "Basic/Dapr normal envelopes now; advanced malformed/DLQ handling later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-006",
+      "old_title": "Prove partial fanout and ambiguous-send recovery with real WhatsApp posts",
+      "disposition": "Deferred",
+      "new_ids": [
+        "IM-114"
+      ],
+      "reason": "Partial-fanout and uncertain-send recovery no longer gate MVP.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-007",
+      "old_title": "Prove local capture survives Azure outage and record the production hardening gaps",
+      "disposition": "Removed and reframed",
+      "new_ids": [
+        "IM-113",
+        "IM-115"
+      ],
+      "reason": "Azure-independent local buffering is removed. Later cloud intents/history recovery cannot guarantee offline capture.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-008",
+      "old_title": "Record the PoC outcome and freeze the production MVP baseline",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-104"
+      ],
+      "reason": "New F01-F08 feasibility decision.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-009",
+      "old_title": "Evaluate WEBJS only for a demonstrated NOWEB blocker",
+      "disposition": "Merged conditionally",
+      "new_ids": [
+        "IM-102",
+        "IM-104"
+      ],
+      "reason": "WEBJS is considered inside the bounded PoC only for a demonstrated NOWEB blocker.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-010",
+      "old_title": "Add the shared Dapr publication and raw-ingestion adapter",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-105",
+        "IM-116"
+      ],
+      "reason": "Minimal normal Dapr integration now; raw-envelope quarantine/recovery later if needed.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-011",
+      "old_title": "Add shared SQLite repositories with durable transaction boundaries",
+      "disposition": "Retired",
+      "new_ids": [],
+      "reason": "General local SQLite repositories remain retired. R29 permits only a minimal Edge-local authentication helper if necessary, without a Niobium SQLite extension.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-012",
+      "old_title": "Add shared local-file persistence with atomic completion and durability",
+      "disposition": "Retired and replaced",
+      "new_ids": [
+        "IM-107"
+      ],
+      "reason": "The new local durable-file package is removed; existing Blob/IFileService handles application media.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-013",
+      "old_title": "Add the shared WAHA core client for sessions, messages, media, and history",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-106",
+        "IM-115",
+        "IM-122"
+      ],
+      "reason": "Minimal sessions/messages client now; history and administration later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-014",
+      "old_title": "Compose one relay image with versioned contracts and immutable route snapshots",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-107",
+        "IM-114",
+        "IM-120"
+      ],
+      "reason": "Roles/contracts now; immutable delivery/result workflows when their feature is introduced.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-015",
+      "old_title": "Capture original text and images into a durable source inbox",
+      "disposition": "Reframed",
+      "new_ids": [
+        "IM-108",
+        "IM-113"
+      ],
+      "reason": "Live capture uses Azure state, with cloud handoff hardening later; no local source inbox.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-016",
+      "old_title": "Publish durable Blob media and Direct dispatch jobs through a local outbox",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-107",
+        "IM-108",
+        "IM-109",
+        "IM-113"
+      ],
+      "reason": "Normal Blob/publication path now; cloud outbox later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-017",
+      "old_title": "Recover source coverage gaps through bounded history reconciliation",
+      "disposition": "Deferred",
+      "new_ids": [
+        "IM-115"
+      ],
+      "reason": "Source reconciliation belongs after MVP.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-018",
+      "old_title": "Persist gateway send attempts, receipts, and bounded uncertain-outcome reconciliation",
+      "disposition": "Removed and reframed",
+      "new_ids": [
+        "IM-110",
+        "IM-114",
+        "IM-118"
+      ],
+      "reason": "The edge sending gateway is removed. Azure owns sending; evidence and pause/recovery controls arrive later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-019",
+      "old_title": "Provide protected operator QR, session status, and controlled lifecycle actions",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-106",
+        "IM-108",
+        "IM-110",
+        "IM-118"
+      ],
+      "reason": "Each WhatsApp-owning host has protected QR/status; notification/advanced operations later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-020",
+      "old_title": "Provision the isolated MVP cloud footprint and real queue activation through Aspire",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-111"
+      ],
+      "reason": "Basic and one dispatchpostcommand queue per environment replace the old multi-queue Standard design.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-021",
+      "old_title": "Persist immutable dispatch manifests, target progress, and conditional claims",
+      "disposition": "Deferred",
+      "new_ids": [
+        "IM-114"
+      ],
+      "reason": "Per-target manifests/claims are not MVP work.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-022",
+      "old_title": "Dispatch one fanout job with target checkpoints and confirmed continuations",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-110",
+        "IM-114",
+        "IM-116"
+      ],
+      "reason": "Straightforward multi-group send now; target progress, retries and continuations later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-023",
+      "old_title": "Wake stranded work and preserve every invalid or exhausted delivery",
+      "disposition": "Deferred and redesigned",
+      "new_ids": [
+        "IM-113",
+        "IM-116",
+        "IM-117"
+      ],
+      "reason": "Cloud-owned persistence, failures and cron replace edge recovery commands and native forwarding.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-024",
+      "old_title": "Add durable operator email and minimal status, pause, resume, and replay APIs",
+      "disposition": "Deferred",
+      "new_ids": [
+        "IM-118"
+      ],
+      "reason": "Durable email and advanced recovery controls are removed from MVP.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-025",
+      "old_title": "Supervise Podman services and prove durable backup and restore",
+      "disposition": "Reduced and deferred",
+      "new_ids": [
+        "IM-111",
+        "IM-126"
+      ],
+      "reason": "Basic Podman/cloud deployment now; lifecycle operations later; application SQLite backup is removed.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-026",
+      "old_title": "Expose production health, correlation, alerts, and security controls",
+      "disposition": "Reduced and split",
+      "new_ids": [
+        "IM-111",
+        "IM-118",
+        "IM-125",
+        "IM-126"
+      ],
+      "reason": "Baseline service defaults/security now; custom alerts, dashboard and measured tuning later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-027",
+      "old_title": "Build once and promote a versioned relay release from TEST to PROD",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-101",
+        "IM-111",
+        "IM-112"
+      ],
+      "reason": "Existing Niobium build/review/promotion process applies to the small release.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-028",
+      "old_title": "Pass the production-shaped original-content MVP acceptance gate",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-112"
+      ],
+      "reason": "Normal-path acceptance replaces the former 19-case reliability-heavy MVP gate.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-029",
+      "old_title": "Run the first production MVP pilot and record recovery and rollback evidence",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-112"
+      ],
+      "reason": "One scoped functional production pilot.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-030",
+      "old_title": "Correct Niobium.AI privacy defaults and provider-aware client caching",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-119"
+      ],
+      "reason": "AI suitability fixes remain outside the Direct MVP.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-031",
+      "old_title": "Add the configurable preprocessor role, source queues and immutable profiles",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-120"
+      ],
+      "reason": "Explicit separate Preprocessor ACA and typed queue.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-032",
+      "old_title": "Implement typed text rewriting, factual validation and immutable result artifacts",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-120"
+      ],
+      "reason": "Typed rewriting and saved output within the AI feature.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-033",
+      "old_title": "Persist processing manifests and recover dispatch publication without regenerating output",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-113",
+        "IM-120"
+      ],
+      "reason": "Shared cloud handoff behavior plus saved AI result flow.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-034",
+      "old_title": "Prove AI fault recovery, rewrite quality and Direct-mode regression",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-121"
+      ],
+      "reason": "AI-specific acceptance and Direct regression.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-035",
+      "old_title": "Release optional OpenAI preprocessing to selected production routes",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-121"
+      ],
+      "reason": "Scoped AI production release.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-036",
+      "old_title": "Extend the shared WAHA adapter with group participant and administration APIs",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-122"
+      ],
+      "reason": "Shared provider group administration mechanics.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-037",
+      "old_title": "Expose authorized group member and pending-request read APIs",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-123"
+      ],
+      "reason": "Authorized group read workflow.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-038",
+      "old_title": "Execute audited approval and removal commands through the administration queue",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-123"
+      ],
+      "reason": "Scoped audited group mutations.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-039",
+      "old_title": "Inventory owner administrators and protect membership redundancy",
+      "disposition": "Split",
+      "new_ids": [
+        "IM-101",
+        "IM-123",
+        "IM-124"
+      ],
+      "reason": "Manual administrator inventory now; protections/visibility with administration.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-040",
+      "old_title": "Verify administration against actual accounts and retain MVP regressions",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-124"
+      ],
+      "reason": "Actual group administration acceptance.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-041",
+      "old_title": "Release group administration incrementally to production",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-124"
+      ],
+      "reason": "Scoped administration production release.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-042",
+      "old_title": "Add an advanced operator dashboard and evidence-based triage",
+      "disposition": "Replaced",
+      "new_ids": [
+        "IM-125"
+      ],
+      "reason": "Advanced operator view remains later.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-043",
+      "old_title": "Tune capacity, concurrency and cost using observed relay workloads",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-126"
+      ],
+      "reason": "Measured capacity and cost work.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-044",
+      "old_title": "Automate retention and orphan cleanup without invalidating replay evidence",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-126"
+      ],
+      "reason": "Retention/lifecycle operations respect enabled persisted state.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    },
+    {
+      "old_id": "MR-045",
+      "old_title": "Automate recurring upgrade, restore and engine-contract verification",
+      "disposition": "Merged",
+      "new_ids": [
+        "IM-126"
+      ],
+      "reason": "Upgrade/session/lifecycle verification follows enabled features.",
+      "old_design_version": "0.2",
+      "status": "superseded-planning-only",
+      "github_action": "Historical planning only; map to the active intelliman tracker, not to a fabricated old issue number."
+    }
+  ],
+  "v02_retired_epics": [
+    {
+      "old_id": "MR-E00",
+      "new_ids": [
+        "IM-E10"
+      ]
+    },
+    {
+      "old_id": "MR-E01",
+      "new_ids": [
+        "IM-E11",
+        "IM-E12"
+      ]
+    },
+    {
+      "old_id": "MR-E02",
+      "new_ids": [
+        "IM-E13"
+      ]
+    },
+    {
+      "old_id": "MR-E03",
+      "new_ids": [
+        "IM-E14"
+      ]
+    },
+    {
+      "old_id": "MR-E04",
+      "new_ids": [
+        "IM-E15"
+      ]
+    }
+  ],
+  "v03_renamed_keys": [
+    {
+      "old_id": "MR-101",
+      "new_id": "IM-101",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-102",
+      "new_id": "IM-102",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-103",
+      "new_id": "IM-103",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-104",
+      "new_id": "IM-104",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-105",
+      "new_id": "IM-105",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-106",
+      "new_id": "IM-106",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-107",
+      "new_id": "IM-107",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-108",
+      "new_id": "IM-108",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-109",
+      "new_id": "IM-109",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-110",
+      "new_id": "IM-110",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-111",
+      "new_id": "IM-111",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-112",
+      "new_id": "IM-112",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-113",
+      "new_id": "IM-113",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-114",
+      "new_id": "IM-114",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-115",
+      "new_id": "IM-115",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-116",
+      "new_id": "IM-116",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-117",
+      "new_id": "IM-117",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-118",
+      "new_id": "IM-118",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-119",
+      "new_id": "IM-119",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-120",
+      "new_id": "IM-120",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-121",
+      "new_id": "IM-121",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-122",
+      "new_id": "IM-122",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-123",
+      "new_id": "IM-123",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-124",
+      "new_id": "IM-124",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-125",
+      "new_id": "IM-125",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-126",
+      "new_id": "IM-126",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E10",
+      "new_id": "IM-E10",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E11",
+      "new_id": "IM-E11",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E12",
+      "new_id": "IM-E12",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E13",
+      "new_id": "IM-E13",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E14",
+      "new_id": "IM-E14",
+      "disposition": "Renamed planning key; no completion implied"
+    },
+    {
+      "old_id": "MR-E15",
+      "new_id": "IM-E15",
+      "disposition": "Renamed planning key; no completion implied"
+    }
+  ],
+  "note": "Old keys are historical planning identifiers, not assumed GitHub issue numbers. New trackers are created only in niobium-nz/intelliman."
+}

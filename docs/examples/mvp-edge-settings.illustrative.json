@@ -1,0 +1,97 @@
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Edge",
+    "PipelineMode": "Direct",
+    "Dapr": {
+      "AppId": "intelliman-edge-test",
+      "PubSubName": "intelliman-edge-queues"
+    },
+    "PublishQueue": "dispatchpostcommand",
+    "Storage": {
+      "ApplicationState": {
+        "Adapter": "Niobium.Database.StorageTable",
+        "ServiceUri": "https://<test-storage-account>.table.core.windows.net",
+        "Tables": {
+          "SourceObservations": "SourceObservations",
+          "FacebookPollProgress": "FacebookPollProgress"
+        }
+      },
+      "Media": {
+        "Adapter": "Niobium.File.Blob",
+        "ServiceUri": "https://<test-storage-account>.blob.core.windows.net",
+        "Container": "intelliman-media"
+      }
+    },
+    "Watchers": {
+      "WhatsApp": {
+        "Enabled": true,
+        "Waha": {
+          "BaseUrl": "http://intelliman-waha-reader:3000",
+          "Session": "default",
+          "ApiKeySecretReference": "WHATSAPP_READER_WAHA_API_KEY"
+        },
+        "Sources": [
+          {
+            "Id": "whatsapp-source",
+            "GroupId": "<source-group-id>@g.us"
+          }
+        ]
+      },
+      "FacebookPage": {
+        "Enabled": true,
+        "Backend": "ScrapeCreatorsPublic",
+        "AccessMode": "PublicThirdPartyPage",
+        "ContentScope": "PageAuthoredOnly",
+        "RequirePageAuthorMatch": true,
+        "Backends": {
+          "ScrapeCreatorsPublic": {
+            "BaseUrl": "https://api.scrapecreators.com",
+            "ApiKeySecretReference": "SCRAPECREATORS_API_KEY"
+          },
+          "MetaGraph": {
+            "GraphApiVersion": "<version-verified-in-poc>",
+            "Authentication": {
+              "TokenMode": "SystemUserAccessToken",
+              "AccessTokenSecretReference": "FACEBOOK_GRAPH_ACCESS_TOKEN"
+            }
+          }
+        },
+        "PollInterval": "00:05:00",
+        "Sources": [
+          {
+            "Id": "checkpoint-nz",
+            "Enabled": true,
+            "PageUrl": "https://www.facebook.com/CheckpointNZ/",
+            "PageId": "<numeric-page-id-resolved-and-verified-in-poc>",
+            "InitialReadFromUtc": "<operator-selected-iso8601-utc-time>"
+          },
+          {
+            "Id": "additional-public-page",
+            "Enabled": false,
+            "PageUrl": "<additional-public-page-url>",
+            "PageId": "<additional-numeric-page-id-verified-before-enabling>",
+            "InitialReadFromUtc": "<operator-selected-iso8601-utc-time>"
+          }
+        ]
+      }
+    },
+    "Routes": [
+      {
+        "Id": "whatsapp-direct",
+        "SourceId": "whatsapp-source",
+        "DestinationIds": [
+          "whatsapp-group-a",
+          "whatsapp-group-b"
+        ]
+      },
+      {
+        "Id": "checkpoint-direct",
+        "SourceId": "checkpoint-nz",
+        "DestinationIds": [
+          "whatsapp-group-a"
+        ]
+      }
+    ]
+  }
+}

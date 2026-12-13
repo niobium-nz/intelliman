@@ -1,0 +1,45 @@
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Dispatcher",
+    "Dapr": {
+      "AppId": "intelliman-dispatcher-test",
+      "PubSubName": "intelliman-dispatch-queues"
+    },
+    "ConsumeQueue": "dispatchpostcommand",
+    "Storage": {
+      "Media": {
+        "Adapter": "Niobium.File.Blob",
+        "ServiceUri": "https://<test-storage-account>.blob.core.windows.net",
+        "Container": "intelliman-media"
+      }
+    },
+    "WhatsApp": {
+      "AccountAlias": "sender",
+      "Waha": {
+        "BaseUrl": "http://localhost:3000",
+        "Session": "default",
+        "ApiKeySecretReference": "WHATSAPP_SENDER_WAHA_API_KEY"
+      }
+    },
+    "Destinations": [
+      {
+        "Id": "whatsapp-group-a",
+        "Kind": "WhatsAppGroup",
+        "GroupId": "<destination-group-a-id>@g.us"
+      },
+      {
+        "Id": "whatsapp-group-b",
+        "Kind": "WhatsAppGroup",
+        "GroupId": "<destination-group-b-id>@g.us"
+      }
+    ],
+    "Operator": {
+      "PairingEnabled": true,
+      "AuthenticationScheme": "<verified-niobium-operator-authentication-scheme>"
+    },
+    "SenderInitialization": {
+      "ReadyWaitTimeout": "<poc-verified-bounded-timespan>"
+    }
+  }
+}

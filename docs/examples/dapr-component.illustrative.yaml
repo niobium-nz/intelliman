@@ -1,0 +1,62 @@
+# v0.4 logical Dapr templates. AppHost must translate the cloud component into
+# ACA's managed-environment Dapr resource shape; this is not an ARM deployment.
+# AppHost provisions a Basic namespace and dispatchpostcommand for MVP.
+# Queue name == Dapr logical topic name; normal CloudEvents, not rawPayload.
+# No custom retry policy, failure queue or entity auto-provisioning is introduced.
+
+# Cloud Dispatcher: user-assigned managed identity, scoped to this role only.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: intelliman-dispatch-queues
+spec:
+  type: pubsub.azure.servicebus.queues
+  version: v1
+  metadata:
+    - name: namespaceName
+      value: "<approved-prefix>-sb-test.servicebus.windows.net"
+    - name: azureClientId
+      value: "<intelliman-dispatcher-managed-identity-client-id>"
+    - name: disableEntityManagement
+      value: "true"
+    # PoC-verified bounds must cover the application startup wait plus normal
+    # processing. These placeholders do not assert that runtime defaults suffice.
+    - name: handlerTimeoutInSec
+      value: "<poc-verified-handler-timeout-seconds>"
+    - name: lockRenewalInSec
+      value: "<poc-verified-lock-renewal-seconds>"
+scopes:
+  - "intelliman-dispatcher-test"
+---
+# Edge Podman: distinct identity. Secret store registration is deployment-specific.
+# Resolve azureClientSecret from an installed Dapr secret store, not this file.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: intelliman-edge-queues
+spec:
+  type: pubsub.azure.servicebus.queues
+  version: v1
+  metadata:
+    - name: namespaceName
+      value: "<approved-prefix>-sb-test.servicebus.windows.net"
+    - name: azureTenantId
+      value: "<intelliman-edge-azure-tenant-id>"
+    - name: azureClientId
+      value: "<intelliman-edge-azure-client-id>"
+    - name: azureClientSecret
+      secretKeyRef:
+        name: intelliman-edge-client-secret
+        key: intelliman-edge-client-secret
+    - name: disableEntityManagement
+      value: "true"
+auth:
+  secretStore: "<installed-intelliman-edge-secret-store-name>"
+scopes:
+  - "intelliman-edge-test"
+
+# Later Preprocessor: create a separate component named intelliman-preprocess-queues
+# using that role's managed identity and app ID. ACA component names are unique
+# within an environment; do not reuse the Dispatcher's name or identity.
+# It consumes preprocesspostcommand and publishes dispatchpostcommand.
+# Do not load the Edge and cloud template instances into the same Dapr runtime.

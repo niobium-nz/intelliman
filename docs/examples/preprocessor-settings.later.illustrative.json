@@ -1,0 +1,32 @@
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Preprocessor",
+    "Dapr": {
+      "AppId": "intelliman-preprocessor-test",
+      "PubSubName": "intelliman-preprocess-queues"
+    },
+    "ConsumeQueue": "preprocesspostcommand",
+    "PublishQueue": "dispatchpostcommand",
+    "Storage": {
+      "Media": {
+        "Adapter": "Niobium.File.Blob",
+        "ServiceUri": "https://<test-storage-account>.blob.core.windows.net",
+        "Container": "intelliman-media"
+      }
+    },
+    "Preprocessing": {
+      "Provider": "OpenAI",
+      "ApiKeySecretReference": "OPENAI_API_KEY",
+      "Model": "<approved-model-verified-before-ai-release>",
+      "DefaultProfile": "rephrase-original-language-v1",
+      "Profiles": [
+        {
+          "Id": "rephrase-original-language-v1",
+          "Instruction": "Rephrase the source text clearly in its original language. Preserve names, numbers, dates, meaning and links. Do not invent facts.",
+          "ImageHandling": "PreserveOriginalReferences"
+        }
+      ]
+    }
+  }
+}

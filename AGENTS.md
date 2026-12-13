@@ -1,0 +1,30 @@
+# intelliman project instructions
+
+## Read the accepted design
+
+Use [the documentation index](docs/README.md), [architecture](docs/01_Architecture.md), [implementation design](docs/02_Implementation_Design.md), [delivery plan](docs/03_Delivery_Plan.md) and [owner decisions](docs/06_Decisions_and_Conversation_Context.md) as the project baseline. Current user instructions take precedence. Keep the active planning key and GitHub issue linked in implementation work.
+
+The product and repository are **intelliman**. Proposed C# application projects use `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server` and `Intelliman.AppHost`. Niobium remains the shared framework; preserve its actual package/repository names. `RelayPost` is a descriptive domain contract, not the product name.
+
+## Architecture boundaries
+
+- Reuse Niobium domains, repositories, file services, host composition and suitable provider abstractions. Put missing reusable platform mechanics in the appropriate shared extension; do not copy a backend SDK into application business rules.
+- Edge, Preprocessor and Dispatcher use one configurable C# image but are independently deployed. Preprocessor and Dispatcher are separate Container Apps.
+- Edge WAHA owns a reading account when that watcher is enabled. Azure Dispatcher owns its own sending account and WAHA runtime. Do not share their authentication or add an Azure-to-Edge sending RPC.
+- A Facebook-only Edge has no WAHA dependency. Watch configured public third-party Pages and Page-authored posts only, using one PoC-selected backend for the MVP.
+- Ordinary application state uses Azure Table and images use Blob. For Edge WhatsApp authentication only, persistent local files or a minimum local SQLite implementation are allowed. Do not make a new Niobium SQLite package a prerequisite. This exception does not add a general local database, message journal or offline-media spool.
+- Use Service Bus Basic queues through Dapr. Preserve contract-derived queue names: `dispatchpostcommand` and, later, `preprocesspostcommand`. Do not add topics, sessions, broker duplicate detection, transactions or native forwarding assumptions.
+- Aspire AppHost owns Azure resource composition; Server/WAHA owns runtime session control. Explicit scale rules handle activation. Recovery scheduling, when implemented, belongs to the cloud role through cron activation and due-work scans.
+- No post-ordering or loop-prevention feature is required.
+
+## Scope and delivery
+
+The [backlog](docs/05_Feature_Development_Plan.md) has four bounded PoC items, eight functional MVP items and separate later stages. Do not make deferred reliability, performance, retry, email, administration or AI work a hidden MVP dependency.
+
+Follow the verified [Niobium conventions](docs/04_Niobium_Reuse_and_Evidence.md): Contracts/Core/Server ownership, model-owned identities and Blob references, business-named Table keys, purpose-based environment configuration, published-package verification and feature-branch delivery. TEST dependencies remain isolated from PROD dependencies. Maintain the authored-code quality gates for implemented behavior; a documentation-only change is not application test evidence.
+
+Use a `feature/<description>` branch and a PR. Respect actual repository protection and review checks when present. Record verification against the exact commit. The initial repository does not contain application CI or deployment workflows; establishing them is planned work, and an absent check is not a passing check.
+
+Keep Mermaid diagrams in Markdown and keep configuration examples explicitly illustrative until implemented and tested. Validate changed documentation links, requirement/issue mappings, dependency cycles, configuration syntax and diagram structure. Do not execute production sends or membership changes as documentation verification.
+
+Record evidence precisely: owner approval is not provider access; source inspection is not a package restore; a public-provider read is not the full PoC; a successful send API response is not proof that every recipient read a message.
