@@ -1,6 +1,6 @@
 # intelliman: decisions and conversation context
 
-Version 0.4 | 14 December 2026, New Zealand | Approved design baseline and subsequent naming/authentication clarification
+Version 0.4 | 14 December 2026, New Zealand | Approved design baseline and subsequent naming, authentication and deployment-input clarifications
 
 ## 1. Status, identity and how to use this record
 
@@ -27,6 +27,8 @@ This document preserves the owner's intent and the reasons for consequential rev
 | Facebook source ownership was initially unspecified | Confirmed as public third-party Pages without administrator rights, Page-authored posts only, multiple configurable Pages, and a preference for no personal Facebook session in the running host. |
 | A public provider read succeeded for the supplied Page | Retain ScrapeCreatorsPublic as a candidate and MetaGraph as a conditional alternative; select one backend for MVP. The discovery read does not pass the Facebook application PoC. |
 | Approved naming and final Edge storage clarification | Use intelliman throughout. WAHA's local session files/vendor SQLite are allowed on Edge, and a minimal app-local SQLite authentication helper is permitted only if actually needed. No Niobium SQLite provider feature is required. |
+
+The owner subsequently confirmed West US 2 (`westus2`) and resource prefix `intelliman`, deferred operator identity and WhatsApp account/group selection, and requested reusable Niobium container defaults. The dated decision below records those follow-ups without changing the three-role model or expanding the MVP.
 
 These revisions retire the relevant earlier assumptions. They do not silently remove the owner's eventual recoverability, optional preprocessing or administration goals.
 
@@ -143,14 +145,22 @@ Reuse the reviewed Niobium contracts, rich domains, repositories, Table/Blob ser
 
 Aspire AppHost owns Azure resource composition: Basic queues, storage, cloud role resources, Dapr components, identities, ingress and scale rules. Both cloud roles may scale to zero; each enabled consumer needs an explicit queue scaler. No direct application dependency on the Edge is introduced to activate Azure sending or recovery.
 
-TEST and PROD run in parallel with separate resources, grants, session stores and appropriate accounts. The same purpose-based GitHub environment setting names have different environment-scoped values. Proposed component names are `intelliman-edge-queues`, `intelliman-dispatch-queues` and `intelliman-preprocess-queues`; durable media container naming is `intelliman-media`. Actual resource prefixes/identities and deployment permissions are finalized in the appropriate implementation work.
+TEST and PROD run in parallel with separate resources, grants, session stores and appropriate accounts. The same purpose-based GitHub environment setting names have different environment-scoped values. Proposed component names are `intelliman-edge-queues`, `intelliman-dispatch-queues` and `intelliman-preprocess-queues`; durable media container naming is `intelliman-media`. Resource prefix `intelliman` and region `westus2` are owner-confirmed. Actual tenant/subscription, resource identities/bindings and deployment permissions remain pending; derived export names do not establish deployed resources or access.
 
 The documented Niobium development, in-scope test coverage, independent review and TEST-to-PROD delivery conventions remain applicable. This decisions record creates no implementation, workflow, deployed resource or claim of passed checks. The [examples](examples/README.md) remain illustrative until option schemas and provider/IaC composition are implemented.
 
 ## 10. Evidence and next-stage inputs
 
-The approved design still requires actual account/group IDs and grants, selected Facebook backend credentials and verified Page mapping, operator authentication, environment resource identities, pinned WAHA/Dapr/package versions and the PoC results. Do not replace these with invented values. Keep TEST and PROD credentials distinct and outside the documents.
+The approved region/prefix are `westus2` and `intelliman`. Operator identity and WhatsApp account/group selection are explicitly owner-deferred. Those actual references and grants must be supplied before the corresponding pairing, protected endpoint exposure or live posting work; they do not block the isolated scaffold or shared-framework work. Selected Facebook backend credentials and verified Page mapping, tenant/subscription and environment resource bindings/access, pinned WAHA/Dapr/package versions and the PoC results remain pending. Do not replace these with invented values. Keep TEST and PROD credentials distinct and outside the documents.
 
 The main unresolved technical gate is the Azure sender's complete persistence and ownership lifecycle. The local Podman authentication clarification is accepted and should be kept simple; it does not prove the Azure network-share candidate. The Facebook provider observation reduces uncertainty about a possible reader, but the configured application still must prove Page-authored text/image normalization and transfer through the selected architecture.
 
 Record evidence as PASS, FAIL or NOT EXECUTED with the tested version/configuration. Approval of this architecture authorizes its documented development scope; it is not evidence that the mandatory PoC or production acceptance has already succeeded.
+
+## 11. Decision recorded on 14 December 2026: deployment inputs and container defaults
+
+**Confirmed:** Azure West US 2 (`westus2`) and resource prefix `intelliman`. The local AppHost export takes explicit TEST/PROD, prefix and location inputs and assigns the selected region to both top-level Azure resources. TEST/PROD isolation remains unchanged. This confirms the desired model, not subscription selection, name availability, existing resources or access.
+
+**Deferred by the owner:** operator identity and WhatsApp reader/sender account and group selection. Keep them visibly deferred in the [input inventory](development/deployment-inputs.md), without asking for them again merely to continue scaffold work. Actual credentials or permissions have not been inferred; Facebook application access remains a separate pending input.
+
+**Shared-framework direction:** provide the container-facing `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()` APIs in Niobium, with `/health` readiness and `/alive` liveness. Existing generic service defaults already include OpenTelemetry; Functions-specific hosting belongs to `Niobium.Platform.Functions`. The implementation is tracked in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11); the new API remains pending publication and intelliman adoption. Consume and verify a real published package when available, without a local framework ProjectReference or an unpublished package pin. This decision does not claim that the API is already consumed or that an image, Azure deployment, Dapr integration, WAHA session or CI workflow has been delivered.

@@ -54,10 +54,13 @@ Build first, then invoke the built AppHost directly for this finite command. In 
 dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll \
   --export-azure-model artifacts/azure-model/test \
   --environment TEST \
-  --prefix example
+  --prefix intelliman \
+  --location westus2
 ```
 
-`example` is an illustrative input, not an approved Azure resource name. Export requires explicit `TEST` or `PROD` and a prefix containing 3–15 lowercase letters or digits, starting with a letter. It does not select a subscription, resource group, account or Azure region. The generated Bicep keeps `location` as a parameter.
+The owner confirmed resource prefix `intelliman` and West US 2 (`westus2`) on 14 December 2026 (New Zealand). Export still requires explicit `TEST` or `PROD`, `--prefix` and `--location`; there are no implicit Azure defaults. A prefix contains 3–15 lowercase letters or digits, starting with a letter. Location accepts the lowercase region-code shape, not a display name; this is a syntax check, not a subscription/region availability check.
+
+Both top-level resources use the selected location as a Bicep literal. The export does not fall back to the resource group location or select a subscription, resource group or existing account. The [inventory](deployment-inputs.md) separates confirmed inputs, owner-deferred account/identity decisions and remaining access prerequisites.
 
 The output directory contains:
 
@@ -65,7 +68,16 @@ The output directory contains:
 | --- | --- |
 | `intelliman-servicebus.bicep` | Basic namespace named `<prefix>-sb-<environment>` and `dispatchpostcommand` queue. |
 | `intelliman-storage.bicep` | Standard LRS account named `<prefix>std<environment>`, private `intelliman-media` container and storage service endpoints. |
-| `model.json` | Inputs, queue/container names, independent role list and the explicitly deferred deployment work. |
+| `model.json` | Selected prefix, environment and concrete `azureLocation`, queue/container names, independent role list and deferred deployment work. |
+
+For the approved inputs, the generated names and location are:
+
+| Environment | Service Bus namespace | Storage account | Location |
+| --- | --- | --- | --- |
+| TEST | `intelliman-sb-test` | `intellimanstdtest` | `westus2` |
+| PROD | `intelliman-sb-prod` | `intellimanstdprod` | `westus2` |
+
+These are export-model names. Their global availability and actual Azure bindings have not been verified.
 
 The application Table names `SourceObservations` and `FacebookPollProgress` are recorded as reserved inputs. The Table service is represented in the Aspire model; individual application tables are not created by this scaffold. Naming and access must be finalized with the later provider and deployment implementation.
 
@@ -77,7 +89,7 @@ The implementation uses the verified [Service Bus hosting APIs](https://aspire.d
 
 ## Verification and limits
 
-The 24 AppHost checks cover role separation and disabled watchers; explicit export inputs; TEST/PROD naming; Basic-only queues without sessions, duplicate detection or forwarding; private media configuration; optional preprocessing; generated files; and command exit behavior. They construct models and export files without starting resources.
+The initial 24-test AppHost baseline covered role separation and disabled watchers; explicit export inputs; TEST/PROD naming; Basic-only queues without sessions, duplicate detection or forwarding; private media configuration; optional preprocessing; generated files; and command exit behavior. The checks construct models and export files without starting resources. The confirmed-input update adds explicit-location validation and generated-location assertions; current verification status is recorded in the [verification record](verification.md).
 
 Normal test invocation:
 

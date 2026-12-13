@@ -1,6 +1,7 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
+using Azure.Core;
 using Azure.Provisioning;
 using Azure.Provisioning.ServiceBus;
 using Azure.Provisioning.Storage;
@@ -57,6 +58,7 @@ internal static class AppHostComposition
                 .Single();
 
             serviceBusNamespace.Name = $"{options.Prefix}-sb-{environmentSuffix}";
+            serviceBusNamespace.Location = new AzureLocation(options.Location!);
             serviceBusNamespace.Sku = new ServiceBusSku { Name = ServiceBusSkuName.Basic };
 
             // The hosting integration adds an unused Standard SKU parameter.
@@ -65,6 +67,10 @@ internal static class AppHostComposition
                 .OfType<ProvisioningParameter>()
                 .Single(parameter => parameter.BicepIdentifier == "sku");
             infrastructure.Remove(defaultSku);
+            ProvisioningParameter defaultLocation = infrastructure.GetProvisionableResources()
+                .OfType<ProvisioningParameter>()
+                .Single(parameter => parameter.BicepIdentifier == "location");
+            infrastructure.Remove(defaultLocation);
         });
 
         serviceBus.AddServiceBusQueue(DispatchQueue);
@@ -81,8 +87,13 @@ internal static class AppHostComposition
                 .Single();
 
             account.Name = $"{options.Prefix}std{environmentSuffix}";
+            account.Location = new AzureLocation(options.Location!);
             account.Sku = new StorageSku { Name = StorageSkuName.StandardLrs };
             account.AllowBlobPublicAccess = false;
+            ProvisioningParameter defaultLocation = infrastructure.GetProvisionableResources()
+                .OfType<ProvisioningParameter>()
+                .Single(parameter => parameter.BicepIdentifier == "location");
+            infrastructure.Remove(defaultLocation);
         });
 
         storage.AddBlobs("intelliman-blobs");

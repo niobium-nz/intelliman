@@ -4,6 +4,7 @@ internal sealed record AppHostOptions(
     string Environment = "LOCAL",
     string? ExportDirectory = null,
     string? Prefix = null,
+    string? Location = null,
     bool IncludePreprocessor = false,
     bool ShowHelp = false)
 {
@@ -14,6 +15,7 @@ internal sealed record AppHostOptions(
         string? environment = null;
         string? exportDirectory = null;
         string? prefix = null;
+        string? location = null;
         bool includePreprocessor = false;
 
         if (arguments is ["--help"])
@@ -42,6 +44,9 @@ internal sealed record AppHostOptions(
                 case "--prefix":
                     prefix = ReadValue(arguments, ref index);
                     break;
+                case "--location":
+                    location = ReadValue(arguments, ref index);
+                    break;
                 case "--include-preprocessor":
                     includePreprocessor = true;
                     break;
@@ -52,7 +57,7 @@ internal sealed record AppHostOptions(
 
         if (exportDirectory is null)
         {
-            if (prefix is not null || environment is not null and not "LOCAL")
+            if (prefix is not null || location is not null || environment is not null and not "LOCAL")
             {
                 throw new ArgumentException("Local startup uses LOCAL and does not accept Azure resource inputs. Use --export-azure-model for TEST or PROD resource definitions.");
             }
@@ -71,7 +76,13 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("Azure model export requires --prefix with 3–15 lowercase letters or digits, starting with a letter.");
         }
 
-        return new(environment, Path.GetFullPath(exportDirectory), prefix, includePreprocessor);
+        if (location is null || location.Length == 0 || location[0] is < 'a' or > 'z'
+            || location.Any(character => character is not (>= 'a' and <= 'z') and not (>= '0' and <= '9')))
+        {
+            throw new ArgumentException("Azure model export requires --location with a lowercase Azure region code, such as westus2.");
+        }
+
+        return new(environment, Path.GetFullPath(exportDirectory), prefix, location, includePreprocessor);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

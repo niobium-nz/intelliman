@@ -2,7 +2,7 @@
 
 Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8) | Feasibility reference: F01 | Design baseline: v0.4
 
-Issue #8 establishes a locally buildable application skeleton and a concrete inventory of confirmed and pending deployment inputs. It does not perform the live hosting/provider PoC or install the Azure delivery workflow. The [input inventory](deployment-inputs.md) keeps unanswered environment/account questions visible without substituting fictional values.
+Issue #8 establishes a locally buildable application skeleton and a concrete inventory of confirmed, pending and owner-deferred deployment inputs. It does not perform the live hosting/provider PoC or install the Azure delivery workflow. The [input inventory](deployment-inputs.md) keeps unanswered environment/account questions visible without substituting fictional values.
 
 ## 1. The small implementation boundary
 
@@ -11,12 +11,16 @@ Issue #8 establishes a locally buildable application skeleton and a concrete inv
 | `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server`, `Intelliman.AppHost` and appropriate tests | The actual solution/project graph restores and builds against pinned, verified dependencies. |
 | `Intelliman` configuration root and role/environment composition | The same Server build binds an explicit role; LOCAL is distinct from TEST/PROD. |
 | Independent watcher switches and fixed Facebook source/content defaults | A disabled WhatsApp watcher does not demand WhatsApp credentials. Facebook scope stays PublicThirdPartyPage/PageAuthoredOnly. |
-| Minimal host/AppHost composition | Ordinary local startup can be exercised without Azure or provider credentials, using only the functionality implemented by this scaffold. |
+| Minimal host/AppHost composition | Local startup needs no Azure/provider credentials; Azure definition export requires explicit TEST/PROD, prefix and location and does not start resources. |
 | Niobium reuse/package decisions | Record what is actually referenced, its published version and the verified source/extension boundary; do not invent a completed Dapr, WAHA or Facebook package. |
-| Nonsecret deployment/account inventory | Confirmed choices and pending actual identifiers are separate, including the manual owner-administrator inventory. |
+| Nonsecret deployment/account inventory | Owner-confirmed `westus2`/`intelliman`, explicitly deferred operator/WhatsApp selections and pending Azure/Facebook access remain distinct, including the manual administrator inventory. |
 | Local tests for meaningful implemented behavior | Exercise configuration/registration boundaries and invalid input handling without copying future provider workflows into this issue. |
 
 The selected scaffold baseline is .NET SDK `10.0.405`, with published `Niobium.Platform` `5.0.0` verified against its source. The committed SDK/package/project files and the implementation's package-verification record are authoritative for the complete dependency set. Selecting a version is distinct from recording a successful restore/build of this change.
+
+On 14 December 2026 (New Zealand), the owner confirmed West US 2 (`westus2`) and resource prefix `intelliman`, and deferred operator identity and WhatsApp account/group selection. These inputs are recorded in the [inventory](deployment-inputs.md). The explicit export carries the selected region into both Azure resources, while actual Azure identifiers and access remain separate prerequisites for later live work.
+
+The requested Niobium container-default APIs must be implemented and published in the shared framework before intelliman adopts them. This change records that dependency; it does not claim consumption of unpublished APIs or replace the published package with local source.
 
 ### Local configuration
 
@@ -52,9 +56,9 @@ These checkboxes are a checklist, not pre-recorded results. The implementing PR 
 - [ ] Run the implemented tests with terminal results. Preserve machine-readable test and authored-code coverage output where the selected test platform supports it.
 - [ ] Demonstrate binding/composition of the supported role profiles from the same Server build. A role label or endpoint must not assert that an unimplemented watcher, publisher or sender is active.
 - [ ] Verify the independent watcher settings: absent/disabled WhatsApp configuration does not prevent binding the Facebook-only configuration shape. Do not make a provider call to demonstrate that property.
-- [ ] Verify invalid values in the implemented configuration surface are rejected clearly; keep TEST/PROD distinct and prevent implicit credential/resource fallback.
+- [ ] Verify invalid values in the implemented configuration surface are rejected clearly; keep TEST/PROD distinct and prevent implicit credential/resource fallback. Assert the generated namespace/storage names for prefix `intelliman` and literal `westus2` locations for both environments.
 - [ ] Smoke-test ordinary local host startup and the implemented local health/status surface, if present, without starting live provider jobs or Azure provisioning.
-- [ ] Validate the changed documentation links and JSON snippets. Check that unresolved deployment/account identifiers are explicitly pending and no secrets or invented permissions appear.
+- [ ] Validate the changed documentation links and JSON snippets. Check that unresolved deployment/account identifiers remain explicitly pending or owner-deferred and no secrets or invented permissions appear.
 - [ ] Confirm no production send, group membership mutation, account pairing, real Azure deployment or external provider discovery was used as scaffold verification.
 
 The documented Niobium thresholds remain 90% combined authored-line coverage and 80% per application module for implemented code, using the actual repository test/coverage arrangement. Record scope/exclusions and results honestly. Empty project boundaries do not justify importing future features merely to create tests, and deferred functionality is not missing MVP coverage.

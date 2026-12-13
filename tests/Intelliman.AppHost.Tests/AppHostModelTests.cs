@@ -79,13 +79,32 @@ public sealed class AppHostModelTests
         string template = builder.Resources.OfType<AzureServiceBusResource>().Single().GetBicepTemplateString();
         StringAssert.Contains(template, "name: 'Basic'");
         Assert.IsFalse(template.Contains("param sku", StringComparison.Ordinal));
-        StringAssert.Contains(template, "name: 'samplex-sb-test'");
+        StringAssert.Contains(template, "name: 'intelliman-sb-test'");
         StringAssert.Contains(template, "name: 'dispatchpostcommand'");
-        StringAssert.Contains(template, "param location string");
+        StringAssert.Contains(template, "location: 'westus2'");
+        Assert.IsFalse(template.Contains("param location", StringComparison.Ordinal));
+        Assert.IsFalse(template.Contains("resourceGroup().location", StringComparison.Ordinal));
         Assert.IsFalse(template.Contains("preprocesspostcommand", StringComparison.Ordinal));
         Assert.IsFalse(template.Contains("requiresDuplicateDetection: true", StringComparison.Ordinal));
         Assert.IsFalse(template.Contains("requiresSession: true", StringComparison.Ordinal));
         Assert.IsFalse(template.Contains("forwardTo:", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void ExportUsesTheExplicitLocationInsteadOfAnImplicitDefault()
+    {
+        // This alternate-region fixture checks argument propagation only. The
+        // owner's approved TEST/PROD region remains westus2.
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, ExportOptions("TEST") with { Location = "eastus2" });
+
+        foreach (AzureBicepResource resource in builder.Resources.OfType<AzureBicepResource>())
+        {
+            string template = resource.GetBicepTemplateString();
+            StringAssert.Contains(template, "location: 'eastus2'");
+            Assert.IsFalse(template.Contains("westus2", StringComparison.Ordinal));
+            Assert.IsFalse(template.Contains("resourceGroup().location", StringComparison.Ordinal));
+        }
     }
 
     [TestMethod]
@@ -110,15 +129,21 @@ public sealed class AppHostModelTests
 
         string testStorage = testBuilder.Resources.OfType<AzureStorageResource>().Single().GetBicepTemplateString();
         string productionStorage = productionBuilder.Resources.OfType<AzureStorageResource>().Single().GetBicepTemplateString();
-        StringAssert.Contains(testStorage, "name: 'samplexstdtest'");
-        StringAssert.Contains(productionStorage, "name: 'samplexstdprod'");
+        StringAssert.Contains(testStorage, "name: 'intellimanstdtest'");
+        StringAssert.Contains(productionStorage, "name: 'intellimanstdprod'");
+        StringAssert.Contains(testStorage, "location: 'westus2'");
+        StringAssert.Contains(productionStorage, "location: 'westus2'");
+        Assert.IsFalse(testStorage.Contains("param location", StringComparison.Ordinal));
+        Assert.IsFalse(productionStorage.Contains("resourceGroup().location", StringComparison.Ordinal));
         StringAssert.Contains(testStorage, "name: 'intelliman-media'");
         StringAssert.Contains(testStorage, "allowBlobPublicAccess: false");
         StringAssert.Contains(testStorage, "name: 'Standard_LRS'");
         Assert.AreEqual(1, testBuilder.Resources.OfType<AzureTableStorageResource>().Count());
 
         string productionBus = productionBuilder.Resources.OfType<AzureServiceBusResource>().Single().GetBicepTemplateString();
-        StringAssert.Contains(productionBus, "name: 'samplex-sb-prod'");
+        StringAssert.Contains(productionBus, "name: 'intelliman-sb-prod'");
+        StringAssert.Contains(productionBus, "location: 'westus2'");
+        Assert.IsFalse(productionBus.Contains("param location", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -146,6 +171,8 @@ public sealed class AppHostModelTests
             using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
             JsonElement description = model.RootElement;
             Assert.AreEqual("TEST", description.GetProperty("environment").GetString());
+            Assert.AreEqual("intelliman", description.GetProperty("prefix").GetString());
+            Assert.AreEqual("westus2", description.GetProperty("azureLocation").GetString());
             Assert.AreEqual("Basic", description.GetProperty("serviceBusTier").GetString());
             Assert.AreEqual(includePreprocessor ? 2 : 1, description.GetProperty("queues").GetArrayLength());
             Assert.AreEqual(includePreprocessor ? 3 : 2, description.GetProperty("independentRoles").GetArrayLength());
@@ -180,5 +207,5 @@ public sealed class AppHostModelTests
 
     private static AppHostOptions ExportOptions(string environment)
         => AppHostOptions.Parse(
-            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "samplex"]);
+            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "intelliman", "--location", "westus2"]);
 }

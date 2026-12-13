@@ -41,7 +41,7 @@ internal static class AzureModelExporter
             Scope = "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
             options.Environment,
             options.Prefix,
-            AzureLocation = "Supply the location parameter when the later deployment implementation is ready.",
+            AzureLocation = options.Location,
             ServiceBusNamespace = $"{options.Prefix}-sb-{options.Environment.ToLowerInvariant()}",
             ServiceBusTier = "Basic",
             Queues = options.IncludePreprocessor

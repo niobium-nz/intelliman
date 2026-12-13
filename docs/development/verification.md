@@ -1,8 +1,8 @@
 # Issue #8 scaffold verification
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Verification date: 14 December 2026, New Zealand. The implementation PR records the exact tested commit and review state; the results below apply only to this scaffold. The accepted design and later live PoC remain distinct.
+Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Verification date: 14 December 2026, New Zealand. The implementation PR records the exact tested commit and review state. The baseline results below precede the confirmed region/prefix follow-up and apply only to that recorded scaffold revision. The accepted design and later live PoC remain distinct.
 
-## Results
+## Recorded scaffold baseline
 
 | Check | Result and scope |
 | --- | --- |
@@ -30,6 +30,16 @@ Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Veri
 The 90% combined and 80% per-module authored-line gates pass. Coverage includes these four application assemblies, excludes test/third-party assemblies, and excludes only generated `obj` source files. Authored top-level code remains included. The four uncovered lines are AppHost entry forwarding and the real local orchestration `Build`/`Run`/return path; they remain in the denominator.
 
 Coverlet console `10.1.1` instrumented the compiled Release assemblies, ran each direct MTP executable, and merged its native JSON reports. Before/after DLL and PDB hashes matched, confirming instrumentation was restored. Native JSON, Cobertura, exact commands, source hashes and binary hashes are retained in the verification workspace under ignored `artifacts/coverage`; they are not application source files.
+
+## Confirmed-input follow-up — 14 December 2026
+
+The owner confirmed Azure region West US 2 (`westus2`) and prefix `intelliman`, while deferring operator identity and WhatsApp account/group selection. The follow-up adds a required explicit `--location`, writes that location into both top-level Azure resources and records it in `model.json`. Tests now cover the approved TEST/PROD names and literal locations, missing/invalid location arguments and explicit alternate-region propagation as an isolated test fixture.
+
+The follow-up passed locked restore and a complete Release build with zero warnings/errors. All **86 tests passed**: Core 36, Server 22 and AppHost 28, with no failures or skips. File-based coverage measured **280/284 authored lines (98.59%)**; AppHost measured **179/183 (97.81%)**, and Contracts/Core/Server remain at 100%. Both accepted coverage gates pass. The four uncovered AppHost orchestration lines remain in the denominator, and instrumented binaries were restored exactly. The PR records the tested source commit.
+
+Both explicit region assignments and removal of unused default location parameters are tested against the rendered Bicep. The initial counts above remain a historical baseline. No Azure deployment or provider action is part of this follow-up.
+
+The requested new Niobium container-default APIs in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11) remain a shared-framework publication dependency. The consuming package version and actual API adoption must be recorded after that release; this input update does not assert them.
 
 ## Reproduce
 
@@ -68,4 +78,4 @@ Aspire local orchestration was attempted but its backchannel/DCP sockets encount
 
 No Docker/Podman image, Azure resource, Dapr component, WAHA session, WhatsApp send, Facebook application read or membership change was tested or created by this work. This is not the full PoC or a deployed TEST/PROD release. Container packaging and the live hosting/provider proofs remain their owning later work.
 
-The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. Real Azure/account/operator inputs and manual destination-administrator assignments remain explicitly pending in the [inventory](deployment-inputs.md). The PR links #8 without automatically closing unresolved acceptance inputs.
+The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. The [inventory](deployment-inputs.md) distinguishes confirmed `westus2`/`intelliman`, owner-deferred operator and WhatsApp selections, and pending tenant/subscription, actual resource access and Facebook credentials. Manual destination-administrator assignments must still be recorded before a live pilot. The PR links #8 without automatically closing unresolved acceptance inputs.

@@ -12,11 +12,12 @@ internal static class AppHostEntryPoint
           dotnet run --project src/Intelliman.AppHost -- --include-preprocessor
 
         Export Azure resource definitions without deploying or starting resources:
-          dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll --export-azure-model <directory> --environment TEST|PROD --prefix <prefix>
+          dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll --export-azure-model <directory> --environment TEST|PROD --prefix intelliman --location westus2
 
         Add --include-preprocessor to model the separate future role and its queue.
         The prefix must contain 3–15 lowercase letters or digits, starting with a letter.
-        Azure location remains a template parameter. No subscription or account is selected.
+        Prefix, location and TEST/PROD are explicit inputs; there are no Azure export defaults.
+        Owner-confirmed prefix/region: intelliman / westus2. No subscription or account is selected.
         Actual deployment, providers, Dapr, WAHA and scaling belong to later issues.
         """;
 

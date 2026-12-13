@@ -15,19 +15,21 @@ public sealed class AppHostOptionsTests
         Assert.IsFalse(options.IsExport);
         Assert.IsFalse(options.IncludePreprocessor);
         Assert.IsNull(options.Prefix);
+        Assert.IsNull(options.Location);
     }
 
     [TestMethod]
     [DataRow("TEST")]
     [DataRow("PROD")]
-    public void ExportRequiresAnExplicitEnvironmentAndPrefix(string environment)
+    public void ExportRequiresAnExplicitEnvironmentPrefixAndLocation(string environment)
     {
         AppHostOptions options = AppHostOptions.Parse(
-            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "samplex"]);
+            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "intelliman", "--location", "westus2"]);
 
         Assert.IsTrue(options.IsExport);
         Assert.AreEqual(environment, options.Environment);
-        Assert.AreEqual("samplex", options.Prefix);
+        Assert.AreEqual("intelliman", options.Prefix);
+        Assert.AreEqual("westus2", options.Location);
         Assert.AreEqual(Path.GetFullPath("model-output"), options.ExportDirectory);
     }
 
@@ -38,7 +40,7 @@ public sealed class AppHostOptionsTests
     public void ExportRejectsAnUnapprovedEnvironment(string environment)
     {
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
-            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "samplex"]));
+            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "intelliman", "--location", "westus2"]));
     }
 
     [TestMethod]
@@ -50,7 +52,17 @@ public sealed class AppHostOptionsTests
     public void PrefixMustRemainValidForBothNamespaceAndStorageNames(string prefix)
     {
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
-            ["--export-azure-model", "model-output", "--environment", "TEST", "--prefix", prefix]));
+            ["--export-azure-model", "model-output", "--environment", "TEST", "--prefix", prefix, "--location", "westus2"]));
+    }
+
+    [TestMethod]
+    [DataRow("West US 2")]
+    [DataRow("WestUS2")]
+    [DataRow("west-us-2")]
+    public void LocationRequiresTheCanonicalRegionCodeShape(string location)
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", "TEST", "--prefix", "intelliman", "--location", location]));
     }
 
     [TestMethod]
@@ -59,13 +71,18 @@ public sealed class AppHostOptionsTests
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--export-azure-model", "model-output"]));
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
             ["--export-azure-model", "model-output", "--environment", "TEST"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", "TEST", "--prefix", "intelliman"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", "TEST", "--location", "westus2"]));
     }
 
     [TestMethod]
     public void LocalStartupRejectsAzureAndUnsupportedArguments()
     {
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--environment", "PROD"]));
-        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--prefix", "samplex"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--prefix", "intelliman", "--location", "westus2"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--location", "westus2"]));
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--deploy"]));
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--export-azure-model"]));
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--environment", "--prefix"]));

@@ -84,9 +84,10 @@ After the Release build:
 dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
   --export-azure-model artifacts/azure-model/test \
   --environment TEST \
-  --prefix example
+  --prefix intelliman \
+  --location westus2
 ```
 
-`example` is illustrative. The command writes Basic Service Bus and private storage Bicep plus a scope manifest. It does not deploy anything. The [AppHost guide](apphost.md) describes the output and deferred Container Apps/Dapr/WAHA work.
+The owner confirmed `intelliman` and `westus2` on 14 December 2026 (New Zealand). Environment, prefix and location remain explicit command inputs. The command writes Basic Service Bus and private storage Bicep with literal `westus2` locations plus a scope manifest; it does not deploy anything. The [AppHost guide](apphost.md) describes the output and deferred Container Apps/Dapr/WAHA work.
 
-Record real nonsecret identifiers in the [deployment input inventory](deployment-inputs.md) before live PoC work. TEST and PROD have independent bindings. Actual Azure resources, operator principals, sender/reader accounts, destination administrators and application Facebook-backend access remain pending until supplied and verified.
+The [deployment input inventory](deployment-inputs.md) records the confirmed region/prefix and independent TEST/PROD bindings. Operator identity and WhatsApp account/group selection are explicitly owner-deferred. Tenant/subscription, actual Azure resource bindings and application Facebook-backend access remain pending; no access is inferred from the confirmed naming/location inputs.

@@ -40,12 +40,14 @@ public sealed class AppHostEntryPointTests
         try
         {
             int exitCode = await AppHostEntryPoint.RunAsync(
-                ["--export-azure-model", directory, "--environment", "PROD", "--prefix", "samplex"]);
+                ["--export-azure-model", directory, "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2"]);
 
             Assert.AreEqual(0, exitCode);
             string serviceBus = await File.ReadAllTextAsync(Path.Combine(directory, "intelliman-servicebus.bicep"));
-            StringAssert.Contains(serviceBus, "name: 'samplex-sb-prod'");
+            StringAssert.Contains(serviceBus, "name: 'intelliman-sb-prod'");
             StringAssert.Contains(serviceBus, "name: 'Basic'");
+            StringAssert.Contains(serviceBus, "location: 'westus2'");
+            Assert.IsFalse(serviceBus.Contains("resourceGroup().location", StringComparison.Ordinal));
         }
         finally
         {

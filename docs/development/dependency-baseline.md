@@ -21,6 +21,12 @@ Server references the published `Niobium.Platform` package directly. Its transit
 
 Contracts/Core do not invent repositories or import backend SDKs. Actual post models, Table repositories, Blob operations and messaging enter in their owning feature issues, using the existing Niobium abstractions described in the [reuse design](../04_Niobium_Reuse_and_Evidence.md). No published Niobium Dapr, WAHA or Facebook integration is asserted by this scaffold. Missing reusable mechanics must be implemented and published in the appropriate shared module when that feature is developed.
 
+## Container defaults awaiting a published framework release
+
+The owner requested reusable container-host defaults in Niobium, implemented for review in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11). The shared-framework work targets `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()`, with `/health` for readiness and `/alive` for liveness. These additions are not yet consumed by intelliman. Adoption must follow an actual published framework release, a verified package restore and the consuming application's tests; no unpublished package version or local framework `ProjectReference` substitutes for that gate.
+
+The existing `AddServiceDefaults()` is already a generic host helper and includes OpenTelemetry configuration. Functions-specific hosting belongs to `Niobium.Platform.Functions`; this scaffold does not use that package. Until the new API is published and adopted, the recorded `Niobium.Platform/5.0.0` integration and explicit Server health mappings remain the implementation baseline.
+
 ## Dependency corrections found by the build
 
 Aspire `17.0.1` brings `Microsoft.Bcl.Cryptography/10.0.15` through its Service Bus/SQL Server hosting dependency graph. Restore rejected it with `NU1903` for [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). The explicit `10.0.16` override resolves that advisory. Its project comment explains when to remove the override. NuGet auditing and warnings-as-errors remain enabled.
