@@ -1,0 +1,184 @@
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Azure;
+using Aspire.Hosting.Dotnet;
+using Intelliman.AppHost;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Intelliman.AppHost.Tests;
+
+[TestClass]
+public sealed class AppHostModelTests
+{
+    [TestMethod]
+    public async Task LocalModelUsesTheSameServerForIndependentDisabledProviderRolesAsync()
+    {
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, AppHostOptions.Parse([]));
+
+        DotnetProjectResource[] projects = builder.Resources.OfType<DotnetProjectResource>().ToArray();
+        CollectionAssert.AreEquivalent(
+            new[] { "intelliman-edge", "intelliman-dispatcher" },
+            projects.Select(project => project.Name).ToArray());
+        Assert.IsFalse(builder.Resources.OfType<AzureBicepResource>().Any());
+        Assert.IsFalse(builder.Resources.OfType<ContainerResource>().Any());
+
+        string expectedProject = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, AppHostComposition.ServerProject));
+        foreach (DotnetProjectResource project in projects)
+        {
+            Assert.AreEqual(expectedProject, project.GetProjectMetadata().ProjectPath);
+            Dictionary<string, object> environment = new(StringComparer.Ordinal);
+            EnvironmentCallbackContext context = new(builder.ExecutionContext, project, environment, CancellationToken.None);
+            foreach (EnvironmentCallbackAnnotation annotation in project.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            {
+                await annotation.Callback(context);
+            }
+
+            Assert.AreEqual("LOCAL", environment["Intelliman__Environment"]);
+            Assert.AreEqual("Direct", environment["Intelliman__PipelineMode"]);
+            Assert.AreEqual("Development", environment["ASPNETCORE_ENVIRONMENT"]);
+            Assert.AreEqual("false", environment["Intelliman__Watchers__WhatsApp__Enabled"]);
+            Assert.AreEqual("false", environment["Intelliman__Watchers__FacebookPage__Enabled"]);
+            Assert.AreEqual(project.Name == "intelliman-edge" ? "Edge" : "Dispatcher", environment["Intelliman__Role"]);
+
+            EndpointAnnotation endpoint = project.Annotations.OfType<EndpointAnnotation>().Single();
+            Assert.AreEqual("http", endpoint.Name);
+            Assert.IsNull(endpoint.Port, "Each role needs its own dynamically allocated local port.");
+        }
+    }
+
+    [TestMethod]
+    public void FuturePreprocessorIsAnIndependentLocalProcessOnlyWhenSelected()
+    {
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, AppHostOptions.Parse(["--include-preprocessor"]));
+
+        CollectionAssert.AreEquivalent(
+            new[] { "intelliman-edge", "intelliman-dispatcher", "intelliman-preprocessor" },
+            builder.Resources.OfType<DotnetProjectResource>().Select(project => project.Name).ToArray());
+        Assert.IsFalse(builder.Resources.OfType<AzureBicepResource>().Any());
+    }
+
+    [TestMethod]
+    public void MvpAzureModelHasOneBasicQueueWithoutUnsupportedBrokerFeatures()
+    {
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, ExportOptions("TEST"));
+
+        AzureServiceBusQueueResource queue = builder.Resources.OfType<AzureServiceBusQueueResource>().Single();
+        Assert.AreEqual("dispatchpostcommand", queue.QueueName);
+        Assert.IsTrue(queue.RequiresDuplicateDetection is null or false);
+        Assert.IsTrue(queue.RequiresSession is null or false);
+        Assert.IsNull(queue.ForwardTo);
+        Assert.IsNull(queue.ForwardDeadLetteredMessagesTo);
+        Assert.IsFalse(builder.Resources.OfType<AzureServiceBusTopicResource>().Any());
+        Assert.IsFalse(builder.Resources.OfType<ContainerResource>().Any());
+        Assert.IsFalse(builder.Resources.OfType<DotnetProjectResource>().Any());
+
+        string template = builder.Resources.OfType<AzureServiceBusResource>().Single().GetBicepTemplateString();
+        StringAssert.Contains(template, "name: 'Basic'");
+        Assert.IsFalse(template.Contains("param sku", StringComparison.Ordinal));
+        StringAssert.Contains(template, "name: 'samplex-sb-test'");
+        StringAssert.Contains(template, "name: 'dispatchpostcommand'");
+        StringAssert.Contains(template, "param location string");
+        Assert.IsFalse(template.Contains("preprocesspostcommand", StringComparison.Ordinal));
+        Assert.IsFalse(template.Contains("requiresDuplicateDetection: true", StringComparison.Ordinal));
+        Assert.IsFalse(template.Contains("requiresSession: true", StringComparison.Ordinal));
+        Assert.IsFalse(template.Contains("forwardTo:", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void OptionalPreprocessingAddsOnlyItsOwnQueueToTheAzureModel()
+    {
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, ExportOptions("TEST") with { IncludePreprocessor = true });
+
+        CollectionAssert.AreEquivalent(
+            new[] { "dispatchpostcommand", "preprocesspostcommand" },
+            builder.Resources.OfType<AzureServiceBusQueueResource>().Select(queue => queue.QueueName).ToArray());
+        Assert.IsFalse(builder.Resources.OfType<AzureServiceBusTopicResource>().Any());
+    }
+
+    [TestMethod]
+    public void StorageModelKeepsMediaPrivateAndTestProdNamesSeparate()
+    {
+        IDistributedApplicationBuilder testBuilder = CreateBuilder();
+        AppHostComposition.Configure(testBuilder, ExportOptions("TEST"));
+        IDistributedApplicationBuilder productionBuilder = CreateBuilder();
+        AppHostComposition.Configure(productionBuilder, ExportOptions("PROD"));
+
+        string testStorage = testBuilder.Resources.OfType<AzureStorageResource>().Single().GetBicepTemplateString();
+        string productionStorage = productionBuilder.Resources.OfType<AzureStorageResource>().Single().GetBicepTemplateString();
+        StringAssert.Contains(testStorage, "name: 'samplexstdtest'");
+        StringAssert.Contains(productionStorage, "name: 'samplexstdprod'");
+        StringAssert.Contains(testStorage, "name: 'intelliman-media'");
+        StringAssert.Contains(testStorage, "allowBlobPublicAccess: false");
+        StringAssert.Contains(testStorage, "name: 'Standard_LRS'");
+        Assert.AreEqual(1, testBuilder.Resources.OfType<AzureTableStorageResource>().Count());
+
+        string productionBus = productionBuilder.Resources.OfType<AzureServiceBusResource>().Single().GetBicepTemplateString();
+        StringAssert.Contains(productionBus, "name: 'samplex-sb-prod'");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExportWritesOnlyLocalDefinitionsAndDescribesUnimplementedDeploymentAsync(bool includePreprocessor)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"intelliman-model-tests-{Guid.NewGuid():N}");
+        try
+        {
+            AppHostOptions options = ExportOptions("TEST") with
+            {
+                ExportDirectory = directory,
+                IncludePreprocessor = includePreprocessor
+            };
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            CollectionAssert.AreEquivalent(
+                new[] { "intelliman-servicebus.bicep", "intelliman-storage.bicep", "model.json" },
+                Directory.GetFiles(directory).Select(Path.GetFileName).ToArray());
+
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
+            JsonElement description = model.RootElement;
+            Assert.AreEqual("TEST", description.GetProperty("environment").GetString());
+            Assert.AreEqual("Basic", description.GetProperty("serviceBusTier").GetString());
+            Assert.AreEqual(includePreprocessor ? 2 : 1, description.GetProperty("queues").GetArrayLength());
+            Assert.AreEqual(includePreprocessor ? 3 : 2, description.GetProperty("independentRoles").GetArrayLength());
+            StringAssert.Contains(description.GetProperty("scope").GetString(), "no deployment");
+            StringAssert.Contains(description.GetProperty("tableCreation").GetString(), "not created");
+            CollectionAssert.AreEquivalent(
+                new[] { "SourceObservations", "FacebookPollProgress" },
+                description.GetProperty("applicationTableNames").EnumerateArray().Select(value => value.GetString()).ToArray());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task ExportRejectsLocalStartupOptionsAsync()
+    {
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => AzureModelExporter.ExportAsync(CreateBuilder(), new()));
+    }
+
+    private static IDistributedApplicationBuilder CreateBuilder()
+        => DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+        {
+            Args = [],
+            AssemblyName = typeof(AppHostComposition).Assembly.GetName().Name,
+            DisableDashboard = true
+        });
+
+    private static AppHostOptions ExportOptions(string environment)
+        => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", "samplex"]);
+}

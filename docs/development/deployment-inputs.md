@@ -1,0 +1,116 @@
+# intelliman deployment inputs
+
+Tracking: [issue #8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8) | Design baseline: v0.4
+
+This is a nonsecret inventory for the scaffold and the subsequent feasibility/deployment work. A confirmed design choice is not an existing Azure resource, an authenticated provider session or a verified permission. Pending values remain pending; they do not prevent an isolated scaffold build/test.
+
+Read this with the [architecture](../01_Architecture.md), [implementation design](../02_Implementation_Design.md), [Niobium conventions](../04_Niobium_Reuse_and_Evidence.md) and [owner decisions](../06_Decisions_and_Conversation_Context.md). The [scope and verification checklist](issue-8-scope.md) defines what issue #8 establishes.
+
+## 1. Confirmed choices
+
+| Area | Confirmed choice | Evidence boundary |
+| --- | --- | --- |
+| Identity | `niobium-nz/intelliman`; `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server`, `Intelliman.AppHost`; configuration root `Intelliman` | The owner selected the product/repository and the accepted design defines these boundaries. |
+| Local scaffold | `Intelliman:Environment=LOCAL`; .NET host environment `ASPNETCORE_ENVIRONMENT=Development` | An isolated development profile, not an Azure TEST deployment. |
+| Application roles | `Edge`, `Dispatcher`, and the separately hosted future `Preprocessor`; one Server build with role configuration | Selecting a role in the scaffold does not implement that role's provider jobs. |
+| MVP pipeline | `Direct`; one logical post can map to several configured WhatsApp destinations | No AI transformation, target ledger or transactional fanout in this first release. |
+| Sources | Optional read-only WhatsApp group watcher and configurable public third-party Facebook Pages; only Page-authored posts | An enabled Facebook source has no WhatsApp-reader credential dependency. |
+| Facebook example | `https://www.facebook.com/CheckpointNZ/`; consider other configured public Pages too | The URL is supplied. A provider-specific numeric identity and full source access remain to be verified. |
+| Facebook backend | Evaluate `ScrapeCreatorsPublic` first; `MetaGraph` is a conditional alternative. Implement one PoC-selected backend for MVP | The bounded public read in the [evidence record](../evidence/facebook-public-read.md) did not verify application credentials, paging, image downloads or the relay. PPCA approval applies only to the Meta route. |
+| WhatsApp ownership | Edge reader and Azure sender own independent accounts, WAHA runtimes and authentication | No shared authentication or Azure-to-Edge sending RPC. NOWEB is preferred; a measured blocker may justify WEBJS. |
+| State and media | Ordinary application records in Azure Table; images in Azure Blob; reuse the selected Niobium adapters | Separate Table, Blob and queue operations do not create an atomic handoff. |
+| Edge authentication | Prefer WAHA vendor session files on a persistent local Podman volume. A minimal local authentication-only SQLite helper is allowed only if needed | No Niobium SQLite extension, ordinary local database, post journal or offline-media spool. |
+| Transport | Service Bus Basic through Dapr. `DispatchPostCommand` maps to `dispatchpostcommand`; `preprocesspostcommand` belongs to later preprocessing | These are contract-derived names, not evidence that queues or a Dapr component exist. |
+| Hosting and isolation | Podman Edge; independent Azure Dispatcher; optional Preprocessor in a different Container App; Aspire AppHost owns Azure composition | TEST and PROD use separate settings, resources/grants and session storage. Deployment is later work. |
+| Destination administration | The operator manually assigns multiple owner-controlled administrators to destination groups | Actual administrator accounts and assignments are not supplied or verified. No equivalent redundancy requirement is imposed on the read-only source account. |
+
+## 2. Profile and setting names
+
+The minimal scaffold profile uses the accepted configuration root and explicit local isolation:
+
+```json
+{
+  "Intelliman": {
+    "Environment": "LOCAL",
+    "Role": "Edge",
+    "PipelineMode": "Direct",
+    "Watchers": {
+      "WhatsApp": {
+        "Enabled": false
+      },
+      "FacebookPage": {
+        "Enabled": false,
+        "AccessMode": "PublicThirdPartyPage",
+        "ContentScope": "PageAuthoredOnly"
+      }
+    }
+  }
+}
+```
+
+`LOCAL`, `TEST` and `PROD` are application environment values. `Development` is the .NET host environment for the local scaffold; it is not a synonym for the deployed TEST environment. A role override changes the selected composition of the same Server build. It does not contact a provider or activate an unimplemented integration. The initial provider switches are off.
+
+The independently disabled watcher flags and fixed Facebook content scope are the small compiled configuration surface for issue #8. The implementation must not make WhatsApp configuration globally mandatory. Validation/tests cover the configuration implemented by this scaffold; actual provider credential and endpoint validation arrives with the selected integration.
+
+The following established paths remain the target shape for later features. They are not a claim that queue publication, provider calls, storage access or operator authentication is wired in this scaffold. Full examples remain explicitly [illustrative](../examples/README.md).
+
+| Setting path under `Intelliman` | Kind and intended consumer | Status |
+| --- | --- | --- |
+| `Environment`, `Role`, `PipelineMode` | Nonsecret selectors used by host composition | Local scaffold surface; `Direct` is the initial pipeline. |
+| `Watchers:WhatsApp:Enabled`, `Watchers:FacebookPage:Enabled` | Nonsecret independent switches used by Edge composition | Local scaffold surface; neither requires unrelated provider credentials. |
+| `Watchers:FacebookPage:AccessMode`, `Watchers:FacebookPage:ContentScope` | Fixed source/content scope | `PublicThirdPartyPage` and `PageAuthoredOnly`. |
+| `Dapr:AppId`, `Dapr:PubSubName`, `PublishQueue`, `ConsumeQueue` | Nonsecret host/component identifiers, used by the later Dapr boundary | Resolve per deployment; do not treat illustrative component names as installed components. |
+| `Storage:ApplicationState`, `Storage:Media` | Nonsecret endpoints and table/container identities; credentials belong to the selected identity/secret mechanism | Actual TEST/PROD resources pending. |
+| `Watchers:WhatsApp:Waha`, `Watchers:WhatsApp:Sources` | Reader API/session configuration, credential reference and configured source groups | Applicable only when the reader is enabled. |
+| `Watchers:FacebookPage:Backend`, `Backends`, `Sources` | Selected backend, credential references, source identities and first-read policy | Backend/access/initial read time remain PoC inputs. No secret value belongs in this inventory. |
+| `Routes` | Edge-owned source IDs to logical destination IDs | Actual pilot routing is pending; Edge does not own sender accounts or target group credentials. |
+| `WhatsApp:AccountAlias`, `WhatsApp:Waha`, `Destinations` | Dispatcher-owned sender/session and destination allowlist | Actual account/group assignments are pending and independent of Edge. |
+| `Operator:AuthenticationScheme` and its authorization-policy inputs | Operator identity boundary used by protected pairing/status endpoints | The actual authority, principals and supported Niobium integration are pending verification. |
+| `SenderInitialization:ReadyWaitTimeout` | Dispatcher startup readiness bound | Must come from the joint cold-start PoC, not an invented timeout. |
+
+The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, `WHATSAPP_SENDER_WAHA_API_KEY`, `SCRAPECREATORS_API_KEY` and `FACEBOOK_GRAPH_ACCESS_TOKEN`. These are credential-reference names, not supplied credentials or evidence of an installed secret resolver. Preserve the reference boundary when the hosting implementation selects its supported secret mechanism. Do not copy token values, QR data, cookies, session files or connection strings into this document.
+
+## 3. Actual environment inventory
+
+`Pending` means no actual value or verification has been supplied to this issue. Resource naming patterns in the accepted design are templates; they do not establish an existing resource. Azure identifiers may be recorded in the owner's environment configuration when supplied. This committed inventory should contain references and status, not credential values.
+
+| Input | Owner / consumer | TEST | PROD | Needed before |
+| --- | --- | --- | --- | --- |
+| Tenant and subscription IDs | Deployment owner / AppHost deployment identity | Pending | Pending | Azure PoC and deployment |
+| Azure region; new or existing resource bindings | Deployment owner / AppHost | Pending | Pending | Azure PoC; [#18](https://github.com/niobium-nz/intelliman/issues/18) |
+| Service slug, approved compact prefix, resource group and Container Apps environment | Deployment owner / AppHost | Pending | Pending | Resource composition, without renaming existing resources implicitly |
+| Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Pending | Pending | [#10](https://github.com/niobium-nz/intelliman/issues/10) transport PoC |
+| Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | Pending | Pending | Live source/media PoC and deployment |
+| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Pending | Pending | [#18](https://github.com/niobium-nz/intelliman/issues/18) |
+| Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | Pending; no permission verified | Pending; no permission verified | Reviewed workflow/bootstrap and live resource access |
+| Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [#15](https://github.com/niobium-nz/intelliman/issues/15) |
+| Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [#9](https://github.com/niobium-nz/intelliman/issues/9); no blanket Azure Files mount assumed |
+| Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Pending | Pending | Actual read-only capture |
+| Sender account reference and destination group allowlist | WhatsApp operator / Dispatcher | Pending | Pending | Actual controlled sends |
+| Operator authentication authority, scheme and allowed principal/group references | Operator-access owner / protected pairing/status | Pending | Pending | Real account pairing or operator endpoint exposure |
+| Facebook backend service-account/API-credential reference | Source owner / selected shared reader adapter | Pending | Pending | Actual backend access in [#10](https://github.com/niobium-nz/intelliman/issues/10) |
+| Verified Page identity, source list, first-read UTC boundary and route mapping | Source/pilot owner / Edge | CheckpointNZ URL known; remaining values pending | Pending | Source activation and scoped pilot |
+| Approved destination set and observed success criteria for the first production pilot | Pilot owner / release verification | Controlled TEST fixtures pending | Pending | [#19](https://github.com/niobium-nz/intelliman/issues/19) |
+
+TEST credentials/resources never fall back to PROD, and PROD never falls back to TEST or a local account. A shared tenant/subscription is not itself forbidden, but the actual environment bindings and required resource/account isolation must be explicit.
+
+## 4. Manual destination-administrator inventory
+
+Maintain actual account references in the operator's controlled inventory. Masked aliases or private inventory references are sufficient here; do not invent phone numbers, participants or ownership verification. These rows describe information still needed, not newly created accounts.
+
+| Environment | Destination group reference | Sender account reference | Owner-controlled administrator references | Manual assignment/access evidence |
+| --- | --- | --- | --- | --- |
+| TEST | Pending actual controlled group | Pending actual sender | Pending multiple real owner-controlled accounts | Not supplied; not verified |
+| PROD | Pending actual pilot group(s) | Pending actual sender | Pending multiple real owner-controlled accounts for each applicable group | Not supplied; not verified |
+
+Before a live destination pilot, the operator supplies the actual group/account references and records that the additional administrators are assigned and retain access. The application does not assign administrators in MVP. The source reader has no administrator requirement, and the owner accepted the reader-account restriction risk separately.
+
+## 5. Information still needed from the owner
+
+None of these inputs is required to run the isolated scaffold restore/build/test. They become blocking inputs only at the named live PoC or deployment gate:
+
+1. Which actual Azure tenant/subscription, region and new/existing resource bindings should TEST and PROD use?
+2. Which source and destination groups/accounts should the controlled pilot use, who may operate pairing/status, and where are the real manually assigned owner-administrator references recorded?
+3. Which application credential reference is available for evaluating the selected Facebook backend, and what Page list, initial-read UTC boundary and destination mapping should the pilot activate?
+
+An owner's answer selects inputs; it does not prove access. Record actual access/permission results separately in the relevant PoC or feature evidence. Never request secret values in a GitHub issue or commit them to configuration examples.

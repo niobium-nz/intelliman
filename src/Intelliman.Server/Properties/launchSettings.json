@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Edge": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5181",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Intelliman__Environment": "LOCAL",
+        "Intelliman__Role": "Edge"
+      }
+    },
+    "Dispatcher": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5182",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Intelliman__Environment": "LOCAL",
+        "Intelliman__Role": "Dispatcher"
+      }
+    },
+    "Preprocessor": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5183",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Intelliman__Environment": "LOCAL",
+        "Intelliman__Role": "Preprocessor"
+      }
+    }
+  }
+}

@@ -1,0 +1,92 @@
+# Build and run the intelliman scaffold
+
+Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). This is the local configuration/hosting scaffold. Provider jobs, queue callbacks, persisted posts, account pairing and deployment arrive in the later issues listed in the [scope record](issue-8-scope.md).
+
+## Prerequisites and restore
+
+Use the .NET 10 SDK baseline in `global.json` (`10.0.405`) and Aspire CLI `17.0.1` on `PATH`. The verified build path uses an explicitly installed CLI. Install it with `dotnet tool install --global Aspire.Cli --version 17.0.1` and ensure the .NET global-tool directory is on `PATH`; if it is already installed, check its version before changing it. A private `--tool-path` installation is also supported. The repository tool manifest pins the same CLI version for local tool commands.
+
+```sh
+dotnet --version
+aspire --version
+dotnet tool restore
+dotnet restore Intelliman.slnx --locked-mode
+dotnet build Intelliman.slnx --configuration Release --no-restore
+```
+
+Restoring a local tool does not create a plain `aspire` executable on `PATH`. Aspire's resolver also has a DNX fallback, but that bootstrap path was not verified in this execution environment: automatic approval review blocked an attempted instance-metadata request during that check. Use the explicitly installed CLI path above for the recorded reproduction. The [AppHost guide](apphost.md) links the resolver behavior and explains local composition and Azure export.
+
+Commit package lock files when an intentional dependency update changes the graph. Normal verification uses `--locked-mode` so an unreviewed transitive change fails restore. Warnings are errors and NuGet vulnerability auditing remains enabled. Do not suppress a security warning merely to finish a scaffold build.
+
+## Project ownership
+
+| Project | Implemented responsibility |
+| --- | --- |
+| `Intelliman.Contracts` | Small, provider-independent role, environment and watcher configuration types under `Intelliman`. |
+| `Intelliman.Core` | Validated immutable host profile; no transport, storage or provider SDK. |
+| `Intelliman.Server` | The single ASP.NET Core host for every role; selected configuration, Niobium service defaults, health endpoints and Development diagnostics. |
+| `Intelliman.AppHost` | Independent local role processes and an explicit local-only Azure definition export. |
+| Three `*.Tests` projects | Core configuration behavior, the real Server entry point, and AppHost composition/export behavior. |
+
+## Run a single role
+
+```sh
+dotnet run --project src/Intelliman.Server --launch-profile Edge
+```
+
+The checked-in profiles are:
+
+| Launch profile | Local URL | Role |
+| --- | --- | --- |
+| `Edge` | `http://localhost:5181` | Edge |
+| `Dispatcher` | `http://localhost:5182` | Dispatcher |
+| `Preprocessor` | `http://localhost:5183` | Preprocessor |
+
+Each profile uses `Intelliman:Environment=LOCAL` and `ASPNETCORE_ENVIRONMENT=Development`. All run the same Server project. Both watchers are disabled by default; no provider or Azure credentials are required. Configuration can use JSON, command-line values or standard double-underscore environment keys such as `Intelliman__Role`.
+
+`GET /health` and `GET /alive` are available in every host environment. `GET /scaffold` exists only in Development and reports the selected role/environment, configured watcher switches and an empty `activeIntegrations` array. These are local application probes, not a claim that a queue, WAHA, Facebook or Azure storage is healthy. The default `AllowedHosts` is limited to local hostnames; a future deployment must set its intended host policy explicitly.
+
+Only the Edge role binds watcher settings. A disabled Facebook watcher does not parse its detailed scope, and cloud roles ignore the Edge watcher section. Malformed active settings fail startup. When enabled for configuration inspection, Facebook scope is restricted to `PublicThirdPartyPage` and `PageAuthoredOnly`; enabling that switch does not yet start a watcher. An enabled Facebook-only Edge does not require WhatsApp settings or credentials.
+
+## Run independent local processes
+
+```sh
+dotnet run --project src/Intelliman.AppHost
+```
+
+AppHost selects Edge and Dispatcher as separate processes from the same Server project, with independent dynamic endpoints and no external resources. Use `-- --include-preprocessor` to add the separate future role. These switches demonstrate composition only. AppHost orchestration needs a host that permits Aspire's local IPC sockets; the Server can also be run directly as above.
+
+## Tests and coverage
+
+The solution uses MSTest with Microsoft.Testing.Platform, selected in `global.json`. On a normal development host:
+
+```sh
+dotnet test --solution Intelliman.slnx --configuration Release --no-build
+```
+
+If a restricted host blocks the CLI's IPC transport before test execution, invoke the supported MTP test executables directly:
+
+```sh
+dotnet tests/Intelliman.Core.Tests/bin/Release/net10.0/Intelliman.Core.Tests.dll
+dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll
+dotnet tests/Intelliman.AppHost.Tests/bin/Release/net10.0/Intelliman.AppHost.Tests.dll
+```
+
+The [verification record](verification.md) reports the actual commands, scope and results for this scaffold. The accepted gate is at least 90% combined authored-line coverage and 80% for each application module. Tests and third-party assemblies are outside that denominator; generated `obj` sources are excluded. Authored top-level entry points remain included.
+
+The repository does not yet contain the TEST/PROD deployment workflow. [#18 / IM-111](https://github.com/niobium-nz/intelliman/issues/18) owns its installation, environment authentication and deployment. Local terminal tests and resource-model exports do not constitute a passing GitHub check or a functional TEST deployment. Live TEST acceptance and the controlled production pilot belong to [#19](https://github.com/niobium-nz/intelliman/issues/19).
+
+## Azure definition export and next inputs
+
+After the Release build:
+
+```sh
+dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+  --export-azure-model artifacts/azure-model/test \
+  --environment TEST \
+  --prefix example
+```
+
+`example` is illustrative. The command writes Basic Service Bus and private storage Bicep plus a scope manifest. It does not deploy anything. The [AppHost guide](apphost.md) describes the output and deferred Container Apps/Dapr/WAHA work.
+
+Record real nonsecret identifiers in the [deployment input inventory](deployment-inputs.md) before live PoC work. TEST and PROD have independent bindings. Actual Azure resources, operator principals, sender/reader accounts, destination administrators and application Facebook-backend access remain pending until supplied and verified.

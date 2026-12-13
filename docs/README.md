@@ -1,12 +1,21 @@
 # intelliman documentation
 
-Version 0.4 | 14 December 2026, New Zealand | Accepted design; implementation and mandatory PoC remain to be completed
+Design version 0.4 | 14 December 2026, New Zealand | Scaffold implemented; provider features and mandatory PoC remain to be completed
 
 intelliman is a configurable C# application for capturing posts from ordinary WhatsApp groups and public Facebook Pages, then publishing original text and images into configured WhatsApp groups. Its repository is [niobium-nz/intelliman](https://github.com/niobium-nz/intelliman).
 
 The owner accepted the architecture and smaller production MVP, with one clarification: the Podman Edge may retain WhatsApp authentication locally. WAHA's own persistent session files are the default. A minimal local SQLite authentication helper is permitted only if needed, without adding Niobium SQLite support. Ordinary application records remain in Azure Table, images remain in Blob, and the design does not restore local post journaling or offline media spooling.
 
-Acceptance is a design decision. No application, Azure hosting PoC, successful package integration, trusted CI harness or production deployment is established by these documents. A bounded public Facebook Page discovery read is recorded separately and is not the application PoC.
+Acceptance is a design decision. The [scaffold verification](development/verification.md) separately records the implemented local host, package integration and test evidence. The accepted design does not establish an Azure hosting PoC, trusted CI harness or production deployment. A bounded public Facebook Page discovery read is recorded separately and is not the application PoC.
+
+## Implemented scaffold
+
+- [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.
+- [AppHost](development/apphost.md): independent local processes and local-only Basic/Storage resource export.
+- [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
+- [Verification](development/verification.md): test/coverage results and execution limits.
+- [Deployment inputs](development/deployment-inputs.md): confirmed choices and actual identifiers/access still pending.
+- [Issue #8 scope](development/issue-8-scope.md): acceptance boundary and ownership of later work.
 
 ## Design and implementation documents
 
