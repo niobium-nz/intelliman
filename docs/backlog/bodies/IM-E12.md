@@ -10,12 +10,12 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 ## Child work
 
-- [ ] [IM-113](IM-113.md): Add cloud persistence and outboxes for reliable handoffs
-- [ ] [IM-114](IM-114.md): Add per-target delivery records and bounded uncertain-send recovery
-- [ ] [IM-115](IM-115.md): Add source history reconciliation and outage-gap reporting
-- [ ] [IM-116](IM-116.md): Add bounded retries and explicit Basic-tier dead-letter handling
-- [ ] [IM-117](IM-117.md): Schedule cloud-owned recovery independently of the edge
-- [ ] [IM-118](IM-118.md): Add basic operator recovery status and durable session notifications
+- [ ] [IM-113](https://github.com/niobium-nz/intelliman/issues/20): Add cloud persistence and outboxes for reliable handoffs
+- [ ] [IM-114](https://github.com/niobium-nz/intelliman/issues/21): Add per-target delivery records and bounded uncertain-send recovery
+- [ ] [IM-115](https://github.com/niobium-nz/intelliman/issues/22): Add source history reconciliation and outage-gap reporting
+- [ ] [IM-116](https://github.com/niobium-nz/intelliman/issues/23): Add bounded retries and explicit Basic-tier dead-letter handling
+- [ ] [IM-117](https://github.com/niobium-nz/intelliman/issues/24): Schedule cloud-owned recovery independently of the edge
+- [ ] [IM-118](https://github.com/niobium-nz/intelliman/issues/25): Add basic operator recovery status and durable session notifications
 
 ## Completion gate
 
@@ -23,4 +23,10 @@ Each child may release after its own dependencies/evidence; close the epic after
 
 ## Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
+
+---
+
+Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/README.md) · [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Implementation remains planned until acceptance evidence is recorded.
+
+<!-- intelliman-planning-key: IM-E12 -->

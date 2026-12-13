@@ -10,10 +10,10 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 ## Child work
 
-- [ ] [IM-101](IM-101.md): Confirm deployment inputs and scaffold the intelliman solution
-- [ ] [IM-102](IM-102.md): Prove Azure-owned WAHA authentication and scale-to-zero persistence
-- [ ] [IM-103](IM-103.md): Prove Basic queues, independent cloud roles and Facebook-only capture
-- [ ] [IM-104](IM-104.md): Accept the core PoC and freeze the functional MVP baseline
+- [ ] [IM-101](https://github.com/niobium-nz/intelliman/issues/8): Confirm deployment inputs and scaffold the intelliman solution
+- [ ] [IM-102](https://github.com/niobium-nz/intelliman/issues/9): Prove Azure-owned WAHA authentication and scale-to-zero persistence
+- [ ] [IM-103](https://github.com/niobium-nz/intelliman/issues/10): Prove Basic queues, independent cloud roles and Facebook-only capture
+- [ ] [IM-104](https://github.com/niobium-nz/intelliman/issues/11): Accept the core PoC and freeze the functional MVP baseline
 
 ## Completion gate
 
@@ -21,4 +21,10 @@ Record actual child evidence and the scoped outcome in IM-104. A No-Go does not 
 
 ## Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
+
+---
+
+Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/README.md) · [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Implementation remains planned until acceptance evidence is recorded.
+
+<!-- intelliman-planning-key: IM-E10 -->

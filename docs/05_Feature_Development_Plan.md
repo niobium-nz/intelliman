@@ -1,12 +1,12 @@
 # intelliman: Feature Development Plan
 
-Version 0.4 | 14 December 2026, New Zealand | Small functional Production MVP and revised issue-ready backlog
+Version 0.4 | 14 December 2026, New Zealand | Small functional Production MVP and created GitHub development backlog
 
 ## 1. Release outcome and supersession
 
 The first production release is a functional Direct relay with independently configured source watchers and an Azure-owned WhatsApp sender. It contains eight implementation/release work items after four bounded feasibility items. Reliability, performance, custom retry, outbox, history recovery and advanced operator work are later increments. This revision replaces the earlier 20-item MVP and its reliability-heavy release gate.
 
-The active plan contains six tracking epics and 26 work items, IM-101..126. All are planned and all acceptance checkboxes are unchecked. The documentation PR and all 32 trackers are authorized in niobium-nz/intelliman; actual issue numbers/URLs are recorded from creation receipts. Feature implementation, authenticated Meta Graph access, the application/hosting PoC and production deployment remain outstanding. A bounded ScrapeCreators public-Page discovery read is recorded separately below and does not complete F07. IM identifiers are planning keys, not GitHub issue numbers.
+The active plan contains six tracking epics and 26 work items, IM-101..126. All are planned and all acceptance checkboxes are unchecked. All 32 trackers are created in niobium-nz/intelliman and verified against their actual GitHub bodies. See the [issue index](backlog/ISSUE_INDEX.md) and [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Feature implementation, authenticated Meta Graph access, the application/hosting PoC and production deployment remain outstanding. A bounded ScrapeCreators public-Page discovery read is recorded separately below and does not complete F07. IM identifiers are planning keys, not GitHub issue numbers.
 
 Earlier planning definitions are retired or renamed through the explicit historical map in docs/backlog/. Their absence from the active backlog does not mean they were completed. The requirements remain traceable through R01..R29, with deferral or changed implementation recorded explicitly.
 
@@ -106,7 +106,7 @@ Use feature/<description> branches, TEST verification/deployment for feature pus
 
 Ready means the actual repository, inputs, applicable access, dependency outcomes and bounded acceptance scope are known. Done means the scoped behavior and evidence exist, with published consuming package versions where needed and the required Niobium review/release checks. A feature verified in TEST is not automatically a production release. P0 means required for its own gate; P1 and P2 are later priorities. S/M/L are initial relative sizes, not calendar estimates. No assignee or deadline is invented.
 
-The issue package contains complete titles/bodies, JSON, CSV and a resumable creation guide. JSON is a planning format, not a native bulk-import request; CSV is a review aid. All 32 issues target niobium-nz/intelliman. Use existing enhancement/documentation labels and six epic checklists with body-linked dependencies. Preserve real creation receipts and replace IM references with returned issue URLs. Logical phases remain metadata; native milestone/sub-issue identifiers are not invented.
+The issue package contains complete titles/bodies, JSON, CSV and a resumable creation guide. JSON is a planning format, not a native bulk-import request; CSV is a review aid. All 32 issues have been created in niobium-nz/intelliman using the existing enhancement/documentation labels, six epic checklists and body-linked dependencies. Actual issue numbers/URLs are recorded in the issue index, catalogue and inventory. Consult those records before creating any additional tracker. Logical phases remain metadata; native milestone/sub-issue identifiers are not invented.
 
 ## 7. Requirement traceability
 
@@ -114,35 +114,35 @@ Coverage records planned implementation, not completion. R27 keeps ordinary appl
 
 | Requirement | Response | Tracking issues |
 | --- | --- | --- |
-| R01: Ordinary WhatsApp groups | WAHA integration with actual existing groups | [IM-102](backlog/bodies/IM-102.md), [IM-106](backlog/bodies/IM-106.md), [IM-108](backlog/bodies/IM-108.md), [IM-110](backlog/bodies/IM-110.md), [IM-112](backlog/bodies/IM-112.md), [IM-122](backlog/bodies/IM-122.md), [IM-124](backlog/bodies/IM-124.md) |
-| R02: Reading account may be an ordinary member | Read visible source posts without source administration rights | [IM-103](backlog/bodies/IM-103.md), [IM-108](backlog/bodies/IM-108.md), [IM-112](backlog/bodies/IM-112.md), [IM-115](backlog/bodies/IM-115.md) |
-| R03: Text and images | Preserve text/caption and images; a Facebook post can contain an image collection | [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md), [IM-106](backlog/bodies/IM-106.md), [IM-107](backlog/bodies/IM-107.md), [IM-108](backlog/bodies/IM-108.md), [IM-109](backlog/bodies/IM-109.md), [IM-110](backlog/bodies/IM-110.md), [IM-112](backlog/bodies/IM-112.md), [IM-115](backlog/bodies/IM-115.md) |
-| R04: Member list, join approval, member removal | Later administration release with actual account permissions | [IM-122](backlog/bodies/IM-122.md), [IM-123](backlog/bodies/IM-123.md), [IM-124](backlog/bodies/IM-124.md) |
-| R05: NOWEB preferred; WEBJS fallback | Prove NOWEB; fallback only for a demonstrated blocker | [IM-102](backlog/bodies/IM-102.md), [IM-104](backlog/bodies/IM-104.md), [IM-106](backlog/bodies/IM-106.md), [IM-108](backlog/bodies/IM-108.md), [IM-110](backlog/bodies/IM-110.md), [IM-115](backlog/bodies/IM-115.md), [IM-122](backlog/bodies/IM-122.md), [IM-126](backlog/bodies/IM-126.md) |
-| R06: Same build; configurable roles | One C# image with Edge, Preprocessor and Dispatcher profiles | [IM-101](backlog/bodies/IM-101.md), [IM-103](backlog/bodies/IM-103.md), [IM-107](backlog/bodies/IM-107.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-120](backlog/bodies/IM-120.md), [IM-121](backlog/bodies/IM-121.md) |
-| R07: Always-on Podman Edge | Watch providers and publish to Azure; no cloud sending gateway | [IM-103](backlog/bodies/IM-103.md), [IM-107](backlog/bodies/IM-107.md), [IM-108](backlog/bodies/IM-108.md), [IM-109](backlog/bodies/IM-109.md), [IM-115](backlog/bodies/IM-115.md) |
-| R08: Cloud may scale to zero | Independent queue scalers; Dispatcher persists its own WAHA authentication | [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md), [IM-107](backlog/bodies/IM-107.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-117](backlog/bodies/IM-117.md), [IM-118](backlog/bodies/IM-118.md), [IM-126](backlog/bodies/IM-126.md) |
-| R09: Service Bus queues and consumption billing | Basic; no topics, sessions, broker transactions, deduplication or native forwarding | [IM-103](backlog/bodies/IM-103.md), [IM-105](backlog/bodies/IM-105.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-116](backlog/bodies/IM-116.md), [IM-120](backlog/bodies/IM-120.md) |
-| R10: Prefer Dapr | Actual queues through a bounded shared Niobium adapter | [IM-103](backlog/bodies/IM-103.md), [IM-105](backlog/bodies/IM-105.md), [IM-108](backlog/bodies/IM-108.md), [IM-109](backlog/bodies/IM-109.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md), [IM-116](backlog/bodies/IM-116.md), [IM-117](backlog/bodies/IM-117.md), [IM-120](backlog/bodies/IM-120.md) |
-| R11: One job can target multiple groups | One command contains destinations; MVP has no target checkpoints | [IM-107](backlog/bodies/IM-107.md), [IM-110](backlog/bodies/IM-110.md), [IM-112](backlog/bodies/IM-112.md), [IM-114](backlog/bodies/IM-114.md) |
-| R12: At least once and duplicate reduction | Later hardening outcome; no end-to-end MVP guarantee | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md), [IM-115](backlog/bodies/IM-115.md), [IM-116](backlog/bodies/IM-116.md), [IM-117](backlog/bodies/IM-117.md), [IM-118](backlog/bodies/IM-118.md), [IM-126](backlog/bodies/IM-126.md) |
-| R13: No ordering requirement | No FIFO/session/source-order barrier | [IM-107](backlog/bodies/IM-107.md), [IM-110](backlog/bodies/IM-110.md), [IM-114](backlog/bodies/IM-114.md) |
-| R14: No loop prevention | No loop detection or route-cycle feature | [IM-107](backlog/bodies/IM-107.md), [IM-110](backlog/bodies/IM-110.md), [IM-114](backlog/bodies/IM-114.md) |
-| R15: Optional OpenAI | Separate Preprocessor ACA and queue in a later release | [IM-119](backlog/bodies/IM-119.md), [IM-120](backlog/bodies/IM-120.md), [IM-121](backlog/bodies/IM-121.md) |
-| R16: QR endpoint and persistent authentication | Each WhatsApp-owning host serves its own protected QR/status surface | [IM-102](backlog/bodies/IM-102.md), [IM-106](backlog/bodies/IM-106.md), [IM-108](backlog/bodies/IM-108.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-118](backlog/bodies/IM-118.md), [IM-123](backlog/bodies/IM-123.md), [IM-125](backlog/bodies/IM-125.md) |
-| R17: Session-related email | Later maintenance/authentication alerts; no invented expiry timestamp | [IM-118](backlog/bodies/IM-118.md), [IM-125](backlog/bodies/IM-125.md) |
-| R18: Multiple owner-controlled administrators | Manual assignment/check; automated inventory later | [IM-101](backlog/bodies/IM-101.md), [IM-112](backlog/bodies/IM-112.md), [IM-123](backlog/bodies/IM-123.md), [IM-124](backlog/bodies/IM-124.md) |
-| R19: TEST and PROD in parallel | Separate resources, accounts, grants and storage; same versioned build | [IM-101](backlog/bodies/IM-101.md), [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md), [IM-107](backlog/bodies/IM-107.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-118](backlog/bodies/IM-118.md), [IM-121](backlog/bodies/IM-121.md), [IM-123](backlog/bodies/IM-123.md), [IM-124](backlog/bodies/IM-124.md), [IM-125](backlog/bodies/IM-125.md), [IM-126](backlog/bodies/IM-126.md) |
-| R20: Aspire AppHost owns Azure IaC | Basic, storage, ACA, Dapr, identities and scalers in AppHost | [IM-101](backlog/bodies/IM-101.md), [IM-103](backlog/bodies/IM-103.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-126](backlog/bodies/IM-126.md) |
-| R21: Reuse and extend Niobium | Follow reviewed documentation and consume real shared packages | [IM-101](backlog/bodies/IM-101.md), [IM-105](backlog/bodies/IM-105.md), [IM-106](backlog/bodies/IM-106.md), [IM-107](backlog/bodies/IM-107.md), [IM-109](backlog/bodies/IM-109.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md), [IM-119](backlog/bodies/IM-119.md), [IM-120](backlog/bodies/IM-120.md), [IM-122](backlog/bodies/IM-122.md), [IM-126](backlog/bodies/IM-126.md) |
-| R22: Outage recoverability; relaxed delay | Later cloud-state/source-history recovery; no offline Edge capture guarantee | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md), [IM-115](backlog/bodies/IM-115.md), [IM-116](backlog/bodies/IM-116.md), [IM-117](backlog/bodies/IM-117.md), [IM-118](backlog/bodies/IM-118.md), [IM-126](backlog/bodies/IM-126.md) |
-| R23: Small production MVP after PoC | Functional forwarding; reliability/performance/custom retry deferred | [IM-101](backlog/bodies/IM-101.md), [IM-104](backlog/bodies/IM-104.md), [IM-112](backlog/bodies/IM-112.md) |
-| R24: Issue-ready plan | New versioned issues and mapping from the superseded backlog | [IM-101](backlog/bodies/IM-101.md), [IM-104](backlog/bodies/IM-104.md) |
-| R25: Facebook Page source | Configurable third-party public Pages; Page-authored posts only; selected backend access is a gate | [IM-101](backlog/bodies/IM-101.md), [IM-103](backlog/bodies/IM-103.md), [IM-104](backlog/bodies/IM-104.md), [IM-107](backlog/bodies/IM-107.md), [IM-109](backlog/bodies/IM-109.md), [IM-112](backlog/bodies/IM-112.md), [IM-115](backlog/bodies/IM-115.md), [IM-125](backlog/bodies/IM-125.md) |
-| R26: Independent hosting and account ownership | Separate cloud roles and independent reader/sender WAHA sessions | [IM-101](backlog/bodies/IM-101.md), [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md), [IM-104](backlog/bodies/IM-104.md), [IM-106](backlog/bodies/IM-106.md), [IM-107](backlog/bodies/IM-107.md), [IM-108](backlog/bodies/IM-108.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-117](backlog/bodies/IM-117.md), [IM-118](backlog/bodies/IM-118.md), [IM-119](backlog/bodies/IM-119.md), [IM-120](backlog/bodies/IM-120.md), [IM-121](backlog/bodies/IM-121.md), [IM-122](backlog/bodies/IM-122.md), [IM-123](backlog/bodies/IM-123.md), [IM-124](backlog/bodies/IM-124.md), [IM-125](backlog/bodies/IM-125.md), [IM-126](backlog/bodies/IM-126.md) |
-| R27: Azure Table application state, with a narrow Edge authentication exception | Ordinary post/progress/delivery records remain in Table and photos in Blob; no local application journal | [IM-101](backlog/bodies/IM-101.md), [IM-107](backlog/bodies/IM-107.md), [IM-109](backlog/bodies/IM-109.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md), [IM-115](backlog/bodies/IM-115.md), [IM-120](backlog/bodies/IM-120.md), [IM-126](backlog/bodies/IM-126.md) |
-| R28: Cloud owns recovery scheduling | Cron plus in-process due-work scanning; no Edge sweep commands | [IM-117](backlog/bodies/IM-117.md), [IM-118](backlog/bodies/IM-118.md) |
-| R29: Podman Edge persists WhatsApp authentication locally | Default to WAHA vendor files on a persistent local volume; minimal application-owned SQLite auth helper only if needed, without new Niobium SQLite support | [IM-101](backlog/bodies/IM-101.md), [IM-103](backlog/bodies/IM-103.md), [IM-107](backlog/bodies/IM-107.md), [IM-108](backlog/bodies/IM-108.md), [IM-111](backlog/bodies/IM-111.md), [IM-112](backlog/bodies/IM-112.md), [IM-126](backlog/bodies/IM-126.md) |
+| R01: Ordinary WhatsApp groups | WAHA integration with actual existing groups | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29), [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31) |
+| R02: Reading account may be an ordinary member | Read visible source posts without source administration rights | [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22) |
+| R03: Text and images | Preserve text/caption and images; a Facebook post can contain an image collection | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22) |
+| R04: Member list, join approval, member removal | Later administration release with actual account permissions | [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29), [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30), [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31) |
+| R05: NOWEB preferred; WEBJS fallback | Prove NOWEB; fallback only for a demonstrated blocker | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22), [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R06: Same build; configurable roles | One C# image with Edge, Preprocessor and Dispatcher profiles | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27), [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28) |
+| R07: Always-on Podman Edge | Watch providers and publish to Azure; no cloud sending gateway | [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22) |
+| R08: Cloud may scale to zero | Independent queue scalers; Dispatcher persists its own WAHA authentication | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R09: Service Bus queues and consumption billing | Basic; no topics, sessions, broker transactions, deduplication or native forwarding | [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27) |
+| R10: Prefer Dapr | Actual queues through a bounded shared Niobium adapter | [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27) |
+| R11: One job can target multiple groups | One command contains destinations; MVP has no target checkpoints | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21) |
+| R12: At least once and duplicate reduction | Later hardening outcome; no end-to-end MVP guarantee | [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R13: No ordering requirement | No FIFO/session/source-order barrier | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21) |
+| R14: No loop prevention | No loop detection or route-cycle feature | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21) |
+| R15: Optional OpenAI | Separate Preprocessor ACA and queue in a later release | [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27), [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28) |
+| R16: QR endpoint and persistent authentication | Each WhatsApp-owning host serves its own protected QR/status surface | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30), [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32) |
+| R17: Session-related email | Later maintenance/authentication alerts; no invented expiry timestamp | [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32) |
+| R18: Multiple owner-controlled administrators | Manual assignment/check; automated inventory later | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30), [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31) |
+| R19: TEST and PROD in parallel | Separate resources, accounts, grants and storage; same versioned build | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28), [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30), [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31), [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R20: Aspire AppHost owns Azure IaC | Basic, storage, ACA, Dapr, identities and scalers in AppHost | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R21: Reuse and extend Niobium | Follow reviewed documentation and consume real shared packages | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27), [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R22: Outage recoverability; relaxed delay | Later cloud-state/source-history recovery; no offline Edge capture guarantee | [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R23: Small production MVP after PoC | Functional forwarding; reliability/performance/custom retry deferred | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) |
+| R24: Issue-ready plan | New versioned issues and mapping from the superseded backlog | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) |
+| R25: Facebook Page source | Configurable third-party public Pages; Page-authored posts only; selected backend access is a gate | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22), [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32) |
+| R26: Independent hosting and account ownership | Separate cloud roles and independent reader/sender WAHA sessions | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25), [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27), [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28), [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29), [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30), [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31), [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R27: Azure Table application state, with a narrow Edge authentication exception | Ordinary post/progress/delivery records remain in Table and photos in Blob; no local application journal | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21), [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22), [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
+| R28: Cloud owns recovery scheduling | Cron plus in-process due-work scanning; no Edge sweep commands | [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24), [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25) |
+| R29: Podman Edge persists WhatsApp authentication locally | Default to WAHA vendor files on a persistent local volume; minimal application-owned SQLite auth helper only if needed, without new Niobium SQLite support | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) |
 
 ## 8. Active issue inventory
 
@@ -152,61 +152,63 @@ All trackers are in niobium-nz/intelliman. The implementation column identifies 
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-101](backlog/bodies/IM-101.md) | Confirm deployment inputs and scaffold the intelliman solution | niobium-nz/intelliman / M | None |
-| [IM-102](backlog/bodies/IM-102.md) | Prove Azure-owned WAHA authentication and scale-to-zero persistence | niobium-nz/intelliman / M | [IM-101](backlog/bodies/IM-101.md) |
-| [IM-103](backlog/bodies/IM-103.md) | Prove Basic queues, independent cloud roles and Facebook-only capture | niobium-nz/intelliman / M | [IM-101](backlog/bodies/IM-101.md) |
-| [IM-104](backlog/bodies/IM-104.md) | Accept the core PoC and freeze the functional MVP baseline | niobium-nz/intelliman / M | [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md) |
+| [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8) | Confirm deployment inputs and scaffold the intelliman solution | niobium-nz/intelliman / M | None |
+| [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9) | Prove Azure-owned WAHA authentication and scale-to-zero persistence | niobium-nz/intelliman / M | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8) |
+| [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10) | Prove Basic queues, independent cloud roles and Facebook-only capture | niobium-nz/intelliman / M | [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8) |
+| [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) | Accept the core PoC and freeze the functional MVP baseline | niobium-nz/intelliman / M | [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9), [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10) |
 
 ### M1 - Small production MVP
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-105](backlog/bodies/IM-105.md) | Add the minimum shared Dapr queue adapter | niobium-nz/Niobium / M | [IM-104](backlog/bodies/IM-104.md) |
-| [IM-106](backlog/bodies/IM-106.md) | Add the minimum shared WAHA session and posting client | niobium-nz/Niobium / M | [IM-104](backlog/bodies/IM-104.md) |
-| [IM-107](backlog/bodies/IM-107.md) | Compose source-neutral contracts, Table/Blob storage and host profiles | niobium-nz/intelliman / M | [IM-104](backlog/bodies/IM-104.md), [IM-105](backlog/bodies/IM-105.md), [IM-106](backlog/bodies/IM-106.md) |
-| [IM-108](backlog/bodies/IM-108.md) | Capture live WhatsApp text and images on the optional edge watcher | niobium-nz/intelliman / M | [IM-107](backlog/bodies/IM-107.md) |
-| [IM-109](backlog/bodies/IM-109.md) | Poll Page-authored posts from configured public Facebook Pages | niobium-nz/intelliman, niobium-nz/Niobium / M | [IM-107](backlog/bodies/IM-107.md) |
-| [IM-110](backlog/bodies/IM-110.md) | Post original content using the Azure-owned WhatsApp sender | niobium-nz/intelliman / M | [IM-105](backlog/bodies/IM-105.md), [IM-106](backlog/bodies/IM-106.md), [IM-107](backlog/bodies/IM-107.md) |
-| [IM-111](backlog/bodies/IM-111.md) | Deploy the small Basic-tier topology with Niobium TEST/PROD conventions | niobium-nz/intelliman / M | [IM-107](backlog/bodies/IM-107.md) |
-| [IM-112](backlog/bodies/IM-112.md) | Verify the functional MVP and release the first production pilot | niobium-nz/intelliman / M | [IM-108](backlog/bodies/IM-108.md), [IM-109](backlog/bodies/IM-109.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md) |
+| [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12) | Add the minimum shared Dapr queue adapter | niobium-nz/Niobium / M | [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) |
+| [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13) | Add the minimum shared WAHA session and posting client | niobium-nz/Niobium / M | [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) |
+| [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14) | Compose source-neutral contracts, Table/Blob storage and host profiles | niobium-nz/intelliman / M | [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11), [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13) |
+| [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15) | Capture live WhatsApp text and images on the optional edge watcher | niobium-nz/intelliman / M | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16) | Poll Page-authored posts from configured public Facebook Pages | niobium-nz/intelliman, niobium-nz/Niobium / M | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17) | Post original content using the Azure-owned WhatsApp sender | niobium-nz/intelliman / M | [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18) | Deploy the small Basic-tier topology with Niobium TEST/PROD conventions | niobium-nz/intelliman / M | [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) | Verify the functional MVP and release the first production pilot | niobium-nz/intelliman / M | [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16), [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17), [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18) |
 
 ### M2 - Reliability and recovery after MVP
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-113](backlog/bodies/IM-113.md) | Add cloud persistence and outboxes for reliable handoffs | niobium-nz/intelliman / M | [IM-112](backlog/bodies/IM-112.md) |
-| [IM-114](backlog/bodies/IM-114.md) | Add per-target delivery records and bounded uncertain-send recovery | niobium-nz/intelliman / M | [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md) |
-| [IM-115](backlog/bodies/IM-115.md) | Add source history reconciliation and outage-gap reporting | niobium-nz/intelliman / M | [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md) |
-| [IM-116](backlog/bodies/IM-116.md) | Add bounded retries and explicit Basic-tier dead-letter handling | niobium-nz/intelliman / M | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md) |
-| [IM-117](backlog/bodies/IM-117.md) | Schedule cloud-owned recovery independently of the edge | niobium-nz/intelliman / M | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md), [IM-116](backlog/bodies/IM-116.md) |
-| [IM-118](backlog/bodies/IM-118.md) | Add basic operator recovery status and durable session notifications | niobium-nz/intelliman / M | [IM-114](backlog/bodies/IM-114.md), [IM-116](backlog/bodies/IM-116.md), [IM-117](backlog/bodies/IM-117.md) |
+| [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20) | Add cloud persistence and outboxes for reliable handoffs | niobium-nz/intelliman / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) |
+| [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21) | Add per-target delivery records and bounded uncertain-send recovery | niobium-nz/intelliman / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20) |
+| [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22) | Add source history reconciliation and outage-gap reporting | niobium-nz/intelliman / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20) |
+| [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23) | Add bounded retries and explicit Basic-tier dead-letter handling | niobium-nz/intelliman / M | [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21) |
+| [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24) | Schedule cloud-owned recovery independently of the edge | niobium-nz/intelliman / M | [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23) |
+| [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25) | Add basic operator recovery status and durable session notifications | niobium-nz/intelliman / M | [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21), [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23), [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24) |
 
 ### M3 - Optional OpenAI preprocessing
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-119](backlog/bodies/IM-119.md) | Prepare the shared Niobium AI adapter for controlled rewriting | niobium-nz/Niobium.AI / M | [IM-112](backlog/bodies/IM-112.md) |
-| [IM-120](backlog/bodies/IM-120.md) | Add the separately hosted preprocessor and versioned rewrite output | niobium-nz/intelliman / M | [IM-113](backlog/bodies/IM-113.md), [IM-119](backlog/bodies/IM-119.md) |
-| [IM-121](backlog/bodies/IM-121.md) | Verify and release optional AI preprocessing | niobium-nz/intelliman / M | [IM-120](backlog/bodies/IM-120.md) |
+| [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26) | Prepare the shared Niobium AI adapter for controlled rewriting | niobium-nz/Niobium.AI / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) |
+| [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27) | Add the separately hosted preprocessor and versioned rewrite output | niobium-nz/intelliman / M | [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20), [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26) |
+| [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28) | Verify and release optional AI preprocessing | niobium-nz/intelliman / M | [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27) |
 
 ### M4 - Group administration
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-122](backlog/bodies/IM-122.md) | Extend the shared WAHA client for group queries and administration | niobium-nz/Niobium / M | [IM-106](backlog/bodies/IM-106.md), [IM-112](backlog/bodies/IM-112.md) |
-| [IM-123](backlog/bodies/IM-123.md) | Add authorized group queries and audited membership commands | niobium-nz/intelliman / M | [IM-112](backlog/bodies/IM-112.md), [IM-122](backlog/bodies/IM-122.md) |
-| [IM-124](backlog/bodies/IM-124.md) | Verify and release group administration | niobium-nz/intelliman / M | [IM-123](backlog/bodies/IM-123.md) |
+| [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29) | Extend the shared WAHA client for group queries and administration | niobium-nz/Niobium / M | [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13), [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) |
+| [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30) | Add authorized group queries and audited membership commands | niobium-nz/intelliman / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19), [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29) |
+| [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31) | Verify and release group administration | niobium-nz/intelliman / M | [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30) |
 
 ### M5 - Operational improvements
 
 | Key | Outcome | Implementation repositories / size | Required dependencies |
 | --- | --- | --- | --- |
-| [IM-125](backlog/bodies/IM-125.md) | Add an operator dashboard for source, delivery and session inspection | niobium-nz/intelliman / M | [IM-118](backlog/bodies/IM-118.md) |
-| [IM-126](backlog/bodies/IM-126.md) | Measure capacity and establish lifecycle operations for the deployed relay | niobium-nz/intelliman / M | [IM-112](backlog/bodies/IM-112.md) |
+| [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32) | Add an operator dashboard for source, delivery and session inspection | niobium-nz/intelliman / M | [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25) |
+| [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33) | Measure capacity and establish lifecycle operations for the deployed relay | niobium-nz/intelliman / M | [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19) |
 
 ## 9. Tracking epics
 
 ### [IM-E10] M0 - Core feasibility and inputs
+
+GitHub tracking: [IM-E10 (#2)](https://github.com/niobium-nz/intelliman/issues/2)
 
 #### Outcome
 
@@ -218,10 +220,10 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-101](backlog/bodies/IM-101.md): Confirm deployment inputs and scaffold the intelliman solution
-- [ ] [IM-102](backlog/bodies/IM-102.md): Prove Azure-owned WAHA authentication and scale-to-zero persistence
-- [ ] [IM-103](backlog/bodies/IM-103.md): Prove Basic queues, independent cloud roles and Facebook-only capture
-- [ ] [IM-104](backlog/bodies/IM-104.md): Accept the core PoC and freeze the functional MVP baseline
+- [ ] [IM-101](https://github.com/niobium-nz/intelliman/issues/8): Confirm deployment inputs and scaffold the intelliman solution
+- [ ] [IM-102](https://github.com/niobium-nz/intelliman/issues/9): Prove Azure-owned WAHA authentication and scale-to-zero persistence
+- [ ] [IM-103](https://github.com/niobium-nz/intelliman/issues/10): Prove Basic queues, independent cloud roles and Facebook-only capture
+- [ ] [IM-104](https://github.com/niobium-nz/intelliman/issues/11): Accept the core PoC and freeze the functional MVP baseline
 
 #### Completion gate
 
@@ -229,9 +231,11 @@ Record actual child evidence and the scoped outcome in IM-104. A No-Go does not 
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ### [IM-E11] M1 - Small production MVP
+
+GitHub tracking: [IM-E11 (#3)](https://github.com/niobium-nz/intelliman/issues/3)
 
 #### Outcome
 
@@ -243,14 +247,14 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-105](backlog/bodies/IM-105.md): Add the minimum shared Dapr queue adapter
-- [ ] [IM-106](backlog/bodies/IM-106.md): Add the minimum shared WAHA session and posting client
-- [ ] [IM-107](backlog/bodies/IM-107.md): Compose source-neutral contracts, Table/Blob storage and host profiles
-- [ ] [IM-108](backlog/bodies/IM-108.md): Capture live WhatsApp text and images on the optional edge watcher
-- [ ] [IM-109](backlog/bodies/IM-109.md): Poll Page-authored posts from configured public Facebook Pages
-- [ ] [IM-110](backlog/bodies/IM-110.md): Post original content using the Azure-owned WhatsApp sender
-- [ ] [IM-111](backlog/bodies/IM-111.md): Deploy the small Basic-tier topology with Niobium TEST/PROD conventions
-- [ ] [IM-112](backlog/bodies/IM-112.md): Verify the functional MVP and release the first production pilot
+- [ ] [IM-105](https://github.com/niobium-nz/intelliman/issues/12): Add the minimum shared Dapr queue adapter
+- [ ] [IM-106](https://github.com/niobium-nz/intelliman/issues/13): Add the minimum shared WAHA session and posting client
+- [ ] [IM-107](https://github.com/niobium-nz/intelliman/issues/14): Compose source-neutral contracts, Table/Blob storage and host profiles
+- [ ] [IM-108](https://github.com/niobium-nz/intelliman/issues/15): Capture live WhatsApp text and images on the optional edge watcher
+- [ ] [IM-109](https://github.com/niobium-nz/intelliman/issues/16): Poll Page-authored posts from configured public Facebook Pages
+- [ ] [IM-110](https://github.com/niobium-nz/intelliman/issues/17): Post original content using the Azure-owned WhatsApp sender
+- [ ] [IM-111](https://github.com/niobium-nz/intelliman/issues/18): Deploy the small Basic-tier topology with Niobium TEST/PROD conventions
+- [ ] [IM-112](https://github.com/niobium-nz/intelliman/issues/19): Verify the functional MVP and release the first production pilot
 
 #### Completion gate
 
@@ -258,9 +262,11 @@ Record actual child evidence and the scoped outcome in IM-112.
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ### [IM-E12] M2 - Reliability and recovery after MVP
+
+GitHub tracking: [IM-E12 (#4)](https://github.com/niobium-nz/intelliman/issues/4)
 
 #### Outcome
 
@@ -272,12 +278,12 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-113](backlog/bodies/IM-113.md): Add cloud persistence and outboxes for reliable handoffs
-- [ ] [IM-114](backlog/bodies/IM-114.md): Add per-target delivery records and bounded uncertain-send recovery
-- [ ] [IM-115](backlog/bodies/IM-115.md): Add source history reconciliation and outage-gap reporting
-- [ ] [IM-116](backlog/bodies/IM-116.md): Add bounded retries and explicit Basic-tier dead-letter handling
-- [ ] [IM-117](backlog/bodies/IM-117.md): Schedule cloud-owned recovery independently of the edge
-- [ ] [IM-118](backlog/bodies/IM-118.md): Add basic operator recovery status and durable session notifications
+- [ ] [IM-113](https://github.com/niobium-nz/intelliman/issues/20): Add cloud persistence and outboxes for reliable handoffs
+- [ ] [IM-114](https://github.com/niobium-nz/intelliman/issues/21): Add per-target delivery records and bounded uncertain-send recovery
+- [ ] [IM-115](https://github.com/niobium-nz/intelliman/issues/22): Add source history reconciliation and outage-gap reporting
+- [ ] [IM-116](https://github.com/niobium-nz/intelliman/issues/23): Add bounded retries and explicit Basic-tier dead-letter handling
+- [ ] [IM-117](https://github.com/niobium-nz/intelliman/issues/24): Schedule cloud-owned recovery independently of the edge
+- [ ] [IM-118](https://github.com/niobium-nz/intelliman/issues/25): Add basic operator recovery status and durable session notifications
 
 #### Completion gate
 
@@ -285,9 +291,11 @@ Each child may release after its own dependencies/evidence; close the epic after
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ### [IM-E13] M3 - Optional OpenAI preprocessing
+
+GitHub tracking: [IM-E13 (#5)](https://github.com/niobium-nz/intelliman/issues/5)
 
 #### Outcome
 
@@ -299,9 +307,9 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-119](backlog/bodies/IM-119.md): Prepare the shared Niobium AI adapter for controlled rewriting
-- [ ] [IM-120](backlog/bodies/IM-120.md): Add the separately hosted preprocessor and versioned rewrite output
-- [ ] [IM-121](backlog/bodies/IM-121.md): Verify and release optional AI preprocessing
+- [ ] [IM-119](https://github.com/niobium-nz/intelliman/issues/26): Prepare the shared Niobium AI adapter for controlled rewriting
+- [ ] [IM-120](https://github.com/niobium-nz/intelliman/issues/27): Add the separately hosted preprocessor and versioned rewrite output
+- [ ] [IM-121](https://github.com/niobium-nz/intelliman/issues/28): Verify and release optional AI preprocessing
 
 #### Completion gate
 
@@ -309,9 +317,11 @@ Record actual child evidence and the scoped outcome in IM-121.
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ### [IM-E14] M4 - Group administration
+
+GitHub tracking: [IM-E14 (#6)](https://github.com/niobium-nz/intelliman/issues/6)
 
 #### Outcome
 
@@ -323,9 +333,9 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-122](backlog/bodies/IM-122.md): Extend the shared WAHA client for group queries and administration
-- [ ] [IM-123](backlog/bodies/IM-123.md): Add authorized group queries and audited membership commands
-- [ ] [IM-124](backlog/bodies/IM-124.md): Verify and release group administration
+- [ ] [IM-122](https://github.com/niobium-nz/intelliman/issues/29): Extend the shared WAHA client for group queries and administration
+- [ ] [IM-123](https://github.com/niobium-nz/intelliman/issues/30): Add authorized group queries and audited membership commands
+- [ ] [IM-124](https://github.com/niobium-nz/intelliman/issues/31): Verify and release group administration
 
 #### Completion gate
 
@@ -333,9 +343,11 @@ Record actual child evidence and the scoped outcome in IM-124.
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ### [IM-E15] M5 - Operational improvements
+
+GitHub tracking: [IM-E15 (#7)](https://github.com/niobium-nz/intelliman/issues/7)
 
 #### Outcome
 
@@ -347,8 +359,8 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 #### Child work
 
-- [ ] [IM-125](backlog/bodies/IM-125.md): Add an operator dashboard for source, delivery and session inspection
-- [ ] [IM-126](backlog/bodies/IM-126.md): Measure capacity and establish lifecycle operations for the deployed relay
+- [ ] [IM-125](https://github.com/niobium-nz/intelliman/issues/32): Add an operator dashboard for source, delivery and session inspection
+- [ ] [IM-126](https://github.com/niobium-nz/intelliman/issues/33): Measure capacity and establish lifecycle operations for the deployed relay
 
 #### Completion gate
 
@@ -356,16 +368,18 @@ Each child may release after its own dependencies/evidence; close the epic after
 
 #### Tracking conventions
 
-This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. Actual issue numbers/URLs are recorded after creation. Feature implementation remains planned until its evidence is attached.
+This is a normal epic tracking issue. Use its checklist and linked dependency bodies; logical phase metadata does not assert a native GitHub milestone or sub-issue relationship. The checklist links to the actual GitHub child issues; the repository issue index records all planning-key mappings. Feature implementation remains planned until its evidence is attached.
 
 ## 10. Complete work-item definitions
 
 ### [IM-101] Confirm deployment inputs and scaffold the intelliman solution
 
+GitHub tracking: [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-101 |
-| Logical milestone / epic | M0-core-poc / [IM-E10](backlog/bodies/IM-E10.md) |
+| Logical milestone / epic | M0-core-poc / [IM-E10](https://github.com/niobium-nz/intelliman/issues/2) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | enabler / P0 / M |
@@ -407,13 +421,13 @@ Establish a bounded functional release and the actual accounts, resources and re
 
 #### Design references
 
-- [01_Architecture.md#2-requirements-and-release-boundaries](01_Architecture.md#2-requirements-and-release-boundaries)
-- [04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt](04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt)
-- [04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure](04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](02_Implementation_Design.md#1-solution-and-deployment-boundaries)
-- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#2-requirements-and-release-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#2-requirements-and-release-boundaries)
+- [04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt)
+- [04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#1-solution-and-deployment-boundaries)
+- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -424,14 +438,16 @@ Establish a bounded functional release and the actual accounts, resources and re
 
 ### [IM-102] Prove Azure-owned WAHA authentication and scale-to-zero persistence
 
+GitHub tracking: [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-102 |
-| Logical milestone / epic | M0-core-poc / [IM-E10](backlog/bodies/IM-E10.md) |
+| Logical milestone / epic | M0-core-poc / [IM-E10](https://github.com/niobium-nz/intelliman/issues/2) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | experiment / P0 / M |
-| Required dependencies | [IM-101](backlog/bodies/IM-101.md) |
+| Required dependencies | [IM-101](https://github.com/niobium-nz/intelliman/issues/8) |
 | Requirements | R01, R03, R05, R08, R16, R19, R26 |
 | Feasibility references | F02, F03, F04 |
 
@@ -469,8 +485,8 @@ Verify that the sending account can live with the Azure dispatcher and reconnect
 
 #### Design references
 
-- [01_Architecture.md#4-sender-authentication-at-zero-replicas](01_Architecture.md#4-sender-authentication-at-zero-replicas)
-- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
+- [01_Architecture.md#4-sender-authentication-at-zero-replicas](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#4-sender-authentication-at-zero-replicas)
+- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
 
 #### Completion record
 
@@ -481,14 +497,16 @@ Verify that the sending account can live with the Azure dispatcher and reconnect
 
 ### [IM-103] Prove Basic queues, independent cloud roles and Facebook-only capture
 
+GitHub tracking: [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-103 |
-| Logical milestone / epic | M0-core-poc / [IM-E10](backlog/bodies/IM-E10.md) |
+| Logical milestone / epic | M0-core-poc / [IM-E10](https://github.com/niobium-nz/intelliman/issues/2) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | experiment / P0 / M |
-| Required dependencies | [IM-101](backlog/bodies/IM-101.md) |
+| Required dependencies | [IM-101](https://github.com/niobium-nz/intelliman/issues/8) |
 | Requirements | R02, R03, R06, R07, R08, R09, R10, R19, R20, R25, R26, R29 |
 | Feasibility references | F01, F05, F06, F07, F08 |
 
@@ -526,13 +544,13 @@ Validate the transport and source-access assumptions before application developm
 
 #### Design references
 
-- [01_Architecture.md#3-deployment-and-provider-ownership](01_Architecture.md#3-deployment-and-provider-ownership)
-- [01_Architecture.md#5-service-bus-basic-and-dapr](01_Architecture.md#5-service-bus-basic-and-dapr)
-- [01_Architecture.md#6-configurable-source-watchers](01_Architecture.md#6-configurable-source-watchers)
-- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](02_Implementation_Design.md#1-solution-and-deployment-boundaries)
-- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](02_Implementation_Design.md#3-mvp-source-capture-and-routing)
-- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#3-deployment-and-provider-ownership](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#3-deployment-and-provider-ownership)
+- [01_Architecture.md#5-service-bus-basic-and-dapr](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#5-service-bus-basic-and-dapr)
+- [01_Architecture.md#6-configurable-source-watchers](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#6-configurable-source-watchers)
+- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#1-solution-and-deployment-boundaries)
+- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#3-mvp-source-capture-and-routing)
+- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -543,14 +561,16 @@ Validate the transport and source-access assumptions before application developm
 
 ### [IM-104] Accept the core PoC and freeze the functional MVP baseline
 
+GitHub tracking: [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-104 |
-| Logical milestone / epic | M0-core-poc / [IM-E10](backlog/bodies/IM-E10.md) |
+| Logical milestone / epic | M0-core-poc / [IM-E10](https://github.com/niobium-nz/intelliman/issues/2) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | release-gate / P0 / M |
-| Required dependencies | [IM-102](backlog/bodies/IM-102.md), [IM-103](backlog/bodies/IM-103.md) |
+| Required dependencies | [IM-102](https://github.com/niobium-nz/intelliman/issues/9), [IM-103](https://github.com/niobium-nz/intelliman/issues/10) |
 | Requirements | R05, R23, R24, R25, R26 |
 | Feasibility references | F01, F02, F03, F04, F05, F06, F07, F08 |
 
@@ -588,8 +608,8 @@ Make one explicit feasibility decision before building the reduced production re
 
 #### Design references
 
-- [01_Architecture.md#9-small-mvp-and-later-increments](01_Architecture.md#9-small-mvp-and-later-increments)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#9-small-mvp-and-later-increments](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#9-small-mvp-and-later-increments)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -600,14 +620,16 @@ Make one explicit feasibility decision before building the reduced production re
 
 ### [IM-105] Add the minimum shared Dapr queue adapter
 
+GitHub tracking: [IM-105 (#12)](https://github.com/niobium-nz/intelliman/issues/12)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-105 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/Niobium |
 | Kind / priority / relative size | enabler / P0 / M |
-| Required dependencies | [IM-104](backlog/bodies/IM-104.md) |
+| Required dependencies | [IM-104](https://github.com/niobium-nz/intelliman/issues/11) |
 | Requirements | R09, R10, R21 |
 | Feasibility references | F05 |
 
@@ -644,10 +666,10 @@ Expose reusable queue publication and consumption integration without coupling t
 
 #### Design references
 
-- [01_Architecture.md#5-service-bus-basic-and-dapr](01_Architecture.md#5-service-bus-basic-and-dapr)
-- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
-- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
-- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
+- [01_Architecture.md#5-service-bus-basic-and-dapr](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#5-service-bus-basic-and-dapr)
+- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
+- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
+- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
 
 #### Completion record
 
@@ -658,14 +680,16 @@ Expose reusable queue publication and consumption integration without coupling t
 
 ### [IM-106] Add the minimum shared WAHA session and posting client
 
+GitHub tracking: [IM-106 (#13)](https://github.com/niobium-nz/intelliman/issues/13)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-106 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/Niobium |
 | Kind / priority / relative size | enabler / P0 / M |
-| Required dependencies | [IM-104](backlog/bodies/IM-104.md) |
+| Required dependencies | [IM-104](https://github.com/niobium-nz/intelliman/issues/11) |
 | Requirements | R01, R03, R05, R16, R21, R26 |
 | Feasibility references | F02, F08 |
 
@@ -703,10 +727,10 @@ Provide the small reusable WAHA surface required for watcher authentication and 
 
 #### Design references
 
-- [01_Architecture.md#4-sender-authentication-at-zero-replicas](01_Architecture.md#4-sender-authentication-at-zero-replicas)
-- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
-- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
-- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
+- [01_Architecture.md#4-sender-authentication-at-zero-replicas](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#4-sender-authentication-at-zero-replicas)
+- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
+- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
+- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
 
 #### Completion record
 
@@ -717,14 +741,16 @@ Provide the small reusable WAHA surface required for watcher authentication and 
 
 ### [IM-107] Compose source-neutral contracts, Table/Blob storage and host profiles
 
+GitHub tracking: [IM-107 (#14)](https://github.com/niobium-nz/intelliman/issues/14)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-107 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P0 / M |
-| Required dependencies | [IM-104](backlog/bodies/IM-104.md), [IM-105](backlog/bodies/IM-105.md), [IM-106](backlog/bodies/IM-106.md) |
+| Required dependencies | [IM-104](https://github.com/niobium-nz/intelliman/issues/11), [IM-105](https://github.com/niobium-nz/intelliman/issues/12), [IM-106](https://github.com/niobium-nz/intelliman/issues/13) |
 | Requirements | R03, R06, R07, R08, R11, R13, R14, R19, R21, R25, R26, R27, R29 |
 | Feasibility references | F01, F06, F07, F08 |
 
@@ -762,13 +788,13 @@ Give independent watchers and cloud roles one small shared post representation a
 
 #### Design references
 
-- [01_Architecture.md#6-configurable-source-watchers](01_Architecture.md#6-configurable-source-watchers)
-- [01_Architecture.md#7-data-storage-and-outage-tradeoff](01_Architecture.md#7-data-storage-and-outage-tradeoff)
-- [04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt](04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt)
-- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
-- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](02_Implementation_Design.md#1-solution-and-deployment-boundaries)
-- [02_Implementation_Design.md#2-contracts-and-application-state](02_Implementation_Design.md#2-contracts-and-application-state)
-- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](02_Implementation_Design.md#3-mvp-source-capture-and-routing)
+- [01_Architecture.md#6-configurable-source-watchers](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#6-configurable-source-watchers)
+- [01_Architecture.md#7-data-storage-and-outage-tradeoff](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#7-data-storage-and-outage-tradeoff)
+- [04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#2-architectural-and-coding-conventions-to-adopt)
+- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
+- [02_Implementation_Design.md#1-solution-and-deployment-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#1-solution-and-deployment-boundaries)
+- [02_Implementation_Design.md#2-contracts-and-application-state](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#2-contracts-and-application-state)
+- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#3-mvp-source-capture-and-routing)
 
 #### Completion record
 
@@ -779,14 +805,16 @@ Give independent watchers and cloud roles one small shared post representation a
 
 ### [IM-108] Capture live WhatsApp text and images on the optional edge watcher
 
+GitHub tracking: [IM-108 (#15)](https://github.com/niobium-nz/intelliman/issues/15)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-108 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P0 / M |
-| Required dependencies | [IM-107](backlog/bodies/IM-107.md) |
+| Required dependencies | [IM-107](https://github.com/niobium-nz/intelliman/issues/14) |
 | Requirements | R01, R02, R03, R05, R07, R10, R16, R26, R29 |
 | Feasibility references | F08 |
 
@@ -825,8 +853,8 @@ Deliver the original WhatsApp source path while allowing other installations to 
 
 #### Design references
 
-- [01_Architecture.md#6-configurable-source-watchers](01_Architecture.md#6-configurable-source-watchers)
-- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](02_Implementation_Design.md#3-mvp-source-capture-and-routing)
+- [01_Architecture.md#6-configurable-source-watchers](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#6-configurable-source-watchers)
+- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#3-mvp-source-capture-and-routing)
 
 #### Completion record
 
@@ -837,14 +865,16 @@ Deliver the original WhatsApp source path while allowing other installations to 
 
 ### [IM-109] Poll Page-authored posts from configured public Facebook Pages
 
+GitHub tracking: [IM-109 (#16)](https://github.com/niobium-nz/intelliman/issues/16)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-109 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman, niobium-nz/Niobium |
 | Kind / priority / relative size | feature / P0 / M |
-| Required dependencies | [IM-107](backlog/bodies/IM-107.md) |
+| Required dependencies | [IM-107](https://github.com/niobium-nz/intelliman/issues/14) |
 | Requirements | R03, R07, R10, R21, R25, R27 |
 | Feasibility references | F07 |
 
@@ -882,9 +912,9 @@ Allow a Facebook-only edge to supply original Page posts to the same Azure Whats
 
 #### Design references
 
-- [01_Architecture.md#6-configurable-source-watchers](01_Architecture.md#6-configurable-source-watchers)
-- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
-- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](02_Implementation_Design.md#3-mvp-source-capture-and-routing)
+- [01_Architecture.md#6-configurable-source-watchers](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#6-configurable-source-watchers)
+- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
+- [02_Implementation_Design.md#3-mvp-source-capture-and-routing](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#3-mvp-source-capture-and-routing)
 
 #### Completion record
 
@@ -895,14 +925,16 @@ Allow a Facebook-only edge to supply original Page posts to the same Azure Whats
 
 ### [IM-110] Post original content using the Azure-owned WhatsApp sender
 
+GitHub tracking: [IM-110 (#17)](https://github.com/niobium-nz/intelliman/issues/17)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-110 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P0 / M |
-| Required dependencies | [IM-105](backlog/bodies/IM-105.md), [IM-106](backlog/bodies/IM-106.md), [IM-107](backlog/bodies/IM-107.md) |
+| Required dependencies | [IM-105](https://github.com/niobium-nz/intelliman/issues/12), [IM-106](https://github.com/niobium-nz/intelliman/issues/13), [IM-107](https://github.com/niobium-nz/intelliman/issues/14) |
 | Requirements | R01, R03, R05, R08, R10, R11, R13, R14, R16, R26 |
 | Feasibility references | F02, F03, F04, F06 |
 
@@ -940,10 +972,10 @@ Complete the cloud posting path without calling the edge or depending on any wat
 
 #### Design references
 
-- [01_Architecture.md#3-deployment-and-provider-ownership](01_Architecture.md#3-deployment-and-provider-ownership)
-- [01_Architecture.md#4-sender-authentication-at-zero-replicas](01_Architecture.md#4-sender-authentication-at-zero-replicas)
-- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
-- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
+- [01_Architecture.md#3-deployment-and-provider-ownership](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#3-deployment-and-provider-ownership)
+- [01_Architecture.md#4-sender-authentication-at-zero-replicas](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#4-sender-authentication-at-zero-replicas)
+- [02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#4-mvp-dispatch-and-callback-semantics)
+- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
 
 #### Completion record
 
@@ -954,14 +986,16 @@ Complete the cloud posting path without calling the edge or depending on any wat
 
 ### [IM-111] Deploy the small Basic-tier topology with Niobium TEST/PROD conventions
 
+GitHub tracking: [IM-111 (#18)](https://github.com/niobium-nz/intelliman/issues/18)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-111 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | enabler / P0 / M |
-| Required dependencies | [IM-107](backlog/bodies/IM-107.md) |
+| Required dependencies | [IM-107](https://github.com/niobium-nz/intelliman/issues/14) |
 | Requirements | R06, R08, R09, R10, R16, R19, R20, R21, R26, R27, R29 |
 | Feasibility references | F01, F03, F04, F05, F06 |
 
@@ -1001,11 +1035,11 @@ Provide the minimum repeatable deployment for the functional relay using the pro
 
 #### Design references
 
-- [01_Architecture.md#5-service-bus-basic-and-dapr](01_Architecture.md#5-service-bus-basic-and-dapr)
-- [04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure](04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
-- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
+- [01_Architecture.md#5-service-bus-basic-and-dapr](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#5-service-bus-basic-and-dapr)
+- [04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#5-configuration-environments-and-infrastructure)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#5-azure-waha-session-bootstrap-and-persistence-poc)
+- [02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#6-basic-queues-dapr-and-aspire-provisioning)
 
 #### Completion record
 
@@ -1016,14 +1050,16 @@ Provide the minimum repeatable deployment for the functional relay using the pro
 
 ### [IM-112] Verify the functional MVP and release the first production pilot
 
+GitHub tracking: [IM-112 (#19)](https://github.com/niobium-nz/intelliman/issues/19)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-112 |
-| Logical milestone / epic | M1-production-mvp / [IM-E11](backlog/bodies/IM-E11.md) |
+| Logical milestone / epic | M1-production-mvp / [IM-E11](https://github.com/niobium-nz/intelliman/issues/3) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | release-gate / P0 / M |
-| Required dependencies | [IM-108](backlog/bodies/IM-108.md), [IM-109](backlog/bodies/IM-109.md), [IM-110](backlog/bodies/IM-110.md), [IM-111](backlog/bodies/IM-111.md) |
+| Required dependencies | [IM-108](https://github.com/niobium-nz/intelliman/issues/15), [IM-109](https://github.com/niobium-nz/intelliman/issues/16), [IM-110](https://github.com/niobium-nz/intelliman/issues/17), [IM-111](https://github.com/niobium-nz/intelliman/issues/18) |
 | Requirements | R01, R02, R03, R06, R08, R09, R10, R11, R16, R18, R19, R20, R21, R23, R25, R26, R27, R29 |
 | Feasibility references | F01, F02, F03, F04, F05, F06, F07, F08 |
 
@@ -1061,9 +1097,9 @@ Release useful original-content forwarding promptly after functional acceptance,
 
 #### Design references
 
-- [01_Architecture.md#9-small-mvp-and-later-increments](01_Architecture.md#9-small-mvp-and-later-increments)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#9-small-mvp-and-later-increments](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#9-small-mvp-and-later-increments)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -1074,14 +1110,16 @@ Release useful original-content forwarding promptly after functional acceptance,
 
 ### [IM-113] Add cloud persistence and outboxes for reliable handoffs
 
+GitHub tracking: [IM-113 (#20)](https://github.com/niobium-nz/intelliman/issues/20)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-113 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19) |
 | Requirements | R10, R12, R21, R22, R27 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1118,9 +1156,9 @@ Reduce loss at capture, storage and queue-publication boundaries using Azure-bac
 
 #### Design references
 
-- [01_Architecture.md#7-data-storage-and-outage-tradeoff](01_Architecture.md#7-data-storage-and-outage-tradeoff)
-- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [01_Architecture.md#7-data-storage-and-outage-tradeoff](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#7-data-storage-and-outage-tradeoff)
+- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
 
 #### Completion record
 
@@ -1131,14 +1169,16 @@ Reduce loss at capture, storage and queue-publication boundaries using Azure-bac
 
 ### [IM-114] Add per-target delivery records and bounded uncertain-send recovery
 
+GitHub tracking: [IM-114 (#21)](https://github.com/niobium-nz/intelliman/issues/21)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-114 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19), [IM-113](https://github.com/niobium-nz/intelliman/issues/20) |
 | Requirements | R11, R12, R13, R14, R22, R27 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1176,9 +1216,9 @@ Resume partial fanout using actual delivery evidence while preserving the prefer
 
 #### Design references
 
-- [01_Architecture.md#2-requirements-and-release-boundaries](01_Architecture.md#2-requirements-and-release-boundaries)
-- [01_Architecture.md#7-data-storage-and-outage-tradeoff](01_Architecture.md#7-data-storage-and-outage-tradeoff)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [01_Architecture.md#2-requirements-and-release-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#2-requirements-and-release-boundaries)
+- [01_Architecture.md#7-data-storage-and-outage-tradeoff](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#7-data-storage-and-outage-tradeoff)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
 
 #### Completion record
 
@@ -1189,14 +1229,16 @@ Resume partial fanout using actual delivery evidence while preserving the prefer
 
 ### [IM-115] Add source history reconciliation and outage-gap reporting
 
+GitHub tracking: [IM-115 (#22)](https://github.com/niobium-nz/intelliman/issues/22)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-115 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md), [IM-113](backlog/bodies/IM-113.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19), [IM-113](https://github.com/niobium-nz/intelliman/issues/20) |
 | Requirements | R02, R03, R05, R07, R12, R22, R25, R27 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1233,9 +1275,9 @@ Recover eligible missed posts from history retained by each configured source an
 
 #### Design references
 
-- [01_Architecture.md#6-configurable-source-watchers](01_Architecture.md#6-configurable-source-watchers)
-- [01_Architecture.md#7-data-storage-and-outage-tradeoff](01_Architecture.md#7-data-storage-and-outage-tradeoff)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [01_Architecture.md#6-configurable-source-watchers](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#6-configurable-source-watchers)
+- [01_Architecture.md#7-data-storage-and-outage-tradeoff](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#7-data-storage-and-outage-tradeoff)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
 
 #### Completion record
 
@@ -1246,14 +1288,16 @@ Recover eligible missed posts from history retained by each configured source an
 
 ### [IM-116] Add bounded retries and explicit Basic-tier dead-letter handling
 
+GitHub tracking: [IM-116 (#23)](https://github.com/niobium-nz/intelliman/issues/23)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-116 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md) |
+| Required dependencies | [IM-113](https://github.com/niobium-nz/intelliman/issues/20), [IM-114](https://github.com/niobium-nz/intelliman/issues/21) |
 | Requirements | R09, R10, R12, R22 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1290,9 +1334,9 @@ Provide application-level failure handling on the features actually available in
 
 #### Design references
 
-- [01_Architecture.md#5-service-bus-basic-and-dapr](01_Architecture.md#5-service-bus-basic-and-dapr)
-- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [01_Architecture.md#5-service-bus-basic-and-dapr](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#5-service-bus-basic-and-dapr)
+- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
 
 #### Completion record
 
@@ -1303,14 +1347,16 @@ Provide application-level failure handling on the features actually available in
 
 ### [IM-117] Schedule cloud-owned recovery independently of the edge
 
+GitHub tracking: [IM-117 (#24)](https://github.com/niobium-nz/intelliman/issues/24)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-117 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-113](backlog/bodies/IM-113.md), [IM-114](backlog/bodies/IM-114.md), [IM-116](backlog/bodies/IM-116.md) |
+| Required dependencies | [IM-113](https://github.com/niobium-nz/intelliman/issues/20), [IM-114](https://github.com/niobium-nz/intelliman/issues/21), [IM-116](https://github.com/niobium-nz/intelliman/issues/23) |
 | Requirements | R08, R10, R12, R22, R26, R28 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1347,8 +1393,8 @@ Wake and inspect cloud-owned unfinished work even when no edge process is runnin
 
 #### Design references
 
-- [01_Architecture.md#8-cloud-owned-recovery-scheduling](01_Architecture.md#8-cloud-owned-recovery-scheduling)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [01_Architecture.md#8-cloud-owned-recovery-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#8-cloud-owned-recovery-scheduling)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
 
 #### Completion record
 
@@ -1359,14 +1405,16 @@ Wake and inspect cloud-owned unfinished work even when no edge process is runnin
 
 ### [IM-118] Add basic operator recovery status and durable session notifications
 
+GitHub tracking: [IM-118 (#25)](https://github.com/niobium-nz/intelliman/issues/25)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-118 |
-| Logical milestone / epic | M2-reliability / [IM-E12](backlog/bodies/IM-E12.md) |
+| Logical milestone / epic | M2-reliability / [IM-E12](https://github.com/niobium-nz/intelliman/issues/4) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-114](backlog/bodies/IM-114.md), [IM-116](backlog/bodies/IM-116.md), [IM-117](backlog/bodies/IM-117.md) |
+| Required dependencies | [IM-114](https://github.com/niobium-nz/intelliman/issues/21), [IM-116](https://github.com/niobium-nz/intelliman/issues/23), [IM-117](https://github.com/niobium-nz/intelliman/issues/24) |
 | Requirements | R08, R12, R16, R17, R19, R22, R26, R28 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1403,11 +1451,11 @@ Make authentication and unresolved delivery work visible after the MVP, using ex
 
 #### Design references
 
-- [01_Architecture.md#4-sender-authentication-at-zero-replicas](01_Architecture.md#4-sender-authentication-at-zero-replicas)
-- [01_Architecture.md#8-cloud-owned-recovery-scheduling](01_Architecture.md#8-cloud-owned-recovery-scheduling)
-- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [01_Architecture.md#4-sender-authentication-at-zero-replicas](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#4-sender-authentication-at-zero-replicas)
+- [01_Architecture.md#8-cloud-owned-recovery-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#8-cloud-owned-recovery-scheduling)
+- [04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#3-reuse-existing-functionality-first)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1418,14 +1466,16 @@ Make authentication and unresolved delivery work visible after the MVP, using ex
 
 ### [IM-119] Prepare the shared Niobium AI adapter for controlled rewriting
 
+GitHub tracking: [IM-119 (#26)](https://github.com/niobium-nz/intelliman/issues/26)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-119 |
-| Logical milestone / epic | M3-openai / [IM-E13](backlog/bodies/IM-E13.md) |
+| Logical milestone / epic | M3-openai / [IM-E13](https://github.com/niobium-nz/intelliman/issues/5) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/Niobium.AI |
 | Kind / priority / relative size | enabler / P1 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19) |
 | Requirements | R15, R21, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1462,8 +1512,8 @@ Reuse the existing AI framework while addressing the concrete privacy and provid
 
 #### Design references
 
-- [04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits](04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1474,14 +1524,16 @@ Reuse the existing AI framework while addressing the concrete privacy and provid
 
 ### [IM-120] Add the separately hosted preprocessor and versioned rewrite output
 
+GitHub tracking: [IM-120 (#27)](https://github.com/niobium-nz/intelliman/issues/27)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-120 |
-| Logical milestone / epic | M3-openai / [IM-E13](backlog/bodies/IM-E13.md) |
+| Logical milestone / epic | M3-openai / [IM-E13](https://github.com/niobium-nz/intelliman/issues/5) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-113](backlog/bodies/IM-113.md), [IM-119](backlog/bodies/IM-119.md) |
+| Required dependencies | [IM-113](https://github.com/niobium-nz/intelliman/issues/20), [IM-119](https://github.com/niobium-nz/intelliman/issues/26) |
 | Requirements | R06, R09, R10, R15, R21, R26, R27 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1518,10 +1570,10 @@ Transform original posts through an independent queue-activated cloud workload w
 
 #### Design references
 
-- [01_Architecture.md#3-deployment-and-provider-ownership](01_Architecture.md#3-deployment-and-provider-ownership)
-- [01_Architecture.md#5-service-bus-basic-and-dapr](01_Architecture.md#5-service-bus-basic-and-dapr)
-- [04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits](04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [01_Architecture.md#3-deployment-and-provider-ownership](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#3-deployment-and-provider-ownership)
+- [01_Architecture.md#5-service-bus-basic-and-dapr](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#5-service-bus-basic-and-dapr)
+- [04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#7-deferred-suitability-checks-and-limits)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1532,14 +1584,16 @@ Transform original posts through an independent queue-activated cloud workload w
 
 ### [IM-121] Verify and release optional AI preprocessing
 
+GitHub tracking: [IM-121 (#28)](https://github.com/niobium-nz/intelliman/issues/28)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-121 |
-| Logical milestone / epic | M3-openai / [IM-E13](backlog/bodies/IM-E13.md) |
+| Logical milestone / epic | M3-openai / [IM-E13](https://github.com/niobium-nz/intelliman/issues/5) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | release-gate / P1 / M |
-| Required dependencies | [IM-120](backlog/bodies/IM-120.md) |
+| Required dependencies | [IM-120](https://github.com/niobium-nz/intelliman/issues/27) |
 | Requirements | R06, R15, R19, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1576,10 +1630,10 @@ Enable rewriting for selected production routes while keeping the original-conte
 
 #### Design references
 
-- [01_Architecture.md#9-small-mvp-and-later-increments](01_Architecture.md#9-small-mvp-and-later-increments)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#9-small-mvp-and-later-increments](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#9-small-mvp-and-later-increments)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -1590,14 +1644,16 @@ Enable rewriting for selected production routes while keeping the original-conte
 
 ### [IM-122] Extend the shared WAHA client for group queries and administration
 
+GitHub tracking: [IM-122 (#29)](https://github.com/niobium-nz/intelliman/issues/29)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-122 |
-| Logical milestone / epic | M4-administration / [IM-E14](backlog/bodies/IM-E14.md) |
+| Logical milestone / epic | M4-administration / [IM-E14](https://github.com/niobium-nz/intelliman/issues/6) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/Niobium |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-106](backlog/bodies/IM-106.md), [IM-112](backlog/bodies/IM-112.md) |
+| Required dependencies | [IM-106](https://github.com/niobium-nz/intelliman/issues/13), [IM-112](https://github.com/niobium-nz/intelliman/issues/19) |
 | Requirements | R01, R04, R05, R21, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1634,9 +1690,9 @@ Add reusable provider operations for the required group administration features 
 
 #### Design references
 
-- [01_Architecture.md#2-requirements-and-release-boundaries](01_Architecture.md#2-requirements-and-release-boundaries)
-- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [01_Architecture.md#2-requirements-and-release-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#2-requirements-and-release-boundaries)
+- [04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#4-minimum-shared-extensions-for-the-selected-feature-slice)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1647,14 +1703,16 @@ Add reusable provider operations for the required group administration features 
 
 ### [IM-123] Add authorized group queries and audited membership commands
 
+GitHub tracking: [IM-123 (#30)](https://github.com/niobium-nz/intelliman/issues/30)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-123 |
-| Logical milestone / epic | M4-administration / [IM-E14](backlog/bodies/IM-E14.md) |
+| Logical milestone / epic | M4-administration / [IM-E14](https://github.com/niobium-nz/intelliman/issues/6) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P1 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md), [IM-122](backlog/bodies/IM-122.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19), [IM-122](https://github.com/niobium-nz/intelliman/issues/29) |
 | Requirements | R04, R16, R18, R19, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1669,7 +1727,7 @@ Let operators inspect and manage configured groups through the Azure sender acco
 
 #### Conditional dependencies
 
-- [IM-116](backlog/bodies/IM-116.md): An advanced administration retry/DLQ extension is explicitly selected in addition to the basic audited command workflow.
+- [IM-116](https://github.com/niobium-nz/intelliman/issues/23): An advanced administration retry/DLQ extension is explicitly selected in addition to the basic audited command workflow.
 
 #### Acceptance criteria
 
@@ -1695,8 +1753,8 @@ Let operators inspect and manage configured groups through the Azure sender acco
 
 #### Design references
 
-- [01_Architecture.md#2-requirements-and-release-boundaries](01_Architecture.md#2-requirements-and-release-boundaries)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [01_Architecture.md#2-requirements-and-release-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#2-requirements-and-release-boundaries)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1707,14 +1765,16 @@ Let operators inspect and manage configured groups through the Azure sender acco
 
 ### [IM-124] Verify and release group administration
 
+GitHub tracking: [IM-124 (#31)](https://github.com/niobium-nz/intelliman/issues/31)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-124 |
-| Logical milestone / epic | M4-administration / [IM-E14](backlog/bodies/IM-E14.md) |
+| Logical milestone / epic | M4-administration / [IM-E14](https://github.com/niobium-nz/intelliman/issues/6) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | release-gate / P1 / M |
-| Required dependencies | [IM-123](backlog/bodies/IM-123.md) |
+| Required dependencies | [IM-123](https://github.com/niobium-nz/intelliman/issues/30) |
 | Requirements | R01, R04, R18, R19, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1751,10 +1811,10 @@ Enable the requested member-management capabilities on selected production group
 
 #### Design references
 
-- [01_Architecture.md#2-requirements-and-release-boundaries](01_Architecture.md#2-requirements-and-release-boundaries)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#2-requirements-and-release-boundaries](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#2-requirements-and-release-boundaries)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 
@@ -1765,14 +1825,16 @@ Enable the requested member-management capabilities on selected production group
 
 ### [IM-125] Add an operator dashboard for source, delivery and session inspection
 
+GitHub tracking: [IM-125 (#32)](https://github.com/niobium-nz/intelliman/issues/32)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-125 |
-| Logical milestone / epic | M5-operations / [IM-E15](backlog/bodies/IM-E15.md) |
+| Logical milestone / epic | M5-operations / [IM-E15](https://github.com/niobium-nz/intelliman/issues/7) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | feature / P2 / M |
-| Required dependencies | [IM-118](backlog/bodies/IM-118.md) |
+| Required dependencies | [IM-118](https://github.com/niobium-nz/intelliman/issues/25) |
 | Requirements | R16, R17, R19, R25, R26 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1809,8 +1871,8 @@ Reduce routine manual diagnosis once the core status and recovery APIs exist.
 
 #### Design references
 
-- [01_Architecture.md#9-small-mvp-and-later-increments](01_Architecture.md#9-small-mvp-and-later-increments)
-- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
+- [01_Architecture.md#9-small-mvp-and-later-increments](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#9-small-mvp-and-later-increments)
+- [02_Implementation_Design.md#8-later-ai-administration-and-operational-features](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#8-later-ai-administration-and-operational-features)
 
 #### Completion record
 
@@ -1821,14 +1883,16 @@ Reduce routine manual diagnosis once the core status and recovery APIs exist.
 
 ### [IM-126] Measure capacity and establish lifecycle operations for the deployed relay
 
+GitHub tracking: [IM-126 (#33)](https://github.com/niobium-nz/intelliman/issues/33)
+
 | Field | Value |
 | --- | --- |
 | Planning key | IM-126 |
-| Logical milestone / epic | M5-operations / [IM-E15](backlog/bodies/IM-E15.md) |
+| Logical milestone / epic | M5-operations / [IM-E15](https://github.com/niobium-nz/intelliman/issues/7) |
 | Tracking repository | niobium-nz/intelliman |
 | Implementation repositories | niobium-nz/intelliman |
 | Kind / priority / relative size | enabler / P2 / M |
-| Required dependencies | [IM-112](backlog/bodies/IM-112.md) |
+| Required dependencies | [IM-112](https://github.com/niobium-nz/intelliman/issues/19) |
 | Requirements | R05, R08, R12, R19, R20, R21, R22, R26, R27, R29 |
 | Feasibility references | Issue-specific later acceptance |
 
@@ -1843,8 +1907,8 @@ Tune cost, throughput and retained-state operations from measured workload evide
 
 #### Conditional dependencies
 
-- [IM-113](backlog/bodies/IM-113.md): Lifecycle cleanup includes the later cloud outbox state.
-- [IM-114](backlog/bodies/IM-114.md): Lifecycle cleanup includes later target-delivery evidence.
+- [IM-113](https://github.com/niobium-nz/intelliman/issues/20): Lifecycle cleanup includes the later cloud outbox state.
+- [IM-114](https://github.com/niobium-nz/intelliman/issues/21): Lifecycle cleanup includes later target-delivery evidence.
 
 #### Acceptance criteria
 
@@ -1870,10 +1934,10 @@ Tune cost, throughput and retained-state operations from measured workload evide
 
 #### Design references
 
-- [01_Architecture.md#7-data-storage-and-outage-tradeoff](01_Architecture.md#7-data-storage-and-outage-tradeoff)
-- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
-- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
-- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
+- [01_Architecture.md#7-data-storage-and-outage-tradeoff](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/01_Architecture.md#7-data-storage-and-outage-tradeoff)
+- [04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/04_Niobium_Reuse_and_Evidence.md#6-development-test-review-and-release-conventions)
+- [02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#7-later-reliability-and-cloud-owned-scheduling)
+- [02_Implementation_Design.md#9-verification-boundaries-and-implementation-status](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/02_Implementation_Design.md#9-verification-boundaries-and-implementation-status)
 
 #### Completion record
 

@@ -37,6 +37,8 @@ Service Bus uses Basic queues only. Dapr handles messaging, explicit queue scale
 
 The documentation distinguishes approved product decisions, externally documented platform behavior and untested implementation candidates. The Azure WAHA credential layout and runtime ownership need the PoC; the Facebook watcher implements one backend selected through real Page-authored text/image tests.
 
+The [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1) records this baseline. All 26 development tasks and six stage trackers are created; their acceptance remains open.
+
 ## Roadmap
 
 | Stage | Work items | Outcome |
@@ -50,4 +52,4 @@ The documentation distinguishes approved product decisions, externally documente
 
 The MVP has no outbox, per-target delivery ledger, custom retry framework, recovery sweep or performance gate. Partial fanout can duplicate earlier sends on broker redelivery, and interrupted writes can leave work unfinished. At-least-once recovery remains a later-stage objective.
 
-Start with IM-101, then run the bounded proofs in IM-102 and IM-103 before the IM-104 baseline decision. The [issue index](docs/backlog/ISSUE_INDEX.md) maps planning keys to the actual GitHub issues.
+Start with [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), then run the bounded proofs in [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9) and [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10) before the [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) baseline decision. The [issue index](docs/backlog/ISSUE_INDEX.md) maps planning keys to the actual GitHub issues.
