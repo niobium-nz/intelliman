@@ -23,6 +23,10 @@ dotnet run --project src/Intelliman.Server --launch-profile Edge
 
 The local host has both watchers disabled and needs no Azure or provider credentials. `/health` and `/alive` are health probes; Development-only `/scaffold` reports the selected role and explicitly shows that integrations are not active. The requested reusable Niobium container defaults are being developed in the framework; intelliman adoption awaits a verified published package release. See [build/run instructions](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [verified dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
 
+## Review and completion
+
+Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the scaffold on feature pushes, pull requests to `main` and merged commits. Azure deployment remains separate work.
+
 ## Target deployment model
 
 | Role | Deployment | Ownership |
