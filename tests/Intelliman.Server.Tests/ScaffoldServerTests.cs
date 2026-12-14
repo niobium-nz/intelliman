@@ -1,5 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 [assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
@@ -29,6 +33,29 @@ public sealed class ScaffoldServerTests
 
         using HttpResponseMessage diagnosticResponse = await client.GetAsync("/scaffold");
         Assert.AreEqual(HttpStatusCode.NotFound, diagnosticResponse.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(HealthStatus.Degraded, false, HttpStatusCode.OK)]
+    [DataRow(HealthStatus.Unhealthy, false, HttpStatusCode.OK)]
+    [DataRow(HealthStatus.Unhealthy, true, HttpStatusCode.ServiceUnavailable)]
+    public async Task ReadinessIncludesAllChecksAndLivenessOnlyIncludesLiveChecks(
+        HealthStatus status, bool live, HttpStatusCode expectedLiveness)
+    {
+        await using ScaffoldServerFactory factory = new("Production", CreateSettings("Dispatcher", "TEST"));
+        await using WebApplicationFactory<global::Program> host = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddHealthChecks()
+                .AddCheck("test-dependency", () => new HealthCheckResult(status, "private details"),
+                    tags: live ? ["live"] : [])));
+        using HttpClient client = host.CreateClient();
+
+        using HttpResponseMessage readiness = await client.GetAsync("/health");
+        using HttpResponseMessage liveness = await client.GetAsync("/alive");
+
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, readiness.StatusCode);
+        Assert.AreEqual(status.ToString(), await readiness.Content.ReadAsStringAsync());
+        Assert.AreEqual(expectedLiveness, liveness.StatusCode);
+        Assert.AreEqual(live ? status.ToString() : "Healthy", await liveness.Content.ReadAsStringAsync());
     }
 
     [TestMethod]

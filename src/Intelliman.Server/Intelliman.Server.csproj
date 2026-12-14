@@ -4,6 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
-    <PackageReference Include="Niobium.Platform" Version="5.0.0" />
+    <PackageReference Include="Niobium.Platform" Version="5.0.94" />
   </ItemGroup>
 </Project>
