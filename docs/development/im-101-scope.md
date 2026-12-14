@@ -16,11 +16,11 @@ IM-101 establishes a locally buildable application skeleton and a concrete inven
 | Nonsecret deployment/account inventory | Owner-confirmed `westus2`/`intelliman`, explicitly deferred operator/WhatsApp selections and pending Azure/Facebook access remain distinct, including the manual administrator inventory. |
 | Local tests for meaningful implemented behavior | Exercise configuration/registration boundaries and invalid input handling without copying future provider workflows into this issue. |
 
-The selected scaffold baseline is .NET SDK `10.0.405`, with published `Niobium.Platform` `5.0.0` verified against its source. The committed SDK/package/project files and the implementation's package-verification record are authoritative for the complete dependency set. Selecting a version is distinct from recording a successful restore/build of this change.
+The scaffold uses .NET SDK `10.0.405` and the published `Niobium.Platform` `5.0.94` package. See the [dependency baseline](dependency-baseline.md) for the source revision and the [verification record](verification.md) for restore, build and test results.
 
 On 14 December 2026 (New Zealand), the owner confirmed West US 2 (`westus2`) and resource prefix `intelliman`, and deferred operator identity and WhatsApp account/group selection. These inputs are recorded in the [inventory](deployment-inputs.md). The explicit export carries the selected region into both Azure resources, while actual Azure identifiers and access remain separate prerequisites for later live work.
 
-The requested Niobium container-default APIs must be implemented and published in the shared framework before intelliman adopts them. This change records that dependency; it does not claim consumption of unpublished APIs or replace the published package with local source.
+All three roles use the shared container defaults. The Server tests check readiness and liveness independently without contacting external providers.
 
 ### Local configuration
 

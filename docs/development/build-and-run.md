@@ -44,7 +44,12 @@ The checked-in profiles are:
 
 Each profile uses `Intelliman:Environment=LOCAL` and `ASPNETCORE_ENVIRONMENT=Development`. All run the same Server project. Both watchers are disabled by default; no provider or Azure credentials are required. Configuration can use JSON, command-line values or standard double-underscore environment keys such as `Intelliman__Role`.
 
-`GET /health` and `GET /alive` are available in every host environment. `GET /scaffold` exists only in Development and reports the selected role/environment, configured watcher switches and an empty `activeIntegrations` array. These are local application probes, not a claim that a queue, WAHA, Facebook or Azure storage is healthy. The default `AllowedHosts` is limited to local hostnames; a future deployment must set its intended host policy explicitly.
+The Niobium probes return only a status in every environment.
+
+- `GET /health` checks readiness, including the application lifecycle and all registered checks. A degraded or unhealthy result returns HTTP 503.
+- `GET /alive` checks only registrations tagged `live`. A failing readiness-only dependency leaves this probe healthy.
+
+The scaffold has no queue, storage or provider checks. In Development, `GET /scaffold` reports the selected role, environment, watcher switches and empty `activeIntegrations` array. The default `AllowedHosts` permits local hostnames only. Deployment must set the host policy and restrict network access to the anonymous probes.
 
 Only the Edge role binds watcher settings. A disabled Facebook watcher does not parse its detailed scope, and cloud roles ignore the Edge watcher section. Malformed active settings fail startup. When enabled for configuration inspection, Facebook scope is restricted to `PublicThirdPartyPage` and `PageAuthoredOnly`; enabling that switch does not yet start a watcher. An enabled Facebook-only Edge does not require WhatsApp settings or credentials.
 

@@ -21,7 +21,9 @@ dotnet build Intelliman.slnx --configuration Release --no-restore
 dotnet run --project src/Intelliman.Server --launch-profile Edge
 ```
 
-The local host has both watchers disabled and needs no Azure or provider credentials. `/health` and `/alive` are health probes; Development-only `/scaffold` reports the selected role and explicitly shows that integrations are not active. The requested reusable Niobium container defaults are being developed in the framework; intelliman adoption awaits a verified published package release. See [build/run instructions](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [verified dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
+Both watchers are disabled locally. Startup needs no Azure or provider credentials. All three roles use Niobium.Platform `5.0.94` for readiness (`/health`) and liveness (`/alive`). In Development, `/scaffold` reports the selected role and the empty list of active integrations.
+
+See the [build guide](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
 
 ## Target deployment model
 

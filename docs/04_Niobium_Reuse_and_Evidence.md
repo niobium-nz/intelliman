@@ -47,7 +47,7 @@ Using Azure Table for ordinary application state is a direct fit for the existin
 | Domain and persistence contracts | Reuse Niobium.Abstractions GenericDomain, IDomainRepository, IRepository, EntityKey and registration conventions. Do not build a parallel intelliman repository framework. |
 | Application state in Azure Table | Reuse Niobium.Database.StorageTable and appropriate platform composition. AppHost provisions the explicitly configured tables. Use the installed adapter's actual create/update/ETag semantics. |
 | Photos and other media in Azure Blob | Reuse Niobium.File/IFileService and Niobium.File.Blob. Models own the container/name reference; provision containers through infrastructure and disable opportunistic creation on restricted access paths. |
-| Host composition and telemetry | Reuse the generic Niobium.Platform service defaults and OpenTelemetry setup. The requested container helpers add an explicit container-facing entry point and probe mapping; consumption awaits a published framework release. Functions-specific hosting remains in Niobium.Platform.Functions. |
+| Host composition and telemetry | Server uses Niobium.Platform container defaults for OpenTelemetry, service discovery, HTTP clients and health probes. Functions hosting remains in Niobium.Platform.Functions. |
 | Identity/operator access | Reuse verified Niobium authentication patterns where appropriate and add endpoint authorization at the host. Pairing/session credentials remain provider-side secrets; an authenticated principal alone is not authority for all operations. |
 | Messaging contracts and conventions | Preserve Niobium.Messaging domain-event and stable-envelope concepts while adding the required Dapr transport. Do not couple intelliman business code to Azure Service Bus SDK types. |
 | Edge authentication | Prefer WAHA vendor files on a persistent local Podman volume. Keep any necessary SQLite auth helper minimal and local to the application/provider boundary; do not create a new Niobium SQLite adapter for it. |
@@ -60,9 +60,9 @@ The Blob guide also records leading-slash naming, caller-owned returned streams,
 
 ### Container-host reassessment — 14 December 2026
 
-The current `Niobium.Platform.AddServiceDefaults()` is generic host infrastructure and already configures OpenTelemetry; it is not an Azure Functions-only API. Its inspected default-endpoint helper is Development-gated. The scaffold currently consumes the published package and maps its small HTTP probes explicitly. Preserve this historical source/package distinction. [N22]
+The original scaffold used `Niobium.Platform` 5.0.0. Its generic `AddServiceDefaults()` configured OpenTelemetry, but `MapDefaultEndpoints()` exposed probes only in Development. Server mapped both probes directly for all environments. [N22]
 
-The owner requested a reusable framework improvement rather than continuing application-owned container defaults. Shared work targets `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()`, with `/health` for readiness and `/alive` for liveness. The new shared API is pending publication and intelliman adoption. The implementation is tracked in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11). Adoption must restore the actual published package and verify the consuming Server behavior; the open PR does not establish a published version. Do not substitute a local framework ProjectReference or an unpublished package pin. The same Server build still serves Edge, Dispatcher and the separately hosted future Preprocessor; this change does not add provider or deployment features.
+[Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11) added the container helpers. All three roles now use `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()` from the [published 5.0.94 package](development/dependency-baseline.md). The [Server tests](development/verification.md) cover the different responses to a degraded or unhealthy dependency.
 
 ## 4. Minimum shared extensions for the selected feature slice
 
