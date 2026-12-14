@@ -18,7 +18,8 @@ def report(*counts):
 
 class CoverageGateTests(unittest.TestCase):
     def test_exact_thresholds_pass(self):
-        check(report((8, 10), (8, 10), (10, 10), (10, 10)))
+        summary = check(report((8, 10), (8, 10), (10, 10), (10, 10)))
+        self.assertIn("| Combined | 36/40 | 90.00% | 90% |", summary)
 
     def test_large_module_cannot_hide_low_module_coverage(self):
         with self.assertRaisesRegex(ValueError, "Intelliman.Core"):

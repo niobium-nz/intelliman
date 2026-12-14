@@ -22,4 +22,10 @@ for suite in Core Server AppHost; do
         --output "$results/$suite/" "${merge[@]}"
     merge=(--merge-with "$results/$suite/coverage.json")
 done
-python3 scripts/ci/coverage_gate.py "$results/AppHost/coverage.cobertura.xml"
+python3 scripts/ci/coverage_gate.py "$results/AppHost/coverage.cobertura.xml" | tee "$results/coverage.md"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+        printf '## Intelliman verification\n\nCommit `%s` · Tree `%s`\n\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
+        cat "$results/coverage.md"
+    } >> "$GITHUB_STEP_SUMMARY"
+fi

@@ -28,7 +28,7 @@ python3 -B -m unittest discover -s scripts/ci
 bash scripts/ci/verify.sh
 ```
 
-CI restores the locked graph, builds Release and runs the solution tests. Coverlet runs each suite again and merges results across Contracts, Core, Server and AppHost. Each module must reach 80% authored line coverage and the combined total must reach 90%. The uploaded artifact contains the checked-out commit and tree, TRX files and coverage reports. Feature pushes test the actual head. PR events test GitHub's proposed merge. The main push checks the resulting commit.
+CI restores the locked graph, builds Release and runs the solution tests. Coverlet runs each suite again and merges results across Contracts, Core, Server and AppHost. Each module must reach 80% authored line coverage and the combined total must reach 90%. The job summary shows the tested commit, tree and per-module coverage. The artifact also includes the TRX files and merged coverage reports. Feature pushes test the actual head. PR events test GitHub's proposed merge. The main push checks the resulting commit.
 
 ## Repository settings and activation
 
