@@ -4,7 +4,7 @@ Configurable intelligence capture, optional transformation and message dispatch 
 
 ## Status
 
-The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [IM-101 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export. Live provider integrations and the full hosting/provider PoC remain planned. A single public Facebook-provider read is preliminary evidence, not an end-to-end PoC result.
+The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [IM-101 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export. The [core PoC decision record](docs/evidence/core-poc.md) covers the local WAHA and public Facebook experiments. F01 passed at scaffold scope. The live TEST checks still block MVP implementation.
 
 The owner confirmed Azure **West US 2 (`westus2`)** and resource prefix **`intelliman`** on 14 December 2026 (New Zealand). Operator identity and WhatsApp account/group selection are explicitly deferred. The [deployment input inventory](docs/development/deployment-inputs.md) keeps those decisions separate from pending subscriptions, resource bindings and Facebook-backend credentials. The local export takes explicit environment, prefix and location inputs; it does not deploy resources.
 
