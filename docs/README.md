@@ -8,6 +8,10 @@ The owner accepted the architecture and smaller production MVP, with one clarifi
 
 Acceptance is a design decision. The [scaffold verification](development/verification.md) separately records the implemented local host, package integration and test evidence. The accepted design does not establish an Azure hosting PoC, trusted CI harness or production deployment. A bounded public Facebook Page discovery read is recorded separately and is not the application PoC.
 
+## Core PoC
+
+The [F01–F08 results and remaining TEST run](evidence/core-poc.md) explain the current No-Go assessment, the local WAHA replacement test and the CheckpointNZ paging and image checks.
+
 ## Implemented scaffold
 
 - [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.

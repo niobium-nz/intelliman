@@ -10,10 +10,10 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 ## Child work
 
-- [ ] [IM-101](https://github.com/niobium-nz/intelliman/issues/8): Confirm deployment inputs and scaffold the intelliman solution
-- [ ] [IM-102](https://github.com/niobium-nz/intelliman/issues/9): Prove Azure-owned WAHA authentication and scale-to-zero persistence
-- [ ] [IM-103](https://github.com/niobium-nz/intelliman/issues/10): Prove Basic queues, independent cloud roles and Facebook-only capture
-- [ ] [IM-104](https://github.com/niobium-nz/intelliman/issues/11): Accept the core PoC and freeze the functional MVP baseline
+- [ ] [IM-101](https://github.com/niobium-nz/intelliman/issues/7): Confirm deployment inputs and scaffold the intelliman solution
+- [ ] [IM-102](https://github.com/niobium-nz/intelliman/issues/8): Prove Azure-owned WAHA authentication and scale-to-zero persistence
+- [ ] [IM-103](https://github.com/niobium-nz/intelliman/issues/9): Prove Basic queues, independent cloud roles and Facebook-only capture
+- [ ] [IM-104](https://github.com/niobium-nz/intelliman/issues/10): Accept the core PoC and freeze the functional MVP baseline
 
 ## Completion gate
 
@@ -25,6 +25,6 @@ This is a normal epic tracking issue. Use its checklist and linked dependency bo
 
 ---
 
-Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/README.md) · [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Implementation remains planned until acceptance evidence is recorded.
+Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/462fcd57358296b9e3a14564d55adb4e34c7c218/docs/README.md) · [design commit](https://github.com/niobium-nz/intelliman/commit/462fcd57358296b9e3a14564d55adb4e34c7c218). Implementation remains planned until acceptance evidence is recorded.
 
 <!-- intelliman-planning-key: IM-E10 -->

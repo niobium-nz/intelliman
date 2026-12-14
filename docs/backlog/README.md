@@ -4,7 +4,7 @@ Version 0.4 | 14 December 2026, New Zealand
 
 All **32 tracking issues** have been created and verified in **niobium-nz/intelliman**: 26 work items and six epics. IM-105..112 are the eight-item Production MVP after the four-item mandatory PoC. Shared framework/AI implementation repositories remain explicit in the catalogue without moving their trackers.
 
-Start with the [actual issue index](ISSUE_INDEX.md), [tracking guide](CREATION_GUIDE.md), [catalogue](intelliman_issue_catalogue.json), [inventory](intelliman_issue_inventory.csv), [feature plan](../05_Feature_Development_Plan.md) and [historical key map](RETIREMENT_MAP.md). JSON is a planning format and CSV is a review aid. Actual GitHub numbers/URLs are recorded from creation receipts and verified against the remote issues; none is inferred from an IM key. Do not rerun issue creation for these mapped keys.
+Start with the [actual issue index](ISSUE_INDEX.md), [tracking guide](CREATION_GUIDE.md), [catalogue](intelliman_issue_catalogue.json), [inventory](intelliman_issue_inventory.csv), [feature plan](../05_Feature_Development_Plan.md) and [historical key map](RETIREMENT_MAP.md). JSON is a planning format and CSV is a review aid. After the repository migration, we matched all 32 live issue numbers and URLs by planning key and title. The former repository's issue and PR numbers do not apply here. Do not rerun issue creation for these mapped keys.
 
 R29 permits persistent local Edge authentication and a minimal local authentication-only SQLite helper if needed. Ordinary application data stays in Azure Table/Blob; no new shared SQLite framework or offline post spool is introduced.
 

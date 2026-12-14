@@ -4,13 +4,13 @@ Version 0.4 | 14 December 2026, New Zealand
 
 ## Created tracking and repository ownership
 
-All 26 feature/work-item issues and six epic issues have been created in **niobium-nz/intelliman**. See the [issue index](ISSUE_INDEX.md), [actual mapping](issue_map.json) and [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Do not recreate these mapped issues; update the existing tracker when its scope changes. Shared implementation may occur in niobium-nz/Niobium or niobium-nz/Niobium.AI; record the implementation PRs on the intelliman tracker. Do not create additional issues in those implementation repositories as part of this task.
+All 26 feature/work-item issues and six epic issues have been created in **niobium-nz/intelliman**. See the [issue index](ISSUE_INDEX.md), [actual mapping](issue_map.json) and [design commit](https://github.com/niobium-nz/intelliman/commit/462fcd57358296b9e3a14564d55adb4e34c7c218). Do not recreate these mapped issues; update the existing tracker when its scope changes. Shared implementation may occur in niobium-nz/Niobium or niobium-nz/Niobium.AI; record the implementation PRs on the intelliman tracker. Do not create additional issues in those implementation repositories as part of this task.
 
 ## Files and representations
 
 - [intelliman_issue_catalogue.json](intelliman_issue_catalogue.json) contains complete titles/bodies, requirements, dependencies, logical phases, implementation ownership and actual GitHub mappings and nullable optional native relationship fields. It is a project planning format, not a native GitHub bulk-import API payload.
 - [intelliman_issue_inventory.csv](intelliman_issue_inventory.csv) contains 32 sortable tracking rows. It is a review aid, not an assumed native GitHub importer format.
-- [bodies/](bodies/) contains the 32 rendered issue bodies. Bodies match the created GitHub issues, with actual dependency/epic URLs and immutable design-commit links.
+- [bodies/](bodies/) contains the 32 rendered issue bodies. These templates link to the current issues and the imported design commit. The live issues also retain historical references and follow-up evidence.
 - [RETIREMENT_MAP.md](RETIREMENT_MAP.md) and [intelliman_retirement_map.json](intelliman_retirement_map.json) preserve historical keys without treating them as completed work or invented remote issue numbers.
 - [intelliman_validation_report.json](intelliman_validation_report.json) records document consistency checks, not implemented features or passed feasibility tests.
 

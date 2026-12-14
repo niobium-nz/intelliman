@@ -2,6 +2,8 @@
 
 Version 0.4 | Observed 14 December 2026, Pacific/Auckland
 
+The [follow-up PoC record](core-poc.md) covers subsequent Page identity, pagination, repeat reads and photo retrieval. This page preserves the initial observation.
+
 ## Purpose and status
 
 A single read of the user-supplied public Page demonstrates a candidate provider response. **This is preliminary discovery evidence, not a passed application PoC or a production-readiness result.** The observation supports evaluating one public-data backend for the small MVP without requiring a personal Facebook session in the Edge application.
