@@ -245,7 +245,7 @@ M5 adds richer operational views, capacity measurement, lifecycle/retention/rest
 
 ## 9. Verification boundaries and implementation status
 
-The [issue #8 scaffold](development/build-and-run.md) now implements the four project boundaries, role-scoped configuration, Niobium service defaults, local health/diagnostic endpoints and an Aspire resource-model export. Its [test evidence](development/verification.md) is separate from the live MVP verification below. Dapr, providers, storage operations and deployment remain later work.
+The [IM-101 scaffold](development/build-and-run.md) now implements the four project boundaries, role-scoped configuration, Niobium service defaults, local health/diagnostic endpoints and an Aspire resource-model export. Its [test evidence](development/verification.md) is separate from the live MVP verification below. Dapr, providers, storage operations and deployment remain later work.
 
 MVP verification proves configured source text/images, complete multi-image normalization, independent sender authentication, Basic/Dapr activation, same-image role selection and isolated TEST/PROD deployment. Tests cover actual implemented logic under Niobium's documented quality process. Performance, fault-injection matrices, recovery guarantees and retry behaviour beyond the selected platform configuration belong to later issues.
 

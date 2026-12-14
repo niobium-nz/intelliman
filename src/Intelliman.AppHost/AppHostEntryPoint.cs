@@ -5,7 +5,7 @@ namespace Intelliman.AppHost;
 internal static class AppHostEntryPoint
 {
     internal const string Usage = """
-        intelliman AppHost — issue #8 scaffold
+        intelliman AppHost — IM-101 scaffold
 
         Local process-only roles, with providers disabled:
           dotnet run --project src/Intelliman.AppHost

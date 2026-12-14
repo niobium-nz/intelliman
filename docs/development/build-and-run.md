@@ -1,6 +1,6 @@
 # Build and run the intelliman scaffold
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). This is the local configuration/hosting scaffold. Provider jobs, queue callbacks, persisted posts, account pairing and deployment arrive in the later issues listed in the [scope record](issue-8-scope.md).
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. Provider jobs, queue callbacks, persisted posts, account pairing and deployment arrive in the later issues listed in the [scope record](im-101-scope.md).
 
 ## Prerequisites and restore
 
@@ -74,7 +74,7 @@ dotnet tests/Intelliman.AppHost.Tests/bin/Release/net10.0/Intelliman.AppHost.Tes
 
 The [verification record](verification.md) reports the actual commands, scope and results for this scaffold. The accepted gate is at least 90% combined authored-line coverage and 80% for each application module. Tests and third-party assemblies are outside that denominator; generated `obj` sources are excluded. Authored top-level entry points remain included.
 
-The repository does not yet contain the TEST/PROD deployment workflow. [#18 / IM-111](https://github.com/niobium-nz/intelliman/issues/18) owns its installation, environment authentication and deployment. Local terminal tests and resource-model exports do not constitute a passing GitHub check or a functional TEST deployment. Live TEST acceptance and the controlled production pilot belong to [#19](https://github.com/niobium-nz/intelliman/issues/19).
+The repository does not yet contain the TEST/PROD deployment workflow. [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) owns its installation, environment authentication and deployment. Local terminal tests and resource-model exports do not constitute a passing GitHub check or a functional TEST deployment. Live TEST acceptance and the controlled production pilot belong to [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18).
 
 ## Azure definition export and next inputs
 

@@ -1,6 +1,6 @@
-# Issue #8 scaffold verification
+# IM-101 scaffold verification
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Verification date: 14 December 2026, New Zealand. The implementation PR records the exact tested commit and review state. The baseline results below precede the confirmed region/prefix follow-up and apply only to that recorded scaffold revision. The accepted design and later live PoC remain distinct.
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). Verification date: 14 December 2026, New Zealand. The implementation PR records the exact tested commit and review state. The baseline results below precede the confirmed region/prefix follow-up and apply only to that recorded scaffold revision. The accepted design and later live PoC remain distinct.
 
 ## Recorded scaffold baseline
 
@@ -78,4 +78,4 @@ Aspire local orchestration was attempted but its backchannel/DCP sockets encount
 
 No Docker/Podman image, Azure resource, Dapr component, WAHA session, WhatsApp send, Facebook application read or membership change was tested or created by this work. This is not the full PoC or a deployed TEST/PROD release. Container packaging and the live hosting/provider proofs remain their owning later work.
 
-The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. The [inventory](deployment-inputs.md) distinguishes confirmed `westus2`/`intelliman`, owner-deferred operator and WhatsApp selections, and pending tenant/subscription, actual resource access and Facebook credentials. Manual destination-administrator assignments must still be recorded before a live pilot. The PR links #8 without automatically closing unresolved acceptance inputs.
+The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. The [inventory](deployment-inputs.md) distinguishes confirmed `westus2`/`intelliman`, owner-deferred operator and WhatsApp selections, and pending tenant/subscription, actual resource access and Facebook credentials. Manual destination-administrator assignments must still be recorded before a live pilot. IM-101 stays open for the remaining inputs.

@@ -4,7 +4,7 @@ Configurable intelligence capture, optional transformation and message dispatch 
 
 ## Status
 
-The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [issue #8 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export. Live provider integrations and the full hosting/provider PoC remain planned. A single public Facebook-provider read is preliminary evidence, not an end-to-end PoC result.
+The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [IM-101 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export. Live provider integrations and the full hosting/provider PoC remain planned. A single public Facebook-provider read is preliminary evidence, not an end-to-end PoC result.
 
 The owner confirmed Azure **West US 2 (`westus2`)** and resource prefix **`intelliman`** on 14 December 2026 (New Zealand). Operator identity and WhatsApp account/group selection are explicitly deferred. The [deployment input inventory](docs/development/deployment-inputs.md) keeps those decisions separate from pending subscriptions, resource bindings and Facebook-backend credentials. The local export takes explicit environment, prefix and location inputs; it does not deploy resources.
 
@@ -47,12 +47,12 @@ Service Bus uses Basic queues only. Dapr handles messaging, explicit queue scale
 - [Approved decisions and conversation context](docs/06_Decisions_and_Conversation_Context.md)
 - [Diagrams in Markdown and Mermaid](docs/diagrams/README.md)
 - [Illustrative configuration](docs/examples/README.md)
-- [GitHub issue index](docs/backlog/ISSUE_INDEX.md)
+- [Current GitHub issues](https://github.com/niobium-nz/intelliman/issues)
 - [Bounded Facebook read evidence](docs/evidence/facebook-public-read.md)
 
 The documentation distinguishes approved product decisions, externally documented platform behavior and untested implementation candidates. The Azure WAHA credential layout and runtime ownership need the PoC; the Facebook watcher implements one backend selected through real Page-authored text/image tests.
 
-The [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1) records this baseline. All 26 development tasks and six stage trackers are created; their acceptance remains open.
+The [original issue index](docs/backlog/ISSUE_INDEX.md) records the planning keys and dependencies. Its issue numbers have changed. Use the planning key to find each current GitHub issue.
 
 ## Roadmap
 
@@ -67,4 +67,4 @@ The [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1) recor
 
 The MVP has no outbox, per-target delivery ledger, custom retry framework, recovery sweep or performance gate. Partial fanout can duplicate earlier sends on broker redelivery, and interrupted writes can leave work unfinished. At-least-once recovery remains a later-stage objective.
 
-The [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8) scaffold and [confirmed and deferred deployment inputs](docs/development/deployment-inputs.md) prepare the bounded proofs in [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9) and [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), followed by the [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) baseline decision. The [issue index](docs/backlog/ISSUE_INDEX.md) maps planning keys to the actual GitHub issues.
+The [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) scaffold and [confirmed and deferred deployment inputs](docs/development/deployment-inputs.md) prepare the bounded proofs in [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8) and [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9), followed by the [IM-104 (#10)](https://github.com/niobium-nz/intelliman/issues/10) baseline decision.

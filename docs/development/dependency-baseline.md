@@ -1,6 +1,6 @@
 # Scaffold dependency baseline
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Versions below were retrieved from published package metadata and restored in the scaffold. The committed project files and package lock files are the full dependency graph; source inspection alone is not package integration evidence.
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). Versions below were retrieved from published package metadata and restored in the scaffold. The committed project files and package lock files are the full dependency graph; source inspection alone is not package integration evidence.
 
 | Dependency | Selected version | Purpose and verification |
 | --- | --- | --- |

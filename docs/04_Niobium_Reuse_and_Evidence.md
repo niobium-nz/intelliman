@@ -4,7 +4,7 @@ Version 0.4 | 14 December 2026, New Zealand | Accepted intelliman conventions wi
 
 ## 1. Review scope and evidence baseline
 
-The source audit below describes the accepted design baseline. The subsequent [issue #8 dependency baseline](development/dependency-baseline.md) and [verification record](development/verification.md) record the actual published package restore, local build and tests for the scaffold; they do not imply completion of later integrations or deployment.
+The source audit below describes the accepted design baseline. The subsequent [IM-101 dependency baseline](development/dependency-baseline.md) and [verification record](development/verification.md) record the actual published package restore, local build and tests for the scaffold; they do not imply completion of later integrations or deployment.
 
 The owner accepted this design for [niobium-nz/intelliman](https://github.com/niobium-nz/intelliman), including the smaller MVP and local Edge authentication exception. The repository was identified and inspected before the documentation change: it contained a README headed `intelliman`, with no application, repository AGENTS file or workflow installed at that baseline. Its ruleset list was empty and main was unprotected when inspected. The owner instruction establishes intelliman's name and accepted scope; the repository sources below establish the adopted Niobium conventions. Adoption does not mean a trusted CI harness, branch protection, packages or deployments already exist or have passed.
 

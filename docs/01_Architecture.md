@@ -2,7 +2,7 @@
 
 Version 0.4 | 14 December 2026, New Zealand | Accepted design with clarified Edge authentication persistence; live provider features and PoC remain unimplemented
 
-Implementation status: [issue #8 scaffold and verification](development/verification.md) establish local role/configuration hosting only. The architecture below remains the target design.
+Implementation status: [IM-101 scaffold and verification](development/verification.md) establish local role/configuration hosting only. The architecture below remains the target design.
 
 ## 1. Decisions from the review
 

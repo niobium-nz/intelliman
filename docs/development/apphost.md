@@ -1,6 +1,6 @@
 # AppHost scaffold and offline Azure model
 
-This implements the AppHost portion of [issue #8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). It starts configuration-selected local Server processes or exports Azure resource definitions. Actual deployment is [issue #18 / IM-111](https://github.com/niobium-nz/intelliman/issues/18).
+This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. Actual deployment is [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
 
 ## Toolchain
 
