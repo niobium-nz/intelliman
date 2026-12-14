@@ -25,6 +25,10 @@ Both watchers are disabled locally. Startup needs no Azure or provider credentia
 
 See the [build guide](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
 
+## Review and completion
+
+Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the scaffold on feature pushes, pull requests to `main` and merged commits. Azure deployment remains separate work.
+
 ## Target deployment model
 
 | Role | Deployment | Ownership |
