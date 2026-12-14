@@ -4,11 +4,26 @@ Configurable intelligence capture, optional transformation and message dispatch 
 
 ## Status
 
-The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. Application implementation and the full hosting/provider PoC remain planned. A single public Facebook-provider read is preliminary evidence, not an end-to-end PoC result.
+The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [issue #8 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export. Live provider integrations and the full hosting/provider PoC remain planned. A single public Facebook-provider read is preliminary evidence, not an end-to-end PoC result.
+
+The owner confirmed Azure **West US 2 (`westus2`)** and resource prefix **`intelliman`** on 14 December 2026 (New Zealand). Operator identity and WhatsApp account/group selection are explicitly deferred. The [deployment input inventory](docs/development/deployment-inputs.md) keeps those decisions separate from pending subscriptions, resource bindings and Facebook-backend credentials. The local export takes explicit environment, prefix and location inputs; it does not deploy resources.
 
 The first production milestone is a small functional relay for original text and supported images. Reliability hardening, optional AI rewriting, group administration and operational improvements have separate later stages.
 
-## Deployment model
+## Local development
+
+Use .NET SDK `10.0.405` and Aspire CLI `17.0.1` on `PATH`; see the [tool bootstrap instructions](docs/development/build-and-run.md):
+
+```sh
+dotnet tool restore
+dotnet restore Intelliman.slnx --locked-mode
+dotnet build Intelliman.slnx --configuration Release --no-restore
+dotnet run --project src/Intelliman.Server --launch-profile Edge
+```
+
+The local host has both watchers disabled and needs no Azure or provider credentials. `/health` and `/alive` are health probes; Development-only `/scaffold` reports the selected role and explicitly shows that integrations are not active. The requested reusable Niobium container defaults are being developed in the framework; intelliman adoption awaits a verified published package release. See [build/run instructions](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [verified dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
+
+## Target deployment model
 
 | Role | Deployment | Ownership |
 | --- | --- | --- |
@@ -52,4 +67,4 @@ The [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1) recor
 
 The MVP has no outbox, per-target delivery ledger, custom retry framework, recovery sweep or performance gate. Partial fanout can duplicate earlier sends on broker redelivery, and interrupted writes can leave work unfinished. At-least-once recovery remains a later-stage objective.
 
-Start with [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8), then run the bounded proofs in [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9) and [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10) before the [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) baseline decision. The [issue index](docs/backlog/ISSUE_INDEX.md) maps planning keys to the actual GitHub issues.
+The [IM-101 (#8)](https://github.com/niobium-nz/intelliman/issues/8) scaffold and [confirmed and deferred deployment inputs](docs/development/deployment-inputs.md) prepare the bounded proofs in [IM-102 (#9)](https://github.com/niobium-nz/intelliman/issues/9) and [IM-103 (#10)](https://github.com/niobium-nz/intelliman/issues/10), followed by the [IM-104 (#11)](https://github.com/niobium-nz/intelliman/issues/11) baseline decision. The [issue index](docs/backlog/ISSUE_INDEX.md) maps planning keys to the actual GitHub issues.

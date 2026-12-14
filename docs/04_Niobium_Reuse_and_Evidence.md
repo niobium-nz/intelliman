@@ -4,6 +4,8 @@ Version 0.4 | 14 December 2026, New Zealand | Accepted intelliman conventions wi
 
 ## 1. Review scope and evidence baseline
 
+The source audit below describes the accepted design baseline. The subsequent [issue #8 dependency baseline](development/dependency-baseline.md) and [verification record](development/verification.md) record the actual published package restore, local build and tests for the scaffold; they do not imply completion of later integrations or deployment.
+
 The owner accepted this design for [niobium-nz/intelliman](https://github.com/niobium-nz/intelliman), including the smaller MVP and local Edge authentication exception. The repository was identified and inspected before the documentation change: it contained a README headed `intelliman`, with no application, repository AGENTS file or workflow installed at that baseline. Its ruleset list was empty and main was unprotected when inspected. The owner instruction establishes intelliman's name and accepted scope; the repository sources below establish the adopted Niobium conventions. Adoption does not mean a trusted CI harness, branch protection, packages or deployments already exist or have passed.
 
 This review uses the actual repository documentation, not only implementation examples. Default-branch commits were retrieved for the framework, Invoicing, Notification, AI, Agent Driver and DevOps. Their AGENTS files and relevant architecture, model, configuration, delivery, package and naming guides establish the conventions below. The original repository instructions govern their own projects; intelliman adopts the recorded architectural and delivery conventions through the accepted design. Documentation/issue tracking work is distinct from implementing the application or running the PoC.
@@ -45,7 +47,7 @@ Using Azure Table for ordinary application state is a direct fit for the existin
 | Domain and persistence contracts | Reuse Niobium.Abstractions GenericDomain, IDomainRepository, IRepository, EntityKey and registration conventions. Do not build a parallel intelliman repository framework. |
 | Application state in Azure Table | Reuse Niobium.Database.StorageTable and appropriate platform composition. AppHost provisions the explicitly configured tables. Use the installed adapter's actual create/update/ETag semantics. |
 | Photos and other media in Azure Blob | Reuse Niobium.File/IFileService and Niobium.File.Blob. Models own the container/name reference; provision containers through infrastructure and disable opportunistic creation on restricted access paths. |
-| Host composition and telemetry | Reuse the relevant Niobium.Platform modules/service defaults. Add explicit health endpoints and required role-specific configuration. Do not assume a Functions-only middleware or probe pattern automatically applies to a container host. |
+| Host composition and telemetry | Reuse the generic Niobium.Platform service defaults and OpenTelemetry setup. The requested container helpers add an explicit container-facing entry point and probe mapping; consumption awaits a published framework release. Functions-specific hosting remains in Niobium.Platform.Functions. |
 | Identity/operator access | Reuse verified Niobium authentication patterns where appropriate and add endpoint authorization at the host. Pairing/session credentials remain provider-side secrets; an authenticated principal alone is not authority for all operations. |
 | Messaging contracts and conventions | Preserve Niobium.Messaging domain-event and stable-envelope concepts while adding the required Dapr transport. Do not couple intelliman business code to Azure Service Bus SDK types. |
 | Edge authentication | Prefer WAHA vendor files on a persistent local Podman volume. Keep any necessary SQLite auth helper minimal and local to the application/provider boundary; do not create a new Niobium SQLite adapter for it. |
@@ -55,6 +57,12 @@ Using Azure Table for ordinary application state is a direct fit for the existin
 The existing data-access guides document that a domain initialization is not a persisted row, forced save is an upsert rather than an ETag update, event callbacks are not a transactional outbox, and Table/Blob/queue calls have distinct commit boundaries. Those facts must be represented honestly even when advanced recovery is deferred. They do not require building an outbox, claim protocol or reconciliation engine into the MVP. [N03] [N05] [N06]
 
 The Blob guide also records leading-slash naming, caller-owned returned streams, in-memory buffering, and separate upload/tag operations. Verify the simple image path against the consumed package and chosen access policy. A fake IFileService test is not evidence of real Azure permissions. [N05]
+
+### Container-host reassessment — 14 December 2026
+
+The current `Niobium.Platform.AddServiceDefaults()` is generic host infrastructure and already configures OpenTelemetry; it is not an Azure Functions-only API. Its inspected default-endpoint helper is Development-gated. The scaffold currently consumes the published package and maps its small HTTP probes explicitly. Preserve this historical source/package distinction. [N22]
+
+The owner requested a reusable framework improvement rather than continuing application-owned container defaults. Shared work targets `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()`, with `/health` for readiness and `/alive` for liveness. The new shared API is pending publication and intelliman adoption. The implementation is tracked in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11). Adoption must restore the actual published package and verify the consuming Server behavior; the open PR does not establish a published version. Do not substitute a local framework ProjectReference or an unpublished package pin. The same Server build still serves Edge, Dispatcher and the separately hosted future Preprocessor; this change does not add provider or deployment features.
 
 ## 4. Minimum shared extensions for the selected feature slice
 
@@ -90,7 +98,9 @@ Keep the reusable host infrastructure application agnostic and environment agnos
 | Service Bus namespace | `<prefix>-sb-<env>` |
 | Application storage account | `<prefix>std<env>` |
 
-The product/repository name is `intelliman`; application assemblies are `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server` and `Intelliman.AppHost`. Confirm the Azure service slug, compact prefix, region and container-app role abbreviations explicitly. Do not rename Niobium framework packages or infer resource names from another project. Bind existing resources by their actual identities where intended; renaming an existing resource is a migration. Functions package storage (`sts`) is not required merely because the other services use Functions. Separate preprocessor and dispatcher resources can use role-qualified names following the general pattern. [N11]
+The product/repository name is `intelliman`; application assemblies are `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server` and `Intelliman.AppHost`. The owner confirmed compact resource prefix `intelliman` and region West US 2 (`westus2`) on 14 December 2026 (New Zealand). The resulting namespace/storage export names are `intelliman-sb-test` / `intellimanstdtest` and `intelliman-sb-prod` / `intellimanstdprod`. These are model names; global availability, tenant/subscription, resource-group/runtime bindings and deployment permissions remain unverified. Final Container App role abbreviations belong to the deployment implementation. [N11]
+
+Operator identity and WhatsApp accounts/groups are owner-deferred; they are not required to continue the isolated scaffold or shared-framework work. Actual identities and grants remain required at their live PoC/pairing/posting gates. Do not rename Niobium framework packages or infer resource names from another project. Bind existing resources by actual identity where intended; renaming an existing resource is a migration. Functions package storage (`sts`) is not required merely because the other services use Functions. Separate Preprocessor and Dispatcher resources can use role-qualified names following the general pattern. The [current inventory](development/deployment-inputs.md) distinguishes confirmed, pending and deferred values.
 
 ## 6. Development, test, review and release conventions
 
@@ -109,7 +119,7 @@ The earlier commit-pinned AI source audit observed sensitive-content telemetry e
 
 Likewise, maintain the documented Table/Blob mapping, ETag, registration-lifetime, HTTP resilience and transport-settlement caveats in the design. Implement only what the active slice requires; when a capability is missing, fix the shared package and consume a real published release. An inherited SDK retry may still occur even when custom application retry is deferred, so document effective behavior instead of promising exactly one external attempt. [N01] [N03] [N05] [N06] [N18]
 
-No application package restore/build, trusted CI execution, Azure deployment or authenticated WhatsApp/Meta Graph account verification was performed by this documentation work. The intelliman repository's initial files and protection state were inspected as described above; other projects' documented delivery conventions are not evidence that intelliman has already installed them. The earlier design review separately made one bounded read through a public-data provider for CheckpointNZ; its [sanitized evidence](evidence/facebook-public-read.md) is recorded without treating it as the application PoC. The PoC must supply provider and hosting feasibility evidence. No inference here restores the old local post journal, shared on-premises sending gateway or Standard-tier infrastructure, and the Edge authentication exception creates no Niobium SQLite package requirement.
+The original documentation audit did not run an application package restore/build, trusted CI, Azure deployment or authenticated WhatsApp/Meta Graph account verification. Later isolated scaffold results are recorded separately in [scaffold verification](development/verification.md). The intelliman repository's initial files and protection state were inspected as described above; other projects' documented delivery conventions are not evidence that intelliman has already installed them. The earlier design review separately made one bounded read through a public-data provider for CheckpointNZ; its [sanitized evidence](evidence/facebook-public-read.md) is recorded without treating it as the application PoC. The PoC must supply provider and hosting feasibility evidence. No inference here restores the old local post journal, shared on-premises sending gateway or Standard-tier infrastructure, and the Edge authentication exception creates no Niobium SQLite package requirement.
 
 ## Sources
 
@@ -134,6 +144,7 @@ No application package restore/build, trusted CI execution, Azure deployment or 
 - N19: [Store Dapr consumer precedent](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Host/Controllers/OrderSettledEventConsumer.cs)
 - N20: [Invoicing delivery and operations](https://github.com/niobium-nz/Niobium.Invoicing/blob/974a435e3ac07896a0452df20d1731d50b137c53/docs/delivery-and-operations.md)
 - N21: [Framework release line](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/.github/nuget-version)
+- N22: [Niobium generic service defaults and default endpoints](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/Niobium.Platform/ServiceDefaultsExtensions.cs)
 
 [N01]: https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/docs/architecture-and-conventions.md
 [N02]: https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/docs/model-contracts.md
@@ -156,3 +167,5 @@ No application package restore/build, trusted CI execution, Azure deployment or 
 [N19]: https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Host/Controllers/OrderSettledEventConsumer.cs
 [N20]: https://github.com/niobium-nz/Niobium.Invoicing/blob/974a435e3ac07896a0452df20d1731d50b137c53/docs/delivery-and-operations.md
 [N21]: https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/.github/nuget-version
+
+[N22]: https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/Niobium.Platform/ServiceDefaultsExtensions.cs

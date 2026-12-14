@@ -1,6 +1,8 @@
 # intelliman: Architecture
 
-Version 0.4 | 14 December 2026, New Zealand | Accepted design with clarified Edge authentication persistence; application and PoC remain unimplemented
+Version 0.4 | 14 December 2026, New Zealand | Accepted design with clarified Edge authentication persistence; live provider features and PoC remain unimplemented
+
+Implementation status: [issue #8 scaffold and verification](development/verification.md) establish local role/configuration hosting only. The architecture below remains the target design.
 
 ## 1. Decisions from the review
 
@@ -132,7 +134,7 @@ Niobium typed queues use lowercase CLR command names. MVP uses `DispatchPostComm
 
 MVP needs one application queue per environment, without recovery, custom failure or administration queues. Built-in broker redelivery/dead-letter behavior still exists. Deferring custom retries does not make the transport exactly once. Image bytes remain in Blob and queue envelopes contain references.
 
-Basic's operation billing does not make the whole solution cost-free while idle. Persistent storage, registry, monitoring and any future cron-active compute windows retain their own charges. No monetary estimate is asserted without region and workload inputs.
+Basic's operation billing does not make the whole solution cost-free while idle. Persistent storage, registry, monitoring and any future cron-active compute windows retain their own charges. The region is confirmed as West US 2 (`westus2`); a monetary estimate still requires the workload and selected resource footprint.
 
 ## 6. Configurable source watchers
 
@@ -202,4 +204,8 @@ The eight-item MVP follows four feasibility items. Hardening, AI and administrat
 
 Apply Contracts/Core/Server ownership, model-owned identities and Blob references, business-named Table keys, rich domains and shared adapters. Follow documented queue/resource naming, environment-scoped purpose names, TEST-to-TEST/PROD-to-PROD isolation, published package verification and the existing feature-branch/review/deployment process. The evidence document records exact commits and separates conventions from Functions-specific scripts that should not be copied into ACA.
 
-The repository and project name are confirmed as `niobium-nz/intelliman` and `intelliman`. Inputs still needed: the PoC-selected Facebook backend and verified ongoing access for the confirmed public-Page scope; Azure naming values; actual accounts/groups; region/existing resources; operator identity; and the Azure sender persistence/ownership recipe proven by PoC. The bounded public-Page discovery read is recorded separately; the application, authenticated WhatsApp sessions and production infrastructure have not been tested by this design revision.
+The repository and project name are confirmed as `niobium-nz/intelliman` and `intelliman`. On 14 December 2026 (New Zealand), the owner also confirmed resource prefix `intelliman` and Azure region West US 2 (`westus2`). TEST and PROD remain isolated; those choices define export-model naming and location, not existing resources or verified access.
+
+Operator identity and WhatsApp reader/sender account and group selection are explicitly deferred by the owner. Remaining live-work prerequisites include tenant/subscription and actual resource bindings/grants, the PoC-selected Facebook backend and verified application access/Page mapping, and the proven Azure sender persistence/ownership recipe. The [deployment input inventory](development/deployment-inputs.md) records these statuses without inventing identities or credentials.
+
+The bounded public-Page discovery read and subsequent [scaffold verification](development/verification.md) are separate evidence. Neither establishes authenticated WhatsApp sessions, deployed TEST/PROD infrastructure or completion of the mandatory provider/hosting PoC.

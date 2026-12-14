@@ -1,0 +1,65 @@
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.Azure;
+
+namespace Intelliman.AppHost;
+
+internal static class AzureModelExporter
+{
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true
+    };
+
+    public static async Task ExportAsync(IDistributedApplicationBuilder builder, AppHostOptions options)
+    {
+        if (!options.IsExport)
+        {
+            throw new ArgumentException("An Azure model export directory is required.", nameof(options));
+        }
+
+        // Template generation is local. Do not Build/Run/Start this model: Azure
+        // provisioning and the eventual deployment pipeline belong to IM-111.
+        var templates = builder.Resources.OfType<AzureBicepResource>()
+            .Select(resource => new
+            {
+                FileName = $"{resource.Name}.bicep",
+                Content = resource.GetBicepTemplateString()
+            })
+            .ToArray();
+
+        Directory.CreateDirectory(options.ExportDirectory!);
+        foreach (var template in templates)
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(options.ExportDirectory!, template.FileName),
+                template.Content);
+        }
+
+        var description = new
+        {
+            Scope = "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
+            options.Environment,
+            options.Prefix,
+            AzureLocation = options.Location,
+            ServiceBusNamespace = $"{options.Prefix}-sb-{options.Environment.ToLowerInvariant()}",
+            ServiceBusTier = "Basic",
+            Queues = options.IncludePreprocessor
+                ? new[] { AppHostComposition.DispatchQueue, AppHostComposition.PreprocessQueue }
+                : [AppHostComposition.DispatchQueue],
+            StorageAccount = $"{options.Prefix}std{options.Environment.ToLowerInvariant()}",
+            MediaContainer = AppHostComposition.MediaContainer,
+            ApplicationTableNames = new[] { "SourceObservations", "FacebookPollProgress" },
+            TableCreation = "Table service is modeled. Individual application tables are reserved names, not created by this scaffold.",
+            IndependentRoles = options.IncludePreprocessor
+                ? new[] { "Edge", "Dispatcher", "Preprocessor" }
+                : ["Edge", "Dispatcher"],
+            Deferred = new[] { "Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows" },
+            Templates = templates.Select(template => template.FileName).ToArray()
+        };
+
+        await File.WriteAllTextAsync(
+            Path.Combine(options.ExportDirectory!, "model.json"),
+            JsonSerializer.Serialize(description, SerializerOptions));
+    }
+}

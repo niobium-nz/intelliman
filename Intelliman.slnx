@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Intelliman.Contracts/Intelliman.Contracts.csproj" />
+    <Project Path="src/Intelliman.Core/Intelliman.Core.csproj" />
+    <Project Path="src/Intelliman.Server/Intelliman.Server.csproj" />
+    <Project Path="src/Intelliman.AppHost/Intelliman.AppHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Intelliman.Core.Tests/Intelliman.Core.Tests.csproj" />
+    <Project Path="tests/Intelliman.Server.Tests/Intelliman.Server.Tests.csproj" />
+    <Project Path="tests/Intelliman.AppHost.Tests/Intelliman.AppHost.Tests.csproj" />
+  </Folder>
+</Solution>

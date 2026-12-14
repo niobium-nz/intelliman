@@ -1,0 +1,63 @@
+using Aspire.Hosting;
+
+namespace Intelliman.AppHost;
+
+internal static class AppHostEntryPoint
+{
+    internal const string Usage = """
+        intelliman AppHost — issue #8 scaffold
+
+        Local process-only roles, with providers disabled:
+          dotnet run --project src/Intelliman.AppHost
+          dotnet run --project src/Intelliman.AppHost -- --include-preprocessor
+
+        Export Azure resource definitions without deploying or starting resources:
+          dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll --export-azure-model <directory> --environment TEST|PROD --prefix intelliman --location westus2
+
+        Add --include-preprocessor to model the separate future role and its queue.
+        The prefix must contain 3–15 lowercase letters or digits, starting with a letter.
+        Prefix, location and TEST/PROD are explicit inputs; there are no Azure export defaults.
+        Owner-confirmed prefix/region: intelliman / westus2. No subscription or account is selected.
+        Actual deployment, providers, Dapr, WAHA and scaling belong to later issues.
+        """;
+
+    public static async Task<int> RunAsync(string[] arguments)
+    {
+        AppHostOptions options;
+        try
+        {
+            options = AppHostOptions.Parse(arguments);
+        }
+        catch (ArgumentException exception)
+        {
+            await Console.Error.WriteLineAsync(exception.Message);
+            return 2;
+        }
+
+        if (options.ShowHelp)
+        {
+            await Console.Out.WriteLineAsync(Usage);
+            return 0;
+        }
+
+        IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+        {
+            Args = [],
+            AssemblyName = typeof(AppHostEntryPoint).Assembly.GetName().Name,
+            DisableDashboard = true
+        });
+
+        AppHostComposition.Configure(builder, options);
+
+        if (options.IsExport)
+        {
+            await AzureModelExporter.ExportAsync(builder, options);
+            await Console.Out.WriteLineAsync($"Exported resource definitions to {options.ExportDirectory}. No resources were deployed or started.");
+            return 0;
+        }
+
+        await using DistributedApplication application = builder.Build();
+        await application.RunAsync();
+        return 0;
+    }
+}

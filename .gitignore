@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/TestResults/
+artifacts/
+.vs/
+.idea/
+.aspire/
+*.user
+*.suo
+*.local.json
+.env
+.env.*
+!.env.example
+!*.env.example
