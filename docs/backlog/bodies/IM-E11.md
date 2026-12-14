@@ -10,14 +10,14 @@ Track this epic and all its children in niobium-nz/intelliman. Implementation ma
 
 ## Child work
 
-- [ ] [IM-105](https://github.com/niobium-nz/intelliman/issues/12): Add the minimum shared Dapr queue adapter
-- [ ] [IM-106](https://github.com/niobium-nz/intelliman/issues/13): Add the minimum shared WAHA session and posting client
-- [ ] [IM-107](https://github.com/niobium-nz/intelliman/issues/14): Compose source-neutral contracts, Table/Blob storage and host profiles
-- [ ] [IM-108](https://github.com/niobium-nz/intelliman/issues/15): Capture live WhatsApp text and images on the optional edge watcher
-- [ ] [IM-109](https://github.com/niobium-nz/intelliman/issues/16): Poll Page-authored posts from configured public Facebook Pages
-- [ ] [IM-110](https://github.com/niobium-nz/intelliman/issues/17): Post original content using the Azure-owned WhatsApp sender
-- [ ] [IM-111](https://github.com/niobium-nz/intelliman/issues/18): Deploy the small Basic-tier topology with Niobium TEST/PROD conventions
-- [ ] [IM-112](https://github.com/niobium-nz/intelliman/issues/19): Verify the functional MVP and release the first production pilot
+- [ ] [IM-105](https://github.com/niobium-nz/intelliman/issues/11): Add the minimum shared Dapr queue adapter
+- [ ] [IM-106](https://github.com/niobium-nz/intelliman/issues/12): Add the minimum shared WAHA session and posting client
+- [ ] [IM-107](https://github.com/niobium-nz/intelliman/issues/13): Compose source-neutral contracts, Table/Blob storage and host profiles
+- [ ] [IM-108](https://github.com/niobium-nz/intelliman/issues/14): Capture live WhatsApp text and images on the optional edge watcher
+- [ ] [IM-109](https://github.com/niobium-nz/intelliman/issues/15): Poll Page-authored posts from configured public Facebook Pages
+- [ ] [IM-110](https://github.com/niobium-nz/intelliman/issues/16): Post original content using the Azure-owned WhatsApp sender
+- [ ] [IM-111](https://github.com/niobium-nz/intelliman/issues/17): Deploy the small Basic-tier topology with Niobium TEST/PROD conventions
+- [ ] [IM-112](https://github.com/niobium-nz/intelliman/issues/18): Verify the functional MVP and release the first production pilot
 
 ## Completion gate
 
@@ -29,6 +29,6 @@ This is a normal epic tracking issue. Use its checklist and linked dependency bo
 
 ---
 
-Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242/docs/README.md) · [documentation PR #1](https://github.com/niobium-nz/intelliman/pull/1). Implementation remains planned until acceptance evidence is recorded.
+Design baseline: [intelliman v0.4](https://github.com/niobium-nz/intelliman/blob/462fcd57358296b9e3a14564d55adb4e34c7c218/docs/README.md) · [design commit](https://github.com/niobium-nz/intelliman/commit/462fcd57358296b9e3a14564d55adb4e34c7c218). Implementation remains planned until acceptance evidence is recorded.
 
 <!-- intelliman-planning-key: IM-E11 -->

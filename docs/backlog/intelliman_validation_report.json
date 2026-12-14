@@ -63,7 +63,7 @@
   "v02_retirement_keys": 45,
   "v03_renamed_keys": 32,
   "github_numbers_inferred": false,
-  "github_mappings": "All 32 populated from creation receipts and verified against remote issue bodies",
+  "github_mappings": "Matched 32 GitHub issues by planning key and title. Local templates use the design commit in the current repository.",
   "native_milestones_or_relationships_asserted": false,
   "pending_companion_documents": [],
   "known_invalid_anchors": [],
@@ -73,10 +73,7 @@
   "issue_bodies_match_catalogue": true,
   "old_branding_in_active_content": false,
   "remote_open_issues_verified": 32,
-  "remote_body_matches_verified": 32,
-  "labels_verified": true,
-  "documentation_pr": {
-    "number": 1,
-    "url": "https://github.com/niobium-nz/intelliman/pull/1"
-  }
+  "documentation_pr": null,
+  "source_docs_commit": "462fcd57358296b9e3a14564d55adb4e34c7c218",
+  "remote_body_comparison": "Local templates exclude follow-up evidence and replace legacy design links."
 }

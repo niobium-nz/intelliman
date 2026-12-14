@@ -2,269 +2,266 @@
   "project": "intelliman",
   "design_version": "0.4",
   "repository": "niobium-nz/intelliman",
-  "documentation_pr": {
-    "number": 1,
-    "url": "https://github.com/niobium-nz/intelliman/pull/1"
-  },
-  "source_docs_commit": "c9bab1503c8af3c0fab088e37485f829c98b71c0bd6467fe33301956b9d53242",
+  "documentation_pr": null,
+  "source_docs_commit": "462fcd57358296b9e3a14564d55adb4e34c7c218",
   "recorded_on": "2026-12-14",
-  "note": "Actual created open issues; implementation is planned. Stage relationships are epic checklists/body links, not native milestones, sub-issues or dependency objects.",
+  "note": "Live intelliman tracker numbers matched by planning key and title after repository migration. Stage relationships use epic checklists and body links.",
   "issues": [
     {
       "planning_key": "IM-E10",
-      "number": 2,
-      "url": "https://github.com/niobium-nz/intelliman/issues/2",
+      "number": 1,
+      "url": "https://github.com/niobium-nz/intelliman/issues/1",
       "title": "[IM-E10] M0 - Core feasibility and inputs",
       "state": "open",
-      "created_at": "2026-12-13T12:34:56Z"
+      "created_at": "2026-12-14T07:18:28Z"
     },
     {
       "planning_key": "IM-E11",
-      "number": 3,
-      "url": "https://github.com/niobium-nz/intelliman/issues/3",
+      "number": 2,
+      "url": "https://github.com/niobium-nz/intelliman/issues/2",
       "title": "[IM-E11] M1 - Small production MVP",
       "state": "open",
-      "created_at": "2026-12-13T12:35:02Z"
+      "created_at": "2026-12-14T07:18:41Z"
     },
     {
       "planning_key": "IM-E12",
-      "number": 4,
-      "url": "https://github.com/niobium-nz/intelliman/issues/4",
+      "number": 3,
+      "url": "https://github.com/niobium-nz/intelliman/issues/3",
       "title": "[IM-E12] M2 - Reliability and recovery after MVP",
       "state": "open",
-      "created_at": "2026-12-13T12:35:07Z"
+      "created_at": "2026-12-14T07:18:47Z"
     },
     {
       "planning_key": "IM-E13",
-      "number": 5,
-      "url": "https://github.com/niobium-nz/intelliman/issues/5",
+      "number": 4,
+      "url": "https://github.com/niobium-nz/intelliman/issues/4",
       "title": "[IM-E13] M3 - Optional OpenAI preprocessing",
       "state": "open",
-      "created_at": "2026-12-13T12:35:14Z"
+      "created_at": "2026-12-14T07:18:50Z"
     },
     {
       "planning_key": "IM-E14",
-      "number": 6,
-      "url": "https://github.com/niobium-nz/intelliman/issues/6",
+      "number": 5,
+      "url": "https://github.com/niobium-nz/intelliman/issues/5",
       "title": "[IM-E14] M4 - Group administration",
       "state": "open",
-      "created_at": "2026-12-13T12:35:20Z"
+      "created_at": "2026-12-14T07:18:55Z"
     },
     {
       "planning_key": "IM-E15",
-      "number": 7,
-      "url": "https://github.com/niobium-nz/intelliman/issues/7",
+      "number": 6,
+      "url": "https://github.com/niobium-nz/intelliman/issues/6",
       "title": "[IM-E15] M5 - Operational improvements",
       "state": "open",
-      "created_at": "2026-12-13T12:35:25Z"
+      "created_at": "2026-12-14T07:19:01Z"
     },
     {
       "planning_key": "IM-101",
-      "number": 8,
-      "url": "https://github.com/niobium-nz/intelliman/issues/8",
+      "number": 7,
+      "url": "https://github.com/niobium-nz/intelliman/issues/7",
       "title": "[IM-101] Confirm deployment inputs and scaffold the intelliman solution",
       "state": "open",
-      "created_at": "2026-12-13T12:35:31Z"
+      "created_at": "2026-12-14T07:19:09Z"
     },
     {
       "planning_key": "IM-102",
-      "number": 9,
-      "url": "https://github.com/niobium-nz/intelliman/issues/9",
+      "number": 8,
+      "url": "https://github.com/niobium-nz/intelliman/issues/8",
       "title": "[IM-102] Prove Azure-owned WAHA authentication and scale-to-zero persistence",
       "state": "open",
-      "created_at": "2026-12-13T12:35:35Z"
+      "created_at": "2026-12-14T07:19:15Z"
     },
     {
       "planning_key": "IM-103",
-      "number": 10,
-      "url": "https://github.com/niobium-nz/intelliman/issues/10",
+      "number": 9,
+      "url": "https://github.com/niobium-nz/intelliman/issues/9",
       "title": "[IM-103] Prove Basic queues, independent cloud roles and Facebook-only capture",
       "state": "open",
-      "created_at": "2026-12-13T12:35:41Z"
+      "created_at": "2026-12-14T07:19:20Z"
     },
     {
       "planning_key": "IM-104",
-      "number": 11,
-      "url": "https://github.com/niobium-nz/intelliman/issues/11",
+      "number": 10,
+      "url": "https://github.com/niobium-nz/intelliman/issues/10",
       "title": "[IM-104] Accept the core PoC and freeze the functional MVP baseline",
       "state": "open",
-      "created_at": "2026-12-13T12:35:50Z"
+      "created_at": "2026-12-14T07:19:25Z"
     },
     {
       "planning_key": "IM-105",
-      "number": 12,
-      "url": "https://github.com/niobium-nz/intelliman/issues/12",
+      "number": 11,
+      "url": "https://github.com/niobium-nz/intelliman/issues/11",
       "title": "[IM-105] Add the minimum shared Dapr queue adapter",
       "state": "open",
-      "created_at": "2026-12-13T12:35:57Z"
+      "created_at": "2026-12-14T07:19:29Z"
     },
     {
       "planning_key": "IM-106",
-      "number": 13,
-      "url": "https://github.com/niobium-nz/intelliman/issues/13",
+      "number": 12,
+      "url": "https://github.com/niobium-nz/intelliman/issues/12",
       "title": "[IM-106] Add the minimum shared WAHA session and posting client",
       "state": "open",
-      "created_at": "2026-12-13T12:36:04Z"
+      "created_at": "2026-12-14T07:19:36Z"
     },
     {
       "planning_key": "IM-107",
-      "number": 14,
-      "url": "https://github.com/niobium-nz/intelliman/issues/14",
+      "number": 13,
+      "url": "https://github.com/niobium-nz/intelliman/issues/13",
       "title": "[IM-107] Compose source-neutral contracts, Table/Blob storage and host profiles",
       "state": "open",
-      "created_at": "2026-12-13T12:36:10Z"
+      "created_at": "2026-12-14T07:19:40Z"
     },
     {
       "planning_key": "IM-108",
-      "number": 15,
-      "url": "https://github.com/niobium-nz/intelliman/issues/15",
+      "number": 14,
+      "url": "https://github.com/niobium-nz/intelliman/issues/14",
       "title": "[IM-108] Capture live WhatsApp text and images on the optional edge watcher",
       "state": "open",
-      "created_at": "2026-12-13T12:36:15Z"
+      "created_at": "2026-12-14T07:19:49Z"
     },
     {
       "planning_key": "IM-109",
-      "number": 16,
-      "url": "https://github.com/niobium-nz/intelliman/issues/16",
+      "number": 15,
+      "url": "https://github.com/niobium-nz/intelliman/issues/15",
       "title": "[IM-109] Poll Page-authored posts from configured public Facebook Pages",
       "state": "open",
-      "created_at": "2026-12-13T12:36:19Z"
+      "created_at": "2026-12-14T07:20:00Z"
     },
     {
       "planning_key": "IM-110",
-      "number": 17,
-      "url": "https://github.com/niobium-nz/intelliman/issues/17",
+      "number": 16,
+      "url": "https://github.com/niobium-nz/intelliman/issues/16",
       "title": "[IM-110] Post original content using the Azure-owned WhatsApp sender",
       "state": "open",
-      "created_at": "2026-12-13T12:36:29Z"
+      "created_at": "2026-12-14T07:20:13Z"
     },
     {
       "planning_key": "IM-111",
-      "number": 18,
-      "url": "https://github.com/niobium-nz/intelliman/issues/18",
+      "number": 17,
+      "url": "https://github.com/niobium-nz/intelliman/issues/17",
       "title": "[IM-111] Deploy the small Basic-tier topology with Niobium TEST/PROD conventions",
       "state": "open",
-      "created_at": "2026-12-13T12:36:33Z"
+      "created_at": "2026-12-14T07:20:18Z"
     },
     {
       "planning_key": "IM-112",
-      "number": 19,
-      "url": "https://github.com/niobium-nz/intelliman/issues/19",
+      "number": 18,
+      "url": "https://github.com/niobium-nz/intelliman/issues/18",
       "title": "[IM-112] Verify the functional MVP and release the first production pilot",
       "state": "open",
-      "created_at": "2026-12-13T12:36:39Z"
+      "created_at": "2026-12-14T07:20:22Z"
     },
     {
       "planning_key": "IM-113",
-      "number": 20,
-      "url": "https://github.com/niobium-nz/intelliman/issues/20",
+      "number": 19,
+      "url": "https://github.com/niobium-nz/intelliman/issues/19",
       "title": "[IM-113] Add cloud persistence and outboxes for reliable handoffs",
       "state": "open",
-      "created_at": "2026-12-13T12:36:44Z"
+      "created_at": "2026-12-14T07:20:28Z"
     },
     {
       "planning_key": "IM-114",
-      "number": 21,
-      "url": "https://github.com/niobium-nz/intelliman/issues/21",
+      "number": 20,
+      "url": "https://github.com/niobium-nz/intelliman/issues/20",
       "title": "[IM-114] Add per-target delivery records and bounded uncertain-send recovery",
       "state": "open",
-      "created_at": "2026-12-13T12:36:48Z"
+      "created_at": "2026-12-14T07:20:32Z"
     },
     {
       "planning_key": "IM-115",
-      "number": 22,
-      "url": "https://github.com/niobium-nz/intelliman/issues/22",
+      "number": 21,
+      "url": "https://github.com/niobium-nz/intelliman/issues/21",
       "title": "[IM-115] Add source history reconciliation and outage-gap reporting",
       "state": "open",
-      "created_at": "2026-12-13T12:36:54Z"
+      "created_at": "2026-12-14T07:20:38Z"
     },
     {
       "planning_key": "IM-116",
-      "number": 23,
-      "url": "https://github.com/niobium-nz/intelliman/issues/23",
+      "number": 22,
+      "url": "https://github.com/niobium-nz/intelliman/issues/22",
       "title": "[IM-116] Add bounded retries and explicit Basic-tier dead-letter handling",
       "state": "open",
-      "created_at": "2026-12-13T12:36:58Z"
+      "created_at": "2026-12-14T07:20:43Z"
     },
     {
       "planning_key": "IM-117",
-      "number": 24,
-      "url": "https://github.com/niobium-nz/intelliman/issues/24",
+      "number": 23,
+      "url": "https://github.com/niobium-nz/intelliman/issues/23",
       "title": "[IM-117] Schedule cloud-owned recovery independently of the edge",
       "state": "open",
-      "created_at": "2026-12-13T12:37:02Z"
+      "created_at": "2026-12-14T07:20:52Z"
     },
     {
       "planning_key": "IM-118",
-      "number": 25,
-      "url": "https://github.com/niobium-nz/intelliman/issues/25",
+      "number": 24,
+      "url": "https://github.com/niobium-nz/intelliman/issues/24",
       "title": "[IM-118] Add basic operator recovery status and durable session notifications",
       "state": "open",
-      "created_at": "2026-12-13T12:37:07Z"
+      "created_at": "2026-12-14T07:20:57Z"
     },
     {
       "planning_key": "IM-119",
-      "number": 26,
-      "url": "https://github.com/niobium-nz/intelliman/issues/26",
+      "number": 25,
+      "url": "https://github.com/niobium-nz/intelliman/issues/25",
       "title": "[IM-119] Prepare the shared Niobium AI adapter for controlled rewriting",
       "state": "open",
-      "created_at": "2026-12-13T12:37:13Z"
+      "created_at": "2026-12-14T07:21:01Z"
     },
     {
       "planning_key": "IM-120",
-      "number": 27,
-      "url": "https://github.com/niobium-nz/intelliman/issues/27",
+      "number": 26,
+      "url": "https://github.com/niobium-nz/intelliman/issues/26",
       "title": "[IM-120] Add the separately hosted preprocessor and versioned rewrite output",
       "state": "open",
-      "created_at": "2026-12-13T12:37:18Z"
+      "created_at": "2026-12-14T07:22:46Z"
     },
     {
       "planning_key": "IM-121",
-      "number": 28,
-      "url": "https://github.com/niobium-nz/intelliman/issues/28",
+      "number": 27,
+      "url": "https://github.com/niobium-nz/intelliman/issues/27",
       "title": "[IM-121] Verify and release optional AI preprocessing",
       "state": "open",
-      "created_at": "2026-12-13T12:37:23Z"
+      "created_at": "2026-12-14T07:22:50Z"
     },
     {
       "planning_key": "IM-122",
-      "number": 29,
-      "url": "https://github.com/niobium-nz/intelliman/issues/29",
+      "number": 28,
+      "url": "https://github.com/niobium-nz/intelliman/issues/28",
       "title": "[IM-122] Extend the shared WAHA client for group queries and administration",
       "state": "open",
-      "created_at": "2026-12-13T12:37:29Z"
+      "created_at": "2026-12-14T07:22:55Z"
     },
     {
       "planning_key": "IM-123",
-      "number": 30,
-      "url": "https://github.com/niobium-nz/intelliman/issues/30",
+      "number": 29,
+      "url": "https://github.com/niobium-nz/intelliman/issues/29",
       "title": "[IM-123] Add authorized group queries and audited membership commands",
       "state": "open",
-      "created_at": "2026-12-13T12:37:34Z"
+      "created_at": "2026-12-14T07:23:01Z"
     },
     {
       "planning_key": "IM-124",
-      "number": 31,
-      "url": "https://github.com/niobium-nz/intelliman/issues/31",
+      "number": 30,
+      "url": "https://github.com/niobium-nz/intelliman/issues/30",
       "title": "[IM-124] Verify and release group administration",
       "state": "open",
-      "created_at": "2026-12-13T12:37:39Z"
+      "created_at": "2026-12-14T07:23:04Z"
     },
     {
       "planning_key": "IM-125",
-      "number": 32,
-      "url": "https://github.com/niobium-nz/intelliman/issues/32",
+      "number": 31,
+      "url": "https://github.com/niobium-nz/intelliman/issues/31",
       "title": "[IM-125] Add an operator dashboard for source, delivery and session inspection",
       "state": "open",
-      "created_at": "2026-12-13T12:37:44Z"
+      "created_at": "2026-12-14T07:23:11Z"
     },
     {
       "planning_key": "IM-126",
-      "number": 33,
-      "url": "https://github.com/niobium-nz/intelliman/issues/33",
+      "number": 32,
+      "url": "https://github.com/niobium-nz/intelliman/issues/32",
       "title": "[IM-126] Measure capacity and establish lifecycle operations for the deployed relay",
       "state": "open",
-      "created_at": "2026-12-13T12:37:49Z"
+      "created_at": "2026-12-14T07:23:18Z"
     }
   ]
 }
