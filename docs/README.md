@@ -15,7 +15,7 @@ Acceptance is a design decision. The [scaffold verification](development/verific
 - [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
 - [Verification](development/verification.md): test/coverage results and execution limits.
 - [Deployment inputs](development/deployment-inputs.md): confirmed choices and actual identifiers/access still pending.
-- [Issue #8 scope](development/issue-8-scope.md): acceptance boundary and ownership of later work.
+- [IM-101 scope](development/im-101-scope.md): acceptance boundary and ownership of later work.
 
 ## Design and implementation documents
 
@@ -27,7 +27,7 @@ Acceptance is a design decision. The [scaffold verification](development/verific
 | [04: Niobium reuse, conventions and evidence](04_Niobium_Reuse_and_Evidence.md) | Commit-pinned repository conventions, shared functionality, required extensions and evidence limits. |
 | [05: Feature development plan](05_Feature_Development_Plan.md) | Issue-ready implementation work, dependencies, acceptance and requirement traceability. |
 | [06: Decisions and conversation context](06_Decisions_and_Conversation_Context.md) | Accepted decisions and scope clarifications that explain the current design. |
-| [GitHub issue index](backlog/ISSUE_INDEX.md) | Actual links to all 26 development issues and six stage trackers, with dependencies. |
+| [GitHub issues](https://github.com/niobium-nz/intelliman/issues) | Search by planning key. The [original issue index](backlog/ISSUE_INDEX.md) uses earlier issue numbers. |
 | [Configuration examples](examples/README.md) | Illustrative role, provider, storage and scaling settings; not a runnable release. |
 | [Facebook discovery evidence](evidence/facebook-public-read.md) | Sanitized observation from the bounded CheckpointNZ public-provider read and the untested capabilities. |
 
@@ -43,7 +43,7 @@ Facebook source scope is public third-party Pages and their own published posts,
 
 ## Delivery and evidence boundaries
 
-The plan contains six epics and 26 work items, identified as `IM-101` through `IM-126`. Four feasibility items precede eight production MVP items; six reliability, three AI, three administration and two operational items follow. All 32 trackers have been created and verified. These stable planning keys are distinct from GitHub issue numbers; the issue index and creation mapping record the actual tracking objects.
+The plan contains six epics and 26 work items, identified as `IM-101` through `IM-126`. Four feasibility items precede eight production MVP items; six reliability, three AI, three administration and two operational items follow. The scaffold is tracked in [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7).
 
 The MVP is functional forwarding with isolated TEST and PROD, normal authentication, configured target authorization and truthful callback outcomes. Outbox, per-target delivery records, custom retry, recovery scheduling, email, performance engineering and comprehensive outage guarantees remain later work. Post ordering and loop prevention are not requirements.
 

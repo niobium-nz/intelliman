@@ -1,10 +1,9 @@
 using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Hosting;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Niobium.Platform;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
-builder.AddServiceDefaults();
+builder.AddContainerServiceDefaults();
 
 builder.Services.AddSingleton(serviceProvider =>
 {
@@ -40,11 +39,7 @@ builder.Services.AddSingleton(serviceProvider =>
 WebApplication app = builder.Build();
 HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
-app.MapHealthChecks("/health");
-app.MapHealthChecks("/alive", new HealthCheckOptions
-{
-    Predicate = registration => registration.Tags.Contains("live")
-});
+app.MapContainerHealthEndpoints();
 
 if (app.Environment.IsDevelopment())
 {

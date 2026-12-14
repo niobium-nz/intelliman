@@ -1,8 +1,8 @@
-# Issue #8: scaffold scope and verification
+# IM-101 scaffold scope and verification
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8) | Feasibility reference: F01 | Design baseline: v0.4
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Feasibility reference: F01 | Design baseline: v0.4
 
-Issue #8 establishes a locally buildable application skeleton and a concrete inventory of confirmed, pending and owner-deferred deployment inputs. It does not perform the live hosting/provider PoC or install the Azure delivery workflow. The [input inventory](deployment-inputs.md) keeps unanswered environment/account questions visible without substituting fictional values.
+IM-101 establishes a locally buildable application skeleton and a concrete inventory of confirmed, pending and owner-deferred deployment inputs. It does not perform the live hosting/provider PoC or install the Azure delivery workflow. The [input inventory](deployment-inputs.md) keeps unanswered environment/account questions visible without substituting fictional values.
 
 ## 1. The small implementation boundary
 
@@ -16,11 +16,11 @@ Issue #8 establishes a locally buildable application skeleton and a concrete inv
 | Nonsecret deployment/account inventory | Owner-confirmed `westus2`/`intelliman`, explicitly deferred operator/WhatsApp selections and pending Azure/Facebook access remain distinct, including the manual administrator inventory. |
 | Local tests for meaningful implemented behavior | Exercise configuration/registration boundaries and invalid input handling without copying future provider workflows into this issue. |
 
-The selected scaffold baseline is .NET SDK `10.0.405`, with published `Niobium.Platform` `5.0.0` verified against its source. The committed SDK/package/project files and the implementation's package-verification record are authoritative for the complete dependency set. Selecting a version is distinct from recording a successful restore/build of this change.
+The scaffold uses .NET SDK `10.0.405` and the published `Niobium.Platform` `5.0.94` package. See the [dependency baseline](dependency-baseline.md) for the source revision and the [verification record](verification.md) for restore, build and test results.
 
 On 14 December 2026 (New Zealand), the owner confirmed West US 2 (`westus2`) and resource prefix `intelliman`, and deferred operator identity and WhatsApp account/group selection. These inputs are recorded in the [inventory](deployment-inputs.md). The explicit export carries the selected region into both Azure resources, while actual Azure identifiers and access remain separate prerequisites for later live work.
 
-The requested Niobium container-default APIs must be implemented and published in the shared framework before intelliman adopts them. This change records that dependency; it does not claim consumption of unpublished APIs or replace the published package with local source.
+All three roles use the shared container defaults. The Server tests check readiness and liveness independently without contacting external providers.
 
 ### Local configuration
 
@@ -32,16 +32,16 @@ Do not add real Azure endpoints, an operator principal, a provider token or a WA
 
 | Owner | Work that this scaffold does not claim |
 | --- | --- |
-| [#9 / IM-102](https://github.com/niobium-nz/intelliman/issues/9) | Azure WAHA pairing, storage suitability, valid-session resume and whole-runtime ownership. |
-| [#10 / IM-103](https://github.com/niobium-nz/intelliman/issues/10) | Actual Service Bus Basic/Dapr activation, the joint cold-start-to-send proof, separately hosted role harness and real source access. |
-| [#11 / IM-104](https://github.com/niobium-nz/intelliman/issues/11) | Accepting the live core PoC and selecting the tested hosting/provider baseline. |
-| [#12 / IM-105](https://github.com/niobium-nz/intelliman/issues/12) | Shared Dapr publication/callback integration. No working queue binding is implied by a typed queue name in a scaffold. |
-| [#13 / IM-106](https://github.com/niobium-nz/intelliman/issues/13), [#14 / IM-107](https://github.com/niobium-nz/intelliman/issues/14) | Provider operations and the functional post/storage/routing composition. |
-| [#15 / IM-108](https://github.com/niobium-nz/intelliman/issues/15), [#16 / IM-109](https://github.com/niobium-nz/intelliman/issues/16), [#17 / IM-110](https://github.com/niobium-nz/intelliman/issues/17) | Live watchers, actual Page/image retrieval, sender QR/session handling and configured WhatsApp sends. |
-| [#18 / IM-111](https://github.com/niobium-nz/intelliman/issues/18) | Install/configure the real TEST/PROD workflow, reviewed bootstrap, OIDC, Azure resource composition, Dapr/scalers and environment deployment. |
-| [#19 / IM-112](https://github.com/niobium-nz/intelliman/issues/19) | Functional TEST acceptance and the explicitly scoped first production pilot. |
+| [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8) | Azure WAHA pairing, storage suitability, valid-session resume and whole-runtime ownership. |
+| [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) | Actual Service Bus Basic/Dapr activation, the joint cold-start-to-send proof, separately hosted role harness and real source access. |
+| [IM-104 (#10)](https://github.com/niobium-nz/intelliman/issues/10) | Accepting the live core PoC and selecting the tested hosting/provider baseline. |
+| [IM-105 (#11)](https://github.com/niobium-nz/intelliman/issues/11) | Shared Dapr publication/callback integration. No working queue binding is implied by a typed queue name in a scaffold. |
+| [IM-106 (#12)](https://github.com/niobium-nz/intelliman/issues/12), [IM-107 (#13)](https://github.com/niobium-nz/intelliman/issues/13) | Provider operations and the functional post/storage/routing composition. |
+| [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14), [IM-109 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16) | Live watchers, actual Page/image retrieval, sender QR/session handling and configured WhatsApp sends. |
+| [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) | Install/configure the real TEST/PROD workflow, reviewed bootstrap, OIDC, Azure resource composition, Dapr/scalers and environment deployment. |
+| [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) | Functional TEST acceptance and the explicitly scoped first production pilot. |
 
-AppHost belongs in the solution now; a resource-deployment implementation does not. Installing full workflows or silently provisioning Azure would enlarge #8. The accepted Niobium review and quality conventions still apply to the code implemented here, and a repository without installed CI has no passing CI result to claim.
+AppHost belongs in the solution now; a resource-deployment implementation does not. Installing full workflows or silently provisioning Azure would enlarge IM-101. The accepted Niobium review and quality conventions still apply to the code implemented here, and a repository without installed CI has no passing CI result to claim.
 
 The Direct MVP still excludes outboxes, per-target delivery records, history reconciliation, custom retry/DLQ workflows, scheduled recovery, performance targets, notification email, administration and OpenAI preprocessing. No source ordering or loop-prevention feature is introduced. The Edge-local authentication exception does not require a general SQLite package or an offline post/media spool.
 

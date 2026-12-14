@@ -1,10 +1,10 @@
 # intelliman deployment inputs
 
-Tracking: [issue #8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8) | Design baseline: v0.4
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Design baseline: v0.4
 
 This is a nonsecret inventory for the scaffold and the subsequent feasibility/deployment work. A confirmed design choice is not an existing Azure resource, an authenticated provider session or a verified permission. Pending values remain pending; they do not prevent an isolated scaffold build/test. On 14 December 2026 (New Zealand), the owner confirmed Azure region **West US 2 (`westus2`)** and resource prefix **`intelliman`**, and explicitly deferred operator identity and WhatsApp account/group selection.
 
-Read this with the [architecture](../01_Architecture.md), [implementation design](../02_Implementation_Design.md), [Niobium conventions](../04_Niobium_Reuse_and_Evidence.md) and [owner decisions](../06_Decisions_and_Conversation_Context.md). The [scope and verification checklist](issue-8-scope.md) defines what issue #8 establishes.
+Read this with the [architecture](../01_Architecture.md), [implementation design](../02_Implementation_Design.md), [Niobium conventions](../04_Niobium_Reuse_and_Evidence.md) and [owner decisions](../06_Decisions_and_Conversation_Context.md). The [scope and verification checklist](im-101-scope.md) defines what IM-101 establishes.
 
 ## 1. Confirmed choices
 
@@ -53,7 +53,7 @@ The minimal scaffold profile uses the accepted configuration root and explicit l
 
 `LOCAL`, `TEST` and `PROD` are application environment values. `Development` is the .NET host environment for the local scaffold; it is not a synonym for the deployed TEST environment. A role override changes the selected composition of the same Server build. It does not contact a provider or activate an unimplemented integration. The initial provider switches are off.
 
-The independently disabled watcher flags and fixed Facebook content scope are the small compiled configuration surface for issue #8. The implementation must not make WhatsApp configuration globally mandatory. Validation/tests cover the configuration implemented by this scaffold; actual provider credential and endpoint validation arrives with the selected integration.
+The independently disabled watcher flags and fixed Facebook content scope are the small compiled configuration surface for IM-101. The implementation must not make WhatsApp configuration globally mandatory. Validation/tests cover the configuration implemented by this scaffold; actual provider credential and endpoint validation arrives with the selected integration.
 
 The following established paths remain the target shape for later features. They are not a claim that queue publication, provider calls, storage access or operator authentication is wired in this scaffold. Full examples remain explicitly [illustrative](../examples/README.md).
 
@@ -82,20 +82,20 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 | Tenant and subscription IDs | Deployment owner / AppHost deployment identity | Pending | Pending | Azure PoC and deployment |
 | Azure region | Deployment owner / AppHost | Confirmed: West US 2 (`westus2`) | Confirmed: West US 2 (`westus2`) | Selected explicitly in the local export; access/availability belongs to Azure PoC |
 | Resource prefix | Deployment owner / AppHost | Confirmed: `intelliman` | Confirmed: `intelliman` | Selected explicitly in the local export |
-| New or existing resource bindings | Deployment owner / AppHost | Pending | Pending | Azure PoC; [#18](https://github.com/niobium-nz/intelliman/issues/18) |
+| New or existing resource bindings | Deployment owner / AppHost | Pending | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Resource group and Container Apps environment | Deployment owner / AppHost | Pending | Pending | Resource composition, without renaming existing resources implicitly |
-| Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Export name `intelliman-sb-test`; actual resource/endpoint pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [#10](https://github.com/niobium-nz/intelliman/issues/10) transport PoC |
+| Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Export name `intelliman-sb-test`; actual resource/endpoint pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
 | Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | Export account name `intellimanstdtest`; actual binding pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
-| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Pending | Pending | [#18](https://github.com/niobium-nz/intelliman/issues/18) |
+| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Pending | Pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | Pending; no permission verified | Pending; no permission verified | Reviewed workflow/bootstrap and live resource access |
-| Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [#15](https://github.com/niobium-nz/intelliman/issues/15) |
-| Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [#9](https://github.com/niobium-nz/intelliman/issues/9); no blanket Azure Files mount assumed |
+| Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |
 | Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Deferred by owner | Deferred by owner | Actual read-only capture |
 | Sender account reference and destination group allowlist | WhatsApp operator / Dispatcher | Deferred by owner | Deferred by owner | Actual controlled sends |
 | Operator authentication authority, scheme and allowed principal/group references | Operator-access owner / protected pairing/status | Deferred by owner | Deferred by owner | Real account pairing or operator endpoint exposure |
-| Facebook backend service-account/API-credential reference | Source owner / selected shared reader adapter | Pending | Pending | Actual backend access in [#10](https://github.com/niobium-nz/intelliman/issues/10) |
+| Facebook backend service-account/API-credential reference | Source owner / selected shared reader adapter | Pending | Pending | Actual backend access in [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) |
 | Verified Page identity, source list, first-read UTC boundary and route mapping | Source/pilot owner / Edge | CheckpointNZ URL known; remaining values pending | Pending | Source activation and scoped pilot |
-| Approved destination set and observed success criteria for the first production pilot | Pilot owner / release verification | Controlled TEST fixtures pending | Pending | [#19](https://github.com/niobium-nz/intelliman/issues/19) |
+| Approved destination set and observed success criteria for the first production pilot | Pilot owner / release verification | Controlled TEST fixtures pending | Pending | [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) |
 
 The approved prefix gives distinct TEST/PROD export names. Name availability, subscription access and actual resource bindings have not been verified; this inventory does not declare deployed resources.
 

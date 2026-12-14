@@ -1,6 +1,6 @@
 # AppHost scaffold and offline Azure model
 
-This implements the AppHost portion of [issue #8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). It starts configuration-selected local Server processes or exports Azure resource definitions. Actual deployment is [issue #18 / IM-111](https://github.com/niobium-nz/intelliman/issues/18).
+This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. Actual deployment is [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
 
 ## Toolchain
 
@@ -20,7 +20,7 @@ dotnet build Intelliman.slnx --no-restore
 
 The AppHost project has one documented dependency override: `Microsoft.Bcl.Cryptography/10.0.16`. Aspire `17.0.1` brings `10.0.15` through its Service Bus and SQL Server hosting graph. The first restore detected [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg); `10.0.16` is the published fix. Remove the override when the hosting dependency graph supplies the fixed version. Vulnerability auditing and warnings-as-errors remain enabled.
 
-The shared build configuration references `Microsoft.SourceLink.GitHub/11.0.101` privately. The SDK-bundled SourceLink rejected this repository's 64-character SHA-256 commit IDs; the [published update's source](https://github.com/dotnet/dotnet/blob/d203efbcc95e6e682202de9bfe890a1bfd20a3f9/src/sourcelink/src/Common/GitProvider/GetSourceLinkUrlGitTask.cs) explicitly accepts both 40-character SHA-1 and 64-character SHA-256 IDs. Source-control queries stay enabled; no permanent metadata-disable setting is needed.
+The shared build configuration references `Microsoft.SourceLink.GitHub/11.0.101` privately. The SDK-bundled SourceLink rejected the original scaffold's 64-character SHA-256 commit IDs; the [published update's source](https://github.com/dotnet/dotnet/blob/d203efbcc95e6e682202de9bfe890a1bfd20a3f9/src/sourcelink/src/Common/GitProvider/GetSourceLinkUrlGitTask.cs) explicitly accepts both 40-character SHA-1 and 64-character SHA-256 IDs. Source-control queries stay enabled; no permanent metadata-disable setting is needed.
 
 ## Local roles
 
@@ -103,4 +103,4 @@ The initial implementation environment prohibited Unix sockets. That blocked `do
 dotnet tests/Intelliman.AppHost.Tests/bin/Debug/net10.0/Intelliman.AppHost.Tests.dll
 ```
 
-The actual export command also completed without cloud or container credentials. Local orchestration was attempted but Aspire's backchannel/DCP sockets encountered the same host restriction; the process was stopped. Full local orchestration remains to be verified on a host allowing those sockets. These results are scaffold evidence, not an Azure deployment, successful source read, WhatsApp send, authentication persistence proof or completed PoC.
+The original host also blocked Aspire orchestration. The [IM-101 follow-up](verification.md) verified all three processes with Aspire CLI 17.0.1 on a host that permits local sockets. The checks used local HTTP only and did not deploy Azure resources.

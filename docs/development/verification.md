@@ -1,6 +1,23 @@
-# Issue #8 scaffold verification
+# IM-101 scaffold verification
 
-Tracking: [#8 / IM-101](https://github.com/niobium-nz/intelliman/issues/8). Verification date: 14 December 2026, New Zealand. The implementation PR records the exact tested commit and review state. The baseline results below precede the confirmed region/prefix follow-up and apply only to that recorded scaffold revision. The accepted design and later live PoC remain distinct.
+[IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) tracks the local scaffold and [deployment inputs](deployment-inputs.md). The earlier scaffold results below apply to their respective revisions.
+
+## Niobium container defaults
+
+Verified on `feature/im-101-niobium-container-defaults` at `0cd68210b2972b56d549510d13accc6503f63664` with .NET SDK `10.0.405`, Aspire CLI `17.0.1` and [Niobium.Platform 5.0.94](dependency-baseline.md).
+
+| Check | Local result |
+| --- | --- |
+| Locked restore and Release build | All seven projects built with zero warnings and zero errors. |
+| `dotnet test --solution Intelliman.slnx --configuration Release --no-build` | All 89 passed (36 Core, 25 Server, 28 AppHost). No skips. |
+| Readiness regression | A degraded test dependency previously returned HTTP 200 from `/health`. It now returns 503. An unhealthy dependency also returns 503. Both responses contain only the status. |
+| Liveness | `/alive` returned 200 for both readiness-only failures and 503 for an unhealthy check tagged `live`. |
+| Coverlet 10.1.1 | 276/280 authored lines (98.57%). Contracts 10/10, Core 32/32, Server 55/55, AppHost 179/183. Both coverage thresholds passed. The instrumented assemblies and symbols matched their original hashes afterwards. |
+| Role startup | The same Release binary served all three roles in separate runs. Aspire also launched all three together as distinct local processes with `--include-preprocessor`. Both probes returned 200 and `/scaffold` reported the expected LOCAL role, disabled watchers and no active integrations. |
+| OpenTelemetry | With `OTEL_SERVICE_NAME` set per role and OpenTelemetry logging at Information, a loopback OTLP HTTP receiver observed the configured service name on logs, metrics and traces. Of the three paths tested, only `/scaffold` produced a request trace. |
+| Offline Azure export | TEST and PROD generated distinct Basic namespace and storage names, both in `westus2`, with only `dispatchpostcommand`. |
+
+All local processes were stopped. No deployment, Azure Monitor export, live provider access or GitHub CI result is claimed. The remaining account and resource inputs are still open.
 
 ## Recorded scaffold baseline
 
@@ -39,11 +56,9 @@ The follow-up passed locked restore and a complete Release build with zero warni
 
 Both explicit region assignments and removal of unused default location parameters are tested against the rendered Bicep. The initial counts above remain a historical baseline. No Azure deployment or provider action is part of this follow-up.
 
-The requested new Niobium container-default APIs in [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11) remain a shared-framework publication dependency. The consuming package version and actual API adoption must be recorded after that release; this input update does not assert them.
-
 ## Reproduce
 
-Use the [build guide](build-and-run.md) on a host with the pinned SDK and Aspire tooling. The local verification build adds `--disable-build-servers -m:1` to avoid this host's restricted build-server IPC:
+Use the [build guide](build-and-run.md) on a host with the pinned SDK and Aspire tooling. The original verification used a serialized build and direct test executables on a host with restricted IPC.
 
 ```sh
 dotnet restore Intelliman.slnx --locked-mode --disable-build-servers -m:1
@@ -70,12 +85,12 @@ Run Server and AppHost targets in turn with the same includes/exclusion and `--m
 
 ## Limits and next gates
 
-This execution host blocks the Unix sockets used by `dotnet test`'s MTP CLI transport and the native coverage controller. Those paths failed before executing tests. Direct supported MTP execution and Coverlet file-based instrumentation produced the successful results above without relaxing the host's permissions.
+The original scaffold host blocked the Unix sockets used by `dotnet test`'s MTP CLI transport and the native coverage controller. Those paths failed before executing tests. Direct supported MTP execution and Coverlet file-based instrumentation produced the successful results above without relaxing the host's permissions.
 
 An optional build-tool bootstrap check without the installed Aspire executable was blocked by automatic approval review when it attempted an HTTP request to the instance-metadata address `169.254.169.254`. That request was not authorized or retried. The successful build uses the already installed, pinned Aspire CLI explicitly on `PATH`; the automatic DNX bootstrap path remains unverified here. A parallel restore also exited without diagnostics under the restricted build-server environment; serialized `-m:1` verification is used for the recorded build/restore path.
 
-Aspire local orchestration was attempted but its backchannel/DCP sockets encountered the same restriction. The model tests and file export passed; full AppHost process orchestration was not verified here. Direct Server HTTP startup for all three roles did pass. Verify AppHost startup on a normal development host as part of the next hosting proof.
+The same restriction blocked Aspire orchestration on the original host. The container defaults follow-up above verified the running AppHost on a host with local socket support.
 
 No Docker/Podman image, Azure resource, Dapr component, WAHA session, WhatsApp send, Facebook application read or membership change was tested or created by this work. This is not the full PoC or a deployed TEST/PROD release. Container packaging and the live hosting/provider proofs remain their owning later work.
 
-The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. The [inventory](deployment-inputs.md) distinguishes confirmed `westus2`/`intelliman`, owner-deferred operator and WhatsApp selections, and pending tenant/subscription, actual resource access and Facebook credentials. Manual destination-administrator assignments must still be recorded before a live pilot. The PR links #8 without automatically closing unresolved acceptance inputs.
+The repository's deployment CI is not installed yet; no GitHub check or protected-environment release is claimed. The [inventory](deployment-inputs.md) distinguishes confirmed `westus2`/`intelliman`, owner-deferred operator and WhatsApp selections, and pending tenant/subscription, actual resource access and Facebook credentials. Manual destination-administrator assignments must still be recorded before a live pilot. IM-101 stays open for the remaining inputs.

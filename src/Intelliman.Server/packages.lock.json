@@ -15,14 +15,15 @@
       },
       "Niobium.Platform": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "EBAieoDgGFyV2MruvT/YP3TpnzmEBWTLfC9BVjq6Aw1yZawaEkMa7E81+2qNYOv8KaYsnOui4c5WNDiXkFMlXQ==",
+        "requested": "[5.0.94, )",
+        "resolved": "5.0.94",
+        "contentHash": "n0rWgu2g/JBtY928f2xtyGuP36daxFWyrDOhVk0FuISGSf4WNIhVYOW2AyJhTvXfs29QytrePEa/yeGovgDDQw==",
         "dependencies": {
           "Azure.Identity": "1.21.0",
           "Azure.Monitor.OpenTelemetry.AspNetCore": "1.6.0",
           "Azure.Monitor.OpenTelemetry.Exporter": "1.8.3",
           "Microsoft.AspNetCore.OpenApi": "10.0.11",
+          "Microsoft.Extensions.Diagnostics.HealthChecks.Common": "10.9.0",
           "Microsoft.Extensions.Http.Resilience": "10.9.0",
           "Microsoft.Extensions.ServiceDiscovery": "10.9.0",
           "Microsoft.OpenApi": "2.12.2",
@@ -117,6 +118,14 @@
         "type": "Transitive",
         "resolved": "10.9.0",
         "contentHash": "Cyp36W6/XHD6sSDnbc6Ss7M+qOcjrer400Dx4Tfkb5OHcKV6bp9uMqZ4Y8PAoSwTfS8a/3lB9xCF+CLf0JGUig=="
+      },
+      "Microsoft.Extensions.Diagnostics.HealthChecks.Common": {
+        "type": "Transitive",
+        "resolved": "10.9.0",
+        "contentHash": "CyHixu/WT6Nc70pT0wAzOwoquzaly6EtDpPvXxP07vVE6VvV1TzufS52F4sBlcC7ZIiscRLNEmZQuCmBSge1Mw==",
+        "dependencies": {
+          "Microsoft.Extensions.Telemetry.Abstractions": "10.9.0"
+        }
       },
       "Microsoft.Extensions.Http.Diagnostics": {
         "type": "Transitive",
