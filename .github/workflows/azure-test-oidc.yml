@@ -1,0 +1,51 @@
+name: Verify Azure TEST OIDC
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  AZURE_RESOURCE_PREFIX: intelliman
+  AZURE_CORE_OUTPUT: none
+
+jobs:
+  verify:
+    name: Verify TEST access
+    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: test
+    permissions:
+      id-token: write
+    steps:
+      - name: Sign in with GitHub OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+
+      - name: Check tenant, subscription and resource group
+        shell: bash
+        env:
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_TENANT" && test -n "$EXPECTED_SUBSCRIPTION" || exit 1
+          test "$RESOURCE_GROUP" = "rg-${AZURE_RESOURCE_PREFIX}-test"
+          test "$LOCATION" = westus2
+          tenant=$(az account show --query tenantId --output tsv)
+          subscription=$(az account show --query id --output tsv)
+          test "$tenant" = "$EXPECTED_TENANT"
+          test "$subscription" = "$EXPECTED_SUBSCRIPTION"
+          group_id=$(az group show --name "$RESOURCE_GROUP" --query id --output tsv)
+          region=$(az group show --name "$RESOURCE_GROUP" --query location --output tsv)
+          expected="/subscriptions/$subscription/resourceGroups/$RESOURCE_GROUP"
+          test "${group_id,,}" = "${expected,,}"
+          test "$region" = "$LOCATION"
+          echo "PASS - TEST OIDC login and resource group read succeeded." >> "$GITHUB_STEP_SUMMARY"
