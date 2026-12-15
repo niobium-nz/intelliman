@@ -1,4 +1,4 @@
-"""IM-103 F06. Inspect TEST hosting or submit a single fixed no-send fixture through Dapr."""
+"""IM-103 F06. Inspect TEST hosting, manage idle apps or submit a fixed no-send fixture."""
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -106,10 +106,91 @@ def revision(scope, role):
     return name, count
 
 
+def running(scope, role):
+    resource = host.hosting_ids(role)[1]
+    props = host.read_resource(scope + resource, host.APP_VERSION)["properties"]
+    state = props.get("runningStatus")
+    require(state in ("Running", "Stopped", "Progressing"), f"Unknown {role} running status.")
+    return state
+
+
+def diagnostics(role):
+    # These logs are best-effort. Do not disclose raw service responses, message bodies or identities.
+    args = ["az", "containerapp", "logs", "show", "--resource-group", host.GROUP,
+            "--name", host.hosting_ids(role)[0], "--type", "system", "--tail", "100", "--only-show-errors"]
+    try:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=16)
+    except subprocess.TimeoutExpired:
+        return "unavailable"
+    if result.returncode:
+        return "unavailable"
+    markers = ("KEDAScalerFailed", "KEDAScaleTargetActivated", "KEDAScaleTargetDeactivated",
+               "FailedToPullImage", "ErrImagePull", "ImagePullBackOff", "Unauthorized",
+               "AuthorizationFailed", "Forbidden", "UnauthorizedAccess", "DaprComponentError")
+    return ", ".join(m for m in markers if m.lower() in result.stdout.lower()) or "no recognized markers"
+
+
+def inspect(scope, access):
+    empty = queues_empty(scope)
+    print("Queues empty." if empty else "Queue work present or counters unconfirmed.")
+    ready = access and empty
+    for role in host.ROLES:
+        state = running(scope, role)
+        print(f"{role} app state: {state}.")
+        if state != "Running":
+            ready = False
+            continue
+        _, count = revision(scope, role)
+        print(f"Observed {role} replicas: {count}.")
+        if count or not access:
+            print(f"{role} recent system markers: {diagnostics(role)}.")
+        ready = ready and count == 0
+    print("Cold baseline observed." if ready else "Live trial not ready.")
+    print("Inspection only. No message was published.")
+
+
+def change_power(scope, role, start):
+    operation = "start" if start else "stop"
+    resource = host.hosting_ids(role)[1]
+    url = f"https://management.azure.com{scope}{resource}/{operation}?api-version={host.APP_VERSION}"
+    # ARM can return 202 with an empty body. Confirm status through GETs rather than relying on stdout.
+    result = subprocess.run(["az", "rest", "--method", "post", "--url", url, "--output", "none",
+                             "--only-show-errors"], stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    require(result.returncode == 0, f"Cannot confirm {role} {operation} request. Inspect TEST.")
+    target = "Running" if start else "Stopped"
+    for _ in range(30):
+        if running(scope, role) == target:
+            print(f"PASS — {role} app state is {target}.")
+            return
+        time.sleep(5)
+    raise RuntimeError(f"Cannot confirm {role} state. Inspect TEST.")
+
+
+def manage(scope, access, start):
+    require(access or not start, "Resolve TEST queue access before resuming.")
+    source = "Stopped" if start else "Running"
+    states = {role: running(scope, role) for role in host.ROLES}
+    require("Progressing" not in states.values(), "An app is transitioning. Inspect TEST first.")
+    require(queues_empty(scope), "Both queues must be empty before changing app state.")
+    for role, state in states.items():
+        if state == "Running":
+            _, count = revision(scope, role)
+            print(f"Observed {role} replicas: {count}. Recent system markers: {diagnostics(role)}.")
+    for role, state in states.items():
+        if state != source:
+            print(f"{role} already {state}.")
+            continue
+        host.check_hosting(scope)
+        require(running(scope, role) == source and queues_empty(scope), "State changed. Inspect TEST first.")
+        change_power(scope, role, start)
+    print("No message published. A manually stopped app is not a cold activation result.")
+
+
 def baseline(scope):
     require(queues_empty(scope), "Queue work present or counters unavailable. No publication allowed.")
     versions = {}
     for role in host.ROLES:
+        require(running(scope, role) == "Running", f"{role} must be enabled before measuring scale from zero.")
         name, count = revision(scope, role)
         print(f"Observed {role} replicas: {count}.")
         require(count == 0, "Both roles must be at zero before the trial.")
@@ -210,16 +291,17 @@ def observe(scope, versions, start):
 
 
 def run(operation, trial, binary):
-    require((operation == "inspect" and not trial) or (operation == "publish" and trial == host.PROBE),
+    require((operation == "inspect" and not trial) or (operation in ("pause", "resume", "publish") and trial == host.PROBE),
             "Expected inspect or one explicit matching TEST trial.")
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     host.check_hosting(scope)
     access = grants(scope)
-    versions = baseline(scope)
     if operation == "inspect":
-        print("Inspection only. No message was published.")
-        return
+        return inspect(scope, access)
+    if operation in ("pause", "resume"):
+        return manage(scope, access, start=operation == "resume")
+    versions = baseline(scope)
     require(access, "Cannot confirm TEST queue permissions. Nothing published.")
     with publisher(binary) as key:
         require(baseline(scope) == versions, "Revision changed before publication.")

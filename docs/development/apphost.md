@@ -176,13 +176,22 @@ Before publishing, check for empty, isolated TEST queues and match the fixture U
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [manual workflow](../../.github/workflows/azure-test-activation.yml) · [activation check](../../scripts/ci/azure_activation.py) · [publisher component](../../scripts/poc/activation/publisher.yaml)
 
-Run the read-only inspection on protected main. The Azure login uses the GitHub `test` environment. Neither mode deploys an app, changes grants or starts a replica through HTTP.
+Run the read-only inspection on protected main. The Azure login uses the GitHub `test` environment. The inspection makes no changes. No operation deploys a new app or changes grants.
 
 ```sh
 gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main -f operation=inspect
 ```
 
 Inspect the job output. An inspection can succeed while reporting unconfirmed grants. Check both empty queues, both zero replica counts and all four permissions. The first three are direct queue assignments on the managed identities. The fourth is the caller's send permission on `preprocesspostcommand`. The deployment principal's group Contributor permission cannot grant these roles. A role administrator supplies the queue assignments separately. Limit the TEST publisher to the preprocessing queue and retire its temporary send grant after the trial.
+
+When queue access or operator inputs are pending, use `pause` to stop the dedicated TEST apps and avoid keeping replicas running. Leave both queues empty and stop all publishers. The command rechecks the pinned workload and empty queues before each change. It uses the Container Apps management API and verifies the resulting running status. It preserves the app definitions, identities, storage and queue resources. These resources can still incur charges. A partial operation is possible. Inspect both apps before continuing.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main \
+  -f operation=pause -f trial=2f4699e8-bf28-4fa1-99ed-a7985b3b105b
+```
+
+After resolving access, replace `pause` with `resume` in this command. Resume verifies the four permissions before starting the apps. Allow startup and idle cooldown to finish. Repeat `inspect` until both apps report `Running` with zero replicas and empty queues. A management stop cannot establish scale from zero. Recent system log markers are diagnostic hints only.
 
 Use the following command **once**, only for the dedicated synthetic trial. Keep Edge stopped, prevent competing publishers and check for earlier attempts first. The stored trial UUID is a correlation ID. A fresh dispatch with the same UUID could submit a duplicate.
 

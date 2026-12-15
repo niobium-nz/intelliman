@@ -75,7 +75,15 @@ The [hosting run](https://github.com/niobium-nz/intelliman/actions/runs/49534838
 
 Each app has a distinct user-assigned identity, one active revision mode, zero to one replicas, a threshold of one message and no ingress. Both use the pinned image, TEST profile, disabled watchers and synthetic run `2f4699e8-bf28-4fa1-99ed-a7985b3b105b`. Each Dapr component uses `pubsub.azure.servicebus.queues` v1, disabled entity management, one active message and handler, a 60-second handler timeout and 20-second lock renewal interval.
 
-These are configuration readings. Actual replica counts, [queue access](../development/apphost.md#f06-test-message-access), callbacks and cold-start timing still require a live probe. The image cannot send to WhatsApp.
+The image cannot send to WhatsApp. [Queue access](../development/apphost.md#f06-test-message-access), callbacks and cold-start timing require separate checks.
+
+### First inspection of TEST activation
+
+[PR #51](https://github.com/niobium-nz/intelliman/pull/51) merged as [`aee1590`](https://github.com/niobium-nz/intelliman/commit/aee15902e7c50634f7c41041f4781c80f626bf6d). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49542777756) passed 35 policy and 125 application tests with 446/450 authored lines covered (99.11%).
+
+On 16 December 2026 (New Zealand), the [first read-only inspection](https://github.com/niobium-nz/intelliman/actions/runs/49542988339) verified both apps, both empty queues and the configured scalers. It could not confirm the three application grants or the publisher's send permission. It failed its cold-state check at **one Dispatcher replica** and returned before recording the Preprocessor count. The inspection did not establish why Dispatcher was active. No message was published. F06 remains unexecuted.
+
+The [workflow guide](../development/apphost.md#observe-the-f06-trial-in-azure) separates an administrative stop from a measured cold baseline. Require both apps enabled with zero replicas before publishing.
 
 ### Local Server image
 
