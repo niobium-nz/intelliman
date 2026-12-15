@@ -223,6 +223,14 @@
         "resolved": "5.0.0",
         "contentHash": "alChUZxhMu2LgCSbvVGNRRkMYZcpWZTZeBqFrgd9sHa+lNdIzRsfhvl/kWFVqJn8+n+Nf1GdMjshLwI7oCHNkg=="
       },
+      "Niobium.File": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "RcK39rsAFM0OfvcW79o2INWyo6G5mqu5Qplym2PhlIWxl7ZYLEQvGSKgkxctEqABaUXIDsR5v6kwy8JyIzXSaA==",
+        "dependencies": {
+          "Niobium.Abstractions": "5.0.0"
+        }
+      },
       "Niobium.Helper": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -355,7 +363,8 @@
       "intelliman.core": {
         "type": "Project",
         "dependencies": {
-          "Intelliman.Contracts": "[1.0.0, )"
+          "Intelliman.Contracts": "[1.0.0, )",
+          "Niobium.File": "[5.0.0, )"
         }
       }
     }

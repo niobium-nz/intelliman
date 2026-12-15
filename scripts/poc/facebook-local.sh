@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# IM-103 F07. Synthetic TEST Edge with TLS Azurite and Dapr on an isolated loopback.
+set -euo pipefail
+binary=${1:?Pass the path to daprd 1.19.3 stablecomponents for Linux AMD64}
+tests="$PWD/tests/Intelliman.Server.Tests/bin/Release/net10.0"
+test -f "$tests/Intelliman.Server.Tests.dll"
+redis='redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'
+azurite='mcr.microsoft.com/azure-storage/azurite@sha256:647c63a91102a9d8e8000aab803436e1fc85fbb285e7ce830a82ee5d6661cf37'
+runtime='mcr.microsoft.com/dotnet/aspnet@sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc'
+run=$(cat /proc/sys/kernel/random/uuid)
+work=$(mktemp -d)
+containers=()
+# shellcheck disable=SC2329 # Runs via the EXIT trap.
+cleanup() {
+    if (( ${#containers[@]} )); then
+        docker stop --time 3 "${containers[@]}" >/dev/null || true
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+# Stage a readable copy for rootless Docker without changing host build permissions.
+cp -R "$tests" "$work/tests"
+chmod -R a+rX "$work/tests"
+install -m755 "$binary" "$work/daprd"
+echo "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35  $work/daprd" | sha256sum --check
+mkdir -m755 "$work/components"
+cat > "$work/components/edge.yaml" <<'YAML'
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: intelliman-edge-test-bus
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+  - name: redisHost
+    value: "127.0.0.1:6379"
+scopes:
+- intelliman-edge-test
+YAML
+
+# Per-run test account and certificate. The host-only directory is mode 0700.
+# SDK port 10000 uses account-in-path addressing. Use a separate port for the account hostname.
+host=devstoreaccount1.blob.localhost
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$host" -addext "subjectAltName=DNS:$host" \
+    -keyout "$work/server.key" -out "$work/server.crt" 2>/dev/null
+openssl rand -base64 32 > "$work/azurite-key"
+chmod 644 "$work/server.key" "$work/server.crt" "$work/azurite-key" "$work/components/edge.yaml"
+common=(--rm --pull=never --read-only --tmpfs "/tmp:rw,noexec,nosuid" --cap-drop=ALL --security-opt no-new-privileges)
+common+=(-e "NO_PROXY=$host,localhost,127.0.0.1" -e "no_proxy=$host,localhost,127.0.0.1" -e DOTNET_CLI_TELEMETRY_OPTOUT=1)
+broker=$(docker run "${common[@]}" --detach --network none --add-host "$host:127.0.0.1" \
+    --user 999:999 --tmpfs /data:rw,noexec,nosuid --entrypoint redis-server "$redis" \
+    --bind 127.0.0.1 --save "" --appendonly no)
+containers+=("$broker")
+common+=(--network "container:$broker")
+storage=$(AZURITE_ACCOUNTS="devstoreaccount1:$(cat "$work/azurite-key")" docker run "${common[@]}" \
+    --detach --user 1000:1000 --tmpfs /data:rw,noexec,nosuid -e AZURITE_ACCOUNTS \
+    --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
+    --mount type=bind,source="$work/server.key",target=/run/server.key,readonly \
+    --entrypoint azurite-blob "$azurite" --location /data --blobHost 127.0.0.1 --blobPort 10443 --silent \
+    --cert /run/server.crt --key /run/server.key --skipApiVersionCheck)
+containers+=("$storage")
+sidecar=$(docker run "${common[@]}" --detach --user 1654:1654 -e DAPR_HOST_IP=127.0.0.1 \
+    --mount type=bind,source="$work/daprd",target=/opt/daprd,readonly \
+    --mount type=bind,source="$work/components",target=/opt/components,readonly \
+    --entrypoint /opt/daprd "$runtime" --app-id intelliman-edge-test \
+    --dapr-listen-addresses 127.0.0.1 --resources-path /opt/components --enable-metrics=false)
+containers+=("$sidecar")
+ready() {
+    docker exec "$sidecar" bash -ec '
+        exec 4<>/dev/tcp/127.0.0.1/10443
+        exec 3<>/dev/tcp/127.0.0.1/3500
+        printf "GET /v1.0/healthz/outbound HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3
+        cat <&3' 2>/dev/null | grep -E '^HTTP/1\.[01] 204 ' >/dev/null
+}
+for _ in {1..30}; do
+    if ready; then break; fi
+    sleep 1
+done
+ready || { echo 'Local Dapr or Azurite failed to start.' >&2; exit 1; }
+
+docker run "${common[@]}" --user 1654:1654 -w /tmp -e HOME=/tmp -e SSL_CERT_FILE=/run/server.crt \
+    -e "INTELLIMAN_F07_LOCAL_RUN=$run" -e ASPNETCORE_TEST_CONTENTROOT_INTELLIMAN_SERVER=/tests \
+    --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
+    --mount type=bind,source="$work/azurite-key",target=/run/azurite-key,readonly \
+    --mount type=bind,source="$work/tests",target=/tests,readonly \
+    --entrypoint dotnet "$runtime" /tests/Intelliman.Server.Tests.dll --results-directory /tmp/results \
+    --filter 'FullyQualifiedName=Intelliman.Server.Tests.FacebookCaptureTests.FacebookOnlyEdgePublishesVerifiedReferencesAsync'
+
+# Check the serialized CloudEvent independently, including field allowlists and known PNG hashes.
+docker exec "$broker" redis-cli --json XRANGE dispatchpostcommand - + | jq -e --arg id "$run" '
+    def photo($n; $digest):
+        {container:"intelliman-media", contentType:"image/png", sha256:$digest,
+         blobName:("poc/" + ($id | gsub("-";"")) + "/" + $n + "-" + $digest)};
+    length == 1 and (.[0][1] as $fields |
+        [range(0; $fields | length; 2) | select($fields[.] == "data") | $fields[. + 1]] |
+        length == 1 and (.[0] | fromjson |
+        .specversion == "1.0" and .topic == "dispatchpostcommand"
+        and .source == "intelliman-edge-test" and .pubsubname == "intelliman-edge-test-bus"
+        and (.id | length) > 0 and .id != $id and (.data.post.observedAt | type) == "string"
+        and .data == {
+            schemaVersion:1, jobId:$id, routeId:"test-only", configurationVersion:"poc-v1",
+            destinations:[{destinationId:"no-send"}],
+            post:{provider:"Facebook", sourceId:"100000000000000", providerPostId:"synthetic:post/1",
+                  text:"F07 caption", permalink:"https://www.facebook.com/synthetic/posts/1",
+                  createdAt:"2023-11-14T22:13:20+00:00", observedAt:.data.post.observedAt,
+                  media:[photo("0";"b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640"),
+                         photo("1";"fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679")]}
+        }))' >/dev/null
+test "$(docker exec "$broker" redis-cli XLEN preprocesspostcommand)" = 0
+echo "PASS run $run with two verified photo references and one direct CloudEvent. No Azure, provider or WhatsApp connection."

@@ -14,7 +14,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **NOT EXECUTED** | [Azure validated the hosting model](#test-hosting-validation) and [the isolated Dapr handoff](#isolated-dapr-transport) passed without Edge. Run both roles in separate Container Apps with real identities and queue scaling, then verify receipt with Edge stopped. |
-| F07 · IM-103 | **NOT EXECUTED** end to end | ScrapeCreators passed the public provider checks below. The configured Edge still needs its own service access, verified Page mapping, normalized content, Blob retrieval and Dapr publication without WAHA. |
+| F07 · IM-103 | **NOT EXECUTED** end to end | The [public reads](#checkpointnz-public-provider-experiment) and [synthetic media check](#isolated-facebook-media) are separate. Connect the configured Edge to ScrapeCreators with its own access and verified Page mapping, then prove the combined path through TEST Blob and Service Bus without WAHA. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member on Podman. Capture actual text and image/caption into the same contract, verify its Blob reference and retain valid auth across local volume reuse. |
 
 No mandatory check produced an observed **FAIL**. An unrun check blocks acceptance. The following subtests passed only within their stated limits.
@@ -136,6 +136,21 @@ Python 3.12.14 and Pillow 13.0.0 were used. Run the six offline tests with the f
 python3 -B -m unittest discover -s scripts/poc
 python3 scripts/poc/facebook.py --live
 ```
+
+## Isolated Facebook media
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) · [Docker harness](../../scripts/poc/facebook-local.sh) · [reproduction](../development/build-and-run.md#isolated-facebook-media-probe)
+
+**PASS for synthetic media and local publication on 15 December 2026.** A test started the Server in process as a TEST Edge in Direct mode, with only the Facebook watcher configured. It explicitly passed the probe a fictitious Page, matching author, caption, publication time, permalink and two distinct 1 × 1 PNGs. No provider, WAHA or Azure connection was available.
+
+1. The first Blob upload returned HTTP 400. With the account in the hostname on port 10000, Azure.Storage.Blobs 12.29.2 generated a container URL without a Blob name. A local URI check reproduced this and preserved the object path on port 10443. The harness uses that port and an ephemeral TLS certificate.
+2. Niobium.File and Niobium.File.Blob 5.0.0 wrote the photos through `IFileService` to a precreated private `intelliman-media` container in Azurite 3.35.0. The probe refused replacement and container creation. It read back both files and matched their SHA-256 hashes before publication.
+3. Dapr 1.19.3 stable components returned HTTP 204. Redis 7.4.12 recorded exactly one `dispatchpostcommand` CloudEvent from the Edge and zero `preprocesspostcommand` entries. The complete command matched the expected job ID, Page and post identity, caption, timestamps, permalink, ordered Blob names, content types, hashes and single `no-send` destination. The event carried no image bytes, CDN URL or storage credential.
+4. On repeat run `c09abbee-678a-451f-8adf-4bfec3426ef4` a separate SDK client with a read-only SAS retrieved each object by its logical name. Both downloads matched the original PNGs byte for byte. The harness checked the serialized command against the same names and digests and removed the containers.
+
+The [offline tests](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) reject mismatched or missing authors and invalid inputs before writing. A failed second write or missing or altered second photo prevents publication. A rejected text-only publication propagates after one attempt. There is no compensation for a partial write.
+
+**F07 remains open.** The experiment began with decoded fixtures. It did not connect the Python observer to the C# probe, publish a real Page post or establish Azure identity permissions. The emulator used temporary SAS access, skipped API version enforcement and ran entirely on loopback. Keep the [live test](#remaining-test-run-and-decision) separate.
 
 ## Remaining TEST run and decision
 
