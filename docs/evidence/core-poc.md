@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment) and [resumed with queue access](#test-queue-permissions-and-resume). Actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
+**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 and F08 still require live WhatsApp evidence. The release owner has not accepted a narrower scope.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -13,7 +13,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F03 · IM-102 | **NOT EXECUTED** | [Synthetic NOWEB updates](#offline-noweb-file-updates) and local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both TEST apps resumed](#test-queue-permissions-and-resume). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Observe automatic scale to zero, activate them by queue and confirm the supplied command reaches Dispatcher with Edge stopped. |
+| F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member in a local container. Capture actual text and an image with caption into the same contract, verify its Blob reference and retain valid auth across volume reuse. Physical on-premises rollout is outside this PoC. |
 
@@ -103,6 +103,27 @@ On 16 December 2026 (New Zealand), the [updated inspection](https://github.com/n
 
 The [guarded resume](https://github.com/niobium-nz/intelliman/actions/runs/49551523097) confirmed successful provisioning and `Running` status for each app and rechecked both workloads. The [first post-resume inspection](https://github.com/niobium-nz/intelliman/actions/runs/49551841511) found one replica per app with empty queues. No recognized system markers were reported. Neither operation published a message. Only automatic activation from zero can establish F06.
 
+### Azure queue activation with Edge stopped
+
+**F06 passed on 16 December 2026 (New Zealand).** [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [trial job](https://github.com/niobium-nz/intelliman/actions/runs/49553056604/job/152572220203) · [workflow revision](https://github.com/niobium-nz/intelliman/blob/1d4b32aaa80d636eedaf1101f016d3536ff28162/.github/workflows/azure-test-activation.yml) · [deployed image and configuration](#test-hosting-deployment)
+
+The [cold inspection](https://github.com/niobium-nz/intelliman/actions/runs/49552633775) observed both enabled apps at zero replicas, empty queues and all four permissions. A [first workflow invocation](https://github.com/niobium-nz/intelliman/actions/runs/49552863503/job/152571532648) failed at Azure sign-in. GitHub marked the entire publication step skipped. We confirmed this before starting a fresh run.
+
+[Run 49553056604](https://github.com/niobium-nz/intelliman/actions/runs/49553056604) used Dapr 1.19.3 stable components on the runner. The dedicated publisher had no subscriptions. It confirmed the cold baseline twice, including after publisher startup. There was no Edge server, WhatsApp sender, operator wake or manual message replay. The separate cloud apps retained their original revisions throughout the observation.
+
+| Elapsed from submission | Observed result |
+| ---: | --- |
+| 0 s | Submitted one `PreprocessPostCommand` to `preprocesspostcommand` via Dapr. The synthetic dispatch ID was `2f4699e8-bf28-4fa1-99ed-a7985b3b105b` with destination `no-send`. |
+| 3.0 s | Dapr returned HTTP 204. |
+| 34.2 s | Observed one Preprocessor replica. |
+| 75.4 s | Preprocessor logged acceptance of the exact ID after publishing the nested dispatch to `dispatchpostcommand`. |
+| 81.9 s | Observed one Dispatcher replica. |
+| 108.2 s | Dispatcher logged acceptance of the same ID. Both queues were then confirmed empty, including dead-letter counters. |
+
+A [read-only follow-up](https://github.com/niobium-nz/intelliman/actions/runs/49554431734/job/152577078767) at 13:45:42 UTC on 15 December confirmed both enabled apps back at zero replicas and both queues empty without a manual stop. This was about five minutes after the final receipt. The check ran at [`fdaf1b8`](https://github.com/niobium-nz/intelliman/commit/fdaf1b871210e617ffd567b3023327e7b5c52a50) after [PR #55](https://github.com/niobium-nz/intelliman/pull/55) added the offline storage experiment and documented the resume. [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49553335174) passed 42 policy tests and 135 application tests at 99.24% authored line coverage. The deployed image and activation workflow were unchanged.
+
+Polling and log retrieval make these upper bounds on observation time. The trial shows both independent scalers, managed Dapr callbacks and the pass-through handoff working with Service Bus Basic. It cannot establish exactly-once delivery, a measured lock renewal, sender readiness timing or a WhatsApp group result. Keep F05 open for the paired direct-delivery experiment. Retire the publisher's temporary send grant after the trial if created for this run.
+
 ### Local Server image
 
 On 15 December 2026 the [local archive build](../development/build-and-run.md#local-linux-image) used the Server sources from [`7d5535c`](https://github.com/niobium-nz/intelliman/commit/7d5535ce95cef4449c334b5ab39a1a0a2b44a10f) with the documentation-only revision `3c63331`. The Linux x64 image used ASP.NET 10.0.16, base digest `sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc` and local image ID `sha256:bc43b8672c16927864a684c4d8d8439265d4737254adb992efdd779f0e63bada`. The application layer contained DLL, JSON and configuration files. The image ran as UID 1654.
@@ -162,7 +183,7 @@ The warm test above required the Preprocessor to publish to its own input. Its p
 2. After Preprocessor and its sidecar stopped, Redis held one matching `dispatchpostcommand` CloudEvent with no consumer group. Dispatcher started afterwards and recorded the correct job. Both receivers acknowledged their own event with zero pending entries and zero lag at inspection.
 3. Local Dapr returned HTTP 403 for direct dispatch by the initial publisher, publication by Preprocessor to its own input and both Dispatcher publication attempts. Each stream ended with one event.
 
-The harness manually started each process. The Redis instance stayed up throughout. This test establishes that each application could process a message after the upstream process exited. Azure RBAC, Basic queue delivery, managed Dapr and automatic activation from zero remain unverified. **F06 remains open.**
+The harness manually started each process. The Redis instance stayed up throughout. This test establishes that each application could process a message after the upstream process exited. The [subsequent Azure trial](#azure-queue-activation-with-edge-stopped) separately verified real Basic queue access, managed Dapr and automatic activation.
 
 ## Local NOWEB experiment
 
@@ -273,7 +294,7 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Remaining TEST run and decision
 
-1. Verify data-plane access to the provisioned queues and media container, then complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
-2. Complete F02–F04, F06 and F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
+1. Verify the outstanding runtime permissions for the media container and direct delivery. Complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
+2. Complete F02–F04 and F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.
