@@ -228,6 +228,20 @@ The phases seed the fixture, test a read-only mount, update it after restoring w
 
 Before using the Azure sender with real credentials, keep raw WAHA output out of all logs, including live console access. Check the selected share can accept changes while its owner holds the lock. On loss of storage or ownership, stop the runtime and refuse a competing owner until the previous process has been fenced. Validate this behavior on the target share with disposable data first.
 
+## Local WAHA storage loss
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [launcher](../../scripts/poc/waha-guard-local.sh) · [fault injection](../../scripts/poc/test-waha-guard.mjs) · [local observations](../evidence/core-poc.md#local-storage-loss-and-runtime-exit)
+
+Use Linux Docker, Bash and GNU coreutils. Run from the repository root with the pinned WAHA image available. Never attach a real session or modify the launcher to use an existing directory.
+
+```sh
+bash scripts/poc/waha-guard-local.sh
+```
+
+The launcher supplies a network-isolated, non-root container with a fresh temporary filesystem at `/app/.sessions`. The lab generates its own in-memory API key, starts the vendor Node runtime with both output streams discarded and creates a stopped session. It checks the session layout, lock contention and process exit after each fault. The second startup must read the first configuration after write access returns.
+
+The lab changes permissions and moves a lock file only on its temporary filesystem. It does not start an authenticated session. A successful run is a local observation. Before pairing an Azure sender, exercise the intended share with disposable data, verify exclusive ownership during replacement and check that the vendor process cannot keep running after the owner or storage is lost.
+
 ## Private operator probe
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)

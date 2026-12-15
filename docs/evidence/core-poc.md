@@ -11,7 +11,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST resources and outstanding runtime, operator and account assignments. Keep #7 open. |
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
 | F03 · IM-102 | **NOT EXECUTED** | [Synthetic NOWEB updates](#offline-noweb-file-updates) and local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
-| F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
+| F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. [Local faults](#local-storage-loss-and-runtime-exit) stopped an unpaired runtime. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
@@ -218,6 +218,23 @@ On 16 December 2026 (New Zealand) the [storage test](../../scripts/poc/waha-auth
 | Diagnostic exposure | During recovery of a malformed synthetic fixture, the vendor error stream included its marker. The test intercepted the output in memory and recorded only the finding. |
 
 **F03 and F04 remain open.** A successful key-store call alone cannot confirm durable removal. Suppress raw vendor diagnostics at source, test failure and ownership loss on the actual share, and verify that valid credentials survive a full Azure restart. Do not link the sender until these storage and diagnostic risks have been addressed. The live reader has separate storage and disabled container logging.
+
+### Local storage loss and runtime exit
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [Run the isolated lab](../development/build-and-run.md#local-waha-storage-loss)
+
+On 16 December 2026 (New Zealand), two independent Linux containers ran the [fault experiment](../../scripts/poc/test-waha-guard.mjs). Docker VFS could not accommodate another full vendor image copy. These runs used the pinned NOWEB 2026.11.1 application, dependencies, Node 24.22.3 and `flock` mounted read-only on the smaller ASP.NET Linux base. Each container had no external network and used fresh temporary storage. The experiment rejected separate attempts to run as root and without the temporary mount.
+
+The supervisor held an exclusive local file lock through child exit. It checked the lock path and wrote, synced, read and deleted a unique marker before startup and at roughly half-second intervals. NOWEB discovered an empty pre-created session directory as an existing session in the initial setup. The measured runs let NOWEB create the directory and then checked writes there. No real credential, QR or chat was used.
+
+| Injected fault | Run 1 | Run 2 | Observation |
+| --- | ---: | ---: | --- |
+| Remove write permission on the session directory | 69 ms | 52 ms | The probe saw `EACCES`. WAHA stopped and a new owner could not start it until permissions returned. |
+| Rename the lock file after restart | 210 ms | 74 ms | The new runtime read the previous stopped configuration. The missing path produced `ENOENT` and WAHA stopped. |
+
+Times run from fault injection through confirmed process exit. Both runtimes in each run refused a competing owner and had stdout and stderr connected to `/dev/null`. This keeps the vendor diagnostic from reaching either stream in the test. The supervisor used `SIGKILL`. No credential was being updated at termination.
+
+**F04 remains open.** These timings depend on the polling phase. Renaming a lock can allow a different inode to be opened before the old process exits. This test detects path loss and does not prove mutual exclusion across that interval, on Azure Files or during a network partition. Validate actual ownership loss, storage failure, recovery and protected operator access before linking the Azure sender. The lab has no deployment effect.
 
 ### Protected session observation in the local lab
 
