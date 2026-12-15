@@ -142,6 +142,20 @@ This operation checks all three compiled hashes and the TEST scope, reads the ex
 
 **Do not deploy the scaffold as a queue processor.** The pinned image supports `Direct` configuration only and has no subscriber. Before a live F06 test, review an image with a pass-through handler, its queue-specific grants, and a way to observe receipt while Edge is offline. Verify cold activation separately. F05 also needs a paired sender and an approved TEST destination.
 
+### F06 TEST message access
+
+The [isolated transport probe](build-and-run.md#isolated-dapr-transport-probe) separates the first publication from the two application roles. The former warm test used the Preprocessor's own component to populate its input queue. That would require extra send access for Preprocessor. For a future Azure run, check the effective [queue-level permissions](https://learn.microsoft.com/en-us/azure/service-bus-messaging/authenticate-application#resource-scope) separately.
+
+| Process and Dapr app ID | Send | Receive |
+| --- | --- | --- |
+| One-time publisher `intelliman-probe-test` | `preprocesspostcommand` | None |
+| Preprocessor `intelliman-preprocessor-test` | `dispatchpostcommand` | `preprocesspostcommand` |
+| Dispatcher `intelliman-dispatcher-test` | None | `dispatchpostcommand` |
+
+The three application permissions leave the initial publication to a separate authorized TEST principal. Verify that principal has Azure Service Bus Data Sender on the preprocessing queue. Use a standalone Dapr publisher with component `intelliman-probe-test-bus` and entity management disabled. There is no need for a third Container App. The AppHost validation template provides neither the initial publisher nor any grants. Local Dapr restrictions and CloudEvent fields cannot establish Azure access.
+
+Before publishing, check for empty, isolated TEST queues and match the fixture UUID to the enabled probe on both roles. Record the two application receipts and queue metrics separately. Keep the local negative controls out of Azure. Manual startup in Docker does not establish KEDA activation or access for the scaler.
+
 ## Verification and limits
 
 The initial 24-test AppHost baseline covered role separation and disabled watchers; explicit export inputs; TEST/PROD naming; Basic-only queues without sessions, duplicate detection or forwarding; private media configuration; optional preprocessing; generated files; and command exit behavior. The checks construct models and export files without starting resources. The confirmed-input update adds explicit-location validation and generated-location assertions; current verification status is recorded in the [verification record](verification.md).
