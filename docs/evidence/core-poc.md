@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release on the available evidence.** F01 passes at its defined scaffold scope. GitHub Actions [provisioned and verified TEST queues and storage](#azure-test-services). The live hosting and WhatsApp checks remain open. The local WAHA and public Facebook experiments below reduce uncertainty but leave mandatory steps open. This is a technical assessment pending release-owner review. No narrower pilot has been approved.
+**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment), but actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -13,9 +13,9 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** | [Azure validated the hosting model](#test-hosting-validation) and [the isolated Dapr handoff](#isolated-dapr-transport) passed without Edge. Run both roles in separate Container Apps with real identities and queue scaling, then verify receipt with Edge stopped. |
-| F07 · IM-103 | **NOT EXECUTED** end to end | The [public reads](#checkpointnz-public-provider-experiment) and [synthetic media check](#isolated-facebook-media) are separate. Connect the configured Edge to ScrapeCreators with its own access and verified Page mapping, then prove the combined path through TEST Blob and Service Bus without WAHA. |
-| F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member on Podman. Capture actual text and image/caption into the same contract, verify its Blob reference and retain valid auth across local volume reuse. |
+| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both apps and their independent scalers exist](#test-hosting-deployment). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Verify the queue grants, wake both roles from zero and confirm the supplied command reaches Dispatcher with Edge stopped. |
+| F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
+| F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member in a local container. Capture actual text and an image with caption into the same contract, verify its Blob reference and retain valid auth across volume reuse. Physical on-premises rollout is outside this PoC. |
 
 No mandatory check produced an observed **FAIL**. An unrun check blocks acceptance. The following subtests passed only within their stated limits.
 
@@ -55,6 +55,27 @@ Network endpoints remain public. Both runs used the deployment identity for mana
 On 15 December 2026 the [first provider validation](https://github.com/niobium-nz/intelliman/actions/runs/49512468300) verified both Basic queues and the private media container, then Azure rejected the [hosting model](../development/apphost.md#validate-test-hosting) with `InvalidTemplateDeployment`, `ValidationForResourceFailed` and `InvalidRequestParameterWithDetails`. The public log recorded no field name. The model used the string `none` for its log destination. No hosting deployment was requested.
 
 **PASS for provider validation on 15 December 2026.** [PR #43](https://github.com/niobium-nz/intelliman/pull/43) merged as [`ec1b173`](https://github.com/niobium-nz/intelliman/commit/ec1b17328027ca319fab5560d70d3281d7b8c8ee). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49513970277) passed 23 policy tests and 94 application tests with 98.65% authored line coverage. The only change to the compiled resource settings left the log destination unset. The [second provider run](https://github.com/niobium-nz/intelliman/actions/runs/49514177594) verified both services and accepted the hosting template. The model pins the public scaffold digest, with no runtime grants. This result does not establish provisioning, an image pull, a working scaler or a managed Dapr subscription.
+
+### TEST hosting deployment
+
+**PASS for Azure provisioning and readback on 16 December 2026 (New Zealand).** [PR #47](https://github.com/niobium-nz/intelliman/pull/47) merged as [`09d7f41`](https://github.com/niobium-nz/intelliman/commit/09d7f41d27c654bf0ff1644992edce2a3b2dcf40). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49534662031) passed 27 policy and 123 application tests with 423/427 authored lines covered (99.06%).
+
+The [probe publication](https://github.com/niobium-nz/intelliman/actions/runs/49532597039) used [`23430a9`](https://github.com/niobium-nz/intelliman/commit/23430a9af59908b954e50e57f646e3731bd12559). An independent anonymous Docker pull, all three role checks and [local staged delivery](#queued-handoff-with-the-upstream-processes-stopped) passed with this image. Both receiving processes accepted run `1ab7d57f-5c4b-4c5d-9680-807dc184cd84` after their upstream processes stopped.
+
+```text
+docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc
+```
+
+The [hosting run](https://github.com/niobium-nz/intelliman/actions/runs/49534838432) checked the Basic queues and private media container, then provisioned and read back the following settings in `intelliman-aca-test` in West US 2.
+
+| Consumption app | Scoped Dapr component | Queue scaler |
+| --- | --- | --- |
+| `intelliman-preprocessor-test` | `intelliman-preprocessor-test-bus` | `preprocesspostcommand` |
+| `intelliman-dispatcher-test` | `intelliman-dispatcher-test-bus` | `dispatchpostcommand` |
+
+Each app has a distinct user-assigned identity, one active revision mode, zero to one replicas, a threshold of one message and no ingress. Both use the pinned image, TEST profile, disabled watchers and synthetic run `2f4699e8-bf28-4fa1-99ed-a7985b3b105b`. Each Dapr component uses `pubsub.azure.servicebus.queues` v1, disabled entity management, one active message and handler, a 60-second handler timeout and 20-second lock renewal interval.
+
+These are configuration readings. Actual replica counts, [queue access](../development/apphost.md#f06-test-message-access), callbacks and cold-start timing still require a live probe. The image cannot send to WhatsApp.
 
 ### Local Server image
 
@@ -103,7 +124,7 @@ We ran two Server containers, each with its own Dapr 1.19.3 stable-components pr
 3. The first Dispatcher callback failed because the check expected the subscriber's component. The CloudEvent named the publisher's component. The corrected check requires the expected publisher. The stream inspection also needed to find the Redis `data` field by name because field order varied.
 4. Two fresh runs of the corrected harness passed. Each role logged the matching run ID. Each stream held one CloudEvent with a transport ID different from the job ID, and each consumer group showed zero pending entries and zero lag at inspection. The containers were removed.
 
-This demonstrates the synthetic application handoff with warm processes. It does not establish exactly-once delivery, live Service Bus access, managed Dapr compatibility, scale from zero or a WhatsApp send. **F06 remains open.** The [Azure validation](#test-hosting-validation) still targets the earlier scaffold digest.
+This demonstrates the synthetic application handoff with warm processes. It does not establish exactly-once delivery, live Service Bus access, managed Dapr compatibility, scale from zero or a WhatsApp send. **F06 remains open.** The earlier [Azure validation](#test-hosting-validation) used the scaffold digest. The [deployment](#test-hosting-deployment) used the revised image.
 
 ### Queued handoff with the upstream processes stopped
 
@@ -140,7 +161,7 @@ bash scripts/poc/waha-local.sh
 
 [IM-103 probe](../../scripts/poc/facebook.py) at the same harness revision · [earlier discovery](facebook-public-read.md) · [provider endpoint](https://docs.scrapecreators.com/v1/facebook/profile/posts/)
 
-Select **ScrapeCreatorsPublic** for the remaining F07 test. This choice is provisional until the application's service credentials and publishing path work. Facebook remains required. No personal Facebook login, Page administrator token, Meta Graph or browser session was used. PPCA applies only if a later decision selects Graph.
+This initial experiment identified **ScrapeCreatorsPublic** as the candidate. The [subsequent live check](#live-page-and-local-publication) selected it for the MVP. Facebook remains required. No personal Facebook login, Page administrator token, Meta Graph or browser session was used. PPCA applies only if a later decision selects Graph.
 
 | Observation | Result |
 | --- | --- |
@@ -150,9 +171,9 @@ Select **ScrapeCreatorsPublic** for the remaining F07 test. This choice is provi
 | Media | Three non-video image references returned HTTP 200 and decoded fully as 1080 × 1080 JPEGs (194634, 85460 and 121180 bytes). A fourth record included video metadata and an image. The probe skipped that ambiguous record for image retrieval. |
 | Limits | No real mismatched author occurred. Offline tests reject absent and unrelated authors and skip link/video previews. Mixed media, album completeness, sustained access, polling progress, initial read policy and integration with the Edge are open. |
 
-The connected service supplied the provider responses. We passed the relevant fields in memory to `--stdin` and fetched the CDN images separately without service credentials. Only aggregate observations are retained here. The direct keyed HTTP path has offline test coverage only. The probe never uploads, queues or sends a post.
+The connected service supplied the provider responses. We passed the relevant fields in memory to `--stdin` and fetched the CDN images separately without service credentials. Only aggregate observations are retained here. The direct keyed HTTP path was still untested at this stage. The probe never uploads, queues or sends a post.
 
-Python 3.12.14 and Pillow 13.0.0 were used. Run the six offline tests with the first command. The optional second command makes four service requests plus photo reads. Use it only with an approved request budget and `SCRAPECREATORS_API_KEY` supplied through the secret environment. Do not save response bodies, post content, author IDs, cursors, signed URLs or tokens as evidence.
+Python 3.12.14 and Pillow 13.0.0 were used. The first command ran six offline tests at this revision and nine at the live check below. The optional second command makes four service requests plus photo reads. Use it only with an approved request budget and `SCRAPECREATORS_API_KEY` supplied through the secret environment. Do not save response bodies, post content, author IDs, cursors, signed URLs or tokens as evidence.
 
 ```sh
 python3 -B -m unittest discover -s scripts/poc
@@ -172,11 +193,28 @@ python3 scripts/poc/facebook.py --live
 
 The [offline tests](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) reject mismatched or missing authors and invalid inputs before writing. A failed second write or missing or altered second photo prevents publication. A rejected text-only publication propagates after one attempt. There is no compensation for a partial write.
 
-**F07 remains open.** The experiment began with decoded fixtures. It did not connect the Python observer to the C# probe, publish a real Page post or establish Azure identity permissions. The emulator used temporary SAS access, skipped API version enforcement and ran entirely on loopback. Keep the [live test](#remaining-test-run-and-decision) separate.
+This synthetic experiment began with decoded fixtures and used temporary SAS access on loopback with emulator API version enforcement disabled. The live observation below connected the public reader to the C# probe using the same isolated services.
+
+## Live Page and local publication
+
+**F07 PASS on 16 December 2026 (New Zealand).** [PR #48](https://github.com/niobium-nz/intelliman/pull/48) merged as [`005ad33`](https://github.com/niobium-nz/intelliman/commit/005ad332853ff7e588c0d6628ce1d35a2f811dd8). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49536442868) passed 27 policy and 123 application tests with 423/427 authored lines covered (99.06%).
+
+The [protected TEST workflow](https://github.com/niobium-nz/intelliman/actions/runs/49536639271) passed nine offline checks and the synthetic media test before reading the configured [CheckpointNZ Page](https://www.facebook.com/CheckpointNZ/). Only the public reader received the repository secret `SCRAPECREATOR_KEY`. The [harness](../../.github/workflows/facebook-poc.yml) made four direct ScrapeCreators requests and downloaded a photo separately from the CDN.
+
+| Check | Observed result |
+| --- | --- |
+| Page and authorship | The returned public active Page URL matched the configured URL. The reader matched each post's author ID to its numeric Page ID. Each of the three post reads yielded three matches. |
+| Paging and repeat | Three new IDs on continuation. All three original IDs reappeared on a fresh read by Page ID. All six distinct posts had text. |
+| Original photo | One captioned post supplied a 208,844-byte JPEG. Pillow decoded it at 1080 × 1080. The TEST Edge verified the Blob hash through Niobium and the independent consumer read matched the bytes. |
+| Direct publication | Run `c748d73a-eab4-40fa-a1bd-c41f3ef3ebd3` produced one `dispatchpostcommand` CloudEvent. The Page/post IDs, text, permalink, publication time, media reference and digest matched the observation. The only destination was `no-send`. |
+
+Select **ScrapeCreatorsPublic** for the functional MVP. This proves the bounded source check through local Dapr, Redis and TLS Azurite on a disposable runner, with no Edge WAHA. The reader retained no sample artifact. Four earlier connected-service requests and four direct requests are recorded across the two experiments. No further provider calls are required for this result.
+
+Azure data access, continuous polling, other Pages and WhatsApp delivery are outside this result. A deployment still needs its own Page mapping, first-read boundary and allowed destinations. See [IM-109 #15](https://github.com/niobium-nz/intelliman/issues/15).
 
 ## Remaining TEST run and decision
 
-1. Verify runtime access to the provisioned queues and media container, then complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, manually assigned owner administrators and the application's provider credential reference. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
-2. Complete F02–F04 and F06–F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
+1. Verify runtime access to the provisioned queues and media container, then complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
+2. Complete F02–F04, F06 and F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.
