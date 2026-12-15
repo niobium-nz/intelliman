@@ -18,7 +18,7 @@ The [F01–F08 results and remaining TEST run](evidence/core-poc.md) explain the
 - [AppHost](development/apphost.md): independent local processes and local-only Basic/Storage resource export.
 - [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
 - [Verification](development/verification.md): test/coverage results and execution limits.
-- [Deployment inputs](development/deployment-inputs.md): confirmed choices and actual identifiers/access still pending.
+- [Deployment inputs](development/deployment-inputs.md) records the verified TEST login, confirmed choices and outstanding runtime access.
 - [IM-101 scope](development/im-101-scope.md): acceptance boundary and ownership of later work.
 
 ## Design and implementation documents
