@@ -121,7 +121,7 @@ The command downloads the ASP.NET base image and writes a local archive. It has 
 
 ## Isolated Dapr transport probe
 
-This opt-in experiment for [IM-103 F06](https://github.com/niobium-nz/intelliman/issues/9) uses the Server image just built, three successive Dapr processes and a disposable Redis instance on one isolated Linux Docker network namespace. It requires Bash, jq, curl, tar, GNU coreutils and a local Linux AMD64 Docker daemon. Run the [local image build](#local-linux-image) first. The previously published scaffold digest predates the callbacks.
+This opt-in experiment for [IM-103 F06](https://github.com/niobium-nz/intelliman/issues/9) uses the Server image just built, three successive Dapr processes and a disposable Redis instance on one isolated Linux Docker network namespace. It requires Bash, jq, curl, tar, GNU coreutils and a local Linux AMD64 Docker daemon. Run the [local image build](#local-linux-image) first. The [F06 public release](../evidence/core-poc.md#f06-public-image) also supports this harness. The initial scaffold digest predates the callbacks.
 
 Download the pinned tools before starting the isolated test. From the repository root, run the following in Bash.
 

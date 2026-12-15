@@ -83,7 +83,7 @@ The application Table names `SourceObservations` and `FacebookPollProgress` are 
 
 Add `--include-preprocessor` to export the optional `preprocesspostcommand` queue and record the separate future role. The MVP model omits that queue. TEST and PROD inputs produce distinct physical namespace and storage names.
 
-The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The default export omits hosting resources and grants. The optional TEST model below adds hosting definitions for validation.
+The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The default export omits hosting resources and grants. The optional TEST model below adds the hosting definitions for the isolated transport experiment.
 
 The implementation uses the verified [Service Bus hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-service-bus/azure-service-bus-host/), [Azure infrastructure customization](https://aspire.dev/integrations/cloud/azure/customize-resources/), [Blob hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-blobs/azure-storage-blobs-host/) and [Table hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-tables/azure-storage-tables-host/).
 
@@ -123,7 +123,7 @@ for template in "$model"/intelliman-*.bicep; do
 done
 ```
 
-The proposed `intelliman-aca-test` environment uses the Consumption workload profile. An empty `appLogsConfiguration` leaves the log destination unset. Azure CLI maps `--logs-destination none` to a null destination. [Azure reports](https://github.com/Azure/terraform-azurerm-avm-res-app-managedenvironment/issues/135) show the provider rejecting the string `none`. Both apps use the [published Server digest](../evidence/core-poc.md#published-server-image), a single active revision, disabled watchers and no ingress. Each has its own user-assigned identity, [scoped Dapr component](https://learn.microsoft.com/en-us/azure/container-apps/dapr-components) and [Service Bus scale rule](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
+The `intelliman-aca-test` environment uses the Consumption workload profile. An empty `appLogsConfiguration` leaves the log destination unset. Azure CLI maps `--logs-destination none` to a null destination. [Azure reports](https://github.com/Azure/terraform-azurerm-avm-res-app-managedenvironment/issues/135) show the provider rejecting the string `none`. Both apps use the [F06 Server digest](../evidence/core-poc.md#f06-public-image), a single active revision, disabled watchers and no ingress. Each has its own user-assigned identity, [scoped Dapr component](https://learn.microsoft.com/en-us/azure/container-apps/dapr-components) and [Service Bus scale rule](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
 
 | App and Dapr ID | Role | Queue for activation | Replica range |
 | --- | --- | --- | --- |
@@ -138,9 +138,25 @@ From a reviewed protected `main`, the [manual workflow](../../.github/workflows/
 gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=validate-hosting
 ```
 
-This operation checks all three compiled hashes and the TEST scope, reads the existing queues and media storage, then runs `az deployment group validate` with provider validation. A missing dependency stops the run. Only the queue and storage templates are eligible for the separate `provision` operation. No operation deploys hosting, grants data access or contacts the queues to send or receive messages.
+This operation checks all three compiled hashes and the TEST scope, reads the existing queues and media storage, then runs `az deployment group validate` with provider validation. A missing dependency stops the run. Only the queue and storage templates are eligible for the separate `provision` operation.
 
-**Do not deploy the scaffold as a queue processor.** The pinned image supports `Direct` configuration only and has no subscriber. Before a live F06 test, review an image with a pass-through handler, its queue-specific grants, and a way to observe receipt while Edge is offline. Verify cold activation separately. F05 also needs a paired sender and an approved TEST destination.
+### Provision or check TEST hosting
+
+Use the following operation once for the [F06 image](../evidence/core-poc.md#f06-public-image). It can incur Azure charges. It uses the protected TEST environment and the same pinned compiler and reviewed template checks as validation.
+
+```sh
+gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=provision-hosting
+```
+
+The script checks the existing services, validates hosting with Azure and confirms both queues are empty and active using management metadata before creation. It targets only the reviewed hosting template. It checks the resource names again and never provisions missing queues or storage in this mode. If all five parent resources exist it reads them and both Dapr components without redeploying. A partial deployment stops automatic creation. Inspect the deployment operations and existing resources before recovery.
+
+For a read-only comparison of the live configuration with the expected image, probe ID, role settings, identities, components and scalers, run the following command.
+
+```sh
+gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=check-hosting
+```
+
+Both applications use `Intelliman__TransportProbeRunId=2f4699e8-bf28-4fa1-99ed-a7985b3b105b` and accept only the matching [synthetic fixture](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs). This public UUID identifies one experiment. It is not an access credential. Keep both queues dedicated to this experiment. Unrelated messages could be retried or dead-lettered. No hosting operation assigns roles or submits messages. Verify the data grants and observe the two application receipts while Edge is absent before accepting F06. F05 still needs a paired sender and a controlled TEST group.
 
 ### F06 TEST message access
 
@@ -152,7 +168,7 @@ The [isolated transport probe](build-and-run.md#isolated-dapr-transport-probe) s
 | Preprocessor `intelliman-preprocessor-test` | `dispatchpostcommand` | `preprocesspostcommand` |
 | Dispatcher `intelliman-dispatcher-test` | None | `dispatchpostcommand` |
 
-The three application permissions leave the initial publication to a separate authorized TEST principal. Verify that principal has Azure Service Bus Data Sender on the preprocessing queue. Use a standalone Dapr publisher with component `intelliman-probe-test-bus` and entity management disabled. There is no need for a third Container App. The AppHost validation template provides neither the initial publisher nor any grants. Local Dapr restrictions and CloudEvent fields cannot establish Azure access.
+The three application permissions leave the initial publication to a separate authorized TEST principal. Verify that principal has Azure Service Bus Data Sender on the preprocessing queue. Use a standalone Dapr publisher with component `intelliman-probe-test-bus` and entity management disabled. There is no need for a third Container App. The hosting template provides neither the initial publisher nor any grants. Local Dapr restrictions and CloudEvent fields cannot establish Azure access.
 
 Before publishing, check for empty, isolated TEST queues and match the fixture UUID to the enabled probe on both roles. Record the two application receipts and queue metrics separately. Keep the local negative controls out of Azure. Manual startup in Docker does not establish KEDA activation or access for the scaler.
 

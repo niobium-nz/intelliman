@@ -35,6 +35,7 @@ class AzureTestServices(unittest.TestCase):
         self.present = []
         self.events = []
         self.operations = []
+        self.host_resources = {}
         self.cli = stack.enter_context(patch.object(target, "az", side_effect=self.response))
 
     def response(self, *args):
@@ -59,12 +60,15 @@ class AzureTestServices(unittest.TestCase):
         self.events.append(("get", path))
         record = {"id": self.root + path, "location": target.REGION,
                   "properties": {"provisioningState": "Succeeded"}}
+        if path in self.host_resources:
+            record.update(self.host_resources[path])
+            return record
         if path == target.BUS:
             record["location"] = "West US 2"
             record["sku"] = {"name": "Basic"}
             record["properties"]["disableLocalAuth"] = True
         elif path in [target.BUS + "/queues/" + q for q in target.QUEUES]:
-            record["properties"]["status"] = "Active"
+            record["properties"].update(status="Active", messageCount=0, countDetails={"deadLetterMessageCount": 0})
         elif path == target.STORAGE:
             record.update(kind="StorageV2", sku={"name": "Standard_LRS"})
             record["properties"].update(allowBlobPublicAccess=False, allowSharedKeyAccess=False,
@@ -119,7 +123,100 @@ class AzureTestServices(unittest.TestCase):
         target.run("provision", self.folder)
         self.assertFalse(any("hosting" in str(args) for args in self.operations))
         with self.assertRaisesRegex(RuntimeError, "Unknown TEST operation"):
+            target.run("replace-hosting", self.folder)
+
+    def hosting_responses(self):
+        self.host_resources[target.ENVIRONMENT] = {"properties": {
+            "provisioningState": "Succeeded", "workloadProfiles": [{"workloadProfileType": "Consumption"}]}}
+        parents = [target.ENVIRONMENT]
+        for role, queue in [("Dispatcher", "dispatchpostcommand"), ("Preprocessor", "preprocesspostcommand")]:
+            name = "intelliman-" + role.lower() + "-test"
+            app = "Microsoft.App/containerApps/" + name
+            identity = "Microsoft.ManagedIdentity/userAssignedIdentities/" + name + "-identity"
+            parents.extend((app, identity))
+            self.host_resources[identity] = {"properties": {
+                "clientId": "client" + name, "principalId": "principal" + name, "tenantId": "tenant"}}
+            metadata = {"azureClientId": "client" + name, "namespaceName": "intelliman-sb-test.servicebus.windows.net",
+                        "disableEntityManagement": "true", "maxActiveMessages": "1", "maxConcurrentHandlers": "1",
+                        "lockRenewalInSec": "20", "handlerTimeoutInSec": "60"}
+            self.host_resources[target.ENVIRONMENT + "/daprComponents/" + name + "-bus"] = {"properties": {
+                "componentType": "pubsub.azure.servicebus.queues", "version": "v1", "scopes": [name],
+                "metadata": [{"name": k, "value": v} for k, v in metadata.items()]}}
+            env = {"Environment": "TEST", "Role": role, "PipelineMode": "Direct", "TransportProbeRunId": target.PROBE,
+                   "Watchers__WhatsApp__Enabled": "false", "Watchers__FacebookPage__Enabled": "false"}
+            container = {"image": target.IMAGE, "env": [{"name": "Intelliman__" + k, "value": v} for k, v in env.items()]}
+            rule = {"custom": {"type": "azure-servicebus", "identity": self.root + identity,
+                               "metadata": {"queueName": queue, "namespace": "intelliman-sb-test", "messageCount": "1"}}}
+            self.host_resources[app] = {
+                "identity": {"type": "UserAssigned", "userAssignedIdentities": {self.root + identity: {}}},
+                "properties": {"environmentId": self.root + target.ENVIRONMENT, "provisioningState": "Succeeded",
+                               "workloadProfileName": "Consumption",
+                               "configuration": {"activeRevisionsMode": "Single", "dapr": {
+                                   "enabled": True, "appId": name, "appPort": 8080, "appProtocol": "http"}},
+                               "template": {"containers": [container], "scale": {
+                                   "minReplicas": 0, "maxReplicas": 1, "rules": [rule]}}}}
+        return parents
+
+    def test_only_explicit_hosting_provision_creates_and_verifies_hosts_once(self):
+        parents = self.hosting_responses()
+        target.run("provision-hosting", self.folder)
+        self.assertEqual([event for event in self.events if event[0] != "get"],
+                         [("validate", "hosting"), ("create", "hosting")])
+        self.assertEqual({name for _, name in self.events[-7:]}, set(self.host_resources))
+        self.present.extend(parents)
+        for operation in ["provision-hosting", "check-hosting"]:
+            self.events.clear()
+            target.run(operation, self.folder)
+            self.assertTrue(all(op == "get" for op, _ in self.events))
+            self.assertEqual({name for _, name in self.events[-7:]}, set(self.host_resources))
+
+    def test_hosting_drift_does_not_redeploy(self):
+        for label in ("image", "ingress", "scale", "identity", "bus", "probe"):
+            self.present = self.hosting_responses()
+            app = self.host_resources["Microsoft.App/containerApps/intelliman-dispatcher-test"]
+            spec = app["properties"]["template"]
+            if label == "image":
+                spec["containers"][0]["image"] = "other"
+            elif label == "ingress":
+                app["properties"]["configuration"]["ingress"] = {"external": True}
+            elif label == "scale":
+                spec["scale"]["rules"][0]["custom"]["metadata"]["queueName"] = "wrong"
+            elif label == "identity":
+                app["identity"]["userAssignedIdentities"] = {"other": {}}
+            elif label == "bus":
+                bus = self.host_resources[target.ENVIRONMENT + "/daprComponents/intelliman-dispatcher-test-bus"]
+                bus["properties"]["scopes"] = []
+            else:
+                spec["containers"][0]["env"][3]["value"] = "other"
+            with self.subTest(label=label), self.assertRaises(RuntimeError):
+                target.run("provision-hosting", self.folder)
+        self.assertTrue(all(op == "get" for op, _ in self.events))
+
+    def test_hosting_rejects_partial_set_and_races(self):
+        self.present = [target.ENVIRONMENT]
+        with self.assertRaisesRegex(RuntimeError, "partial deployment"):
             target.run("provision-hosting", self.folder)
+        with patch.object(target, "inventory", side_effect=[set(), {(self.root + target.ENVIRONMENT).lower()}]):
+            with self.assertRaisesRegex(RuntimeError, "appeared"):
+                target.run("provision-hosting", self.folder)
+        self.assertFalse(any(op == "create" for op, _ in self.events))
+
+    def test_hosting_requires_empty_queues_and_unchanged_digest(self):
+        queue = target.BUS + "/queues/preprocesspostcommand"
+        for values in ({}, {"messageCount": 1}, {"messageCount": 0, "countDetails": {"deadLetterMessageCount": 1}}):
+            self.host_resources[queue] = {"properties": {"status": "Active", **values}}
+            with self.subTest(values=values), self.assertRaisesRegex(RuntimeError, "empty"):
+                target.run("provision-hosting", self.folder)
+        self.host_resources.clear()
+
+        def tampered(*args):
+            if args[:3] == ("deployment", "group", "validate"):
+                self.hosting.write_bytes(b"changed")
+            return self.response(*args)
+        self.cli.side_effect = tampered
+        with self.assertRaisesRegex(RuntimeError, "template"):
+            target.run("provision-hosting", self.folder)
+        self.assertFalse(any(op == "create" for op, _ in self.events))
 
     def test_provision_validates_both_before_either_write_and_checks_children(self):
         target.run("provision", self.folder)

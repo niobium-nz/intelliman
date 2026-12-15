@@ -55,7 +55,7 @@ internal static class AzureModelExporter
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
                 : ["Edge", "Dispatcher"],
             Deferred = options.IncludeTestHosting
-                ? new[] { "Queue grants", "Dapr subscribers", "WAHA", "Hosting deployment" }
+                ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }
                 : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],
             Templates = templates.Select(template => template.FileName).ToArray()
         };
