@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment) and [paused](#test-activation-and-pause). Actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
+**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment) and [resumed with queue access](#test-queue-permissions-and-resume). Actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -10,10 +10,10 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | --- | --- | --- |
 | F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST resources and outstanding runtime, operator and account assignments. Keep #7 open. |
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
-| F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
+| F03 · IM-102 | **NOT EXECUTED** | [Synthetic NOWEB updates](#offline-noweb-file-updates) and local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both TEST apps are paused](#test-activation-and-pause). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Verify the grants, resume both apps, observe automatic scale to zero, activate them by queue and confirm the supplied command reaches Dispatcher with Edge stopped. |
+| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both TEST apps resumed](#test-queue-permissions-and-resume). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Observe automatic scale to zero, activate them by queue and confirm the supplied command reaches Dispatcher with Edge stopped. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member in a local container. Capture actual text and an image with caption into the same contract, verify its Blob reference and retain valid auth across volume reuse. Physical on-premises rollout is outside this PoC. |
 
@@ -93,7 +93,15 @@ On 16 December 2026 (New Zealand) the [read-only inspection](https://github.com/
 
 To limit idle compute, the [first pause](https://github.com/niobium-nz/intelliman/actions/runs/49546122688) stopped Dispatcher. The next hosting or identity check failed and prevented further changes. A [fresh inspection](https://github.com/niobium-nz/intelliman/actions/runs/49546400789) passed the hosting checks and confirmed Preprocessor was still enabled at zero. The [second pause](https://github.com/niobium-nz/intelliman/actions/runs/49546608758) skipped Dispatcher and stopped Preprocessor. A [final inspection](https://github.com/niobium-nz/intelliman/actions/runs/49546793229) confirmed both stopped, both queues empty and access still unconfirmed.
 
-No message was published. F06 still requires the four [queue permissions](../development/apphost.md#f06-test-message-access), a guarded resume and observation of zero replicas on both enabled apps before a single trial.
+No message was published during these checks.
+
+### TEST queue permissions and resume
+
+[PR #54](https://github.com/niobium-nz/intelliman/pull/54) merged as [`1d4b32a`](https://github.com/niobium-nz/intelliman/commit/1d4b32aaa80d636eedaf1101f016d3536ff28162). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49550877075) passed 42 policy tests and 135 application tests with 524/528 authored lines covered (99.24%). Power checks now require successful provisioning and the target running status in the same read. The original failed hosting check did not identify which field had changed.
+
+On 16 December 2026 (New Zealand), the [updated inspection](https://github.com/niobium-nz/intelliman/actions/runs/49551078640) found the three direct managed-identity grants and the temporary publisher's effective send permission described in [TEST queue access](../development/apphost.md#f06-test-message-access). Both queues were empty. Both applications were still stopped.
+
+The [guarded resume](https://github.com/niobium-nz/intelliman/actions/runs/49551523097) confirmed successful provisioning and `Running` status for each app and rechecked both workloads. The [first post-resume inspection](https://github.com/niobium-nz/intelliman/actions/runs/49551841511) found one replica per app with empty queues. No recognized system markers were reported. Neither operation published a message. Only automatic activation from zero can establish F06.
 
 ### Local Server image
 
@@ -175,6 +183,21 @@ After the Release build, run on Linux with Docker, OpenSSL, curl and GNU timeout
 bash scripts/poc/waha-local.sh
 ```
 
+### Offline NOWEB file updates
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03/F04 · [Run the offline check](../development/build-and-run.md#offline-noweb-storage-check)
+
+On 16 December 2026 (New Zealand) the [storage test](../../scripts/poc/waha-auth.cjs) exercised the pinned NOWEB 2026.11.1 local store and authentication factory using synthetic, unregistered records. Docker VFS lacked room for four full vendor containers. For this run we mounted the pinned vendor application files, dependencies and Node 24.22.3 executable read-only on a smaller Linux base. Four fresh network-isolated containers used one new local Docker volume for the NOWEB directory. No reader files or real account credentials were mounted.
+
+| Observation | Scope |
+| --- | --- |
+| Replacing a record | An open file descriptor still read the old revision while a new read saw the replacement. A second write and later reread retained the new synthetic record and key. |
+| Local metadata | Each process created its own SQLite database. A disposable table write produced WAL and shared-memory files outside the volume. Only the NOWEB directory was reused. |
+| Loss of write access | Credential and key writes both rejected a read-only mount. A key removal returned without error while readback still found the key. The writable update later removed it. |
+| Diagnostic exposure | During recovery of a malformed synthetic fixture, the vendor error stream included its marker. The test intercepted the output in memory and recorded only the finding. |
+
+**F03 and F04 remain open.** A successful key-store call alone cannot confirm durable removal. Suppress raw vendor diagnostics at source, test failure and ownership loss on the actual share, and verify that valid credentials survive a full Azure restart. Do not link the sender until these storage and diagnostic risks have been addressed. The live reader has separate storage and disabled container logging.
+
 ### Protected session observation in the local lab
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [private operator check](../development/build-and-run.md#private-operator-probe)
@@ -250,7 +273,7 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Remaining TEST run and decision
 
-1. Verify runtime access to the provisioned queues and media container, then complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
+1. Verify data-plane access to the provisioned queues and media container, then complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
 2. Complete F02–F04, F06 and F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.

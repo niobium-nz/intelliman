@@ -212,6 +212,22 @@ docker exec -i "$READER" node -e "$(cat scripts/poc/whatsapp-reader.cjs)" f08-re
 
 The reader forwards only the matching pair. The harness decodes the image in memory, stages the pair in private tmpfs and checks the complete two direct commands, media digest and independent Blob download. Both destinations are `no-send`. The exit trap removes the temporary samples and lab services. Keep only aggregate status and the random run ID. For F08, independently demonstrate that a fresh reader container using the same authentication volume reconnects without another scan. A fixture pass or an unpaired connection check cannot establish this.
 
+## Offline NOWEB storage check
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03/F04 · [launcher](../../scripts/poc/waha-auth-local.sh) · [storage test](../../scripts/poc/waha-auth.cjs) · [observations and limitations](../evidence/core-poc.md#offline-noweb-file-updates)
+
+Use Bash, Linux Docker and GNU timeout. Pre-pull the pinned vendor image if necessary. No phone, API key, WhatsApp service or Azure resource is needed.
+
+```sh
+bash scripts/poc/waha-auth-local.sh
+```
+
+The launcher creates a new disposable Docker volume, passes its own random fixture ID and starts four network-isolated containers. Each has a fresh temporary metadata directory. The only shared files are synthetic records under the NOWEB directory. The process uses the vendor storage modules directly. It never starts a messaging session. Keep real authentication directories out of this test.
+
+The phases seed the fixture, test a read-only mount, update it after restoring write access and check it again from a fresh read-only process. The recovery check uses a separate disposable marker. Only predefined observations may leave the container. Treat any `RISK` line as a finding even when the launcher completes. A successful exit verifies the experiment, leaving authenticated recovery and Azure Files semantics open.
+
+Before using the Azure sender with real credentials, keep raw WAHA output out of all logs, including live console access. Check the selected share can accept changes while its owner holds the lock. On loss of storage or ownership, stop the runtime and refuse a competing owner until the previous process has been fenced. Validate this behavior on the target share with disposable data first.
+
 ## Private operator probe
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)
