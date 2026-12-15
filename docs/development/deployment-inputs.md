@@ -63,7 +63,7 @@ The following established paths remain the target shape for later features. They
 | `Watchers:WhatsApp:Enabled`, `Watchers:FacebookPage:Enabled` | Nonsecret independent switches used by Edge composition | Local scaffold surface; neither requires unrelated provider credentials. |
 | `Watchers:FacebookPage:AccessMode`, `Watchers:FacebookPage:ContentScope` | Fixed source/content scope | `PublicThirdPartyPage` and `PageAuthoredOnly`. |
 | `Dapr:AppId`, `Dapr:PubSubName`, `PublishQueue`, `ConsumeQueue` | Nonsecret host/component identifiers, used by the later Dapr boundary | Resolve per deployment; do not treat illustrative component names as installed components. |
-| `Storage:ApplicationState`, `Storage:Media` | Nonsecret endpoints and table/container identities; credentials belong to the selected identity/secret mechanism | Actual TEST/PROD resources pending. |
+| `Storage:ApplicationState`, `Storage:Media` | Nonsecret endpoints and table/container identities; credentials belong to the selected identity/secret mechanism | TEST storage account and media container verified. Tables, runtime access and PROD resources pending. |
 | `Watchers:WhatsApp:Waha`, `Watchers:WhatsApp:Sources` | Reader API/session configuration, credential reference and configured source groups | Applicable only when the reader is enabled. |
 | `Watchers:FacebookPage:Backend`, `Backends`, `Sources` | Selected backend, credential references, source identities and first-read policy | Backend/access/initial read time remain PoC inputs. No secret value belongs in this inventory. |
 | `Routes` | Edge-owned source IDs to logical destination IDs | Actual pilot routing is pending; Edge does not own sender accounts or target group credentials. |
@@ -100,12 +100,12 @@ The owner chose a public `docker.io` repository for the single Intelliman Server
 | Tenant and subscription IDs | Deployment owner / AppHost deployment identity | Verified through environment secrets | Pending | Azure PoC and deployment |
 | Azure region | Deployment owner / AppHost | Confirmed: West US 2 (`westus2`) | Confirmed: West US 2 (`westus2`) | Selected explicitly in the local export; access/availability belongs to Azure PoC |
 | Resource prefix | Deployment owner / AppHost | Confirmed: `intelliman` | Confirmed: `intelliman` | Selected explicitly in the local export |
-| New or existing resource bindings | Deployment owner / AppHost | Dedicated TEST group created | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
+| New or existing resource bindings | Deployment owner / AppHost | Dedicated group, Basic queues and media storage verified | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Resource group and Container Apps environment | Deployment owner / AppHost | `rg-intelliman-test` verified. Container Apps environment pending | Pending | Resource composition, without renaming existing resources implicitly |
-| Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Export name `intelliman-sb-test`; actual resource/endpoint pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
-| Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | Export account name `intellimanstdtest`; actual binding pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
+| Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | `intelliman-sb-test` verified with both queues active. Dapr connection pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
+| Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | `intellimanstdtest` and private `intelliman-media` verified. Application tables pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
 | Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Public Docker Hub selected. Name and publisher pending | Same tested digest. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
-| Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login and group read passed. Runtime grants pending | Pending | Reviewed workflow/bootstrap and live resource access |
+| Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login, deployment and resource checks passed. Runtime grants pending | Pending | Reviewed workflow/bootstrap and live resource access |
 | Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
 | Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |
 | Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Deferred by owner | Deferred by owner | Actual read-only capture |
@@ -115,7 +115,7 @@ The owner chose a public `docker.io` repository for the single Intelliman Server
 | Verified Page identity, source list, first-read UTC boundary and route mapping | Source/pilot owner / Edge | CheckpointNZ provider match observed. Deployment mapping and start time pending | Pending | Source activation and scoped pilot |
 | Approved destination set and observed success criteria for the first production pilot | Pilot owner / release verification | Controlled TEST fixtures pending | Pending | [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) |
 
-The approved prefix gives distinct TEST and PROD export names. The TEST group read did not check global name availability, provision services or verify runtime access.
+The [TEST deployment and verification runs](../evidence/core-poc.md#azure-test-services) used the deployment identity. Application identities still need separate data access. No PROD resources were created or checked.
 
 TEST credentials/resources never fall back to PROD, and PROD never falls back to TEST or a local account. A shared tenant/subscription is not itself forbidden, but the actual environment bindings and required resource/account isolation must be explicit.
 
@@ -134,7 +134,7 @@ Before a live destination pilot, the operator supplies the actual group/account 
 
 None of these inputs is required to run the isolated scaffold restore/build/test. They become blocking inputs only at the named live PoC or deployment gate:
 
-1. Provision the TEST resources from AppHost and verify each runtime identity’s grants. Before any production deployment, confirm the separate PROD subscription, resource and identity bindings.
+1. Provision the remaining TEST hosting and identity resources from AppHost. Verify each runtime identity’s grants with the operations it needs. Before any production deployment, confirm the separate PROD subscription, resource and identity bindings.
 2. The owner-deferred source/destination accounts and groups, operator identity and manual administrator references before pairing, protected endpoint exposure or controlled posting. This deferral does not block scaffold and shared-framework work.
 3. A real application credential reference for the selected Facebook backend, verified Page list, first-read UTC boundary and destination mapping before source activation. No Facebook credential or additional access approval has been supplied by the region/prefix decision.
 
