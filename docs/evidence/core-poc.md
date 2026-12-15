@@ -1,14 +1,14 @@
 # Core PoC decision record
 
-14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
+Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release on the available evidence.** F01 passes at its defined scaffold scope. No live Azure or WhatsApp check has run. The local WAHA and public Facebook experiments below reduce uncertainty but leave mandatory steps open. This is a technical assessment pending release-owner review. No narrower pilot has been approved.
+**No-Go for MVP implementation or release on the available evidence.** F01 passes at its defined scaffold scope. GitHub Actions has since [verified Azure TEST access](../development/deployment-inputs.md#github-actions-access-to-azure-test). The live hosting and WhatsApp checks remain open. The local WAHA and public Facebook experiments below reduce uncertainty but leave mandatory steps open. This is a technical assessment pending release-owner review. No narrower pilot has been approved.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
 | Check and issue | Required check | Evidence and remaining work |
 | --- | --- | --- |
-| F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) still lacks live bindings, operator and account assignments. Keep #7 open. |
+| F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST group read and outstanding runtime, operator and account assignments. Keep #7 open. |
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
 | F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
@@ -26,6 +26,12 @@ Application baseline [706981b](https://github.com/niobium-nz/intelliman/commit/7
 - .NET SDK 10.0.405, Aspire CLI 17.0.1, Niobium.Platform 5.0.94 and Coverlet 10.1.1. Locked restore and Release build passed with zero warnings or errors. Seven policy tests and 89 application tests passed locally. Coverage was 276/280 authored lines (98.57%), at least 97.81% in each module.
 - Both offline exports declared `westus2`, Service Bus Basic and only `dispatchpostcommand`. TEST used `intelliman-sb-test` and `intellimanstdtest`. PROD used `intelliman-sb-prod` and `intellimanstdprod`. No topics, sessions, duplicate detection or forwarding. The exported templates do not provision ACA, Dapr, KEDA, WAHA or role assignments.
 - The Facebook-only startup test requires no WhatsApp settings. The scaffold reports zero active integrations. No deployment, queue, polling or provider runtime follows from these tests.
+
+### TEST access and template checks on 15 December 2026
+
+The [manual OIDC run](https://github.com/niobium-nz/intelliman/actions/runs/49484007154) on [`ee28935`](https://github.com/niobium-nz/intelliman/commit/ee289354ca8bd9e5be552e691047268991587e6f) read the expected TEST group in `westus2`. The [deployment inventory](../development/deployment-inputs.md#github-actions-access-to-azure-test) records the permission scope.
+
+For F05–F07, the [AppHost export](../development/apphost.md#export-azure-definitions-without-deployment) with `--include-preprocessor` produced both `dispatchpostcommand` and `preprocesspostcommand` in one Basic namespace. Both templates compiled locally with Bicep 0.49.2 using `bicep build <file>.bicep --no-restore`. The compiled definitions disable local Service Bus authentication, Storage shared keys and anonymous Blob access. Network endpoints remain public. The export declares the `intelliman-media` container and reserves names for two application tables without creating those tables. Azure provider validation and live transport tests remain outstanding.
 
 ## Local NOWEB experiment
 
@@ -71,7 +77,7 @@ python3 scripts/poc/facebook.py --live
 
 ## Remaining TEST run and decision
 
-1. Confirm isolated TEST resource references, grants and cost scope. Confirm operator access, distinct reader and sender, source and approved TEST destination, manually assigned owner administrators and the application's provider credential reference. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
+1. Verify deployed resources and runtime grants in the dedicated TEST group. Confirm operator access, distinct reader and sender, source and approved TEST destination, manually assigned owner administrators and the application's provider credential reference. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
 2. Complete F02–F04 and F06–F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.

@@ -75,19 +75,29 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 
 ## 3. Actual environment inventory
 
+### GitHub Actions access to Azure TEST
+
+[PR #36](https://github.com/niobium-nz/intelliman/pull/36) added the [manual access check](../../.github/workflows/azure-test-oidc.yml). On [`ee28935`](https://github.com/niobium-nz/intelliman/commit/ee289354ca8bd9e5be552e691047268991587e6f), [main CI](https://github.com/niobium-nz/intelliman/actions/runs/49483994818) passed and the [OIDC job](https://github.com/niobium-nz/intelliman/actions/runs/49484007154) signed in, matched the tenant and subscription, and checked the full resource group ID and location. The group is `rg-intelliman-test` in `westus2`. The owner reported an empty group at handoff.
+
+- The GitHub `test` environment accepts the protected `main` branch only. Its federation uses the repository's immutable OIDC subject prefix and the suffix `:environment:test`. The job requests `id-token: write`.
+- Environment secrets hold `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Environment variables supply `AZURE_RESOURCE_GROUP` and `AZURE_LOCATION`. The shared prefix `AZURE_RESOURCE_PREFIX=intelliman` belongs in workflow configuration. No client secret is required.
+- The owner verified Contributor for the deployment principal at this group only. It can manage resources here. It cannot assign Azure roles. Runtime identities still need scoped Service Bus and storage data permissions from an authorized role administrator. No PROD access was tested.
+
+### Resource and account inventory
+
 `Pending` means no actual value or verification has been supplied to this issue. `Deferred by owner` records the explicit 14 December 2026 decision to postpone that selection; it is not a new request to supply it now. Resource naming patterns in the accepted design are templates; they do not establish an existing resource. Azure identifiers may be recorded in the owner's environment configuration when supplied. This committed inventory should contain references and status, not credential values.
 
 | Input | Owner / consumer | TEST | PROD | Needed before |
 | --- | --- | --- | --- | --- |
-| Tenant and subscription IDs | Deployment owner / AppHost deployment identity | Pending | Pending | Azure PoC and deployment |
+| Tenant and subscription IDs | Deployment owner / AppHost deployment identity | Verified through environment secrets | Pending | Azure PoC and deployment |
 | Azure region | Deployment owner / AppHost | Confirmed: West US 2 (`westus2`) | Confirmed: West US 2 (`westus2`) | Selected explicitly in the local export; access/availability belongs to Azure PoC |
 | Resource prefix | Deployment owner / AppHost | Confirmed: `intelliman` | Confirmed: `intelliman` | Selected explicitly in the local export |
-| New or existing resource bindings | Deployment owner / AppHost | Pending | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
-| Resource group and Container Apps environment | Deployment owner / AppHost | Pending | Pending | Resource composition, without renaming existing resources implicitly |
+| New or existing resource bindings | Deployment owner / AppHost | Dedicated TEST group created | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
+| Resource group and Container Apps environment | Deployment owner / AppHost | `rg-intelliman-test` verified. Container Apps environment pending | Pending | Resource composition, without renaming existing resources implicitly |
 | Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Export name `intelliman-sb-test`; actual resource/endpoint pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
 | Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | Export account name `intellimanstdtest`; actual binding pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
 | Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Pending | Pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
-| Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | Pending; no permission verified | Pending; no permission verified | Reviewed workflow/bootstrap and live resource access |
+| Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login and group read passed. Runtime grants pending | Pending | Reviewed workflow/bootstrap and live resource access |
 | Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
 | Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |
 | Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Deferred by owner | Deferred by owner | Actual read-only capture |
@@ -97,7 +107,7 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 | Verified Page identity, source list, first-read UTC boundary and route mapping | Source/pilot owner / Edge | CheckpointNZ provider match observed. Deployment mapping and start time pending | Pending | Source activation and scoped pilot |
 | Approved destination set and observed success criteria for the first production pilot | Pilot owner / release verification | Controlled TEST fixtures pending | Pending | [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) |
 
-The approved prefix gives distinct TEST/PROD export names. Name availability, subscription access and actual resource bindings have not been verified; this inventory does not declare deployed resources.
+The approved prefix gives distinct TEST and PROD export names. The TEST group read did not check global name availability, provision services or verify runtime access.
 
 TEST credentials/resources never fall back to PROD, and PROD never falls back to TEST or a local account. A shared tenant/subscription is not itself forbidden, but the actual environment bindings and required resource/account isolation must be explicit.
 
@@ -116,7 +126,7 @@ Before a live destination pilot, the operator supplies the actual group/account 
 
 None of these inputs is required to run the isolated scaffold restore/build/test. They become blocking inputs only at the named live PoC or deployment gate:
 
-1. Actual Azure tenant/subscription, new/existing resource bindings, resource group and runtime identity grants before the Azure PoC/deployment gate. Region `westus2` and prefix `intelliman` are already confirmed.
+1. Provision the TEST resources from AppHost and verify each runtime identity’s grants. Before any production deployment, confirm the separate PROD subscription, resource and identity bindings.
 2. The owner-deferred source/destination accounts and groups, operator identity and manual administrator references before pairing, protected endpoint exposure or controlled posting. This deferral does not block scaffold and shared-framework work.
 3. A real application credential reference for the selected Facebook backend, verified Page list, first-read UTC boundary and destination mapping before source activation. No Facebook credential or additional access approval has been supplied by the region/prefix decision.
 
