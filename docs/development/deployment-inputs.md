@@ -83,6 +83,14 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 - Environment secrets hold `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Environment variables supply `AZURE_RESOURCE_GROUP` and `AZURE_LOCATION`. The shared prefix `AZURE_RESOURCE_PREFIX=intelliman` belongs in workflow configuration. No client secret is required.
 - The owner verified Contributor for the deployment principal at this group only. It can manage resources here. It cannot assign Azure roles. Runtime identities still need scoped Service Bus and storage data permissions from an authorized role administrator. No PROD access was tested.
 
+### Public Docker Hub image
+
+The owner chose a public `docker.io` repository for the single Intelliman Server image. No Azure Container Registry is required. The Docker Hub namespace and publishing access remain unbound. The TEST queues and storage require neither. Use the same reviewed image digest across roles and promote the tested digest, with settings and credentials supplied at runtime.
+
+- Anyone can download the image and inspect its layers, including files deleted in later layers. Publish only the release output. Keep accounts, provider data, tokens, session files and local configuration outside the build context.
+- Docker Personal includes public repositories under [Docker Hub usage and fair use limits](https://docs.docker.com/docker-hub/usage/). Anonymous pulls share an address-based quota. Throttling or a Docker Hub outage can delay a new replica. A digest identifies the intended content even if a tag moves. It does not guarantee availability.
+- Use a publishing credential only in the trusted publishing job. The shared image name belongs in workflow configuration. Use a narrowly scoped Actions secret for the publisher, and keep any environment-specific pull credentials in the corresponding GitHub environment. Public pulls require no publisher token.
+
 ### Resource and account inventory
 
 `Pending` means no actual value or verification has been supplied to this issue. `Deferred by owner` records the explicit 14 December 2026 decision to postpone that selection; it is not a new request to supply it now. Resource naming patterns in the accepted design are templates; they do not establish an existing resource. Azure identifiers may be recorded in the owner's environment configuration when supplied. This committed inventory should contain references and status, not credential values.
@@ -96,7 +104,7 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 | Resource group and Container Apps environment | Deployment owner / AppHost | `rg-intelliman-test` verified. Container Apps environment pending | Pending | Resource composition, without renaming existing resources implicitly |
 | Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | Export name `intelliman-sb-test`; actual resource/endpoint pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
 | Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | Export account name `intellimanstdtest`; actual binding pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
-| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Pending | Pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
+| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Public Docker Hub selected. Name and publisher pending | Same tested digest. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login and group read passed. Runtime grants pending | Pending | Reviewed workflow/bootstrap and live resource access |
 | Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
 | Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |
