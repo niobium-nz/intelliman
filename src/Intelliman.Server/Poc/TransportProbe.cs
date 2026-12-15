@@ -10,7 +10,6 @@ namespace Intelliman.Server.Poc;
 
 internal static class TransportProbe
 {
-    private const string Publisher = "intelliman-preprocessor-test";
     private const string Callback = "/poc/receive";
     private static readonly string DispatchQueue = nameof(DispatchPostCommand).ToLowerInvariant();
     private static readonly string PreprocessQueue = nameof(PreprocessPostCommand).ToLowerInvariant();
@@ -42,6 +41,7 @@ internal static class TransportProbe
         bool preprocess = profile.Role == HostRole.Preprocessor;
         string bus = $"intelliman-{profile.Role.ToString().ToLowerInvariant()}-test-bus";
         string topic = preprocess ? PreprocessQueue : DispatchQueue;
+        string publisher = preprocess ? "intelliman-probe-test" : "intelliman-preprocessor-test";
         PreprocessPostCommand fixture = TransportFixtureFactory.Create(runId);
         JsonElement expected = preprocess
             ? JsonSerializer.SerializeToElement(fixture, JsonSerializerOptions.Web)
@@ -67,10 +67,10 @@ internal static class TransportProbe
             }
 
             // Dapr must not acknowledge an unrelated command, or a failed pass-through.
-            // Both test publications use the Preprocessor sidecar. CloudEvents carry the
-            // publisher's component name even when the subscriber uses a different one.
-            if (message.SpecVersion != "1.0" || string.IsNullOrWhiteSpace(message.Id) || message.Source != Publisher
-                || message.Type != "com.dapr.event.sent" || message.PubsubName != Publisher + "-bus"
+            // Each CloudEvent carries the upstream app ID and its component name.
+            // The one-shot publisher and Preprocessor have different queue permissions.
+            if (message.SpecVersion != "1.0" || string.IsNullOrWhiteSpace(message.Id) || message.Source != publisher
+                || message.Type != "com.dapr.event.sent" || message.PubsubName != publisher + "-bus"
                 || message.Topic != topic || message.Data.ValueKind != JsonValueKind.Object
                 || !JsonElement.DeepEquals(message.Data, expected))
             {

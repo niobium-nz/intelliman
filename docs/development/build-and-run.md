@@ -121,7 +121,7 @@ The command downloads the ASP.NET base image and writes a local archive. It has 
 
 ## Isolated Dapr transport probe
 
-This opt-in experiment for [IM-103 F06](https://github.com/niobium-nz/intelliman/issues/9) uses the Server image just built, two Dapr processes and a disposable Redis instance on one isolated Linux Docker network namespace. It requires Bash, jq, curl, tar, GNU coreutils and a local Linux AMD64 Docker daemon. Run the [local image build](#local-linux-image) first. The previously published scaffold digest predates the callbacks.
+This opt-in experiment for [IM-103 F06](https://github.com/niobium-nz/intelliman/issues/9) uses the Server image just built, three successive Dapr processes and a disposable Redis instance on one isolated Linux Docker network namespace. It requires Bash, jq, curl, tar, GNU coreutils and a local Linux AMD64 Docker daemon. Run the [local image build](#local-linux-image) first. The previously published scaffold digest predates the callbacks.
 
 Download the pinned tools before starting the isolated test. From the repository root, run the following in Bash.
 
@@ -138,11 +138,15 @@ image="docker.io/niobiumnz/intelliman:poc-$(git rev-parse --short HEAD)"
 bash scripts/poc/transport-local.sh "$image" "$tools/daprd"
 ```
 
-The [harness](../../scripts/poc/transport-local.sh) checks the Dapr binary, generates a fresh UUID and starts Redis with persistence disabled. Dispatcher and Preprocessor run in separate containers with the same image. Each Dapr process runs beside its own Server, with a different HTTP port and a component scoped to its own app ID. Only loopback is available. The harness starts no Edge or WAHA process and publishes no host ports.
+The [harness](../../scripts/poc/transport-local.sh) checks the Dapr binary, generates a fresh UUID and starts Redis with persistence disabled. Only loopback is available. There are no host ports, Edge or WAHA processes. Only Redis stays up while the three stages run in order.
 
-The harness submits one synthetic command through the Preprocessor Dapr publish API. Preprocessor passes its embedded dispatch command through the same sidecar. Dispatcher checks the exact fixture and records receipt. The harness checks each role's subscription, matching receipts, one CloudEvent in each stream and zero pending entries and lag. The exit trap stops the containers and removes the temporary files. See the [result and limits](../evidence/core-poc.md#isolated-dapr-transport).
+1. A standalone Dapr publisher with app ID `intelliman-probe-test` submits one synthetic command to `preprocesspostcommand` and stops. It has no application or subscriptions.
+2. The Preprocessor starts with its own Dapr sidecar, checks the fixture and passes the embedded dispatch command to `dispatchpostcommand`. It acknowledges after the publish API returns HTTP 204. Both processes stop.
+3. The Dispatcher and its sidecar start, verify the expected command and record receipt without sending. The harness stops them and removes the disposable resources.
 
-The [Server probe](../../src/Intelliman.Server/Poc/TransportProbe.cs) is off unless `Intelliman__TransportProbeRunId` specifies a nonempty UUID in dashed form. It requires `Intelliman__Environment=TEST` with either Preprocessor or Dispatcher. It accepts callbacks only from loopback and uses `DAPR_HTTP_PORT` on 127.0.0.1 for publication. Both events must originate from the Preprocessor sidecar. The run ID correlates synthetic traffic and provides no authentication. Keep this experiment isolated. Enabling it on a queue containing ordinary messages could cause redelivery and eventual dead-lettering.
+The harness inspects each complete CloudEvent before its subscriber starts and checks that no consumer group exists yet. It then requires the right subscription, a matching application receipt, zero pending entries and zero lag. Each stream must end with one event. It also checks that the local Dapr publish scopes reject four disallowed sends with HTTP 403. These negative controls use only the disposable Redis setup. See the [result and limits](../evidence/core-poc.md#isolated-dapr-transport).
+
+The [Server probe](../../src/Intelliman.Server/Poc/TransportProbe.cs) is off unless `Intelliman__TransportProbeRunId` specifies a nonempty UUID in dashed form. It requires `Intelliman__Environment=TEST` with either Preprocessor or Dispatcher. It accepts callbacks only from loopback and uses `DAPR_HTTP_PORT` on 127.0.0.1 for publication. Preprocessor expects the standalone publisher and Dispatcher expects Preprocessor. Each CloudEvent must carry the upstream app ID and its matching `-bus` component name. These checks and the run ID correlate synthetic traffic. They provide no authentication. See the [TEST access requirements](apphost.md#f06-test-message-access). Keep this experiment isolated. Enabling it on a queue containing ordinary messages could cause redelivery and eventual dead-lettering.
 
 The fixture uses a fixed text post and a single `no-send` destination. The F07 probe also uses the PoC dispatch type with additional post metadata. Redis is a temporary test transport. Service Bus Basic, managed Dapr, scale from zero and WhatsApp delivery still require separate Azure tests.
 

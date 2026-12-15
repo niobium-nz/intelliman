@@ -14,7 +14,6 @@ namespace Intelliman.Server.Tests;
 [TestClass]
 public sealed class TransportProbeTests
 {
-    private const string Publisher = "intelliman-preprocessor-test";
     private const string Callback = "/poc/receive";
     private readonly Guid run = Guid.NewGuid();
 
@@ -128,6 +127,26 @@ public sealed class TransportProbeTests
     }
 
     [TestMethod]
+    [DataRow("Preprocessor", "intelliman-preprocessor-test", "intelliman-preprocessor-test-bus")]
+    [DataRow("Preprocessor", "intelliman-probe-test", "intelliman-preprocessor-test-bus")]
+    [DataRow("Preprocessor", "intelliman-preprocessor-test", "intelliman-probe-test-bus")]
+    [DataRow("Dispatcher", "intelliman-probe-test", "intelliman-probe-test-bus")]
+    [DataRow("Dispatcher", "intelliman-probe-test", "intelliman-preprocessor-test-bus")]
+    public async Task OnlyTheExpectedUpstreamPairMaySupplyEachStageAsync(string role, string source, string component)
+    {
+        RecordingHandler handler = new();
+        await using ScaffoldServerFactory factory = new("Production", this.Settings(role));
+        await using WebApplicationFactory<Program> host = WithSidecar(factory, handler);
+        using HttpClient client = host.CreateClient();
+        JsonObject envelope = this.Event(role == "Preprocessor");
+        envelope["source"] = source;
+        envelope["pubsubname"] = component;
+
+        Assert.AreEqual("RETRY", await DeliverAsync(client, envelope));
+        Assert.AreEqual(0, handler.Calls);
+    }
+
+    [TestMethod]
     public async Task WrongEnvelopeOrPayloadCannotTriggerPublicationAsync()
     {
         RecordingHandler handler = new();
@@ -177,13 +196,14 @@ public sealed class TransportProbeTests
     private JsonObject Event(bool preprocess)
     {
         var fixture = TransportFixtureFactory.Create(this.run);
+        string publisher = preprocess ? "intelliman-probe-test" : "intelliman-preprocessor-test";
         return new JsonObject
         {
             ["id"] = Guid.NewGuid(),
             ["specversion"] = "1.0",
-            ["source"] = Publisher,
+            ["source"] = publisher,
             ["type"] = "com.dapr.event.sent",
-            ["pubsubname"] = Publisher + "-bus",
+            ["pubsubname"] = publisher + "-bus",
             ["topic"] = preprocess ? "preprocesspostcommand" : "dispatchpostcommand",
             ["data"] = preprocess ? JsonSerializer.SerializeToNode(fixture, JsonSerializerOptions.Web)
                 : JsonSerializer.SerializeToNode(fixture.Dispatch, JsonSerializerOptions.Web)

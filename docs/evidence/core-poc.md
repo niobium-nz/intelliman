@@ -82,7 +82,7 @@ This is the scaffold image. Container Apps startup, queue activation from zero, 
 
 ## Isolated Dapr transport
 
-**PASS for two local callbacks on 15 December 2026.** [Server source `4ee0deb`](https://github.com/niobium-nz/intelliman/commit/4ee0debd38640a9f53006706d356a283b445df89) · [harness](../../scripts/poc/transport-local.sh) · [reproduction instructions](../development/build-and-run.md#isolated-dapr-transport-probe)
+**PASS for two local callbacks on 15 December 2026.** [Server source `4ee0deb`](https://github.com/niobium-nz/intelliman/commit/4ee0debd38640a9f53006706d356a283b445df89) · [original warm harness](https://github.com/niobium-nz/intelliman/blob/ac6fef6a04770ee2fa80c333ce6204f1c3c2d3be/scripts/poc/transport-local.sh)
 
 The Linux AMD64 image ID was `sha256:fc7101770bf358116d058fc737af8fd5434ad88f91cf0774d78cf50221dcd41f`, based on ASP.NET digest `sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc`. It ran as UID 1654 with Docker 29.9.2. The three default role checks passed before the opt-in probe. The image stayed local.
 
@@ -94,6 +94,18 @@ We ran two Server containers, each with its own Dapr 1.19.3 stable-components pr
 4. Two fresh runs of the corrected harness passed. Each role logged the matching run ID. Each stream held one CloudEvent with a transport ID different from the job ID, and each consumer group showed zero pending entries and zero lag at inspection. The containers were removed.
 
 This demonstrates the synthetic application handoff with warm processes. It does not establish exactly-once delivery, live Service Bus access, managed Dapr compatibility, scale from zero or a WhatsApp send. **F06 remains open.** The [Azure validation](#test-hosting-validation) still targets the earlier scaffold digest.
+
+### Queued handoff with the upstream processes stopped
+
+**PASS for local staged delivery on 15 December 2026.** [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [revised harness](../../scripts/poc/transport-local.sh) · [reproduction](../development/build-and-run.md#isolated-dapr-transport-probe) · [Azure permissions still needed](../development/apphost.md#f06-test-message-access)
+
+The warm test above required the Preprocessor to publish to its own input. Its planned TEST grants allow sending only to Dispatcher. We separated the initial publication and repeated the handoff with no overlapping application processes. Run `ddb1bb3e-3ce0-4f09-b03f-3c01170fc521` used Dapr 1.19.3 stable components, Redis 7.4.12, the Linux AMD64 Server image and no Edge or WAHA.
+
+1. The standalone publisher received HTTP 204 and stopped. Redis held one complete `preprocesspostcommand` CloudEvent with no consumer group. Preprocessor started afterwards, matched the publisher and payload, and passed the embedded command through Dapr.
+2. After Preprocessor and its sidecar stopped, Redis held one matching `dispatchpostcommand` CloudEvent with no consumer group. Dispatcher started afterwards and recorded the correct job. Both receivers acknowledged their own event with zero pending entries and zero lag at inspection.
+3. Local Dapr returned HTTP 403 for direct dispatch by the initial publisher, publication by Preprocessor to its own input and both Dispatcher publication attempts. Each stream ended with one event.
+
+The harness manually started each process. The Redis instance stayed up throughout. This test establishes that each application could process a message after the upstream process exited. Azure RBAC, Basic queue delivery, managed Dapr and automatic activation from zero remain unverified. **F06 remains open.**
 
 ## Local NOWEB experiment
 
