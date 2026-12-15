@@ -99,5 +99,11 @@ internal static class AppHostComposition
         storage.AddBlobs("intelliman-blobs");
         storage.AddTables("intelliman-tables");
         storage.AddBlobContainer(MediaContainer, blobContainerName: MediaContainer);
+
+        if (options.IncludeTestHosting)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestHosting.bicep")!);
+            builder.AddBicepTemplateString("intelliman-hosting", template.ReadToEnd());
+        }
     }
 }

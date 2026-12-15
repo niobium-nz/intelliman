@@ -93,7 +93,7 @@ dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
   --location westus2
 ```
 
-The owner confirmed `intelliman` and `westus2` on 14 December 2026 (New Zealand). Environment, prefix and location remain explicit command inputs. The command writes Basic Service Bus and private storage Bicep with literal `westus2` locations plus a scope manifest; it does not deploy anything. The [AppHost guide](apphost.md) describes the output and deferred Container Apps/Dapr/WAHA work.
+The owner confirmed `intelliman` and `westus2` on 14 December 2026 (New Zealand). Environment, prefix and location remain explicit command inputs. The command writes Basic Service Bus and private storage Bicep with literal `westus2` locations plus a scope manifest; it does not deploy anything. The [AppHost guide](apphost.md) describes the output and [optional TEST hosting validation](apphost.md#validate-test-hosting).
 
 The [deployment input inventory](deployment-inputs.md) records the confirmed region/prefix and independent TEST/PROD bindings. Operator identity and WhatsApp account/group selection are explicitly owner-deferred. The [TEST OIDC check](deployment-inputs.md#github-actions-access-to-azure-test) verified tenant, subscription and group access. Runtime permissions and application Facebook access remain pending.
 

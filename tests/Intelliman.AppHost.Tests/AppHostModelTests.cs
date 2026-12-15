@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
@@ -189,6 +190,72 @@ public sealed class AppHostModelTests
                 Directory.Delete(directory, recursive: true);
             }
         }
+    }
+
+    [TestMethod]
+    public async Task TestHostingExportsScopedQueueScalingWithoutGrantsOrIngressAsync()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("intelliman-hosting-");
+        try
+        {
+            await CheckTestHostingAsync(directory.FullName);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task CheckTestHostingAsync(string directory)
+    {
+        AppHostOptions options = AppHostOptions.Parse(
+            ["--export-azure-model", directory, "--environment", "TEST", "--prefix", "intelliman",
+                "--location", "westus2", "--include-preprocessor", "--include-test-hosting"]);
+        IDistributedApplicationBuilder builder = CreateBuilder();
+        AppHostComposition.Configure(builder, options);
+        await AzureModelExporter.ExportAsync(builder, options);
+
+        using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
+        CollectionAssert.AreEquivalent(
+            new[] { "intelliman-servicebus.bicep", "intelliman-storage.bicep", "intelliman-hosting.bicep" },
+            model.RootElement.GetProperty("templates").EnumerateArray().Select(value => value.GetString()).ToArray());
+        StringAssert.Contains(model.RootElement.GetProperty("deferred").ToString(), "Hosting deployment");
+
+        string hosting = await File.ReadAllTextAsync(Path.Combine(directory, "intelliman-hosting.bicep"));
+        StringAssert.Contains(hosting, "var serviceBus = 'intelliman-sb-test'");
+        StringAssert.Contains(hosting, "var location = 'westus2'");
+        StringAssert.Matches(hosting, new Regex(@"var server = 'docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}'"));
+        StringAssert.Matches(hosting, new Regex(@"name: 'disableEntityManagement'\s+value: 'true'"));
+        foreach ((string role, string queue) in new[]
+        {
+            ("Dispatcher", AppHostComposition.DispatchQueue),
+            ("Preprocessor", AppHostComposition.PreprocessQueue)
+        })
+        {
+            string definition = $"role: '{role}'\\s+appId: 'intelliman-{role.ToLowerInvariant()}-test'\\s+queue: '{queue}'";
+            StringAssert.Matches(hosting, new Regex(definition));
+        }
+
+        foreach (string value in new[]
+        {
+            "workloadProfileName: 'Consumption'", "type: 'UserAssigned'", "scopes: [role.appId]",
+            "componentType: 'pubsub.azure.servicebus.queues'", "activeRevisionsMode: 'Single'",
+            "value: identities[i].properties.clientId", "value: role.role", "minReplicas: 0", "maxReplicas: 1",
+            "type: 'azure-servicebus'", "queueName: role.queue", "identity: identities[i].id"
+        })
+        {
+            StringAssert.Contains(hosting, value);
+        }
+
+        foreach (string forbidden in new[] { "ingress:", "roleAssignments", "registries:", "Microsoft.ContainerRegistry",
+            "connectionString", "secrets:", "PROD", "role: 'Edge'" })
+        {
+            Assert.IsFalse(hosting.Contains(forbidden, StringComparison.OrdinalIgnoreCase), forbidden);
+        }
+
+        // Never mix a TEST hosting template into a subsequent PROD export.
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", directory, "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2"]));
     }
 
     [TestMethod]
