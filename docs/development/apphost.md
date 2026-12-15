@@ -123,7 +123,7 @@ for template in "$model"/intelliman-*.bicep; do
 done
 ```
 
-The proposed `intelliman-aca-test` environment uses the Consumption workload profile. Both apps use the [published Server digest](../evidence/core-poc.md#published-server-image), a single active revision, disabled watchers and no ingress. Each has its own user-assigned identity, [scoped Dapr component](https://learn.microsoft.com/en-us/azure/container-apps/dapr-components) and [Service Bus scale rule](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
+The proposed `intelliman-aca-test` environment uses the Consumption workload profile. An empty `appLogsConfiguration` leaves the log destination unset. Azure CLI maps `--logs-destination none` to a null destination. [Azure reports](https://github.com/Azure/terraform-azurerm-avm-res-app-managedenvironment/issues/135) show the provider rejecting the string `none`. Both apps use the [published Server digest](../evidence/core-poc.md#published-server-image), a single active revision, disabled watchers and no ingress. Each has its own user-assigned identity, [scoped Dapr component](https://learn.microsoft.com/en-us/azure/container-apps/dapr-components) and [Service Bus scale rule](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
 
 | App and Dapr ID | Role | Queue for activation | Replica range |
 | --- | --- | --- | --- |

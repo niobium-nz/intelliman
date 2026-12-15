@@ -224,6 +224,7 @@ public sealed class AppHostModelTests
         string hosting = await File.ReadAllTextAsync(Path.Combine(directory, "intelliman-hosting.bicep"));
         StringAssert.Contains(hosting, "var serviceBus = 'intelliman-sb-test'");
         StringAssert.Contains(hosting, "var location = 'westus2'");
+        StringAssert.Contains(hosting, "appLogsConfiguration: {}");
         StringAssert.Matches(hosting, new Regex(@"var server = 'docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}'"));
         StringAssert.Matches(hosting, new Regex(@"name: 'disableEntityManagement'\s+value: 'true'"));
         foreach ((string role, string queue) in new[]

@@ -20,8 +20,14 @@ TEMPLATES = {
     STORAGE: ("storage", "d18eaac4104bdc73d82f054b93b9ce1ca6f3d18d9579cc6ed82f6db286dc5f4c"),
 }
 # Separate from the provisionable services. There is no hosting deployment operation.
-HOSTING = ("hosting", "9ca70e4628b2fd3261f85e5c6c7cd2ed515432776173613f05090c8429466e12")
+HOSTING = ("hosting", "c68448a6caa1a73cccdf06c5fbd5afc8e48a1a254e8f9def4c53826d0378ced9")
 OPERATIONS = ("validate", "provision", "validate-hosting")
+# Only these public schema names can be included as hints. Never print the corresponding values.
+VALIDATION_FIELDS = (
+    "appLogsConfiguration", "logAnalyticsConfiguration", "workloadProfiles", "workloadProfileName",
+    "daprComponents", "componentType", "appId", "userAssignedIdentities", "environmentId",
+    "containers", "scale", "managedEnvironments", "containerApps",
+)
 
 
 def require(condition, message):
@@ -36,6 +42,10 @@ def az(*args):
     if result.returncode:
         codes = re.findall(r'(?:\(|[Cc]ode["\s]*:\s*"?)([A-Z][A-Za-z0-9]{2,60})\b', result.stderr)
         reason = ", ".join(dict.fromkeys(codes[:5])) or "no error code"
+        if args[:3] == ("deployment", "group", "validate"):
+            fields = [name for name in VALIDATION_FIELDS if re.search(rf"\b{name}\b", result.stderr, re.IGNORECASE)]
+            if fields:
+                reason += ". Azure mentioned " + ", ".join(fields)
         raise RuntimeError(f"Azure CLI failed during {args[0]} ({reason}).")
     return json.loads(result.stdout)
 
