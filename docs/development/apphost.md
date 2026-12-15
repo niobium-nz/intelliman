@@ -142,7 +142,7 @@ This operation checks all three compiled hashes and the TEST scope, reads the ex
 
 ### Provision or check TEST hosting
 
-Use the following operation once for the [F06 image](../evidence/core-poc.md#f06-public-image). It can incur Azure charges. It uses the protected TEST environment and the same pinned compiler and reviewed template checks as validation.
+Use the following operation once for the [deployed F06 image](../evidence/core-poc.md#test-hosting-deployment). It can incur Azure charges. It uses the protected TEST environment and the same pinned compiler and reviewed template checks as validation.
 
 ```sh
 gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=provision-hosting
@@ -171,6 +171,29 @@ The [isolated transport probe](build-and-run.md#isolated-dapr-transport-probe) s
 The three application permissions leave the initial publication to a separate authorized TEST principal. Verify that principal has Azure Service Bus Data Sender on the preprocessing queue. Use a standalone Dapr publisher with component `intelliman-probe-test-bus` and entity management disabled. There is no need for a third Container App. The hosting template provides neither the initial publisher nor any grants. Local Dapr restrictions and CloudEvent fields cannot establish Azure access.
 
 Before publishing, check for empty, isolated TEST queues and match the fixture UUID to the enabled probe on both roles. Record the two application receipts and queue metrics separately. Keep the local negative controls out of Azure. Manual startup in Docker does not establish KEDA activation or access for the scaler.
+
+### Observe the F06 trial in Azure
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [manual workflow](../../.github/workflows/azure-test-activation.yml) · [activation check](../../scripts/ci/azure_activation.py) · [publisher component](../../scripts/poc/activation/publisher.yaml)
+
+Run the read-only inspection on protected main. The Azure login uses the GitHub `test` environment. Neither mode deploys an app, changes grants or starts a replica through HTTP.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main -f operation=inspect
+```
+
+Inspect the job output. An inspection can succeed while reporting unconfirmed grants. Check both empty queues, both zero replica counts and all four permissions. The first three are direct queue assignments on the managed identities. The fourth is the caller's send permission on `preprocesspostcommand`. The deployment principal's group Contributor permission cannot grant these roles. A role administrator supplies the queue assignments separately. Limit the TEST publisher to the preprocessing queue and retire its temporary send grant after the trial.
+
+Use the following command **once**, only for the dedicated synthetic trial. Keep Edge stopped, prevent competing publishers and check for earlier attempts first. The stored trial UUID is a correlation ID. A fresh dispatch with the same UUID could submit a duplicate.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main \
+  -f operation=publish -f trial=2f4699e8-bf28-4fa1-99ed-a7985b3b105b
+```
+
+After checking the TEST scope, both workloads, active revisions, access and empty queues, the job starts a pinned Dapr 1.19.3 publisher on runner loopback using Azure CLI authentication. It checks the cold baseline again, submits one synthetic pass-through command to Dapr and stops the publisher. The workflow has no application retry loop, accepts only the first run attempt and never calls either app's HTTP endpoints. Infrastructure retries remain possible.
+
+Require the same revisions, separate observed replica transitions, the exact job ID and role in both live application logs and empty queues at the end. Only aggregate observations and the public test marker appear in the job log. Timings include management polling and are upper bounds. F06 cannot prove F05 sender startup, delivery counts or WhatsApp delivery. If a publish outcome is uncertain, inspect the queue counters and available logs before considering a new trial. Do not replay automatically.
 
 ## Verification and limits
 
