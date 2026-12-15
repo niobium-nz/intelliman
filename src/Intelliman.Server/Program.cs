@@ -6,6 +6,7 @@ using Niobium.Platform;
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
 builder.Services.AddProbeClient();
+builder.Services.AddOperatorClient();
 
 builder.Services.AddSingleton(serviceProvider =>
 {
@@ -43,7 +44,7 @@ HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
 app.MapContainerHealthEndpoints();
 
-if (app.MapTransportProbe(profile))
+if (app.MapOperatorProbe(profile) || app.MapTransportProbe(profile))
 {
     app.Run();
     return;

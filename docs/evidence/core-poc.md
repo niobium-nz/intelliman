@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment), but actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
+**No-Go for MVP implementation or release.** Two of eight checks pass at their defined scope. F01 covers the scaffold. F07 covers one real public Page through local publication. The [TEST apps are deployed](#test-hosting-deployment) and [paused](#test-activation-and-pause). Actual queue activation, WhatsApp ownership, delivery and read-only capture remain open. This technical assessment awaits release-owner review.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -11,9 +11,9 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST resources and outstanding runtime, operator and account assignments. Keep #7 open. |
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
 | F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
-| F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
+| F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both apps and their independent scalers exist](#test-hosting-deployment). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Verify the queue grants, wake both roles from zero and confirm the supplied command reaches Dispatcher with Edge stopped. |
+| F06 · IM-103 | **NOT EXECUTED** in Azure | [Both TEST apps are paused](#test-activation-and-pause). The [local staged handoff](#queued-handoff-with-the-upstream-processes-stopped) passed. Verify the grants, resume both apps, observe automatic scale to zero, activate them by queue and confirm the supplied command reaches Dispatcher with Edge stopped. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member in a local container. Capture actual text and an image with caption into the same contract, verify its Blob reference and retain valid auth across volume reuse. Physical on-premises rollout is outside this PoC. |
 
@@ -84,6 +84,16 @@ The image cannot send to WhatsApp. [Queue access](../development/apphost.md#f06-
 On 16 December 2026 (New Zealand), the [first read-only inspection](https://github.com/niobium-nz/intelliman/actions/runs/49542988339) verified both apps, both empty queues and the configured scalers. It could not confirm the three application grants or the publisher's send permission. It failed its cold-state check at **one Dispatcher replica** and returned before recording the Preprocessor count. The inspection did not establish why Dispatcher was active. No message was published. F06 remains unexecuted.
 
 The [workflow guide](../development/apphost.md#observe-the-f06-trial-in-azure) separates an administrative stop from a measured cold baseline. Require both apps enabled with zero replicas before publishing.
+
+### TEST activation and pause
+
+[PR #52](https://github.com/niobium-nz/intelliman/pull/52) merged as [`efad29a`](https://github.com/niobium-nz/intelliman/commit/efad29a39438592924b93e743773f21ea050edb8). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49545665709) passed 39 policy and 125 application tests with 446/450 authored lines covered (99.11%).
+
+On 16 December 2026 (New Zealand) the [read-only inspection](https://github.com/niobium-nz/intelliman/actions/runs/49545883800) found both queues empty. Dispatcher had one replica with no recognized system markers. Preprocessor had zero with `KEDAScalerFailed`, `KEDAScaleTargetDeactivated` and `Unauthorized` in recent logs. The evidence does not identify why Dispatcher remained active. None of the four queue permissions could be confirmed.
+
+To limit idle compute, the [first pause](https://github.com/niobium-nz/intelliman/actions/runs/49546122688) stopped Dispatcher. The next hosting or identity check failed and prevented further changes. A [fresh inspection](https://github.com/niobium-nz/intelliman/actions/runs/49546400789) passed the hosting checks and confirmed Preprocessor was still enabled at zero. The [second pause](https://github.com/niobium-nz/intelliman/actions/runs/49546608758) skipped Dispatcher and stopped Preprocessor. A [final inspection](https://github.com/niobium-nz/intelliman/actions/runs/49546793229) confirmed both stopped, both queues empty and access still unconfirmed.
+
+No message was published. F06 still requires the four [queue permissions](../development/apphost.md#f06-test-message-access), a guarded resume and observation of zero replicas on both enabled apps before a single trial.
 
 ### Local Server image
 
@@ -164,6 +174,24 @@ After the Release build, run on Linux with Docker, OpenSSL, curl and GNU timeout
 ```sh
 bash scripts/poc/waha-local.sh
 ```
+
+### Protected session observation in the local lab
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [private operator check](../development/build-and-run.md#private-operator-probe)
+
+On 16 December 2026 (New Zealand) an unpaired NOWEB 2026.11.1 instance and a C# TEST Edge ran in a shared Docker network namespace. No ports were published. The reader's status route returned only `STOPPED`. Requests without the operator credential were denied, the sender alias was absent and the QR route returned HTTP 409 while stopped. After a local session start the protected route returned an uncached PNG in `SCAN_QR_CODE`. The test checked the response in memory and stopped the session without displaying or saving a QR.
+
+The second WAHA container could not take the same volume lock while the first process was alive. It exited with code 73. After the original stopped, the replacement loaded the stopped configuration with new temporary metadata and reached QR readiness. The first instance then loaded the stopped configuration again. No account was linked in this check.
+
+A separate network-isolated TEST Dispatcher experiment used ASP.NET 10.0.16, the same NOWEB and Node binaries, fresh temporary storage and no reader data. Docker VFS could not fit another full image copy. The test ran the vendor code and C# as separate processes in one non-root container. It exercised a local file lock and a stopped session only.
+
+1. With WAHA absent, health returned 200. Authenticated sender status and QR returned 503. Once WAHA started, status returned only `STOPPED` and QR returned 409. The reader alias was absent and anonymous QR access returned 403.
+2. Competing WAHA startup exited with 73 before and after forced termination of Dispatcher. WAHA kept the updated stopped configuration. A fresh Dispatcher observed that session.
+3. During WAHA replacement, health stayed available and authenticated requests returned 503. With new metadata and the previous local NOWEB directory, the replacement loaded the updated configuration and the protected routes returned to the stopped state.
+
+[PR #50](https://github.com/niobium-nz/intelliman/pull/50) merged the [local incoming group check](../development/build-and-run.md#local-whatsapp-reader-check) as [`9e28986`](https://github.com/niobium-nz/intelliman/commit/9e289860baeab0934cbe09e145fbfd79668b9c2a). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49540322354) passed 27 policy and 125 application tests with 446/450 authored lines covered (99.11%). An offline server simulated WAHA HTTP and WebSocket events. The reader ignored messages from another group and its own account. Run `0c55aba8-a54b-46d5-b416-f3a2a3dda78b` produced two direct no-send events on local Dapr and Redis. The independent Azurite read matched the simulated photo.
+
+F02–F04 and F08 remain open. The reader test did not use the Azure sender, an authenticated group, a durable Azure file share or a live send. Both the actual reader and the sender still need distinct authenticated trials.
 
 ## CheckpointNZ public provider experiment
 
