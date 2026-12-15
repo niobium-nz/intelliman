@@ -27,7 +27,7 @@ See the [build guide](docs/development/build-and-run.md), [AppHost usage](docs/d
 
 ## Review and completion
 
-Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the scaffold on feature pushes, pull requests to `main` and merged commits. Azure deployment remains separate work.
+Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the scaffold on feature pushes, pull requests to `main` and merged commits. The [manual TEST workflow](docs/development/apphost.md#provision-test-poc-services) can provision the Basic queues and media storage for IM-103. The shared Server image will use [public Docker Hub](docs/development/deployment-inputs.md#public-docker-hub-image).
 
 ## Target deployment model
 

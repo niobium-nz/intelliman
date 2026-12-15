@@ -1,6 +1,6 @@
 # AppHost scaffold and offline Azure model
 
-This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. Actual deployment is [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
+This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) uses the exported definitions for TEST queues and storage. Full application deployment remains [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
 
 ## Toolchain
 
@@ -86,6 +86,26 @@ Add `--include-preprocessor` to export the optional `preprocesspostcommand` queu
 The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The files are not a complete deployment: they contain no Container Apps, Dapr components, identity assignments, WAHA session mounts, KEDA rules or deployment workflows. Default Aspire identity-based access settings are retained for later integration; the scaffold does not manufacture secrets or grant access.
 
 The implementation uses the verified [Service Bus hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-service-bus/azure-service-bus-host/), [Azure infrastructure customization](https://aspire.dev/integrations/cloud/azure/customize-resources/), [Blob hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-blobs/azure-storage-blobs-host/) and [Table hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-tables/azure-storage-tables-host/).
+
+## Provision TEST PoC services
+
+The [manual workflow](../../.github/workflows/azure-test-services.yml) runs only on protected `main` in the original repository, using the [test environment](deployment-inputs.md#github-actions-access-to-azure-test). The export job builds the locked AppHost and compiles its two TEST templates with `--include-preprocessor` and Bicep 0.49.2. Only the second job can request an OIDC token. Its [deployment script](../../scripts/ci/azure_test.py) checks both compiled files against reviewed SHA-256 digests and verifies the Azure cloud, tenant, subscription, group ID and location before accessing the services.
+
+To check the pending resources without creating them, run the default operation.
+
+```sh
+gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=validate
+```
+
+For the authorized TEST provisioning run, use the following command. It can incur Azure charges.
+
+```sh
+gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=provision
+```
+
+Both operations check existing resources and run Azure provider validation for every missing service. Provisioning starts only after all checks pass. Incremental deployments target `rg-intelliman-test` in `westus2`. The script reads back Service Bus Basic, active `dispatchpostcommand` and `preprocesspostcommand` queues, the Standard LRS account and the private `intelliman-media` container. Review the job summary in [Actions](https://github.com/niobium-nz/intelliman/actions/workflows/azure-test-services.yml) for the actual result. The public network endpoints require authorization. No registry, application tables, identity grants, application hosts or delivery tests are included.
+
+A failed run can leave one service deployed. Check the group and the failed operation before repeating. A repeat verifies existing services and can create a missing service. An existing service with missing children or unexpected security settings requires investigation. The workflow has no cleanup or repair operation. If AppHost or Bicep changes the digests, inspect the generated ARM resources, properties, dependencies and outputs before updating the two hashes through review.
 
 ## Verification and limits
 

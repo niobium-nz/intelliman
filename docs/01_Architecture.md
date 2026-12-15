@@ -134,7 +134,7 @@ Niobium typed queues use lowercase CLR command names. MVP uses `DispatchPostComm
 
 MVP needs one application queue per environment, without recovery, custom failure or administration queues. Built-in broker redelivery/dead-letter behavior still exists. Deferring custom retries does not make the transport exactly once. Image bytes remain in Blob and queue envelopes contain references.
 
-Basic's operation billing does not make the whole solution cost-free while idle. Persistent storage, registry, monitoring and any future cron-active compute windows retain their own charges. The region is confirmed as West US 2 (`westus2`); a monetary estimate still requires the workload and selected resource footprint.
+Basic's operation billing does not make the whole solution cost-free while idle. Persistent storage, monitoring and future cron-active compute windows can incur charges. The shared Server image uses [public Docker Hub](development/deployment-inputs.md#public-docker-hub-image) under its free plan limits. The region is confirmed as West US 2 (`westus2`); a monetary estimate still requires the workload and selected resource footprint.
 
 ## 6. Configurable source watchers
 
