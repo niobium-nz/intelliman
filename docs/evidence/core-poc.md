@@ -13,7 +13,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** | Local role composition exists. Run pass-through Preprocessor and Dispatcher in different Container Apps with distinct identities, configuration and scalers. Stop Edge and consume a supplied command without any Edge RPC. |
+| F06 · IM-103 | **NOT EXECUTED** | [Local image startup](#local-server-image) passed for each role. Run pass-through Preprocessor and Dispatcher in different Container Apps with distinct identities, configuration and scalers. Stop Edge and consume a supplied command without any Edge RPC. |
 | F07 · IM-103 | **NOT EXECUTED** end to end | ScrapeCreators passed the public provider checks below. The configured Edge still needs its own service access, verified Page mapping, normalized content, Blob retrieval and Dapr publication without WAHA. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member on Podman. Capture actual text and image/caption into the same contract, verify its Blob reference and retain valid auth across local volume reuse. |
 
@@ -47,6 +47,14 @@ The [provisioning run](https://github.com/niobium-nz/intelliman/actions/runs/494
 A separate [validation run](https://github.com/niobium-nz/intelliman/actions/runs/49494580763) on the same commit read both existing services and their children without redeploying. See the [workflow guide](../development/apphost.md#provision-test-poc-services) to reproduce the checks.
 
 Network endpoints remain public. Both runs used the deployment identity for management operations. No application identity sent or received a message or accessed a blob. No application tables, Container Apps, Dapr components, scalers, role assignments or registry were provisioned. The [public Docker Hub choice](../development/deployment-inputs.md#public-docker-hub-image) still needs an image publication and cold-start test.
+
+### Local Server image
+
+On 15 December 2026 the [local archive build](../development/build-and-run.md#local-linux-image) used the Server sources from [`7d5535c`](https://github.com/niobium-nz/intelliman/commit/7d5535ce95cef4449c334b5ab39a1a0a2b44a10f) with the documentation-only revision `3c63331`. The Linux x64 image used ASP.NET 10.0.16, base digest `sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc` and local image ID `sha256:bc43b8672c16927864a684c4d8d8439265d4737254adb992efdd779f0e63bada`. The application layer contained DLL, JSON and configuration files. The image ran as UID 1654.
+
+Docker 29.9.2 started the same image three times, once per role, with network isolation, a read-only root, a writable temporary directory and no Linux capabilities. With the TEST profile in Development, each returned HTTP 200 at `/health`, `/alive` and `/scaffold` on loopback port 8080. The reported roles matched Edge, Dispatcher and Preprocessor respectively. Edge had only the Facebook watcher configured. All three reported an empty list of active integrations.
+
+This checked local startup only. No image was published or pulled from Docker Hub, no real messages were handled and no Container App was started.
 
 ## Local NOWEB experiment
 

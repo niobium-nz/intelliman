@@ -96,3 +96,23 @@ dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
 The owner confirmed `intelliman` and `westus2` on 14 December 2026 (New Zealand). Environment, prefix and location remain explicit command inputs. The command writes Basic Service Bus and private storage Bicep with literal `westus2` locations plus a scope manifest; it does not deploy anything. The [AppHost guide](apphost.md) describes the output and deferred Container Apps/Dapr/WAHA work.
 
 The [deployment input inventory](deployment-inputs.md) records the confirmed region/prefix and independent TEST/PROD bindings. Operator identity and WhatsApp account/group selection are explicitly owner-deferred. The [TEST OIDC check](deployment-inputs.md#github-actions-access-to-azure-test) verified tenant, subscription and group access. Runtime permissions and application Facebook access remain pending.
+
+## Local Linux image
+
+The Server project uses the .NET SDK container target. To build a Linux x64 archive from a clean checkout and load it into local Docker, run the following in Bash at the repository root. Use Docker with enough space for the image and its unpacked layers.
+
+```bash
+set -euo pipefail
+out="$PWD/artifacts/poc/server-image"
+tag="poc-$(git rev-parse --short HEAD)"
+mkdir -p "$out"
+dotnet restore src/Intelliman.Server --locked-mode --artifacts-path "$out/build"
+dotnet publish src/Intelliman.Server --configuration Release --no-restore \
+  --artifacts-path "$out/build" -t:PublishContainer -p:ContainerRuntimeIdentifier=linux-x64 \
+  -p:DebugSymbols=false -p:DebugType=None -p:UseAppHost=false \
+  -p:ContainerImageTag="$tag" -p:ContainerArchiveOutputPath="$out/intelliman.tar.gz"
+docker load --input "$out/intelliman.tar.gz"
+docker image inspect "intelliman:$tag" --format '{{.Id}} {{.Architecture}} {{.Config.User}}'
+```
+
+The command downloads the ASP.NET base image and writes a local archive. It has no registry push step. The base tag can move, so record its digest and the resulting image ID for each experiment. See the [three-role startup check](../evidence/core-poc.md#local-server-image) and [public image guidance](deployment-inputs.md#public-docker-hub-image). The local Docker image ID and the eventual Docker Hub manifest digest identify different objects.
