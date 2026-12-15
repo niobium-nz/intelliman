@@ -84,10 +84,12 @@ payload=$(jq -nc --arg id "$run" '{
 check_stream() {
     local queue=$1 consumer=$2
     docker exec "$broker" redis-cli --json XRANGE "$queue" - + | jq -e --arg topic "$queue" --arg id "$run" '
-        length == 1 and (.[0][1][1] | fromjson |
+        length == 1 and (.[0][1] as $fields |
+            [range(0; $fields | length; 2) | select($fields[.] == "data") | $fields[. + 1]] |
+            length == 1 and (.[0] | fromjson |
             .specversion == "1.0" and .topic == $topic
             and .source == "intelliman-preprocessor-test" and .pubsubname == "intelliman-preprocessor-test-bus"
-            and (.id | length) > 0 and .id != $id and (.data.dispatch.jobId // .data.jobId) == $id)' >/dev/null || return 1
+            and (.id | length) > 0 and .id != $id and (.data.dispatch.jobId // .data.jobId) == $id))' >/dev/null || return 1
     docker exec "$broker" redis-cli --json XINFO GROUPS "$queue" | jq -e --arg group "$consumer" '
         length == 1 and .[0].name == $group and .[0].pending == 0 and .[0].lag == 0' >/dev/null
 }
