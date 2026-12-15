@@ -77,7 +77,7 @@ For the approved inputs, the generated names and location are:
 | TEST | `intelliman-sb-test` | `intellimanstdtest` | `westus2` |
 | PROD | `intelliman-sb-prod` | `intellimanstdprod` | `westus2` |
 
-These are export-model names. Their global availability and actual Azure bindings have not been verified.
+The [TEST services](../evidence/core-poc.md#azure-test-services) are deployed and verified through the Azure management API. The PROD names remain proposed.
 
 The application Table names `SourceObservations` and `FacebookPollProgress` are recorded as reserved inputs. The Table service is represented in the Aspire model; individual application tables are not created by this scaffold. Naming and access must be finalized with the later provider and deployment implementation.
 
