@@ -181,3 +181,33 @@ The workflow first runs the offline reader tests and synthetic Docker harness. O
 The Linux runner acts as the on-premises host. A temporary file in a private directory on `/dev/shm` carries the sample to the in-process C# TEST Edge. It contains the verified identity, post fields and photo bytes. It omits the API key, signed media URLs and pagination cursors. The Edge, Azurite, Dapr and Redis containers have only loopback networking. The check compares the complete serialized command with the captured post and each photo digest. The only destination is `no-send`.
 
 Only aggregate results, counts and test status belong in the job log. Live test output is suppressed, Docker logging is off, and the exit trap removes the temporary files and services. The workflow uploads no artifact, requests no Azure token and contacts no WhatsApp account. It exercises one live public read and local publication without installing anything on a customer's host. Sustained polling, history completeness, cloud queue activation and delivery are separate checks.
+
+## Local WhatsApp reader check
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9), F08 · [reader](../../scripts/poc/whatsapp-reader.cjs) · [Edge](../../src/Intelliman.Core/Poc/WhatsAppCaptureProbe.cs) · [event check](../../scripts/poc/whatsapp_handoff.py)
+
+Use the same Linux Docker lab, Release build, pinned Dapr binary and Pillow version as the [Facebook check](#isolated-facebook-media-probe). The shared [Edge harness](../../scripts/poc/edge-local.sh) has no published ports and creates a new private Blob container and broker on each run. No home server or Azure deployment is required. These commands use a synthetic pair. They do not contact WhatsApp.
+
+```bash
+set -euo pipefail
+node --test scripts/poc/test-whatsapp-reader.cjs
+python3 -B -m unittest discover -s scripts/poc
+python3 -B scripts/poc/test_whatsapp_handoff.py |
+  bash scripts/poc/edge-local.sh /path/to/daprd --whatsapp
+```
+
+For a live trial, the operator pairs a dedicated TEST reader through a private session controller. Keep it separate from the Azure sender. Use the [pinned NOWEB image and selective volume](../../scripts/poc/waha-local.sh) with a fresh API key, no published ports, Docker logging disabled and an exclusive lock for the lifetime of WAHA. The stopped-session script is disposable and must never run against a paired volume.
+
+Keep session metadata and temporary media on separate tmpfs mounts at `/app/.sessions/metadata` and `/tmp`. Disable the NOWEB store, full sync, online presence, automatic restarts, QR printing, dashboard and Swagger. Limit event media to JPEG and PNG, keep the local file lifetime short and use the default local media URL. WAHA can temporarily download images before the event filter runs. Use a test account isolated from unrelated conversations.
+
+The controller passes the exact TEST group name and a fresh 12-character lowercase hexadecimal challenge through a private pipe. The reader resolves one matching group and checks that its own member entry has no administrator role. Once listening, a different member posts `Intelliman text <challenge>` and an original photo captioned `Intelliman photo <challenge>` within four minutes. Use ordinary posts without replies or disappearing media. The reader only makes local GET requests and subscribes to incoming messages. It never calls a send or membership API.
+
+Run this pipeline only with the paired container ID in `READER`, the binary path in `DAPRD` and file descriptor 3 supplied by the private controller. The input object has `group` and `nonce` fields. Never enable shell tracing, attach a terminal, save the input or sample to a file, or log either end of the pipe. The pinned vendor WebSocket requires an API key query parameter. The Node process builds that URL internally on container loopback.
+
+```bash
+set -euo pipefail
+docker exec -i "$READER" node -e "$(cat scripts/poc/whatsapp-reader.cjs)" f08-reader <&3 |
+  bash scripts/poc/edge-local.sh "$DAPRD" --whatsapp
+```
+
+The reader forwards only the matching pair. The harness decodes the image in memory, stages the pair in private tmpfs and checks the complete two direct commands, media digest and independent Blob download. Both destinations are `no-send`. The exit trap removes the temporary samples and lab services. Keep only aggregate status and the random run ID. For F08, independently demonstrate that a fresh reader container using the same authentication volume reconnects without another scan. A fixture pass or an unpaired connection check cannot establish this.

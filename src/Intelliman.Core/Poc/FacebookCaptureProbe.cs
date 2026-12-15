@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Poc;
 using Intelliman.Core.Hosting;
@@ -8,8 +7,6 @@ namespace Intelliman.Core.Poc;
 
 // F07 starts after the public reader's Page, publication and image decoding checks.
 // No polling, provider credentials, user-facing endpoint or background execution.
-public sealed record DecodedPhoto(string ContentType, byte[] Bytes);
-
 public sealed record FacebookSample(
     string PageId, string? AuthorId, string PostId, string Text, long PublishTime,
     string Permalink, DecodedPhoto[] Photos);
@@ -40,24 +37,7 @@ public static class FacebookCaptureProbe
 
         DateTimeOffset created = DateTimeOffset.FromUnixTimeSeconds(sample.PublishTime);
         DateTimeOffset observed = DateTimeOffset.UtcNow;
-        MediaReference[] media = new MediaReference[sample.Photos.Length];
-        for (int index = 0; index < media.Length; index++)
-        {
-            DecodedPhoto photo = sample.Photos[index];
-            MediaReference item = MediaReference.Create(jobId, index, photo.ContentType, photo.Bytes);
-            using MemoryStream input = new(photo.Bytes, writable: false);
-            await files.PutAsync(item.Container, item.BlobName, input, replaceIfExist: false,
-                createIfNotExist: false, cancellationToken: token);
-            using Stream? stored = await files.GetAsync(item.Container, item.BlobName,
-                createIfNotExist: false, cancellationToken: token);
-            if (stored is null || Convert.ToHexStringLower(await SHA256.HashDataAsync(stored, token)) != item.Sha256)
-            {
-                throw new InvalidDataException("Stored photo missing or changed.");
-            }
-
-            media[index] = item;
-        }
-
+        MediaReference[] media = await CaptureMedia.StoreAsync(jobId, sample.Photos, files, token);
         RelayPost post = new(sample.PageId, sample.PostId, sample.Text, "Facebook", created, observed, sample.Permalink, media);
         token.ThrowIfCancellationRequested();
         await publish(new DispatchPostCommand(1, jobId, "test-only", "poc-v1", post, [new("no-send")]), token);
