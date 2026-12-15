@@ -30,6 +30,7 @@ class ActivationTest(unittest.TestCase):
         self.enterContext(patch.object(probe.time, "monotonic", side_effect=lambda: self.time))
         self.enterContext(patch.object(probe.time, "sleep", side_effect=self.sleep))
         self.states = dict.fromkeys(host.ROLES, "Running")
+        self.after_write = {}
         self.writes = []
         self.time = 0
         self.published = []
@@ -60,7 +61,9 @@ class ActivationTest(unittest.TestCase):
         self.assertTrue(path.startswith(self.scope))
         for role in host.ROLES:
             if path == self.scope + host.hosting_ids(role)[1]:
-                return {"properties": {"runningStatus": self.states[role]}}
+                pending = self.after_write.get(role) if any(r == role for r, _ in self.writes) else None
+                return {"properties": {"runningStatus": self.states[role],
+                                       "provisioningState": pending.pop(0) if pending else "Succeeded"}}
             if path == self.scope + host.hosting_ids(role)[2]:
                 return {"properties": {"principalId": role}}
         self.assertIn(path, [probe.queue(self.scope, q) for q in host.QUEUES])
@@ -217,6 +220,46 @@ class ActivationTest(unittest.TestCase):
             self.trial()
         probe.run("resume", host.PROBE, None)
         self.assertEqual(self.writes, [(r, op) for op in ("stop", "start") for r in host.ROLES])
+        self.assertFalse(self.published)
+
+    def test_both_operations_wait_for_provisioning_even_when_power_status_already_matches(self):
+        for op, command in (("pause", "stop"), ("resume", "start")):
+            with self.subTest(op=op):
+                self.writes.clear()
+                self.after_write = {role: ["InProgress", "InProgress"] for role in host.ROLES}
+                observed = []
+
+                def wait(_):
+                    observed.append(tuple(self.writes))
+
+                with patch.object(probe.time, "sleep", side_effect=wait):
+                    probe.run(op, host.PROBE, None)
+                first = (("Dispatcher", command),)
+                both = first + (("Preprocessor", command),)
+                self.assertEqual(observed, [first, first, both, both])
+                self.assertEqual(tuple(self.writes), both)
+        self.assertFalse(self.published)
+
+    def test_failed_or_unconfirmed_provisioning_never_advances_to_second_app(self):
+        for state in ("Failed", "Canceled", "Deleting", "InProgress", None, "unrecognized"):
+            with self.subTest(state=state):
+                self.states = dict.fromkeys(host.ROLES, "Running")
+                self.writes.clear()
+                self.after_write = {"Dispatcher": [state] * 35}
+                with self.assertRaises(RuntimeError):
+                    probe.run("pause", host.PROBE, None)
+                self.assertEqual(self.writes, [("Dispatcher", "stop")])
+        self.assertFalse(self.published)
+
+    def test_recheck_both_apps_after_last_power_change(self):
+        def check(_):
+            if len(self.writes) == 2:
+                self.states["Dispatcher"] = "Running"
+
+        self.hosts.side_effect = check
+        with self.assertRaisesRegex(RuntimeError, "Dispatcher"):
+            probe.run("pause", host.PROBE, None)
+        self.assertEqual(self.writes, [(role, "stop") for role in host.ROLES])
         self.assertFalse(self.published)
 
     def test_active_work_and_scope_drift_prevent_power_changes(self):
