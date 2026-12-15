@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 and F08 still require live WhatsApp evidence. The release owner has not accepted a narrower scope.
+**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 still require the Azure sender. F08 has [verified reader authentication](#live-test-reader-and-local-volume-reuse) and still needs real group capture. The release owner has not accepted a narrower scope.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -15,9 +15,9 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
-| F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member in a local container. Capture actual text and an image with caption into the same contract, verify its Blob reference and retain valid auth across volume reuse. Physical on-premises rollout is outside this PoC. |
+| F08 · IM-103 | **PARTIAL** | [A live reader reconnected](#live-test-reader-and-local-volume-reuse) after container replacement using its own local volume. Still require actual text and a captioned image from a group where the reader is an ordinary member, plus the two normalized commands and verified Blob. |
 
-No mandatory check produced an observed **FAIL**. An unrun check blocks acceptance. The following subtests passed only within their stated limits.
+No mandatory check produced an observed **FAIL**. An incomplete check blocks acceptance. The following subtests passed only within their stated limits.
 
 ## Scaffold and infrastructure definitions
 
@@ -252,7 +252,21 @@ A separate network-isolated TEST Dispatcher experiment used ASP.NET 10.0.16, the
 
 [PR #50](https://github.com/niobium-nz/intelliman/pull/50) merged the [local incoming group check](../development/build-and-run.md#local-whatsapp-reader-check) as [`9e28986`](https://github.com/niobium-nz/intelliman/commit/9e289860baeab0934cbe09e145fbfd79668b9c2a). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49540322354) passed 27 policy and 125 application tests with 446/450 authored lines covered (99.11%). An offline server simulated WAHA HTTP and WebSocket events. The reader ignored messages from another group and its own account. Run `0c55aba8-a54b-46d5-b416-f3a2a3dda78b` produced two direct no-send events on local Dapr and Redis. The independent Azurite read matched the simulated photo.
 
-F02–F04 and F08 remain open. The reader test did not use the Azure sender, an authenticated group, a durable Azure file share or a live send. Both the actual reader and the sender still need distinct authenticated trials.
+The simulated pair exercised the local pipeline without an authenticated group. The separate Azure sender, its storage and delivery remain open under F02–F05.
+
+### Live TEST reader and local volume reuse
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [Local reader procedure](../development/build-and-run.md#local-whatsapp-reader-check)
+
+On 16 December 2026 (New Zealand) the operator linked a dedicated TEST reader in local Linux Docker. The lab used the NOWEB 2026.11.1 application from the [pinned image](../../scripts/poc/waha-local.sh) with no published ports or Docker logs. A private loopback controller handled the QR and session status. Only `/app/.sessions/noweb` persisted on the reader volume. The SQLite metadata and temporary media directories were separate memory-backed mounts. History storage, full sync, presence and automatic session starts were disabled.
+
+1. The first QR attempt ended before verification. No linked identity or session keys were found. The vendor default used WhatsApp Web `2.3000.1056179073`. For the new attempt, both containers used `WAHA_NOWEB_WA_VERSION=2.3000.1059190106`, the revision observed from WhatsApp Web that day. The controller also handled transient QR and connection changes. The new attempt succeeded. The evidence does not isolate the cause of the earlier failure.
+2. After the scan, WAHA reported `WORKING`. The controller checked the identity in memory, verified local credential and key files and confirmed that no SQLite files appeared under the shared directory. It stopped the first session and container before starting a replacement on the same volume. The replacement returned to `WORKING` with the same identity and no second QR.
+3. The initial capture stopped before the listener opened. The same replacement container reconnected again with the saved authentication. A private selector offered only uniquely named groups where the reader was an ordinary member. The [reader](../../scripts/poc/whatsapp-reader.cjs) checks the selected name and membership again before accepting events.
+
+The [reader harness](../../scripts/poc/edge-local.sh) and Release assemblies came from [`ee99895`](https://github.com/niobium-nz/intelliman/commit/ee998952f575fafc077081fc997181a3287e8d73), with the same Git tree as [PR #50](https://github.com/niobium-nz/intelliman/pull/50) on main. The private controller and group selector were local test tools. They are outside the deployed application.
+
+The account and group details, QR, session files and sample contents stay out of the repository. This experiment concerns local reader authentication. It cannot establish delivery, Azure Files semantics or exclusive ownership for the independent Azure sender.
 
 ## CheckpointNZ public provider experiment
 
