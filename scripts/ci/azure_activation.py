@@ -105,7 +105,11 @@ def running(scope, role):
     props = host.read_resource(scope + resource, host.APP_VERSION)["properties"]
     state = props.get("runningStatus")
     require(state in ("Running", "Stopped", "Progressing"), f"Unknown {role} running status.")
-    return state
+    # ARM can expose the requested power state while the operation is still being provisioned.
+    provisioning = props.get("provisioningState")
+    require(provisioning in ("Succeeded", "InProgress", "Updating"),
+            f"Cannot confirm {role} provisioning. Inspect TEST.")
+    return state if provisioning == "Succeeded" else "Progressing"
 
 
 def diagnostics(role):
@@ -177,6 +181,10 @@ def manage(scope, access, start):
         host.check_hosting(scope)
         require(running(scope, role) == source and queues_empty(scope), "State changed. Inspect TEST first.")
         change_power(scope, role, start)
+    host.check_hosting(scope)
+    target = "Running" if start else "Stopped"
+    for role in host.ROLES:
+        require(running(scope, role) == target, f"Cannot confirm final {role} state. Inspect TEST.")
     print("No message published. A manually stopped app is not a cold activation result.")
 
 

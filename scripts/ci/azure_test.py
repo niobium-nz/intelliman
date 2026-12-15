@@ -179,7 +179,8 @@ def check_hosting(scope):
         item = read_resource(scope + resource, APP_VERSION)
         props = item["properties"]
         config, spec = props["configuration"], props["template"]
-        require(props["provisioningState"] == "Succeeded" and props["environmentId"].lower() == env["id"].lower()
+        require(props.get("provisioningState") == "Succeeded", f"Cannot confirm {role} provisioning. Inspect TEST.")
+        require(props["environmentId"].lower() == env["id"].lower()
                 and props["workloadProfileName"] == "Consumption" and config["activeRevisionsMode"] == "Single"
                 and not config.get("ingress") and not config.get("registries") and not config.get("secrets")
                 and item["identity"]["type"] == "UserAssigned"
