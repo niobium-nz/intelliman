@@ -13,6 +13,15 @@
           "System.IO.Hashing": "11.0.1"
         }
       },
+      "Niobium.File": {
+        "type": "Direct",
+        "requested": "[5.0.0, )",
+        "resolved": "5.0.0",
+        "contentHash": "RcK39rsAFM0OfvcW79o2INWyo6G5mqu5Qplym2PhlIWxl7ZYLEQvGSKgkxctEqABaUXIDsR5v6kwy8JyIzXSaA==",
+        "dependencies": {
+          "Niobium.Abstractions": "5.0.0"
+        }
+      },
       "Microsoft.Build.Tasks.Git": {
         "type": "Transitive",
         "resolved": "11.0.101",
@@ -21,10 +30,23 @@
           "System.IO.Hashing": "11.0.1"
         }
       },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.11",
+        "contentHash": "/a1aJz4m7ylhEDf25ugQChLQoN5XwoGjWw/BoR/ZWWKsO1v4DdJElS1uyngahz4B/eOzjFk1KNTkarRLE5wsIg=="
+      },
       "Microsoft.SourceLink.Common": {
         "type": "Transitive",
         "resolved": "11.0.101",
         "contentHash": "hX+naAch9x372zyVqWz9q4OLfOlEqpLzxnFxrJP4jFVpYjsaSIrzCgOlg0qZ216IZUmT1ky3yvA/w/CUzYNRMw=="
+      },
+      "Niobium.Abstractions": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "alChUZxhMu2LgCSbvVGNRRkMYZcpWZTZeBqFrgd9sHa+lNdIzRsfhvl/kWFVqJn8+n+Nf1GdMjshLwI7oCHNkg==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
+        }
       },
       "System.IO.Hashing": {
         "type": "Transitive",

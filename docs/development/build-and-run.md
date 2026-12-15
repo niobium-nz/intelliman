@@ -1,6 +1,6 @@
 # Build and run the intelliman scaffold
 
-Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. An [opt-in synthetic Dapr test](#isolated-dapr-transport-probe) exercises the two cloud roles locally. Provider jobs, persisted posts, account pairing and deployment remain in the [scope record](im-101-scope.md).
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. An [opt-in synthetic Dapr test](#isolated-dapr-transport-probe) exercises the two cloud roles locally. A [Facebook-only Edge probe](#isolated-facebook-media-probe) checks synthetic media and direct publication. Provider jobs, persisted posts, account pairing and deployment remain in the [scope record](im-101-scope.md).
 
 ## Prerequisites and restore
 
@@ -144,4 +144,22 @@ The harness submits one synthetic command through the Preprocessor Dapr publish 
 
 The [Server probe](../../src/Intelliman.Server/Poc/TransportProbe.cs) is off unless `Intelliman__TransportProbeRunId` specifies a nonempty UUID in dashed form. It requires `Intelliman__Environment=TEST` with either Preprocessor or Dispatcher. It accepts callbacks only from loopback and uses `DAPR_HTTP_PORT` on 127.0.0.1 for publication. Both events must originate from the Preprocessor sidecar. The run ID correlates synthetic traffic and provides no authentication. Keep this experiment isolated. Enabling it on a queue containing ordinary messages could cause redelivery and eventual dead-lettering.
 
-The fixture uses a fixed text post and a single `no-send` destination. These PoC types are limited to this experiment. Redis is a temporary test transport. Service Bus Basic, managed Dapr, scale from zero and WhatsApp delivery still require separate Azure tests.
+The fixture uses a fixed text post and a single `no-send` destination. The F07 probe also uses the PoC dispatch type with additional post metadata. Redis is a temporary test transport. Service Bus Basic, managed Dapr, scale from zero and WhatsApp delivery still require separate Azure tests.
+
+## Isolated Facebook media probe
+
+[IM-103 F07](https://github.com/niobium-nz/intelliman/issues/9) uses a fictitious Page and two tiny PNGs. The [test](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) starts the Server in process with the TEST Edge profile. Only the Facebook watcher is configured. The harness calls the [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) explicitly. There is no polling, new route, real account or automatic publication on Server startup.
+
+Normal solution tests use an in-memory file service and record the command in process. For the additional [Docker experiment](../../scripts/poc/facebook-local.sh), prepare the pinned Dapr executable and Redis image using the download steps in the [Dapr transport instructions](#isolated-dapr-transport-probe). Stop before the F06 image and script lines. Use the same Linux AMD64 prerequisites plus OpenSSL with `-addext`. From the repository root run the following commands.
+
+```bash
+set -euo pipefail
+tools="$PWD/artifacts/poc/dapr-1.19.3"
+dotnet restore Intelliman.slnx --locked-mode
+dotnet build tests/Intelliman.Server.Tests --configuration Release --no-restore
+docker pull --platform linux/amd64 mcr.microsoft.com/azure-storage/azurite@sha256:647c63a91102a9d8e8000aab803436e1fc85fbb285e7ce830a82ee5d6661cf37
+docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet@sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc
+bash scripts/poc/facebook-local.sh "$tools/daprd"
+```
+
+The harness sets `INTELLIMAN_F07_LOCAL_RUN` only in the test container, creates a fresh Azurite key and TLS certificate, and shares a disposable loopback network with Redis, Azurite and Dapr. The test creates the private container before the capture, then Niobium uses a five-minute container SAS for reads and writes. A second SDK client gets a read-only SAS to resolve the same paths independently. Azurite skips API version enforcement for the SDK. Never substitute Azure credentials. The exit trap stops the services and removes the temporary files.

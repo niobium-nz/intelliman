@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Niobium.File" Version="5.0.0" />
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
   </ItemGroup>
 </Project>
