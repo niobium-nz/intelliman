@@ -190,6 +190,15 @@ class AzureTestServices(unittest.TestCase):
 
 
 class AzureCliErrors(unittest.TestCase):
+    def test_validation_mentions_only_known_fields_and_error_code(self):
+        error = ("ERROR: (InvalidRequestParameterWithDetails) AppLogsConfiguration.Destination is invalid. "
+                 "Private details /subscriptions/hidden. Field properties.template.containers[0].image.")
+        result = subprocess.CompletedProcess([], 1, stdout="", stderr=error)
+        with patch.object(subprocess, "run", return_value=result), self.assertRaises(RuntimeError) as caught:
+            target.az("deployment", "group", "validate")
+        self.assertEqual(str(caught.exception), "Azure CLI failed during deployment (InvalidRequestParameterWithDetails. "
+                         "Azure mentioned appLogsConfiguration, containers).")
+
     def test_only_code_is_reported(self):
         error = subprocess.CompletedProcess([], 1, stdout="", stderr="ERROR: (AuthorizationFailed) private value")
         with patch.object(subprocess, "run", return_value=error):

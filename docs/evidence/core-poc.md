@@ -48,6 +48,12 @@ A separate [validation run](https://github.com/niobium-nz/intelliman/actions/run
 
 Network endpoints remain public. Both runs used the deployment identity for management operations. No application identity sent or received a message or accessed a blob. No application tables, Container Apps, Dapr components, scalers, role assignments or Azure registry were provisioned.
 
+### TEST hosting validation
+
+[PR #42](https://github.com/niobium-nz/intelliman/pull/42) merged as [`674f90a`](https://github.com/niobium-nz/intelliman/commit/674f90af74eaa5a1d359516f990ac9987942a31f). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49512258735) passed 22 policy tests and 94 application tests with 98.65% authored line coverage.
+
+On 15 December 2026 the [first provider validation](https://github.com/niobium-nz/intelliman/actions/runs/49512468300) verified both Basic queues and the private media container, then Azure rejected the [hosting model](../development/apphost.md#validate-test-hosting) with `InvalidTemplateDeployment`, `ValidationForResourceFailed` and `InvalidRequestParameterWithDetails`. The public log recorded no field name. The model used the string `none` for its log destination. The next check removes that value to match Azure CLI behavior. No hosting deployment was requested.
+
 ### Local Server image
 
 On 15 December 2026 the [local archive build](../development/build-and-run.md#local-linux-image) used the Server sources from [`7d5535c`](https://github.com/niobium-nz/intelliman/commit/7d5535ce95cef4449c334b5ab39a1a0a2b44a10f) with the documentation-only revision `3c63331`. The Linux x64 image used ASP.NET 10.0.16, base digest `sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc` and local image ID `sha256:bc43b8672c16927864a684c4d8d8439265d4737254adb992efdd779f0e63bada`. The application layer contained DLL, JSON and configuration files. The image ran as UID 1654.

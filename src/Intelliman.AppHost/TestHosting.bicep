@@ -25,9 +25,9 @@ resource environment 'Microsoft.App/managedEnvironments@2025-07-01' = {
         workloadProfileType: 'Consumption'
       }
     ]
-    appLogsConfiguration: {
-      destination: 'none'
-    }
+    // Like Azure CLI --logs-destination none, omit the destination value.
+    // The resource provider rejects the literal string 'none'.
+    appLogsConfiguration: {}
   }
 }
 
