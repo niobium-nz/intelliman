@@ -85,11 +85,29 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 
 ### Public Docker Hub image
 
-The owner chose a public `docker.io` repository for the single Intelliman Server image. No Azure Container Registry is required. The Docker Hub namespace and publishing access remain unbound. The TEST queues and storage require neither. Use the same reviewed image digest across roles and promote the tested digest, with settings and credentials supplied at runtime.
+The owner selected `docker.io/niobiumnz/intelliman` for the shared Linux AMD64 Server image. The SDK uses `niobiumnz/intelliman` as its repository name. The [manual workflow](../../.github/workflows/server-image.yml) runs only on protected `main` in `niobium-nz/intelliman`. Its default `check` operation builds a local archive, then runs the non-root image as Edge, Dispatcher and Preprocessor with networking disabled. It checks liveness, readiness, role and watcher settings. These checks require no Docker Hub credentials or Azure access.
+
+For [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9), start with a check-only run.
+
+```sh
+gh workflow run server-image.yml --repo niobium-nz/intelliman --ref main -f operation=check
+```
+
+Before the first public release, sign in as `niobiumnz` and [create or verify](https://docs.docker.com/docker-hub/repos/create/) a **Public** repository named `intelliman`. If a private repository already exists, inspect its contents before any visibility change. The workflow checks public visibility and never creates a repository or changes its settings.
+
+Create an expiring [Docker personal access token](https://docs.docker.com/security/access-tokens/personal-access-tokens/) with **Repo Read & Write**. Leave deletion and Cloud Sandboxes disabled. Docker applies personal token permissions [across accessible repositories](https://docs.docker.com/security/access-tokens/reference/#repository-permissions). Treat anyone who can change a workflow with repository secret access as trusted. Enter the token at the hidden prompt on a trusted machine.
+
+```sh
+gh secret set DOCKERHUB_TOKEN --repo niobium-nz/intelliman
+```
+
+GitHub has no workflow-only secret store. This shared publisher uses a repository Actions secret. Only the push step of this workflow receives it. Keep TEST and PROD settings in their respective environments. Never put a token in a command argument, image layer, issue or log.
+
+To publish publicly, explicitly choose `publish` in [Actions](https://github.com/niobium-nz/intelliman/actions/workflows/server-image.yml) on the reviewed main revision. The run builds and checks the image again. A separate job loads that exact archive, checks its image ID and pushes one `poc-<commit>-<run>-<attempt>` tag. The job resolves the registry digest, pulls anonymously by digest and checks the resulting image ID. Use the `docker.io/niobiumnz/intelliman@sha256:…` reference from a successful summary across roles. A failed post-push check can leave a public tag. Inspect it before repeating. This workflow does not deploy the image.
 
 - Anyone can download the image and inspect its layers, including files deleted in later layers. Publish only the release output. Keep accounts, provider data, tokens, session files and local configuration outside the build context.
 - Docker Personal includes public repositories under [Docker Hub usage and fair use limits](https://docs.docker.com/docker-hub/usage/). Anonymous pulls share an address-based quota. Throttling or a Docker Hub outage can delay a new replica. A digest identifies the intended content even if a tag moves. It does not guarantee availability.
-- Use a publishing credential only in the trusted publishing job. The shared image name belongs in workflow configuration. Use a narrowly scoped Actions secret for the publisher, and keep any environment-specific pull credentials in the corresponding GitHub environment. Public pulls require no publisher token.
+- Public pulls require no publisher credential. No Azure Container Registry is needed.
 
 ### Resource and account inventory
 
@@ -104,7 +122,7 @@ The owner chose a public `docker.io` repository for the single Intelliman Server
 | Resource group and Container Apps environment | Deployment owner / AppHost | `rg-intelliman-test` verified. Container Apps environment pending | Pending | Resource composition, without renaming existing resources implicitly |
 | Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | `intelliman-sb-test` verified with both queues active. Dapr connection pending | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
 | Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | `intellimanstdtest` and private `intelliman-media` verified. Application tables pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
-| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | Public Docker Hub selected. Name and publisher pending | Same tested digest. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
+| Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | `docker.io/niobiumnz/intelliman` selected. Public push and pull pending | Same tested digest. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login, deployment and resource checks passed. Runtime grants pending | Pending | Reviewed workflow/bootstrap and live resource access |
 | Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
 | Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |

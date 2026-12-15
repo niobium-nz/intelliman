@@ -99,7 +99,7 @@ The [deployment input inventory](deployment-inputs.md) records the confirmed reg
 
 ## Local Linux image
 
-The Server project uses the .NET SDK container target. To build a Linux x64 archive from a clean checkout and load it into local Docker, run the following in Bash at the repository root. Use Docker with enough space for the image and its unpacked layers.
+The Server project uses the .NET SDK container target. To build a Linux x64 archive from a clean checkout and load it into local Docker, run the following in Bash at the repository root. Use Docker with Linux AMD64 support and enough space for the unpacked layers. The local role checks also use jq.
 
 ```bash
 set -euo pipefail
@@ -110,9 +110,11 @@ dotnet restore src/Intelliman.Server --locked-mode --artifacts-path "$out/build"
 dotnet publish src/Intelliman.Server --configuration Release --no-restore \
   --artifacts-path "$out/build" -t:PublishContainer -p:ContainerRuntimeIdentifier=linux-x64 \
   -p:DebugSymbols=false -p:DebugType=None -p:UseAppHost=false \
-  -p:ContainerImageTag="$tag" -p:ContainerArchiveOutputPath="$out/intelliman.tar.gz"
-docker load --input "$out/intelliman.tar.gz"
-docker image inspect "intelliman:$tag" --format '{{.Id}} {{.Architecture}} {{.Config.User}}'
+  -p:ContainerImageTag="$tag" -p:ContainerArchiveOutputPath="$out/intelliman.tar"
+docker load --input "$out/intelliman.tar"
+image="docker.io/niobiumnz/intelliman:$tag"
+docker image inspect "$image" --format '{{.Id}} {{.Architecture}} {{.Config.User}}'
+bash scripts/ci/check_image.sh "$image"
 ```
 
 The command downloads the ASP.NET base image and writes a local archive. It has no registry push step. The base tag can move, so record its digest and the resulting image ID for each experiment. See the [three-role startup check](../evidence/core-poc.md#local-server-image) and [public image guidance](deployment-inputs.md#public-docker-hub-image). The local Docker image ID and the eventual Docker Hub manifest digest identify different objects.
