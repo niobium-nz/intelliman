@@ -156,7 +156,7 @@ For a read-only comparison of the live configuration with the expected image, pr
 gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=check-hosting
 ```
 
-Both applications use `Intelliman__TransportProbeRunId=2f4699e8-bf28-4fa1-99ed-a7985b3b105b` and accept only the matching [synthetic fixture](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs). This public UUID identifies one experiment. It is not an access credential. Keep both queues dedicated to this experiment. Unrelated messages could be retried or dead-lettered. No hosting operation assigns roles or submits messages. Verify the data grants and observe the two application receipts while Edge is absent before accepting F06. F05 still needs a paired sender and a controlled TEST group.
+Both applications use `Intelliman__TransportProbeRunId=2f4699e8-bf28-4fa1-99ed-a7985b3b105b` and accept only the matching [synthetic fixture](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs). This public UUID identifies one experiment. It is not an access credential. Keep both queues dedicated to this experiment. Unrelated messages could be retried or dead-lettered. No hosting operation assigns roles or submits messages. The [completed F06 trial](../evidence/core-poc.md#azure-queue-activation-with-edge-stopped) verified the grants and both application receipts with Edge stopped. F05 still needs a paired sender and a controlled TEST group.
 
 ### F06 TEST message access
 
@@ -193,12 +193,7 @@ gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref mai
 
 After resolving access, replace `pause` with `resume` in this command. Resume verifies the four permissions before starting the apps. Allow startup and idle cooldown to finish. Repeat `inspect` until both apps report `Running` with zero replicas and empty queues. A management stop cannot establish scale from zero. Recent system log markers are diagnostic hints only.
 
-Use the following command **once**, only for the dedicated synthetic trial. Keep Edge stopped, prevent competing publishers and check for earlier attempts first. The stored trial UUID is a correlation ID. A fresh dispatch with the same UUID could submit a duplicate.
-
-```sh
-gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main \
-  -f operation=publish -f trial=2f4699e8-bf28-4fa1-99ed-a7985b3b105b
-```
+**The current trial ID has already been published.** [Run 49553056604](https://github.com/niobium-nz/intelliman/actions/runs/49553056604) confirmed both callbacks. Do not repeat that publication. The UUID provides correlation, and Service Bus Basic can accept a duplicate. For another independent trial, use a new ID consistently across the deployed fixture and its checks. Verify empty queues and enabled apps at zero, keep Edge stopped and exclude other publishers. The [original command](https://github.com/niobium-nz/intelliman/blob/1d4b32aaa80d636eedaf1101f016d3536ff28162/docs/development/apphost.md#observe-the-f06-trial-in-azure) is retained for audit.
 
 After checking the TEST scope, both workloads, active revisions, access and empty queues, the job starts a pinned Dapr 1.19.3 publisher on runner loopback using Azure CLI authentication. It checks the cold baseline again, submits one synthetic pass-through command to Dapr and stops the publisher. The workflow has no application retry loop, accepts only the first run attempt and never calls either app's HTTP endpoints. Infrastructure retries remain possible.
 
