@@ -1,0 +1,112 @@
+name: Intelliman Server image
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Check the Linux image locally on the runner or also publish it publicly to Docker Hub
+        type: choice
+        required: true
+        default: check
+        options:
+          - check
+          - publish
+
+permissions: {}
+
+env:
+  IMAGE: docker.io/niobiumnz/intelliman
+
+jobs:
+  build:
+    name: Build and check all three roles
+    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-id }}
+      image_id: ${{ steps.check.outputs.image_id }}
+      tag: ${{ steps.check.outputs.tag }}
+    env:
+      TAG: poc-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: Build the release archive and check the exact image
+        id: check
+        run: |
+          set -euo pipefail
+          dotnet restore src/Intelliman.Server --locked-mode
+          dotnet publish src/Intelliman.Server --configuration Release --no-restore \
+            -t:PublishContainer -p:ContainerRuntimeIdentifier=linux-x64 \
+            -p:DebugSymbols=false -p:DebugType=None -p:UseAppHost=false \
+            -p:ContainerImageTag="$TAG" -p:ContainerArchiveOutputPath="$RUNNER_TEMP/server.tar"
+          docker load --input "$RUNNER_TEMP/server.tar"
+          image_id=$(docker image inspect "$IMAGE:$TAG" --format '{{.Id}}')
+          bash scripts/ci/check_image.sh "$image_id"
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Checked $IMAGE:$TAG ($image_id) on Linux AMD64." >> "$GITHUB_STEP_SUMMARY"
+      - name: Transfer the tested archive only for a public release
+        id: archive
+        if: inputs.operation == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: server-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/server.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish the tested image to Docker Hub
+    needs: build
+    if: inputs.operation == 'publish' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      REF: docker.io/niobiumnz/intelliman:${{ needs.build.outputs.tag }}
+      CHECKED_ID: ${{ needs.build.outputs.image_id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.archive }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/archive
+      - name: Require the checked image and a public target
+        run: |
+          set -euo pipefail
+          docker load --input "$RUNNER_TEMP/archive/server.tar"
+          actual=$(docker image inspect "$REF" --format '{{.Id}}')
+          test "$actual" = "$CHECKED_ID"
+          curl --fail --silent --show-error --max-time 30 \
+            https://hub.docker.com/v2/namespaces/niobiumnz/repositories/intelliman \
+            | jq -e '.namespace == "niobiumnz" and .name == "intelliman" and .is_private == false' >/dev/null
+      - name: Push one PoC tag
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_TOKEN" || { echo 'Missing DOCKERHUB_TOKEN'; exit 1; }
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'docker logout docker.io >/dev/null' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username niobiumnz --password-stdin
+          unset DOCKERHUB_TOKEN
+          docker push "$REF"
+      - name: Pull anonymously by digest and compare with the checked image
+        run: |
+          set -euo pipefail
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$REF" | jq -er '.digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform linux/amd64 "$IMAGE@$digest"
+          actual=$(docker image inspect "$IMAGE@$digest" --format '{{.Id}}')
+          test "$actual" = "$CHECKED_ID"
+          echo "Verified anonymous pull of $REF. Deploy $IMAGE@$digest." >> "$GITHUB_STEP_SUMMARY"
