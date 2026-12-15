@@ -29,6 +29,8 @@ class ActivationTest(unittest.TestCase):
         self.enterContext(patch.object(probe, "exchange", side_effect=self.submit))
         self.enterContext(patch.object(probe.time, "monotonic", side_effect=lambda: self.time))
         self.enterContext(patch.object(probe.time, "sleep", side_effect=self.sleep))
+        self.states = dict.fromkeys(host.ROLES, "Running")
+        self.writes = []
         self.time = 0
         self.published = []
         self.started = False
@@ -57,6 +59,8 @@ class ActivationTest(unittest.TestCase):
     def resource(self, path, version):
         self.assertTrue(path.startswith(self.scope))
         for role in host.ROLES:
+            if path == self.scope + host.hosting_ids(role)[1]:
+                return {"properties": {"runningStatus": self.states[role]}}
             if path == self.scope + host.hosting_ids(role)[2]:
                 return {"properties": {"principalId": role}}
         self.assertIn(path, [probe.queue(self.scope, q) for q in host.QUEUES])
@@ -85,7 +89,10 @@ class ActivationTest(unittest.TestCase):
                 return {"value": [{"name": revision + "-replica"}]}
             server = {"name": "server", "image": self.image, "env": [
                 {"name": "Intelliman__Role", "value": role}, {"name": "Intelliman__Environment", "value": "TEST"},
-                {"name": "Intelliman__TransportProbeRunId", "value": host.PROBE}]}
+                {"name": "Intelliman__TransportProbeRunId", "value": host.PROBE},
+                {"name": "Intelliman__PipelineMode", "value": "Direct"},
+                {"name": "Intelliman__Watchers__FacebookPage__Enabled", "value": "false"},
+                {"name": "Intelliman__Watchers__WhatsApp__Enabled", "value": "false"}]}
             row = {"id": self.scope + resource + "/revisions/" + revision, "name": revision, "properties": {
                 "active": True, "replicas": 1 if self.published else self.replicas,
                 "template": {"containers": [server]}}}
@@ -104,7 +111,19 @@ class ActivationTest(unittest.TestCase):
 
     def logs(self, args, **options):
         self.assertFalse(self.started)
+        if args[:4] == ["az", "rest", "--method", "post"]:
+            url = args[args.index("--url") + 1]
+            role, = [r for r in host.ROLES if host.hosting_ids(r)[1] in url]
+            op = url.split("?")[0].split("/")[-1]
+            self.assertIn(op, ("start", "stop"))
+            self.assertEqual(url, "https://management.azure.com" + self.scope + host.hosting_ids(role)[1]
+                             + "/" + op + "?api-version=" + host.APP_VERSION)
+            self.writes.append((role, op))
+            self.states[role] = "Running" if op == "start" else "Stopped"
+            return subprocess.CompletedProcess(args, 0)
         self.assertEqual(args[:4], ["az", "containerapp", "logs", "show"])
+        if "system" in args:
+            return subprocess.CompletedProcess(args, 0, "private KEDAScalerFailed Unauthorized")
         self.assertTrue(options["capture_output"])
         role, = [role for role in host.ROLES if host.hosting_ids(role)[0] in args]
         run = "wrong" if self.dropped and role == "Dispatcher" else host.PROBE
@@ -169,3 +188,42 @@ class ActivationTest(unittest.TestCase):
             self.assertEqual(client.request.call_args.args[:2],
                              ("POST", "/v1.0/publish/intelliman-probe-test-bus/preprocesspostcommand"))
             client.close.assert_called_once()
+
+
+    def test_inspect_reports_both_roles_and_sanitizes_diagnostics(self):
+        self.replicas = 1
+        probe.run("inspect", "", None)
+        output = self.output.getvalue()
+        for role in host.ROLES:
+            self.assertIn(f"Observed {role} replicas: 1", output)
+            self.assertIn(f"{role} recent system markers: KEDAScalerFailed, Unauthorized", output)
+        self.assertNotIn("private", output)
+        self.assertIn("not ready", output)
+        self.assertFalse(self.published or self.writes)
+
+    def test_pause_and_resume_for_the_reviewed_trial_only(self):
+        self.sender = False
+        self.replicas = 1
+        probe.run("pause", host.PROBE, None)
+        probe.run("pause", host.PROBE, None)
+        self.assertEqual(self.writes, [(r, "stop") for r in host.ROLES])
+        with self.assertRaisesRegex(RuntimeError, "access"):
+            probe.run("resume", host.PROBE, None)
+        self.sender = True
+        self.replicas = 0
+        probe.run("inspect", "", None)
+        self.assertNotIn("Cold baseline observed.", self.output.getvalue())
+        with self.assertRaisesRegex(RuntimeError, "enabled"):
+            self.trial()
+        probe.run("resume", host.PROBE, None)
+        self.assertEqual(self.writes, [(r, op) for op in ("stop", "start") for r in host.ROLES])
+        self.assertFalse(self.published)
+
+    def test_active_work_and_scope_drift_prevent_power_changes(self):
+        for field, value in (("busy", 1), ("dead", 1), ("image", "other"),
+                             ("states", dict.fromkeys(host.ROLES, "Progressing"))):
+            with self.subTest(field=field), patch.object(self, field, value), self.assertRaises(RuntimeError):
+                probe.run("pause", host.PROBE, None)
+        with self.assertRaises(RuntimeError):
+            probe.run("pause", "", None)
+        self.assertFalse(self.writes or self.published)
