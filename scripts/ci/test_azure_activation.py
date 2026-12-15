@@ -89,7 +89,10 @@ class ActivationTest(unittest.TestCase):
                 return {"value": [{"name": revision + "-replica"}]}
             server = {"name": "server", "image": self.image, "env": [
                 {"name": "Intelliman__Role", "value": role}, {"name": "Intelliman__Environment", "value": "TEST"},
-                {"name": "Intelliman__TransportProbeRunId", "value": host.PROBE}]}
+                {"name": "Intelliman__TransportProbeRunId", "value": host.PROBE},
+                {"name": "Intelliman__PipelineMode", "value": "Direct"},
+                {"name": "Intelliman__Watchers__FacebookPage__Enabled", "value": "false"},
+                {"name": "Intelliman__Watchers__WhatsApp__Enabled", "value": "false"}]}
             row = {"id": self.scope + resource + "/revisions/" + revision, "name": revision, "properties": {
                 "active": True, "replicas": 1 if self.published else self.replicas,
                 "template": {"containers": [server]}}}

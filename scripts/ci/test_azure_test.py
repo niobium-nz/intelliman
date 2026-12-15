@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import azure_activation
 import azure_test as target
 
 
@@ -144,7 +145,8 @@ class AzureTestServices(unittest.TestCase):
                 "metadata": [{"name": k, "value": v} for k, v in metadata.items()]}}
             env = {"Environment": "TEST", "Role": role, "PipelineMode": "Direct", "TransportProbeRunId": target.PROBE,
                    "Watchers__WhatsApp__Enabled": "false", "Watchers__FacebookPage__Enabled": "false"}
-            container = {"image": target.IMAGE, "env": [{"name": "Intelliman__" + k, "value": v} for k, v in env.items()]}
+            container = {"name": "server", "image": target.IMAGE,
+                         "env": [{"name": "Intelliman__" + k, "value": v} for k, v in env.items()]}
             rule = {"custom": {"type": "azure-servicebus", "identity": self.root + identity,
                                "metadata": {"queueName": queue, "namespace": "intelliman-sb-test", "messageCount": "1"}}}
             self.host_resources[app] = {
@@ -191,6 +193,33 @@ class AzureTestServices(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(RuntimeError):
                 target.run("provision-hosting", self.folder)
         self.assertTrue(all(op == "get" for op, _ in self.events))
+
+    def test_resume_rejects_modified_stopped_app_before_either_start(self):
+        for label in ("command", "args", "name", "initContainers", "extra", "volumes", "mount", "duplicate", "secret"):
+            self.present = self.hosting_responses()
+            for role in target.ROLES:
+                self.host_resources[target.hosting_ids(role)[1]]["properties"]["runningStatus"] = "Stopped"
+            spec = self.host_resources[target.hosting_ids("Preprocessor")[1]]["properties"]["template"]
+            server = spec["containers"][0]
+            if label in ("command", "args"):
+                server[label] = ["changed"]
+            elif label == "name":
+                server["name"] = "changed"
+            elif label in ("initContainers", "volumes"):
+                spec[label] = [{"name": "unexpected"}]
+            elif label == "extra":
+                spec["containers"].append(server)
+            elif label == "mount":
+                server["volumeMounts"] = [{"mountPath": "/app"}]
+            elif label == "duplicate":
+                server["env"].append(server["env"][0])
+            else:
+                server["env"][0]["secretRef"] = "changed"
+            with self.subTest(label=label), patch.object(azure_activation, "grants", return_value=True), \
+                    patch.object(azure_activation, "change_power") as change:
+                with self.assertRaisesRegex(RuntimeError, "Unexpected Preprocessor"):
+                    azure_activation.run("resume", target.PROBE, None)
+                change.assert_not_called()
 
     def test_hosting_rejects_partial_set_and_races(self):
         self.present = [target.ENVIRONMENT]

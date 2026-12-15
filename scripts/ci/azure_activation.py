@@ -94,13 +94,7 @@ def revision(scope, role):
     require(re.fullmatch(re.escape(app) + r"--[a-z0-9-]+", name)
             and item["id"].lower() == (scope + resource + "/revisions/" + name).lower(),
             f"Unrecognized active revision for {role}.")
-    server, = props["template"]["containers"]
-    env = {v["name"]: v.get("value") for v in server["env"]}
-    require(server["name"] == "server" and server["image"] == host.IMAGE
-            and env.get("Intelliman__TransportProbeRunId") == host.PROBE
-            and env.get("Intelliman__Role") == role and env.get("Intelliman__Environment") == "TEST"
-            and not server.get("args") and not server.get("command"),
-            f"Unrecognized active workload for {role}.")
+    host.check_server(role, props["template"])
     count = props["replicas"]
     require(type(count) is int and count in (0, 1), f"Unexpected {role} replica count.")
     return name, count

@@ -138,6 +138,23 @@ def hosting_ids(role):
             "Microsoft.ManagedIdentity/userAssignedIdentities/" + app + "-identity")
 
 
+def check_server(role, spec):
+    # An administratively stopped app may have no active revision. Check its actual start template too.
+    require(len(spec["containers"]) == 1 and not spec.get("initContainers") and not spec.get("volumes"),
+            f"Unexpected {role} containers or volumes.")
+    server = spec["containers"][0]
+    expected = {
+        "Intelliman__Environment": "TEST", "Intelliman__Role": role, "Intelliman__PipelineMode": "Direct",
+        "Intelliman__TransportProbeRunId": PROBE, "Intelliman__Watchers__WhatsApp__Enabled": "false",
+        "Intelliman__Watchers__FacebookPage__Enabled": "false"
+    }
+    require(server.get("name") == "server" and server["image"] == IMAGE and not server.get("command")
+            and not server.get("args") and not server.get("volumeMounts")
+            and len(server["env"]) == len(expected) and not any(v.get("secretRef") for v in server["env"])
+            and {v["name"]: v.get("value") for v in server["env"]} == expected,
+            f"Unexpected {role} executable, image or configuration.")
+
+
 def check_hosting(scope):
     env = read_resource(scope + ENVIRONMENT, APP_VERSION)
     props = env["properties"]
@@ -171,13 +188,7 @@ def check_hosting(scope):
         dapr = config["dapr"]
         require(dapr["enabled"] is True and dapr["appId"] == app and dapr["appPort"] == 8080
                 and dapr["appProtocol"] == "http", f"Unexpected {role} Dapr target.")
-        server, = spec["containers"]
-        settings = {v["name"]: v.get("value") for v in server["env"]}
-        require(server["image"] == IMAGE and settings == {
-            "Intelliman__Environment": "TEST", "Intelliman__Role": role, "Intelliman__PipelineMode": "Direct",
-            "Intelliman__TransportProbeRunId": PROBE, "Intelliman__Watchers__WhatsApp__Enabled": "false",
-            "Intelliman__Watchers__FacebookPage__Enabled": "false"
-        }, f"Unexpected {role} image or configuration.")
+        check_server(role, spec)
         scale = spec["scale"]
         rule, = scale["rules"]
         custom = rule["custom"]
