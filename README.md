@@ -8,6 +8,8 @@ The architecture and phased development plan are approved by the project owner a
 
 The owner confirmed Azure **West US 2 (`westus2`)** and resource prefix **`intelliman`** on 14 December 2026 (New Zealand). Operator identity and WhatsApp account/group selection are explicitly deferred. GitHub Actions used OIDC to [provision and verify the two TEST queues and media storage](docs/evidence/core-poc.md#azure-test-services). The [inventory](docs/development/deployment-inputs.md) tracks outstanding runtime grants and application credentials. The local export takes explicit environment, prefix and location inputs; it does not deploy resources.
 
+The [published Linux AMD64 scaffold](docs/evidence/core-poc.md#published-server-image) can be pulled anonymously from Docker Hub. All three roles passed isolated startup checks on the same image. The scaffold has no active provider integrations.
+
 The first production milestone is a small functional relay for original text and supported images. Reliability hardening, optional AI rewriting, group administration and operational improvements have separate later stages.
 
 ## Local development
