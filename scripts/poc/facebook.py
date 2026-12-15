@@ -31,6 +31,8 @@ def read(url, headers=None):
 def live():
     # Never put the key on a CDN request or follow a redirect with it.
     key = os.environ["SCRAPECREATORS_API_KEY"]
+    if not key or not key.strip():
+        raise ValueError("missing key")
 
     def fetch(path, **params):
         url = API + path + "?" + urllib.parse.urlencode(params)
@@ -78,7 +80,7 @@ def photos(post):
     return list(dict.fromkeys(images or ([post["image"]] if post.get("image") else [])))
 
 
-def check_image(url):
+def decode_image(url):
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+\.fbcdn\.net/[^\s]+", url):
         raise ValueError("unexpected CDN")
     from PIL import Image
@@ -88,10 +90,14 @@ def check_image(url):
         if image.width * image.height > 20_000_000 or Image.MIME[image.format] != media_type:
             raise ValueError("unexpected image")
         image.load()
-        return {"type": media_type, "bytes": len(data), "size": image.size}
+        return {"type": media_type, "bytes": len(data), "size": image.size}, data
 
 
-def observe(responses, inspect_image=check_image):
+def check_image(url):
+    return decode_image(url)[0]
+
+
+def observe(responses, inspect_image=check_image, capture=None):
     profile, first, second, repeat = responses
     page_id = identity(profile)
     if cursor(first) == second.get("cursor"):
@@ -110,11 +116,21 @@ def observe(responses, inspect_image=check_image):
     images = [url for p in unique.values() for url in photos(p)]
     if not (new_ids and repeated_ids and text_count and 1 <= len(images) <= 12):
         raise ValueError("incomplete paging, repeat, text or photo evidence")
+    if capture is None:
+        checked = [inspect_image(url) for url in images]
+    else:
+        for post in unique.values():
+            urls = photos(post)
+            if urls and isinstance(post.get("text"), str) and post["text"].strip():
+                checked = capture(page_id, post, urls)
+                break
+        else:
+            raise ValueError("no captioned photo post")
     return {
         "matched_per_read": [len(a), len(b), len(c)],
         "distinct_posts": len(unique), "new_on_continuation": len(new_ids),
         "repeated_first_page_ids": len(repeated_ids), "with_text": text_count,
-        "photos": [inspect_image(url) for url in images],
+        "photos": checked,
     }
 
 

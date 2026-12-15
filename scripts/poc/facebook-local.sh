@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
-# IM-103 F07. Synthetic TEST Edge with TLS Azurite and Dapr on an isolated loopback.
+# IM-103 F07. TEST Edge with TLS Azurite and Dapr on an isolated loopback.
 set -euo pipefail
+mode=${2:---synthetic}
+unset f07_key
+case "$mode" in
+    --synthetic) ;;
+    --live) f07_key=${SCRAPECREATORS_API_KEY:?Missing provider key} ;;
+    *) echo 'Expected --synthetic or --live' >&2; exit 2 ;;
+esac
+unset SCRAPECREATORS_API_KEY
+private=''
 binary=${1:?Pass the path to daprd 1.19.3 stablecomponents for Linux AMD64}
 tests="$PWD/tests/Intelliman.Server.Tests/bin/Release/net10.0"
 test -f "$tests/Intelliman.Server.Tests.dll"
@@ -15,6 +24,7 @@ cleanup() {
     if (( ${#containers[@]} )); then
         docker stop --time 3 "${containers[@]}" >/dev/null || true
     fi
+    if [[ -n $private ]]; then rm -rf -- "$private"; fi
     rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -46,7 +56,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$host" -addext "sub
     -keyout "$work/server.key" -out "$work/server.crt" 2>/dev/null
 openssl rand -base64 32 > "$work/azurite-key"
 chmod 644 "$work/server.key" "$work/server.crt" "$work/azurite-key" "$work/components/edge.yaml"
-common=(--rm --pull=never --read-only --tmpfs "/tmp:rw,noexec,nosuid" --cap-drop=ALL --security-opt no-new-privileges)
+common=(--rm --log-driver none --pull=never --read-only --tmpfs "/tmp:rw,noexec,nosuid" --cap-drop=ALL --security-opt no-new-privileges)
 common+=(-e "NO_PROXY=$host,localhost,127.0.0.1" -e "no_proxy=$host,localhost,127.0.0.1" -e DOTNET_CLI_TELEMETRY_OPTOUT=1)
 broker=$(docker run "${common[@]}" --detach --network none --add-host "$host:127.0.0.1" \
     --user 999:999 --tmpfs /data:rw,noexec,nosuid --entrypoint redis-server "$redis" \
@@ -79,14 +89,41 @@ for _ in {1..30}; do
 done
 ready || { echo 'Local Dapr or Azurite failed to start.' >&2; exit 1; }
 
-docker run "${common[@]}" --user 1654:1654 -w /tmp -e HOME=/tmp -e SSL_CERT_FILE=/run/server.crt \
-    -e "INTELLIMAN_F07_LOCAL_RUN=$run" -e ASPNETCORE_TEST_CONTENTROOT_INTELLIMAN_SERVER=/tests \
-    --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
-    --mount type=bind,source="$work/azurite-key",target=/run/azurite-key,readonly \
-    --mount type=bind,source="$work/tests",target=/tests,readonly \
-    --entrypoint dotnet "$runtime" /tests/Intelliman.Server.Tests.dll --results-directory /tmp/results \
-    --filter 'FullyQualifiedName=Intelliman.Server.Tests.FacebookCaptureTests.FacebookOnlyEdgePublishesVerifiedReferencesAsync'
+if [[ $mode == --live ]]; then
+    # Wait until the isolated services are ready before spending any credits.
+    test "$(stat --file-system --format=%T /dev/shm)" = tmpfs
+    private=$(mktemp -d /dev/shm/intelliman-facebook.XXXXXXXX)
+    SCRAPECREATORS_API_KEY="$f07_key" python3 -B scripts/poc/facebook_handoff.py capture "$private" "$run"
+    unset f07_key
+    # Only this file is visible to the non-root test container. The parent stays private.
+    chmod 644 "$private/sample.json"
+    common+=(-e INTELLIMAN_F07_VERIFIED_PAGE=1 --mount "type=bind,source=$private/sample.json,target=/run/verified-page.json,readonly")
+fi
 
+run_edge() {
+    docker run "${common[@]}" --user 1654:1654 -w /tmp -e HOME=/tmp -e SSL_CERT_FILE=/run/server.crt \
+        -e "INTELLIMAN_F07_LOCAL_RUN=$run" -e ASPNETCORE_TEST_CONTENTROOT_INTELLIMAN_SERVER=/tests \
+        --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
+        --mount type=bind,source="$work/azurite-key",target=/run/azurite-key,readonly \
+        --mount type=bind,source="$work/tests",target=/tests,readonly \
+        --entrypoint dotnet "$runtime" /tests/Intelliman.Server.Tests.dll --results-directory /tmp/results \
+        --filter 'FullyQualifiedName=Intelliman.Server.Tests.FacebookCaptureTests.FacebookOnlyEdgePublishesVerifiedReferencesAsync'
+}
+
+if [[ $mode == --live ]]; then
+    # Test failures can include real post text. Never retain or upload the test output.
+    if ! run_edge >/dev/null 2>&1; then
+        echo "F07 incomplete during isolated Edge processing or media verification." >&2
+        exit 1
+    fi
+    docker exec "$broker" redis-cli --json XRANGE dispatchpostcommand - + |
+        python3 -B scripts/poc/facebook_handoff.py verify "$private" "$run"
+    test "$(docker exec "$broker" redis-cli XLEN preprocesspostcommand)" = 0
+    echo "PASS run $run in the isolated lab. No Azure, Edge WhatsApp or external send."
+    exit 0
+fi
+
+run_edge
 # Check the serialized CloudEvent independently, including field allowlists and known PNG hashes.
 docker exec "$broker" redis-cli --json XRANGE dispatchpostcommand - + | jq -e --arg id "$run" '
     def photo($n; $digest):

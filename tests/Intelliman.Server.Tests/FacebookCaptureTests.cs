@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Poc;
 using Intelliman.Core.Hosting;
@@ -21,6 +22,8 @@ public sealed class FacebookCaptureTests
         "https://www.facebook.com/synthetic/posts/1",
         [new("image/png", Convert.FromBase64String(Red)), new("image/png", Convert.FromBase64String(Blue))]);
 
+    private sealed record VerifiedPage(string ConfiguredPageId, FacebookSample Sample);
+
     [TestMethod]
     public async Task FacebookOnlyEdgePublishesVerifiedReferencesAsync()
     {
@@ -38,10 +41,20 @@ public sealed class FacebookCaptureTests
         Guid jobId = run is null ? Guid.NewGuid() : Guid.ParseExact(run, "D");
         await using ServiceProvider? lab = run is null ? null : await AzuriteLab.StartAsync(timeout.Token);
         IFileService files = lab?.GetRequiredService<IFileService>() ?? new MemoryFiles();
+        VerifiedPage input = new(Page, Sample);
+        if (lab is not null && Environment.GetEnvironmentVariable("INTELLIMAN_F07_VERIFIED_PAGE") == "1")
+        {
+            using FileStream stream = File.OpenRead("/run/verified-page.json");
+            input = await JsonSerializer.DeserializeAsync<VerifiedPage>(stream, JsonSerializerOptions.Web, timeout.Token)
+                ?? throw new InvalidDataException("Missing Page observation.");
+        }
+
+        FacebookSample sample = input.Sample;
+        Assert.IsTrue(sample.Photos.Length > 0);
         List<DispatchPostCommand> publications = [];
         DateTimeOffset start = DateTimeOffset.UtcNow;
 
-        await FacebookCaptureProbe.CaptureAsync(profile, Page, Sample, jobId, files, async (command, token) =>
+        await FacebookCaptureProbe.CaptureAsync(profile, input.ConfiguredPageId, sample, jobId, files, async (command, token) =>
         {
             publications.Add(command);
             if (lab is not null)
@@ -58,24 +71,24 @@ public sealed class FacebookCaptureTests
         Assert.AreEqual(jobId, sent.JobId);
         Assert.AreEqual("no-send", sent.Destinations.Single().DestinationId);
         Assert.AreEqual("Facebook", sent.Post.Provider);
-        Assert.AreEqual(Page, sent.Post.SourceId);
-        Assert.AreEqual(Sample.PostId, sent.Post.ProviderPostId);
-        Assert.AreEqual(Sample.Text, sent.Post.Text);
-        Assert.AreEqual(Sample.Permalink, sent.Post.Permalink);
-        Assert.AreEqual(Sample.PublishTime, sent.Post.CreatedAt!.Value.ToUnixTimeSeconds());
+        Assert.AreEqual(input.ConfiguredPageId, sent.Post.SourceId);
+        Assert.AreEqual(sample.PostId, sent.Post.ProviderPostId);
+        Assert.AreEqual(sample.Text, sent.Post.Text);
+        Assert.AreEqual(sample.Permalink, sent.Post.Permalink);
+        Assert.AreEqual(sample.PublishTime, sent.Post.CreatedAt!.Value.ToUnixTimeSeconds());
         Assert.IsTrue(sent.Post.ObservedAt >= start);
         Assert.IsNotNull(sent.Post.Media);
-        Assert.HasCount(2, sent.Post.Media);
-        for (int index = 0; index < 2; index++)
+        Assert.HasCount(sample.Photos.Length, sent.Post.Media);
+        for (int index = 0; index < sample.Photos.Length; index++)
         {
             MediaReference item = sent.Post.Media[index];
             Assert.AreEqual("intelliman-media", item.Container);
             Assert.AreEqual($"poc/{jobId:N}/{index}-{item.Sha256}", item.BlobName);
-            Assert.AreEqual("image/png", item.ContentType);
+            Assert.AreEqual(sample.Photos[index].ContentType, item.ContentType);
             if (lab is not null)
             {
                 byte[] download = await AzuriteLab.ReadAsConsumerAsync(lab, item, timeout.Token);
-                CollectionAssert.AreEqual(Sample.Photos[index].Bytes, download);
+                CollectionAssert.AreEqual(sample.Photos[index].Bytes, download);
                 continue;
             }
 
@@ -83,7 +96,7 @@ public sealed class FacebookCaptureTests
                 createIfNotExist: false, cancellationToken: timeout.Token);
             using MemoryStream buffer = new();
             await actual!.CopyToAsync(buffer, timeout.Token);
-            CollectionAssert.AreEqual(Sample.Photos[index].Bytes, buffer.ToArray());
+            CollectionAssert.AreEqual(sample.Photos[index].Bytes, buffer.ToArray());
         }
     }
 

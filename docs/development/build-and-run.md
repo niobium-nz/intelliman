@@ -167,3 +167,17 @@ bash scripts/poc/facebook-local.sh "$tools/daprd"
 ```
 
 The harness sets `INTELLIMAN_F07_LOCAL_RUN` only in the test container, creates a fresh Azurite key and TLS certificate, and shares a disposable loopback network with Redis, Azurite and Dapr. The test creates the private container before the capture, then Niobium uses a five-minute container SAS for reads and writes. A second SDK client gets a read-only SAS to resolve the same paths independently. Azurite skips API version enforcement for the SDK. Never substitute Azure credentials. The exit trap stops the services and removes the temporary files.
+
+### CheckpointNZ through a local TEST Edge
+
+The [manual observation workflow](../../.github/workflows/facebook-poc.yml) uses the repository secret `SCRAPECREATOR_KEY` as the reader's `SCRAPECREATORS_API_KEY` only for the live step. The job is restricted to the original repository, protected `main`, the `test` environment and the first attempt of a manual run. A new dispatch can cost four provider credits. There is no schedule or automatic retry. Review the last result before dispatching again.
+
+```sh
+gh workflow run facebook-poc.yml --repo niobium-nz/intelliman --ref main
+```
+
+The workflow first runs the offline reader tests and synthetic Docker harness. Once the isolated services are ready, the [reader](../../scripts/poc/facebook.py) checks the public Page identity, two pages of posts and a repeated read. The [handoff](../../scripts/poc/facebook_handoff.py) selects the first matching captioned photo post, excludes ambiguous previews and decodes all its supported photos. The limits are 8 MiB per image and 16 MiB in total for this sample.
+
+The Linux runner acts as the on-premises host. A temporary file in a private directory on `/dev/shm` carries the sample to the in-process C# TEST Edge. It contains the verified identity, post fields and photo bytes. It omits the API key, signed media URLs and pagination cursors. The Edge, Azurite, Dapr and Redis containers have only loopback networking. The check compares the complete serialized command with the captured post and each photo digest. The only destination is `no-send`.
+
+Only aggregate results, counts and test status belong in the job log. Live test output is suppressed, Docker logging is off, and the exit trap removes the temporary files and services. The workflow uploads no artifact, requests no Azure token and contacts no WhatsApp account. It exercises one live public read and local publication without installing anything on a customer's host. Sustained polling, history completeness, cloud queue activation and delivery are separate checks.
