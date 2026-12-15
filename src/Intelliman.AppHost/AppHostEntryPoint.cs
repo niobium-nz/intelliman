@@ -18,9 +18,9 @@ internal static class AppHostEntryPoint
         The prefix must contain 3–15 lowercase letters or digits, starting with a letter.
         Prefix, location and TEST/PROD are explicit inputs; there are no Azure export defaults.
         Owner-confirmed prefix/region: intelliman / westus2. No subscription or account is selected.
-        For IM-103 validation only, add --include-test-hosting to the intelliman / westus2
+        For IM-103 synthetic queue verification, add --include-test-hosting to the intelliman / westus2
         TEST export with --include-preprocessor. It models Container Apps, Dapr and queue scaling.
-        No hosting deployment, queue grants, subscribers or WAHA are included.
+        Export alone never deploys hosting or grants access. No WhatsApp runtime is included.
         """;
 
     public static async Task<int> RunAsync(string[] arguments)

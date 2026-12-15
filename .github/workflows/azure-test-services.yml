@@ -4,13 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Check TEST services, provision queues and storage, or validate hosting only
+        description: Manage TEST services or the isolated F06 hosting experiment
         required: true
         type: choice
         options:
           - validate
           - provision
           - validate-hosting
+          - provision-hosting
+          - check-hosting
         default: validate
 
 permissions: {}
@@ -66,7 +68,7 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == validate-hosting ]]; then
+          if [[ "$OPERATION" == *-hosting ]]; then
             options+=(--include-test-hosting)
             templates+=(hosting)
           fi
@@ -90,7 +92,7 @@ jobs:
     if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     environment: test
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
       id-token: write

@@ -19,9 +19,14 @@ TEMPLATES = {
     BUS: ("servicebus", "ec9e7d82fe9ff4e4ba4a7457af8147ccc0d6545cc8cd8a473d33f94e5d8006ad"),
     STORAGE: ("storage", "d18eaac4104bdc73d82f054b93b9ce1ca6f3d18d9579cc6ed82f6db286dc5f4c"),
 }
-# Separate from the provisionable services. There is no hosting deployment operation.
-HOSTING = ("hosting", "c68448a6caa1a73cccdf06c5fbd5afc8e48a1a254e8f9def4c53826d0378ced9")
-OPERATIONS = ("validate", "provision", "validate-hosting")
+# The independent hosting operation never creates or updates the queue or storage resources.
+HOSTING = ("hosting", "79b0c6f7b6c552d30a308ea88c29698706f51685a18ec4966d521b5cea48d53d")
+OPERATIONS = ("validate", "provision", "validate-hosting", "provision-hosting", "check-hosting")
+ENVIRONMENT = "Microsoft.App/managedEnvironments/intelliman-aca-test"
+APP_VERSION = "2025-07-01"
+IMAGE = "docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc"
+PROBE = "2f4699e8-bf28-4fa1-99ed-a7985b3b105b"
+ROLES = {"Dispatcher": QUEUES[0], "Preprocessor": QUEUES[1]}
 # Only these public schema names can be included as hints. Never print the corresponding values.
 VALIDATION_FIELDS = (
     "appLogsConfiguration", "logAnalyticsConfiguration", "workloadProfiles", "workloadProfileName",
@@ -127,17 +132,105 @@ def inventory():
     return {r["id"].lower() for r in az("resource", "list", "--resource-group", GROUP)}
 
 
+def hosting_ids(role):
+    app = "intelliman-" + role.lower() + "-test"
+    return (app, "Microsoft.App/containerApps/" + app,
+            "Microsoft.ManagedIdentity/userAssignedIdentities/" + app + "-identity")
+
+
+def check_hosting(scope):
+    env = read_resource(scope + ENVIRONMENT, APP_VERSION)
+    props = env["properties"]
+    require(env["location"].lower().replace(" ", "") == REGION and props["provisioningState"] == "Succeeded"
+            and any(p["workloadProfileType"] == "Consumption" for p in props["workloadProfiles"]),
+            "Expected the TEST Consumption environment.")
+    principals = set()
+    for role, queue in ROLES.items():
+        app, resource, identity = hosting_ids(role)
+        owner = read_resource(scope + identity, "2024-11-30")["properties"]
+        require(owner["tenantId"].lower() == os.environ["EXPECTED_TENANT"].lower()
+                and owner["clientId"] and owner["principalId"] and owner["principalId"] not in principals,
+                f"Unexpected {role} identity.")
+        principals.add(owner["principalId"])
+        bus = read_resource(scope + ENVIRONMENT + "/daprComponents/" + app + "-bus", APP_VERSION)["properties"]
+        metadata = {entry["name"]: entry.get("value") for entry in bus["metadata"]}
+        expected = {"azureClientId": owner["clientId"], "namespaceName": "intelliman-sb-test.servicebus.windows.net",
+                    "maxActiveMessages": "1", "maxConcurrentHandlers": "1", "lockRenewalInSec": "20",
+                    "handlerTimeoutInSec": "60", "disableEntityManagement": "true"}
+        require(bus["componentType"] == "pubsub.azure.servicebus.queues" and bus["version"] == "v1"
+                and bus["scopes"] == [app] and metadata == expected, f"Unexpected {role} Dapr component.")
+        item = read_resource(scope + resource, APP_VERSION)
+        props = item["properties"]
+        config, spec = props["configuration"], props["template"]
+        require(props["provisioningState"] == "Succeeded" and props["environmentId"].lower() == env["id"].lower()
+                and props["workloadProfileName"] == "Consumption" and config["activeRevisionsMode"] == "Single"
+                and not config.get("ingress") and not config.get("registries") and not config.get("secrets")
+                and item["identity"]["type"] == "UserAssigned"
+                and [key.lower() for key in item["identity"]["userAssignedIdentities"]] == [(scope + identity).lower()],
+                f"Unexpected {role} hosting or identity.")
+        dapr = config["dapr"]
+        require(dapr["enabled"] is True and dapr["appId"] == app and dapr["appPort"] == 8080
+                and dapr["appProtocol"] == "http", f"Unexpected {role} Dapr target.")
+        server, = spec["containers"]
+        settings = {v["name"]: v.get("value") for v in server["env"]}
+        require(server["image"] == IMAGE and settings == {
+            "Intelliman__Environment": "TEST", "Intelliman__Role": role, "Intelliman__PipelineMode": "Direct",
+            "Intelliman__TransportProbeRunId": PROBE, "Intelliman__Watchers__WhatsApp__Enabled": "false",
+            "Intelliman__Watchers__FacebookPage__Enabled": "false"
+        }, f"Unexpected {role} image or configuration.")
+        scale = spec["scale"]
+        rule, = scale["rules"]
+        custom = rule["custom"]
+        require(scale["minReplicas"] == 0 and scale["maxReplicas"] == 1
+                and custom["type"] == "azure-servicebus" and custom["identity"].lower() == (scope + identity).lower()
+                and custom["metadata"] == {"queueName": queue, "namespace": "intelliman-sb-test", "messageCount": "1"},
+                f"Unexpected {role} scaler.")
+        print(f"PASS — {role} has its own identity, Dapr bus and 0–1 scaler for {queue}. No ingress or watchers.")
+    print(f"PASS — checked TEST hosting for synthetic run {PROBE}. Runtime access and activation require live checks.")
+
+
+def provision_hosting(scope, directory):
+    # This first experiment creates the whole host set once. Never overwrite an occupied target.
+    targets = {(scope + ENVIRONMENT).lower()}
+    for role in ROLES:
+        _, resource, identity = hosting_ids(role)
+        targets.update(((scope + resource).lower(), (scope + identity).lower()))
+
+    existing = targets & inventory()
+    if existing == targets:
+        print("All hosting targets already exist. Checking them without redeployment.")
+        check_hosting(scope)
+        return
+    require(not existing, "Some hosting targets already exist. Inspect the partial deployment before continuing.")
+    options = validate(directory, HOSTING)
+    for name in QUEUES:
+        props = read_resource(scope + BUS + "/queues/" + name, "2024-01-01")["properties"]
+        require(props["status"] == "Active" and props.get("messageCount") == 0
+                and not any(props.get("countDetails", {}).values()), f"Cannot confirm {name} is empty and active.")
+    require(not targets.intersection(inventory()), "Hosting target appeared during validation.")
+    template(directory, HOSTING)
+    print("Provisioning the TEST environment, two identities, two Dapr components and two Container Apps.", flush=True)
+    result = az("deployment", "group", "create", *options)
+    require(result["properties"]["provisioningState"] == "Succeeded", "Hosting deployment failed.")
+    check_hosting(scope)
+
+
 def run(operation, directory):
     require(operation in OPERATIONS, "Unknown TEST operation.")
     for spec in TEMPLATES.values():
         template(directory, spec)
-    if operation == "validate-hosting":
+    if operation.endswith("-hosting"):
         template(directory, HOSTING)
         scope = checked_scope()
         for service in TEMPLATES:
             verify(scope + service, service)
-        validate(directory, HOSTING)
-        print("Hosting validation only. No deployment or queue access requested.")
+        if operation == "provision-hosting":
+            provision_hosting(scope, directory)
+        elif operation == "check-hosting":
+            check_hosting(scope)
+        else:
+            validate(directory, HOSTING)
+            print("Hosting validation only. No deployment or queue access requested.")
         return
 
     scope = checked_scope()

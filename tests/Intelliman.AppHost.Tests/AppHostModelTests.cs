@@ -219,12 +219,15 @@ public sealed class AppHostModelTests
         CollectionAssert.AreEquivalent(
             new[] { "intelliman-servicebus.bicep", "intelliman-storage.bicep", "intelliman-hosting.bicep" },
             model.RootElement.GetProperty("templates").EnumerateArray().Select(value => value.GetString()).ToArray());
-        StringAssert.Contains(model.RootElement.GetProperty("deferred").ToString(), "Hosting deployment");
+        StringAssert.Contains(model.RootElement.GetProperty("deferred").ToString(), "Live queue verification");
 
         string hosting = await File.ReadAllTextAsync(Path.Combine(directory, "intelliman-hosting.bicep"));
         StringAssert.Contains(hosting, "var serviceBus = 'intelliman-sb-test'");
         StringAssert.Contains(hosting, "var location = 'westus2'");
         StringAssert.Contains(hosting, "appLogsConfiguration: {}");
+        StringAssert.Contains(hosting, "var server = 'docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc'");
+        StringAssert.Contains(hosting, "var probeRunId = '2f4699e8-bf28-4fa1-99ed-a7985b3b105b'");
+        StringAssert.Matches(hosting, new Regex(@"name: 'Intelliman__TransportProbeRunId'\s+value: probeRunId"));
         StringAssert.Matches(hosting, new Regex(@"var server = 'docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}'"));
         StringAssert.Matches(hosting, new Regex(@"name: 'disableEntityManagement'\s+value: 'true'"));
         foreach ((string role, string queue) in new[]

@@ -80,6 +80,16 @@ bash scripts/ci/check_image.sh "$image"
 
 This is the scaffold image. Container Apps startup, queue activation from zero, runtime access and live delivery remain unverified. No PROD deployment or live send was performed.
 
+### F06 public image
+
+**PASS for publication, anonymous retrieval and local transport on 16 December 2026, New Zealand.** The [publication run](https://github.com/niobium-nz/intelliman/actions/runs/49532597039) used [protected main `23430a9`](https://github.com/niobium-nz/intelliman/commit/23430a9af59908b954e50e57f646e3731bd12559) after [PR #46](https://github.com/niobium-nz/intelliman/pull/46) and [main verification](https://github.com/niobium-nz/intelliman/actions/runs/49524311769). All 123 application tests and 23 policy tests passed with 423/427 authored lines covered (99.06%).
+
+- Docker Hub tag `poc-23430a9af59908b954e50e57f646e3731bd12559-49532597039-1`
+- Deployment reference `docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc`
+- Linux AMD64 image ID `sha256:7ec5c1bbabe48cdb05739af87a6a16b9a397466d92e03b5e957ec0e8e871baba`, UID 1654
+
+Actions verified an anonymous pull against the tested image ID. A separate Docker host with an empty credential configuration pulled the digest, passed all three isolated role checks and ran the [staged handoff](#queued-handoff-with-the-upstream-processes-stopped) with job `1ab7d57f-5c4b-4c5d-9680-807dc184cd84`. All four disallowed publications returned HTTP 403. Each event waited for the next stage and both receivers acknowledged with zero pending entries or lag. This image supports the synthetic subscriber. The [hosting procedure](../development/apphost.md#provision-or-check-test-hosting) still needs live access and activation evidence.
+
 ## Isolated Dapr transport
 
 **PASS for two local callbacks on 15 December 2026.** [Server source `4ee0deb`](https://github.com/niobium-nz/intelliman/commit/4ee0debd38640a9f53006706d356a283b445df89) · [original warm harness](https://github.com/niobium-nz/intelliman/blob/ac6fef6a04770ee2fa80c333ce6204f1c3c2d3be/scripts/poc/transport-local.sh)

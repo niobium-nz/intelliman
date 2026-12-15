@@ -1,7 +1,9 @@
-// IM-103 F06. Validation only. This image has no subscriber and must not receive queue grants.
+// IM-103 F06. Dedicated synthetic TEST fixture only. Publisher and both subscribers use this UUID.
+// Server release from protected main 23430a9, verified by Actions run 49532597039.
+var probeRunId = '2f4699e8-bf28-4fa1-99ed-a7985b3b105b'
 var location = 'westus2'
 var serviceBus = 'intelliman-sb-test'
-var server = 'docker.io/niobiumnz/intelliman@sha256:6ffa9b505cc5c1a75adefc020dc5d1ef4b783ad3110262385403d6102df0a6d0'
+var server = 'docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc'
 var roles = [
   {
     role: 'Dispatcher'
@@ -115,6 +117,10 @@ resource apps 'Microsoft.App/containerApps@2025-07-01' = [for (role, i) in roles
             {
               name: 'Intelliman__Role'
               value: role.role
+            }
+            {
+              name: 'Intelliman__TransportProbeRunId'
+              value: probeRunId
             }
             {
               name: 'Intelliman__PipelineMode'
