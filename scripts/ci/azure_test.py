@@ -72,7 +72,8 @@ def verify(resource_id, service):
     version = "2024-01-01" if service == BUS else "2026-06-01"
     item = read_resource(resource_id, version)
     props = item["properties"]
-    require(item["location"] == REGION and props["provisioningState"] == "Succeeded",
+    # The Service Bus API can return a display name such as "West US 2".
+    require(item["location"].lower().replace(" ", "") == REGION and props["provisioningState"] == "Succeeded",
             "Unexpected location or provisioning state.")
     if service == BUS:
         require(item["sku"]["name"] == "Basic" and props["disableLocalAuth"] is True,

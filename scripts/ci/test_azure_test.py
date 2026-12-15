@@ -57,6 +57,7 @@ class AzureTestServices(unittest.TestCase):
         record = {"id": self.root + path, "location": target.REGION,
                   "properties": {"provisioningState": "Succeeded"}}
         if path == target.BUS:
+            record["location"] = "West US 2"
             record["sku"] = {"name": "Basic"}
             record["properties"]["disableLocalAuth"] = True
         elif path in [target.BUS + "/queues/" + q for q in target.QUEUES]:
