@@ -13,7 +13,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F03 · IM-102 | **NOT EXECUTED** | Local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | Local runtime exclusion survived C# failure. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
-| F06 · IM-103 | **NOT EXECUTED** | All three roles started locally from the [published image](#published-server-image). Run pass-through Preprocessor and Dispatcher in different Container Apps with distinct identities, configuration and scalers. Stop Edge and consume a supplied command without any Edge RPC. |
+| F06 · IM-103 | **NOT EXECUTED** | [Azure validated the hosting model](#test-hosting-validation) and [the isolated Dapr handoff](#isolated-dapr-transport) passed without Edge. Run both roles in separate Container Apps with real identities and queue scaling, then verify receipt with Edge stopped. |
 | F07 · IM-103 | **NOT EXECUTED** end to end | ScrapeCreators passed the public provider checks below. The configured Edge still needs its own service access, verified Page mapping, normalized content, Blob retrieval and Dapr publication without WAHA. |
 | F08 · IM-103 | **NOT EXECUTED** | Use a separate ordinary read-only group member on Podman. Capture actual text and image/caption into the same contract, verify its Blob reference and retain valid auth across local volume reuse. |
 
@@ -52,7 +52,9 @@ Network endpoints remain public. Both runs used the deployment identity for mana
 
 [PR #42](https://github.com/niobium-nz/intelliman/pull/42) merged as [`674f90a`](https://github.com/niobium-nz/intelliman/commit/674f90af74eaa5a1d359516f990ac9987942a31f). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49512258735) passed 22 policy tests and 94 application tests with 98.65% authored line coverage.
 
-On 15 December 2026 the [first provider validation](https://github.com/niobium-nz/intelliman/actions/runs/49512468300) verified both Basic queues and the private media container, then Azure rejected the [hosting model](../development/apphost.md#validate-test-hosting) with `InvalidTemplateDeployment`, `ValidationForResourceFailed` and `InvalidRequestParameterWithDetails`. The public log recorded no field name. The model used the string `none` for its log destination. The next check removes that value to match Azure CLI behavior. No hosting deployment was requested.
+On 15 December 2026 the [first provider validation](https://github.com/niobium-nz/intelliman/actions/runs/49512468300) verified both Basic queues and the private media container, then Azure rejected the [hosting model](../development/apphost.md#validate-test-hosting) with `InvalidTemplateDeployment`, `ValidationForResourceFailed` and `InvalidRequestParameterWithDetails`. The public log recorded no field name. The model used the string `none` for its log destination. No hosting deployment was requested.
+
+**PASS for provider validation on 15 December 2026.** [PR #43](https://github.com/niobium-nz/intelliman/pull/43) merged as [`ec1b173`](https://github.com/niobium-nz/intelliman/commit/ec1b17328027ca319fab5560d70d3281d7b8c8ee). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49513970277) passed 23 policy tests and 94 application tests with 98.65% authored line coverage. The only change to the compiled resource settings left the log destination unset. The [second provider run](https://github.com/niobium-nz/intelliman/actions/runs/49514177594) verified both services and accepted the hosting template. The model pins the public scaffold digest, with no runtime grants. This result does not establish provisioning, an image pull, a working scaler or a managed Dapr subscription.
 
 ### Local Server image
 
@@ -77,6 +79,21 @@ bash scripts/ci/check_image.sh "$image"
 ```
 
 This is the scaffold image. Container Apps startup, queue activation from zero, runtime access and live delivery remain unverified. No PROD deployment or live send was performed.
+
+## Isolated Dapr transport
+
+**PASS for two local callbacks on 15 December 2026.** [Server source `4ee0deb`](https://github.com/niobium-nz/intelliman/commit/4ee0debd38640a9f53006706d356a283b445df89) · [harness](../../scripts/poc/transport-local.sh) · [reproduction instructions](../development/build-and-run.md#isolated-dapr-transport-probe)
+
+The Linux AMD64 image ID was `sha256:fc7101770bf358116d058fc737af8fd5434ad88f91cf0774d78cf50221dcd41f`, based on ASP.NET digest `sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc`. It ran as UID 1654 with Docker 29.9.2. The three default role checks passed before the opt-in probe. The image stayed local.
+
+We ran two Server containers, each with its own Dapr 1.19.3 stable-components process, and a disposable Redis 7.4.12 instance. Only loopback was available. Dapr's multicast name resolver reported no supported network interface. This test used the pub/sub API and no service invocation. There was no Edge or WAHA process.
+
+1. Dapr discovered the role-specific subscriptions to `preprocesspostcommand` and `dispatchpostcommand` on separate app-scoped components.
+2. The harness published once through the Preprocessor sidecar. Preprocessor checked the synthetic fixture, published its unchanged dispatch body, and acknowledged only after receiving HTTP 204. Dispatcher matched the same business ID and recorded receipt without sending.
+3. The first Dispatcher callback failed because the check expected the subscriber's component. The CloudEvent named the publisher's component. The corrected check requires the expected publisher. The stream inspection also needed to find the Redis `data` field by name because field order varied.
+4. Two fresh runs of the corrected harness passed. Each role logged the matching run ID. Each stream held one CloudEvent with a transport ID different from the job ID, and each consumer group showed zero pending entries and zero lag at inspection. The containers were removed.
+
+This demonstrates the synthetic application handoff with warm processes. It does not establish exactly-once delivery, live Service Bus access, managed Dapr compatibility, scale from zero or a WhatsApp send. **F06 remains open.** The [Azure validation](#test-hosting-validation) still targets the earlier scaffold digest.
 
 ## Local NOWEB experiment
 

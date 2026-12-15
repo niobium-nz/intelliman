@@ -1,9 +1,11 @@
 using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Hosting;
+using Intelliman.Server.Poc;
 using Niobium.Platform;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
+builder.Services.AddProbeClient();
 
 builder.Services.AddSingleton(serviceProvider =>
 {
@@ -40,6 +42,12 @@ WebApplication app = builder.Build();
 HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
 app.MapContainerHealthEndpoints();
+
+if (app.MapTransportProbe(profile))
+{
+    app.Run();
+    return;
+}
 
 if (app.Environment.IsDevelopment())
 {

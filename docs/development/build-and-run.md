@@ -1,6 +1,6 @@
 # Build and run the intelliman scaffold
 
-Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. Provider jobs, queue callbacks, persisted posts, account pairing and deployment arrive in the later issues listed in the [scope record](im-101-scope.md).
+Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. An [opt-in synthetic Dapr test](#isolated-dapr-transport-probe) exercises the two cloud roles locally. Provider jobs, persisted posts, account pairing and deployment remain in the [scope record](im-101-scope.md).
 
 ## Prerequisites and restore
 
@@ -22,9 +22,9 @@ Commit package lock files when an intentional dependency update changes the grap
 
 | Project | Implemented responsibility |
 | --- | --- |
-| `Intelliman.Contracts` | Small, provider-independent role, environment and watcher configuration types under `Intelliman`. |
-| `Intelliman.Core` | Validated immutable host profile; no transport, storage or provider SDK. |
-| `Intelliman.Server` | The single ASP.NET Core host for every role; selected configuration, Niobium service defaults, health endpoints and Development diagnostics. |
+| `Intelliman.Contracts` | Small, provider-independent role, environment and watcher configuration types plus synthetic `Poc` commands. |
+| `Intelliman.Core` | Validated host profile and synthetic fixture factory. |
+| `Intelliman.Server` | The single ASP.NET Core host for every role; selected configuration, Niobium service defaults, health endpoints, Development diagnostics and an opt-in TEST probe. |
 | `Intelliman.AppHost` | Independent local role processes and an explicit local-only Azure definition export. |
 | Three `*.Tests` projects | Core configuration behavior, the real Server entry point, and AppHost composition/export behavior. |
 
@@ -118,3 +118,30 @@ bash scripts/ci/check_image.sh "$image"
 ```
 
 The command downloads the ASP.NET base image and writes a local archive. It has no registry push step. The base tag can move, so record its digest and the resulting image ID for each experiment. See the [three-role startup check](../evidence/core-poc.md#local-server-image) and [public image guidance](deployment-inputs.md#public-docker-hub-image). The local Docker image ID and the eventual Docker Hub manifest digest identify different objects.
+
+## Isolated Dapr transport probe
+
+This opt-in experiment for [IM-103 F06](https://github.com/niobium-nz/intelliman/issues/9) uses the Server image just built, two Dapr processes and a disposable Redis instance on one isolated Linux Docker network namespace. It requires Bash, jq, curl, tar, GNU coreutils and a local Linux AMD64 Docker daemon. Run the [local image build](#local-linux-image) first. The previously published scaffold digest predates the callbacks.
+
+Download the pinned tools before starting the isolated test. From the repository root, run the following in Bash.
+
+```bash
+set -euo pipefail
+tools="$PWD/artifacts/poc/dapr-1.19.3"
+mkdir -p "$tools"
+curl -fsSL --retry 3 -o "$tools/daprd.tar.gz" \
+  https://github.com/dapr/dapr/releases/download/v1.19.3/daprd_linux_amd64-stablecomponents.tar.gz
+echo "9ed36fcfae7af236d8a1a2903f53008cf88f50781669d72877882478e1feceb6  $tools/daprd.tar.gz" | sha256sum --check
+tar -xzf "$tools/daprd.tar.gz" -C "$tools" daprd
+docker pull --platform linux/amd64 redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+image="docker.io/niobiumnz/intelliman:poc-$(git rev-parse --short HEAD)"
+bash scripts/poc/transport-local.sh "$image" "$tools/daprd"
+```
+
+The [harness](../../scripts/poc/transport-local.sh) checks the Dapr binary, generates a fresh UUID and starts Redis with persistence disabled. Dispatcher and Preprocessor run in separate containers with the same image. Each Dapr process runs beside its own Server, with a different HTTP port and a component scoped to its own app ID. Only loopback is available. The harness starts no Edge or WAHA process and publishes no host ports.
+
+The harness submits one synthetic command through the Preprocessor Dapr publish API. Preprocessor passes its embedded dispatch command through the same sidecar. Dispatcher checks the exact fixture and records receipt. The harness checks each role's subscription, matching receipts, one CloudEvent in each stream and zero pending entries and lag. The exit trap stops the containers and removes the temporary files. See the [result and limits](../evidence/core-poc.md#isolated-dapr-transport).
+
+The [Server probe](../../src/Intelliman.Server/Poc/TransportProbe.cs) is off unless `Intelliman__TransportProbeRunId` specifies a nonempty UUID in dashed form. It requires `Intelliman__Environment=TEST` with either Preprocessor or Dispatcher. It accepts callbacks only from loopback and uses `DAPR_HTTP_PORT` on 127.0.0.1 for publication. Both events must originate from the Preprocessor sidecar. The run ID correlates synthetic traffic and provides no authentication. Keep this experiment isolated. Enabling it on a queue containing ordinary messages could cause redelivery and eventual dead-lettering.
+
+The fixture uses a fixed text post and a single `no-send` destination. These PoC types are limited to this experiment. Redis is a temporary test transport. Service Bus Basic, managed Dapr, scale from zero and WhatsApp delivery still require separate Azure tests.
