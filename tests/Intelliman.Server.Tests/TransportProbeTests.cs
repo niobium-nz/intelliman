@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Intelliman.Core.Poc;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -207,19 +206,6 @@ public sealed class TransportProbeTests
             ["topic"] = preprocess ? "preprocesspostcommand" : "dispatchpostcommand",
             ["data"] = preprocess ? JsonSerializer.SerializeToNode(fixture, JsonSerializerOptions.Web)
                 : JsonSerializer.SerializeToNode(fixture.Dispatch, JsonSerializerOptions.Web)
-        };
-    }
-
-    private sealed class PeerAddress(IPAddress peer) : IStartupFilter
-    {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-        {
-            app.Use((context, continuation) =>
-            {
-                context.Connection.RemoteIpAddress = peer;
-                return continuation(context);
-            });
-            next(app);
         };
     }
 

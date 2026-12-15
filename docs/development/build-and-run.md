@@ -211,3 +211,27 @@ docker exec -i "$READER" node -e "$(cat scripts/poc/whatsapp-reader.cjs)" f08-re
 ```
 
 The reader forwards only the matching pair. The harness decodes the image in memory, stages the pair in private tmpfs and checks the complete two direct commands, media digest and independent Blob download. Both destinations are `no-send`. The exit trap removes the temporary samples and lab services. Keep only aggregate status and the random run ID. For F08, independently demonstrate that a fresh reader container using the same authentication volume reconnects without another scan. A fixture pass or an unpaired connection check cannot establish this.
+
+## Private operator probe
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)
+
+The probe is off by default. Enable it only in TEST, in an isolated network namespace with the owning WAHA instance. Use the Dispatcher for the `sender` alias or a WhatsApp-only Edge for `reader`. The two roles require different accounts, runtime credentials and volumes. A transport-probe run ID, any other profile or missing keys prevent startup.
+
+| Setting | Local TEST value |
+| --- | --- |
+| `Intelliman__OperatorProbe__Enabled` | `true` |
+| `Intelliman__OperatorProbe__AccessToken` | One random 32-byte operator credential encoded as 64 hexadecimal characters |
+| `Intelliman__OperatorProbe__WahaKey` | A second independent 64-character hexadecimal credential matching that instance's `WAHA_API_KEY` |
+
+Pass both through the private process environment. Never put them in command arguments, URLs, examples, source, test reports or build logs. Bind the Server to container loopback. Disable HTTP tracing and Docker logs. Keep outside proxies, forwarded identity headers and public ingress out of this experiment. A production operator identity and authorization scheme remain separate decisions.
+
+The operator requests `GET /operator/whatsapp/{alias}/status` or `GET /operator/whatsapp/{alias}/qr` with the operator bearer credential. Only the configured alias exists. The Server rejects non-loopback callers, query strings and incorrect credentials. It contacts the fixed WAHA `default` session only on `127.0.0.1:3000` with the separate API key. It returns a single status field or, during `SCAN_QR_CODE`, a PNG with private no-store headers. An unavailable runtime returns HTTP 503. A known non-scanning status returns 409 on the QR route. Health checks make no WAHA call.
+
+These routes observe a session. They cannot create, pair, send, join, stop or replace one. The local supervisor starts the session on operator request. Keep any QR on the private operator display until it expires. Never include it in evidence.
+
+After the Release build, run the offline status, readiness and failure checks with the following command.
+
+```sh
+dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~OperatorProbeTests'
+```
