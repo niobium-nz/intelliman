@@ -27,6 +27,9 @@ class AzureTestServices(unittest.TestCase):
             (self.folder / f"intelliman-{name}.json").write_bytes(data)
             templates[service] = (name, hashlib.sha256(data).hexdigest())
         stack.enter_context(patch.dict(target.TEMPLATES, templates))
+        self.hosting = self.folder / "intelliman-hosting.json"
+        self.hosting.write_bytes(b"hosting")
+        stack.enter_context(patch.object(target, "HOSTING", ("hosting", hashlib.sha256(b"hosting").hexdigest())))
         self.group = "/subscriptions/sub/resourceGroups/rg-intelliman-test"
         self.root = self.group + "/providers/"
         self.present = []
@@ -74,6 +77,49 @@ class AzureTestServices(unittest.TestCase):
     def test_validate_never_creates(self):
         target.run("validate", self.folder)
         self.assertEqual(self.events, [("validate", "servicebus"), ("validate", "storage")])
+
+    def test_hosting_checks_existing_dependencies_then_only_validates(self):
+        target.run("validate-hosting", self.folder)
+        self.assertEqual([op for op, _ in self.events], ["get"] * 5 + ["validate"])
+        self.assertEqual(self.events[-1], ("validate", "hosting"))
+        self.assertEqual(self.operations[-1][-2:], ("--template-file", str(self.hosting)))
+
+    def test_hosting_requires_reviewed_artifact_before_azure(self):
+        self.hosting.write_bytes(b"other")
+        with self.assertRaisesRegex(RuntimeError, "hosting template"):
+            target.run("validate-hosting", self.folder)
+        self.hosting.unlink()
+        with self.assertRaises(FileNotFoundError):
+            target.run("validate-hosting", self.folder)
+        self.cli.assert_not_called()
+
+    def test_hosting_does_not_recreate_missing_dependencies(self):
+        def missing(*args):
+            if args[0] == "rest":
+                raise RuntimeError("ResourceNotFound")
+            return self.response(*args)
+        self.cli.side_effect = missing
+        with self.assertRaisesRegex(RuntimeError, "ResourceNotFound"):
+            target.run("validate-hosting", self.folder)
+        self.assertEqual(self.events, [])
+
+    def test_unsuccessful_or_empty_hosting_validation_cannot_pass(self):
+        for result in (None, {}, {"properties": {"provisioningState": "Failed"}}, {"properties": {"error": "Denied"}},
+                       {"properties": {"provisioningState": "Running"}}, {"error": {"code": "Denied"}}):
+            def invalid(*args):
+                response = self.response(*args)
+                return result if args[0] == "deployment" else response
+            self.cli.side_effect = invalid
+            with self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "Validation failed"):
+                target.run("validate-hosting", self.folder)
+        self.assertFalse(any(op == "create" for op, _ in self.events))
+
+    def test_provision_never_processes_hosting(self):
+        self.hosting.write_bytes(b"other")
+        target.run("provision", self.folder)
+        self.assertFalse(any("hosting" in str(args) for args in self.operations))
+        with self.assertRaisesRegex(RuntimeError, "Unknown TEST operation"):
+            target.run("provision-hosting", self.folder)
 
     def test_provision_validates_both_before_either_write_and_checks_children(self):
         target.run("provision", self.folder)

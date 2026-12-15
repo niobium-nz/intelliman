@@ -78,6 +78,26 @@ public sealed class AppHostOptionsTests
     }
 
     [TestMethod]
+    [DataRow("PROD", "intelliman", "westus2")]
+    [DataRow("TEST", "another", "westus2")]
+    [DataRow("TEST", "intelliman", "eastus2")]
+    public void TestHostingOnlyAcceptsTheReviewedTarget(string environment, string prefix, string location)
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", environment, "--prefix", prefix,
+                "--location", location, "--include-preprocessor", "--include-test-hosting"]));
+    }
+
+    [TestMethod]
+    public void TestHostingRequiresExportAndBothQueues()
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-test-hosting"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+            ["--export-azure-model", "model-output", "--environment", "TEST", "--prefix", "intelliman",
+                "--location", "westus2", "--include-test-hosting"]));
+    }
+
+    [TestMethod]
     public void LocalStartupRejectsAzureAndUnsupportedArguments()
     {
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--environment", "PROD"]));

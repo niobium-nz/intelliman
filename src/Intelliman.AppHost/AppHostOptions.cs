@@ -6,6 +6,7 @@ internal sealed record AppHostOptions(
     string? Prefix = null,
     string? Location = null,
     bool IncludePreprocessor = false,
+    bool IncludeTestHosting = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -17,6 +18,7 @@ internal sealed record AppHostOptions(
         string? prefix = null;
         string? location = null;
         bool includePreprocessor = false;
+        bool includeTestHosting = false;
 
         if (arguments is ["--help"])
         {
@@ -50,9 +52,18 @@ internal sealed record AppHostOptions(
                 case "--include-preprocessor":
                     includePreprocessor = true;
                     break;
+                case "--include-test-hosting":
+                    includeTestHosting = true;
+                    break;
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
+        }
+
+        if (includeTestHosting && (exportDirectory is null || environment != "TEST" || !includePreprocessor
+            || prefix != "intelliman" || location != "westus2"))
+        {
+            throw new ArgumentException("--include-test-hosting requires an Azure export with --environment TEST --include-preprocessor --prefix intelliman --location westus2.");
         }
 
         if (exportDirectory is null)
@@ -82,7 +93,14 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("Azure model export requires --location with a lowercase Azure region code, such as westus2.");
         }
 
-        return new(environment, Path.GetFullPath(exportDirectory), prefix, location, includePreprocessor);
+        string destination = Path.GetFullPath(exportDirectory);
+        if (!includeTestHosting && (File.Exists(Path.Combine(destination, "intelliman-hosting.bicep"))
+            || File.Exists(Path.Combine(destination, "intelliman-hosting.json"))))
+        {
+            throw new ArgumentException("This directory contains a TEST hosting template. Export to a separate directory.");
+        }
+
+        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

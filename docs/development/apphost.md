@@ -83,7 +83,7 @@ The application Table names `SourceObservations` and `FacebookPollProgress` are 
 
 Add `--include-preprocessor` to export the optional `preprocesspostcommand` queue and record the separate future role. The MVP model omits that queue. TEST and PROD inputs produce distinct physical namespace and storage names.
 
-The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The files are not a complete deployment: they contain no Container Apps, Dapr components, identity assignments, WAHA session mounts, KEDA rules or deployment workflows. Default Aspire identity-based access settings are retained for later integration; the scaffold does not manufacture secrets or grant access.
+The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The default export omits hosting resources and grants. The optional TEST model below adds hosting definitions for validation.
 
 The implementation uses the verified [Service Bus hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-service-bus/azure-service-bus-host/), [Azure infrastructure customization](https://aspire.dev/integrations/cloud/azure/customize-resources/), [Blob hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-blobs/azure-storage-blobs-host/) and [Table hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-tables/azure-storage-tables-host/).
 
@@ -106,6 +106,41 @@ gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main 
 Both operations check existing resources and run Azure provider validation for every missing service. Provisioning starts only after all checks pass. Incremental deployments target `rg-intelliman-test` in `westus2`. The script reads back Service Bus Basic, active `dispatchpostcommand` and `preprocesspostcommand` queues, the Standard LRS account and the private `intelliman-media` container. Review the job summary in [Actions](https://github.com/niobium-nz/intelliman/actions/workflows/azure-test-services.yml) for the actual result. The public network endpoints require authorization. No registry, application tables, identity grants, application hosts or delivery tests are included.
 
 A failed run can leave one service deployed. Check the group and the failed operation before repeating. A repeat verifies existing services and can create a missing service. An existing service with missing children or unexpected security settings requires investigation. The workflow has no cleanup or repair operation. If AppHost or Bicep changes the digests, inspect the generated ARM resources, properties, dependencies and outputs before updating the two hashes through review.
+
+## Validate TEST hosting
+
+For [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9), AppHost registers a [Bicep template](../../src/Intelliman.AppHost/TestHosting.bicep) with Aspire only when you request `--include-test-hosting`. The option requires an export for `TEST`, `intelliman`, `westus2` and both queues. Keep this output separate. An export without the flag rejects a directory that still contains the TEST hosting template or its compiled JSON.
+
+After the locked build above, use Bicep 0.49.2 to compile the three local templates.
+
+```sh
+model=artifacts/azure-model/test-hosting
+dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll \
+  --export-azure-model "$model" --environment TEST --prefix intelliman --location westus2 \
+  --include-preprocessor --include-test-hosting
+for template in "$model"/intelliman-*.bicep; do
+  bicep build "$template" --no-restore
+done
+```
+
+The proposed `intelliman-aca-test` environment uses the Consumption workload profile. Both apps use the [published Server digest](../evidence/core-poc.md#published-server-image), a single active revision, disabled watchers and no ingress. Each has its own user-assigned identity, [scoped Dapr component](https://learn.microsoft.com/en-us/azure/container-apps/dapr-components) and [Service Bus scale rule](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
+
+| App and Dapr ID | Role | Queue for activation | Replica range |
+| --- | --- | --- | --- |
+| `intelliman-dispatcher-test` | Dispatcher | `dispatchpostcommand` | 0–1 |
+| `intelliman-preprocessor-test` | Preprocessor | `preprocesspostcommand` | 0–1 |
+
+The [Dapr queues component](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/) uses the namespace hostname and the corresponding identity's client ID. Entity management is disabled. The model requests one active message and one handler, a 20-second lock renewal interval and a 60-second handler timeout. KEDA uses the identity's Azure resource ID and the short namespace name. The managed runtime versions, effective timeouts and actual activation still require observation.
+
+From a reviewed protected `main`, the [manual workflow](../../.github/workflows/azure-test-services.yml) can ask Azure Resource Manager to validate the hosting definitions.
+
+```sh
+gh workflow run azure-test-services.yml --repo niobium-nz/intelliman --ref main -f operation=validate-hosting
+```
+
+This operation checks all three compiled hashes and the TEST scope, reads the existing queues and media storage, then runs `az deployment group validate` with provider validation. A missing dependency stops the run. Only the queue and storage templates are eligible for the separate `provision` operation. No operation deploys hosting, grants data access or contacts the queues to send or receive messages.
+
+**Do not deploy the scaffold as a queue processor.** The pinned image supports `Direct` configuration only and has no subscriber. Before a live F06 test, review an image with a pass-through handler, its queue-specific grants, and a way to observe receipt while Edge is offline. Verify cold activation separately. F05 also needs a paired sender and an approved TEST destination.
 
 ## Verification and limits
 

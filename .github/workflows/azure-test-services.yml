@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Validate or provision the TEST Basic queues and media storage
+        description: Check TEST services, provision queues and storage, or validate hosting only
         required: true
         type: choice
         options:
           - validate
           - provision
+          - validate-hosting
         default: validate
 
 permissions: {}
@@ -55,16 +56,24 @@ jobs:
             --output "$RUNNER_TEMP/bicep"
           echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bicep" | sha256sum --check
           chmod +x "$RUNNER_TEMP/bicep"
-      - name: Export both Basic queues and media storage
+      - name: Export TEST services and optional hosting definitions
+        env:
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
           test "$LOCATION" = westus2
           dotnet restore Intelliman.slnx --locked-mode
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
+          options=(--include-preprocessor)
+          templates=(servicebus storage)
+          if [[ "$OPERATION" == validate-hosting ]]; then
+            options+=(--include-test-hosting)
+            templates+=(hosting)
+          fi
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-            --export-azure-model "$RUNNER_TEMP/model" --environment TEST --include-preprocessor \
+            --export-azure-model "$RUNNER_TEMP/model" --environment TEST "${options[@]}" \
             --prefix "$AZURE_RESOURCE_PREFIX" --location "$LOCATION"
-          for service in servicebus storage; do
+          for service in "${templates[@]}"; do
             "$RUNNER_TEMP/bicep" build "$RUNNER_TEMP/model/intelliman-$service.bicep" --no-restore
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -54,7 +54,9 @@ internal static class AzureModelExporter
             IndependentRoles = options.IncludePreprocessor
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
                 : ["Edge", "Dispatcher"],
-            Deferred = new[] { "Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows" },
+            Deferred = options.IncludeTestHosting
+                ? new[] { "Queue grants", "Dapr subscribers", "WAHA", "Hosting deployment" }
+                : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],
             Templates = templates.Select(template => template.FileName).ToArray()
         };
 

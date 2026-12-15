@@ -19,6 +19,9 @@ TEMPLATES = {
     BUS: ("servicebus", "ec9e7d82fe9ff4e4ba4a7457af8147ccc0d6545cc8cd8a473d33f94e5d8006ad"),
     STORAGE: ("storage", "d18eaac4104bdc73d82f054b93b9ce1ca6f3d18d9579cc6ed82f6db286dc5f4c"),
 }
+# Separate from the provisionable services. There is no hosting deployment operation.
+HOSTING = ("hosting", "9ca70e4628b2fd3261f85e5c6c7cd2ed515432776173613f05090c8429466e12")
+OPERATIONS = ("validate", "provision", "validate-hosting")
 
 
 def require(condition, message):
@@ -53,12 +56,28 @@ def checked_scope():
     return scope + "/providers/"
 
 
-def template(directory, service):
-    name, digest = TEMPLATES[service]
+def template(directory, spec):
+    name, digest = spec
     path = directory / f"intelliman-{name}.json"
     require(not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == digest,
             f"Unexpected {name} template. Review the AppHost output before deployment.")
     return str(path)
+
+
+def validate(directory, spec):
+    name, _ = spec
+    print(f"Validating {name} with Azure Resource Manager.")
+    options = ["--resource-group", GROUP, "--name", f"intelliman-test-{name}",
+               "--mode", "Incremental", "--validation-level", "Provider",
+               "--template-file", template(directory, spec)]
+    validation = az("deployment", "group", "validate", *options)
+    require(isinstance(validation, dict) and not validation.get("error")
+            and isinstance(validation.get("properties"), dict)
+            and not validation["properties"].get("error")
+            and validation["properties"].get("provisioningState") in (None, "Succeeded"),
+            f"Validation failed for {name}.")
+    print(f"PASS — Azure validated {name}.")
+    return options
 
 
 def read_resource(resource_id, version):
@@ -99,26 +118,28 @@ def inventory():
 
 
 def run(operation, directory):
-    require(operation in ("validate", "provision"), "Unknown TEST operation.")
-    for service in TEMPLATES:
-        template(directory, service)
+    require(operation in OPERATIONS, "Unknown TEST operation.")
+    for spec in TEMPLATES.values():
+        template(directory, spec)
+    if operation == "validate-hosting":
+        template(directory, HOSTING)
+        scope = checked_scope()
+        for service in TEMPLATES:
+            verify(scope + service, service)
+        validate(directory, HOSTING)
+        print("Hosting validation only. No deployment or queue access requested.")
+        return
+
     scope = checked_scope()
     existing = inventory()
     pending = {}
     # Verify existing services without redeploying. Validate every missing template before any write.
-    for service, (name, _) in TEMPLATES.items():
+    for service, spec in TEMPLATES.items():
         resource_id = scope + service
         if resource_id.lower() in existing:
             verify(resource_id, service)
             continue
-        print(f"Validating {name} with Azure Resource Manager.")
-        options = ["--resource-group", GROUP, "--name", f"intelliman-test-{name}",
-                   "--mode", "Incremental", "--validation-level", "Provider",
-                   "--template-file", template(directory, service)]
-        validation = az("deployment", "group", "validate", *options)
-        require(isinstance(validation, dict) and not validation.get("error"), f"Validation failed for {name}.")
-        print(f"PASS — Azure validated {name}.")
-        pending[service] = options
+        pending[service] = validate(directory, spec)
 
     if operation == "validate":
         print("Validation only. No deployment requested.")
@@ -126,7 +147,7 @@ def run(operation, directory):
     for service, options in pending.items():
         resource_id = scope + service
         require(resource_id.lower() not in inventory(), "Resource appeared during validation. Recheck before continuing.")
-        template(directory, service)
+        template(directory, TEMPLATES[service])
         print(f"Provisioning {TEMPLATES[service][0]} in TEST.")
         result = az("deployment", "group", "create", *options)
         require(result["properties"]["provisioningState"] == "Succeeded", "Deployment did not succeed.")
@@ -136,7 +157,7 @@ def run(operation, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["validate", "provision"])
+    parser.add_argument("operation", choices=OPERATIONS)
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
     try:
