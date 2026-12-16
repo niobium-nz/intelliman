@@ -1,4 +1,4 @@
-"""IM-103 F06. Inspect TEST hosting, manage idle apps or submit a fixed no-send fixture."""
+"""IM-103 F05/F06. Inspect TEST prerequisites, manage idle apps or submit a fixed no-send fixture."""
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -18,6 +18,7 @@ from azure_test import require
 
 RECEIVER = "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0"
 SENDER = "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39"
+BLOB_READER = "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1"
 PUBLISHER = "intelliman-probe-test"
 COMPONENT = Path(__file__).resolve().parents[1] / "poc/activation/publisher.yaml"
 DAPR_SHA = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
@@ -43,6 +44,21 @@ def queue(scope, name):
     return scope + host.BUS + "/queues/" + name
 
 
+def direct_roles(path):
+    assignments = host.az("role", "assignment", "list", "--scope", path, "--fill-principal-name", "false",
+                          "--fill-role-definition-name", "false")
+    return {(item["principalId"].lower(), item["roleDefinitionId"].split("/")[-1].lower())
+            for item in assignments if item["scope"].lower() == path.lower() and not item.get("condition")}
+
+
+def explicit_send_action(path):
+    # Match the explicit Service Bus send action. Do not infer access from a management role.
+    permissions = get_list(path + "/providers/Microsoft.Authorization/permissions", "2022-04-01")
+    return any(not p.get("notDataActions") and not p.get("condition") and
+               any(action.lower() == "microsoft.servicebus/*/send/action" for action in p.get("dataActions") or ())
+               for p in permissions)
+
+
 def grants(scope):
     owners = {}
     for role in host.ROLES:
@@ -50,26 +66,45 @@ def grants(scope):
         owners[role] = host.read_resource(scope + identity, "2024-11-30")["properties"]["principalId"].lower()
     roles = set()
     for name in host.QUEUES:
-        path = queue(scope, name)
-        assignments = host.az("role", "assignment", "list", "--scope", path, "--fill-principal-name", "false",
-                              "--fill-role-definition-name", "false")
-        for item in assignments:
-            if item["scope"].lower() == path.lower() and not item.get("condition"):
-                roles.add((item["principalId"].lower(), name, item["roleDefinitionId"].split("/")[-1].lower()))
+        for principal, role_id in direct_roles(queue(scope, name)):
+            roles.add((principal, name, role_id))
     checks = {
         "Dispatcher receive": (owners["Dispatcher"], DISPATCH, RECEIVER) in roles,
         "Preprocessor receive": (owners["Preprocessor"], PREPROCESS, RECEIVER) in roles,
         "Preprocessor send": (owners["Preprocessor"], DISPATCH, SENDER) in roles,
     }
     # Ask ARM about the authenticated caller, without Graph access or reading a bearer token.
-    permissions = get_list(queue(scope, PREPROCESS) + "/providers/Microsoft.Authorization/permissions", "2022-04-01")
-    checks["publisher send"] = any(
-        not p.get("notDataActions") and not p.get("condition") and
-        any(action.lower() == "microsoft.servicebus/*/send/action" for action in p.get("dataActions", []))
-        for p in permissions)
+    checks["publisher send"] = explicit_send_action(queue(scope, PREPROCESS))
     for label, present in checks.items():
         print(f"Queue access — {label}: {'found' if present else 'unconfirmed'}.")
     return all(checks.values())
+
+
+def inspect_sender(scope):
+    """IM-101/102/103. Inspect the no-send baseline before any sender deployment or pairing."""
+    flag = os.environ["OPERATOR_SETTING_AVAILABLE"]
+    require(flag in ("true", "false"), "Invalid operator availability flag.")
+    print("TEST operator setting — " + ("available, identity unverified." if flag == "true" else "unavailable."))
+    host.verify(scope + host.STORAGE, host.STORAGE)
+    principal = host.read_resource(scope + host.hosting_ids("Dispatcher")[2], "2024-11-30")["properties"]["principalId"]
+    media = scope + host.STORAGE + "/blobServices/default/containers/intelliman-media"
+    reader = (principal.lower(), BLOB_READER) in direct_roles(media)
+    print("Dispatcher media container reader role — " + ("found." if reader else "unconfirmed."))
+    path = queue(scope, DISPATCH)
+    publish = explicit_send_action(path)
+    print("Workflow send permission on dispatchpostcommand — " + ("found." if publish else "unconfirmed."))
+    props = host.read_resource(path, "2024-01-01")["properties"]
+    duration, limit = props["lockDuration"], props["maxDeliveryCount"]
+    require(isinstance(duration, str) and re.fullmatch(r"PT(?:[1-5]M|[1-9][0-9]?S)", duration)
+            and type(limit) is int and limit > 0, "Unexpected dispatch queue timing or delivery limit.")
+    print(f"Dispatch queue — lockDuration={duration}, maxDeliveryCount={limit}.")
+    print(f"F06 Dapr configuration — handlerTimeoutInSec={host.HANDLER_SECONDS}, lockRenewalInSec={host.RENEWAL_SECONDS}.")
+    print("Queues empty." if queues_empty(scope) else "Queue work present or counters unconfirmed.")
+    state = running(scope, "Dispatcher")
+    print(f"Dispatcher app state — {state}.")
+    if state == "Running":
+        print(f"Observed Dispatcher replicas — {revision(scope, 'Dispatcher')[1]}.")
+    print("Inspection only. No operator sign-in, role changes, message publication or WhatsApp access.")
 
 
 def queues_empty(scope):
@@ -293,12 +328,15 @@ def observe(scope, versions, start):
 
 
 def run(operation, trial, binary):
-    require((operation == "inspect" and not trial) or (operation in ("pause", "resume", "publish") and trial == host.PROBE),
+    require((operation in ("inspect", "inspect-sender") and not trial)
+            or (operation in ("pause", "resume", "publish") and trial == host.PROBE),
             "Expected inspect or one explicit matching TEST trial.")
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     host.check_hosting(scope)
     access = grants(scope)
+    if operation == "inspect-sender":
+        return inspect_sender(scope)
     if operation == "inspect":
         return inspect(scope, access)
     if operation in ("pause", "resume"):

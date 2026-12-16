@@ -1,8 +1,9 @@
-"""All F06 dependencies are simulated. No CLI, cloud, network or provider calls."""
+"""All F05 and F06 dependencies are simulated. No CLI, cloud, network or provider calls."""
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -37,6 +38,10 @@ class ActivationTest(unittest.TestCase):
         self.started = False
         self.ready = True
         self.sender = True
+        self.media = self.scope + host.STORAGE + "/blobServices/default/containers/intelliman-media"
+        self.blob_grant = {"scope": self.media, "principalId": "Dispatcher", "roleDefinitionId": probe.BLOB_READER}
+        self.direct_grants = [{"dataActions": ["Microsoft.ServiceBus/*/send/action"]}]
+        self.timing = {"lockDuration": "PT1M", "maxDeliveryCount": 10}
         self.image = host.IMAGE
         self.busy = 0
         self.dead = 0
@@ -67,12 +72,14 @@ class ActivationTest(unittest.TestCase):
             if path == self.scope + host.hosting_ids(role)[2]:
                 return {"properties": {"principalId": role}}
         self.assertIn(path, [probe.queue(self.scope, q) for q in host.QUEUES])
-        return {"properties": {"status": "Active", "messageCount": self.busy,
+        return {"properties": {**self.timing, "status": "Active", "messageCount": self.busy,
                                "countDetails": {"deadLetterMessageCount": self.dead}}}
 
     def azure(self, *args):
         if args[:3] == ("role", "assignment", "list"):
             path = args[args.index("--scope") + 1]
+            if path == self.media:
+                return [self.blob_grant] if self.blob_grant else []
             name = path.split("/")[-1]
             rows = [{"scope": path, "principalId": role, "roleDefinitionId": probe.RECEIVER}
                     for role, queue in host.ROLES.items() if queue == name]
@@ -81,6 +88,8 @@ class ActivationTest(unittest.TestCase):
             return rows
         self.assertEqual(args[:4], ("rest", "--method", "get", "--url"))
         if "Microsoft.Authorization/permissions" in args[4]:
+            if probe.queue(self.scope, probe.DISPATCH) + "/providers/" in args[4]:
+                return {"value": self.direct_grants}
             self.assertIn(probe.PREPROCESS, args[4])
             return {"value": [{"dataActions": ["Microsoft.ServiceBus/*/send/action"]}] if self.sender else []}
         for role in host.ROLES:
@@ -142,6 +151,60 @@ class ActivationTest(unittest.TestCase):
         self.assertFalse(self.published)
         self.hosts.assert_called_once_with(self.scope)
         self.verify.assert_called_once_with(self.scope + host.BUS, host.BUS)
+
+    def sender_report(self, flag="false", trial=""):
+        self.output.seek(0)
+        self.output.truncate()
+        with patch.dict(os.environ, {"OPERATOR_SETTING_AVAILABLE": flag}):
+            with patch.object(probe, "publisher", side_effect=AssertionError("No publisher")):
+                probe.run("inspect-sender", trial, None)
+        self.assertFalse(self.published or self.writes)
+        return self.output.getvalue()
+
+    def test_sender_inspection_keeps_operator_and_queue_permissions_separate(self):
+        self.sender = False
+        result = self.sender_report("true")
+        self.verify.assert_any_call(self.scope + host.STORAGE, host.STORAGE)
+        for line in ("setting — available, identity unverified", "publisher send: unconfirmed",
+                     "dispatchpostcommand — found", "reader role — found", "lockDuration=PT1M, maxDeliveryCount=10",
+                     "handlerTimeoutInSec=60, lockRenewalInSec=20", "Observed Dispatcher replicas — 0"):
+            self.assertIn(line, result)
+        self.assertNotIn(self.scope, result)
+        self.assertNotIn(probe.BLOB_READER, result)
+
+    def test_sender_inspection_reports_missing_inputs_and_stopped_state(self):
+        self.blob_grant = None
+        self.direct_grants = []
+        self.states["Dispatcher"] = "Stopped"
+        result = self.sender_report()
+        for line in ("setting — unavailable", "publisher send: found", "dispatchpostcommand — unconfirmed",
+                     "reader role — unconfirmed", "Dispatcher app state — Stopped"):
+            self.assertIn(line, result)
+        self.assertNotIn("Observed Dispatcher replicas", result)
+
+    def test_sender_inspection_rejects_wrong_scope_principal_role_and_conditions(self):
+        for bad in ({"scope": self.scope}, {"principalId": "Preprocessor"},
+                    {"roleDefinitionId": probe.RECEIVER}, {"condition": "private"}):
+            with self.subTest(bad=bad), patch.dict(self.blob_grant, bad):
+                self.assertIn("reader role — unconfirmed", self.sender_report())
+        for bad in ({"notDataActions": ["private"]}, {"condition": "private"},
+                    {"dataActions": ["*"]}, {"dataActions": None}):
+            with self.subTest(bad=bad), patch.dict(self.direct_grants[0], bad):
+                result = self.sender_report()
+                self.assertIn("dispatchpostcommand — unconfirmed", result)
+                self.assertNotIn("private", result)
+
+    def test_sender_inspection_rejects_replay_and_untrusted_input(self):
+        with self.assertRaises(RuntimeError):
+            self.sender_report(trial=host.PROBE)
+        self.hosts.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            self.sender_report("private")
+        for bad in ({"lockDuration": "private"}, {"maxDeliveryCount": True}, {"maxDeliveryCount": -1}):
+            with patch.dict(self.timing, bad), self.assertRaises(RuntimeError):
+                self.sender_report()
+            self.assertNotIn("private", self.output.getvalue())
+        self.assertFalse(self.published or self.writes)
 
     def test_one_no_send_publication_then_both_receipts(self):
         self.trial()

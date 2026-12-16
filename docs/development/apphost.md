@@ -172,6 +172,27 @@ The three application permissions leave the initial publication to a separate au
 
 Before publishing, check for empty, isolated TEST queues and match the fixture UUID to the enabled probe on both roles. Record the two application receipts and queue metrics separately. Keep the local negative controls out of Azure. Manual startup in Docker does not establish KEDA activation or access for the scaler.
 
+### Inspect TEST sender prerequisites
+
+[IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9)
+
+While the original F06 apps are deployed, use this read-only check on protected `main` to plan the Azure sender trial. Leave the trial ID blank.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main -f operation=inspect-sender
+```
+
+The [workflow](../../.github/workflows/azure-test-activation.yml) passes a boolean for the availability of `AZURE_OPERATOR_OBJECT_ID` to the [inspection script](../../scripts/ci/azure_activation.py). Keep that secret in the GitHub `test` environment. A nonempty value says nothing about where it was defined, who owns it or whether the person is authenticated. Confirm the intended operator privately. Before exposing a pairing endpoint, validate the authenticated identity, tenant, audience, account alias and operation.
+
+| Observation | Interpretation |
+| --- | --- |
+| Dispatcher media reader | Looks for the Dispatcher identity's unconditional Storage Blob Data Reader assignment directly on `intelliman-media`. Actual Blob access requires a data-plane test. |
+| Workflow queue send permissions | Checks for the explicit Service Bus send data action separately on `dispatchpostcommand` for F05 and `preprocesspostcommand` for F06. A previous F06 publication cannot establish permission to publish directly to Dispatcher. |
+| Dispatch timing | Reads the queue lock duration and delivery limit. Reports the verified F06 Dapr callback timeout and renewal interval. Recheck the deployed sender and observe actual renewal during the F05 run. |
+| Queue and app state | Reports queue emptiness and Dispatcher power. A running app with zero replicas can wake on demand. A management stop cannot prove this. |
+
+An inspection can succeed with missing inputs. An unconfirmed permission may have another scope or a condition. The check makes no grants, sends no queue or WhatsApp messages and reads no media. It does not enable pairing, select a group or count as a delivery trial.
+
 ### Observe the F06 trial in Azure
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [manual workflow](../../.github/workflows/azure-test-activation.yml) · [activation check](../../scripts/ci/azure_activation.py) · [publisher component](../../scripts/poc/activation/publisher.yaml)
