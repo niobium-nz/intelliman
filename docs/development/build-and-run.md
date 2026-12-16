@@ -150,6 +150,25 @@ The [Server probe](../../src/Intelliman.Server/Poc/TransportProbe.cs) is off unl
 
 The fixture uses a fixed text post and a single `no-send` destination. The F07 probe also uses the PoC dispatch type with additional post metadata. Redis is a temporary test transport. Service Bus Basic, managed Dapr, scale from zero and WhatsApp delivery still require separate Azure tests.
 
+## Local Dispatcher startup wait
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Callback wait](../../src/Intelliman.Server/Poc/SenderStartup.cs) · [Results](../evidence/core-poc.md#local-dispatcher-startup-wait)
+
+Use the Dapr binary and Redis image from the [isolated Dapr experiment](#isolated-dapr-transport-probe), the pinned ASP.NET runtime below and a Linux AMD64 Node 24 binary. Run from the repo root with local Linux Docker, Bash, GNU coreutils, jq and the pinned .NET SDK. Supply a clean, dedicated Server publish directory. Keep credentials, operator files and live volumes outside it.
+
+```bash
+set -euo pipefail
+docker pull --platform linux/amd64 mcr.microsoft.com/dotnet/aspnet@sha256:de062816ad71665f1ae3704818c92a0cdd49278c5764658f669ec04e3e3202fc
+app=$(mktemp -d)
+dotnet restore Intelliman.slnx --locked-mode
+dotnet publish src/Intelliman.Server -c Release --no-restore -o "$app"
+bash scripts/poc/startup-local.sh "$app" "$PWD/artifacts/poc/dapr-1.19.3/daprd" "$(command -v node)"
+```
+
+The [launcher](../../scripts/poc/startup-local.sh) uses a fresh, loopback-only network namespace and disposable Redis. The [driver](../../scripts/poc/startup-local.mjs) starts a Dapr publisher, queues one synthetic `DispatchPostCommand` and stops the publisher before starting Dispatcher. Only this isolated TEST Dispatcher sets `Intelliman__StartupProbeRunId`, with a fresh nonempty UUID and the [private observer](#private-operator-probe) enabled. Leave `Intelliman__TransportProbeRunId` unset. The direct callback requires the standalone publisher's app and component names, the exact startup fixture and a single `no-send` destination. These fixture checks provide correlation only. Never connect this lab to a shared queue or a real session.
+
+An HTTP stub supplies only the local status response. While the command waits, test health and private status. Require a denied anonymous QR request, one successful callback, zero Redis lag and pending entries, and an empty preprocessing stream. The driver posts synthetic failure cases to the loopback callback directly so Dapr cannot requeue them. It also stalls the final status read to verify cancellation within the startup budget.
+
 ## Isolated Facebook media probe
 
 [IM-103 F07](https://github.com/niobium-nz/intelliman/issues/9) uses a fictitious Page and two tiny PNGs. The [test](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) starts the Server in process with the TEST Edge profile. Only the Facebook watcher is configured. The harness calls the [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) explicitly. There is no polling, new route, real account or automatic publication on Server startup.
@@ -293,7 +312,7 @@ The lab changes permissions and moves a lock file only on its temporary filesyst
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)
 
-The probe is off by default. Enable it only in TEST, in an isolated network namespace with the owning WAHA instance. Use the Dispatcher for the `sender` alias or a WhatsApp-only Edge for `reader`. The two roles require different accounts, runtime credentials and volumes. A transport-probe run ID, any other profile or missing keys prevent startup.
+The probe is off by default. Enable it only in TEST, in an isolated network namespace with the owning WAHA instance or the [local status stub](#local-dispatcher-startup-wait). Use the Dispatcher for the `sender` alias or a WhatsApp-only Edge for `reader`. The two roles require different accounts, runtime credentials and volumes. The F06 transport-probe run ID, any other profile or missing keys prevent startup.
 
 | Setting | Local TEST value |
 | --- | --- |

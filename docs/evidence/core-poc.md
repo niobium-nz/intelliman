@@ -12,7 +12,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
 | F03 · IM-102 | **NOT EXECUTED** | [Synthetic Azure Files updates](#synthetic-noweb-on-azure-files) survived fresh jobs. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | [Local exclusion](#protected-session-observation-in-the-local-lab) and [two Azure jobs](#dispatcher-failure-with-an-unpaired-waha-process) retained ownership through C# failure. The [first Azure file-lock test failed](#synthetic-noweb-on-azure-files). Verify exclusive ownership with a linked session during replacement and loss of storage or ownership. Confirm protected human access to status and QR during handoff. |
-| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
+| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | A [local Direct callback](#local-dispatcher-startup-wait) waited for simulated readiness within a 30-second budget. Verify actual Basic activation, credential reuse, the callback and lock behavior, and controlled delivery from zero in the joint trial. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **PASS** for the local reader | [Reader B](#live-group-capture-and-verification) resumed from its own authentication volume, received an ordinary group's text and captioned photo, verified the stored bytes and published two matching Direct commands in the isolated lab. |
@@ -184,6 +184,32 @@ The warm test above required the Preprocessor to publish to its own input. Its p
 3. Local Dapr returned HTTP 403 for direct dispatch by the initial publisher, publication by Preprocessor to its own input and both Dispatcher publication attempts. Each stream ended with one event.
 
 The harness manually started each process. The Redis instance stayed up throughout. This test establishes that each application could process a message after the upstream process exited. The [subsequent Azure trial](#azure-queue-activation-with-edge-stopped) separately verified real Basic queue access, managed Dapr and automatic activation.
+
+### TEST sender prerequisites
+
+[PR #66](https://github.com/niobium-nz/intelliman/pull/66) · [Main 94870a8](https://github.com/niobium-nz/intelliman/commit/94870a8fd9bbbbb0f9096647a086b484a3019e8e) · [CI](https://github.com/niobium-nz/intelliman/actions/runs/49781075689) · [Read-only inspection](https://github.com/niobium-nz/intelliman/actions/runs/49781293637/job/153364946132)
+
+On 17 December 2026 (New Zealand), the protected TEST job reported the operator setting unavailable. Both Basic queues were empty, the F06 Dispatcher was running at zero replicas and the three application queue assignments were present. The job could not confirm an explicit workflow send action on either queue or a direct Dispatcher Storage Blob Data Reader assignment on the private media container. These observations do not establish effective data access. The inspection changed no permissions or power state.
+
+The dispatch queue had a 60-second lock and a maximum delivery count of 10. The F06 Dapr components had `handlerTimeoutInSec=60` and `lockRenewalInSec=20`. Verify these values again on the sender revision. The settings alone cannot show that renewal occurred.
+
+### Local Dispatcher startup wait
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)
+
+On 17 December 2026 (New Zealand), three isolated Linux runs used the Release Server with ASP.NET 10.0.16, Dapr 1.19.3 stable components, Redis 7.4.12 and a Node 24.22.3 status stub. Each standalone Dapr publisher stopped after one Direct input. Redis held one event with no consumer group before Dispatcher started. The callback observed HTTP 503 and then `STARTING`. Health and authorized status remained available while anonymous QR access was denied. Once the stub returned `WORKING`, the single callback acknowledged the exact `no-send` fixture. Each run ended with zero pending entries and lag and no preprocessing input.
+
+| Callback observation | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| Startup wait until simulated readiness | 1,545 ms | 1,539 ms | 1,544 ms |
+| QR required and failed controls | Both returned `RETRY` after one read each | Same | Same |
+| Deadline during initialization | `RETRY` at 29,997 ms | `RETRY` at 30,010 ms | `RETRY` at 30,013 ms |
+
+The second and third runs deliberately stalled the last HTTP read and verified that the deadline cancelled it. Run 3 used the final clock implementation. A separate automated test advanced the clock past the deadline before the timeout timer fired. A late `WORKING` result returned `RETRY`.
+
+Times measure the in-handler wait. Failure controls used separate loopback requests without queue delivery. The test allows 30 seconds for initialization inside one callback, leaving a nominal 30 seconds of the observed F06 timeout for the rest of the work. This is a candidate budget. While the sidecar is unavailable, starting or stopped during handoff, the handler waits 500 ms between status reads. The deadline includes the reads. Tests also verified caller cancellation and rejection of an incorrect session, publisher, run or destination.
+
+Only the status response was simulated in the callback. No live WAHA instance, authenticated owner, Azure queue, managed scale or send was exercised here. A working status alone cannot authorize a send. Before accepting F05, observe the real reconnect and delivery, callback duration, broker delivery count and any required renewal. Keep the release decision at No-Go.
 
 ## Local NOWEB experiment
 
