@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Inspect, pause or resume the TEST apps, or submit the F06 no-send fixture
+        description: Inspect TEST apps or sender inputs, pause or resume, or submit the F06 no-send fixture
         required: true
         type: choice
-        options: [inspect, pause, resume, publish]
+        options: [inspect, inspect-sender, pause, resume, publish]
         default: inspect
       trial:
-        description: Leave blank to inspect. All other operations require the deployed F06 run UUID.
+        description: Leave blank for either inspection. All other operations require the deployed F06 run UUID.
         required: false
         type: string
 
@@ -72,6 +72,8 @@ jobs:
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
           TRIAL: ${{ inputs.trial }}
+          # Pass only a presence flag. No identifier is needed to inspect the TEST baseline.
+          OPERATOR_SETTING_AVAILABLE: ${{ inputs.operation == 'inspect-sender' && secrets.AZURE_OPERATOR_OBJECT_ID != '' }}
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_activation.py | tee -a "$GITHUB_STEP_SUMMARY"

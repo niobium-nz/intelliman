@@ -27,6 +27,8 @@ APP_VERSION = "2025-07-01"
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc"
 PROBE = "2f4699e8-bf28-4fa1-99ed-a7985b3b105b"
 ROLES = {"Dispatcher": QUEUES[0], "Preprocessor": QUEUES[1]}
+HANDLER_SECONDS = 60
+RENEWAL_SECONDS = 20
 # Only these public schema names can be included as hints. Never print the corresponding values.
 VALIDATION_FIELDS = (
     "appLogsConfiguration", "logAnalyticsConfiguration", "workloadProfiles", "workloadProfileName",
@@ -172,8 +174,8 @@ def check_hosting(scope):
         bus = read_resource(scope + ENVIRONMENT + "/daprComponents/" + app + "-bus", APP_VERSION)["properties"]
         metadata = {entry["name"]: entry.get("value") for entry in bus["metadata"]}
         expected = {"azureClientId": owner["clientId"], "namespaceName": "intelliman-sb-test.servicebus.windows.net",
-                    "maxActiveMessages": "1", "maxConcurrentHandlers": "1", "lockRenewalInSec": "20",
-                    "handlerTimeoutInSec": "60", "disableEntityManagement": "true"}
+                    "maxActiveMessages": "1", "maxConcurrentHandlers": "1", "lockRenewalInSec": str(RENEWAL_SECONDS),
+                    "handlerTimeoutInSec": str(HANDLER_SECONDS), "disableEntityManagement": "true"}
         require(bus["componentType"] == "pubsub.azure.servicebus.queues" and bus["version"] == "v1"
                 and bus["scopes"] == [app] and metadata == expected, f"Unexpected {role} Dapr component.")
         item = read_resource(scope + resource, APP_VERSION)
