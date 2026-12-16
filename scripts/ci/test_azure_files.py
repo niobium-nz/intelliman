@@ -28,10 +28,27 @@ def definition(phase="seed"):
                                      "volumeMounts": [{"volumeName": "synthetic", "mountPath": "/mnt/synthetic"}]}]}}}
 
 
+def guarded(phase="holder"):
+    item = definition(phase)
+    template = item["properties"]["template"]
+    template["volumes"].append({"name": "control", "storageType": "EmptyDir"})
+    app = template["containers"][0]
+    app["name"] = "probe"
+    app["args"] = ["--eval", "runtime", "check"]
+    control = {"volumeName": "control", "mountPath": "/mnt/test-control"}
+    app["volumeMounts"].append(control.copy())
+    template["containers"].append({"name": "dispatcher", "command": ["/bin/bash"],
+                                   "args": ["-c", "script"], "image": probe.SERVER,
+                                   "env": [{"name": "INTELLIMAN_FILES_PHASE", "value": phase}],
+                                   "volumeMounts": [control]})
+    return item
+
+
 class AzureFilesTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("builtins.print"))
         self.enterContext(patch.object(probe, "PROBE", hashlib.sha256(b"fixture").hexdigest()))
+        self.enterContext(patch.object(probe, "DISPATCHER", hashlib.sha256(b"script").hexdigest()))
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.template = self.directory / "intelliman-files.json"
         self.template.write_bytes(b"arm")
@@ -181,7 +198,7 @@ class AzureFilesTests(unittest.TestCase):
             files.assert_not_called()
 
     def test_guard_accepts_only_pinned_runtime_and_stopped_session_checker(self):
-        item = definition("holder")
+        item = guarded()
         container = item["properties"]["template"]["containers"][0]
         with patch.object(probe, "RUNTIME", hashlib.sha256(b"runtime").hexdigest()), \
                 patch.object(probe, "SESSION", hashlib.sha256(b"check").hexdigest()):
@@ -191,6 +208,43 @@ class AzureFilesTests(unittest.TestCase):
                     probe.check_job(item, SCOPE + host.ENVIRONMENT, "holder", TRIAL)
             container["args"] = ["--eval", "runtime", "check"]
             probe.check_job(item, SCOPE + host.ENVIRONMENT, "holder", TRIAL)
+
+    def test_guard_rejects_untrusted_dispatcher_or_commands(self):
+        for name, value in (("image", "other"), ("command", ["/bin/sh"]), ("args", ["-c", "other"]),
+                            ("env", [{"name": "INTELLIMAN_FILES_PHASE", "value": "successor"}])):
+            item = guarded()
+            item["properties"]["template"]["containers"][1][name] = value
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Dispatcher"):
+                probe.check_job(item, SCOPE + host.ENVIRONMENT, "holder", TRIAL)
+
+    def test_guard_denies_durable_control_storage_and_application_access_to_the_share(self):
+        for change in ("storage", "share", "mount", "subpath", "duplicate", "extra"):
+            template = guarded()["properties"]["template"]
+            app, server = template["containers"]
+            if change == "storage":
+                template["volumes"][1]["storageType"] = "AzureFile"
+            elif change == "share":
+                server["volumeMounts"].append(app["volumeMounts"][0])
+            elif change == "mount":
+                server["volumeMounts"][0]["mountPath"] = "/mnt/synthetic"
+            elif change == "subpath":
+                app["volumeMounts"][1]["subPath"] = "private"
+            elif change == "duplicate":
+                template["containers"].append(server)
+            else:
+                template["volumes"].append({"name": "extra"})
+            with self.assertRaises(RuntimeError):
+                probe.check_guard_layout(template, "holder")
+
+    def test_guard_accepts_reordered_containers_and_mounts(self):
+        template = guarded("successor")["properties"]["template"]
+        app = template["containers"][0]
+        template["volumes"].reverse()
+        app["volumeMounts"].reverse()
+        template["containers"].reverse()
+        volume, found, mount = probe.check_guard_layout(template, "successor")
+        self.assertIs(found, app)
+        self.assertEqual(volume["name"], mount["volumeName"])
 
     def test_guard_requires_success_by_both_jobs(self):
         for first, second in ((False, True), (True, False), (True, True)):
@@ -203,6 +257,6 @@ class AzureFilesTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, "guard incomplete"):
                         probe.exercise_guard(SCOPE, TRIAL)
-                    markers.assert_called_once_with(TRIAL)
+                    markers.assert_called_once_with(TRIAL, guard=True)
                 self.assertEqual([c.args[1] for c in start.call_args_list], ["holder", "successor"])
                 self.assertEqual([c.args[1] for c in finish.call_args_list], ["first", "second"])

@@ -22,6 +22,7 @@
     <EmbeddedResource Include="TestGuard.bicep" LogicalName="TestGuard.bicep" />
     <EmbeddedResource Include="../../scripts/poc/waha-runtime.cjs" LogicalName="waha-runtime.cjs" />
     <EmbeddedResource Include="../../scripts/poc/waha-session.mjs" LogicalName="waha-session.mjs" />
+    <EmbeddedResource Include="../../scripts/poc/dispatcher-crash.sh" LogicalName="dispatcher-crash.sh" />
     <InternalsVisibleTo Include="Intelliman.AppHost.Tests" />
   </ItemGroup>
 </Project>
