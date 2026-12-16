@@ -308,6 +308,31 @@ The launcher supplies a network-isolated, non-root container with a fresh tempor
 
 The lab changes permissions and moves a lock file only on its temporary filesystem. It does not start an authenticated session. A successful run is a local observation. Before pairing an Azure sender, exercise the intended share with disposable data, verify exclusive ownership during replacement and check that the vendor process cannot keep running after the owner or storage is lost.
 
+## TEST sender sign-in
+
+[IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Evidence](../evidence/core-poc.md#test-sender-sign-in)
+
+Run the browser protocol tests offline after the locked restore. The test host generates its own signing key and substitutes the discovery configuration, token endpoint, managed identity and WAHA responses.
+
+```sh
+dotnet test --project tests/Intelliman.Server.Tests -c Release --no-restore --filter FullyQualifiedName~SenderSignInTests
+```
+
+The optional web client requires an isolated TEST Dispatcher. The normal scaffold, local operator probe and queue trials do not enable it. Under `Intelliman:SenderSignIn`, the following inputs describe the intended TEST binding. The hosting and Entra configuration are separate from this local test.
+
+| Setting | Source and purpose |
+| --- | --- |
+| `Enabled` | Off by default. Enable only behind HTTPS-only ACA ingress to the C# host. Include the exact host in the Server host allowlist. |
+| `Host` | The dedicated `intelliman-sender-test` app hostname in the West US 2 TEST environment. No scheme, path, port or wildcard. |
+| `TenantId`, `OperatorId` | TEST environment secrets `AZURE_TENANT_ID` and `AZURE_OPERATOR_OBJECT_ID`. Require the selected user's object ID in that tenant. |
+| `ClientId` | `AZURE_OPERATOR_CLIENT_ID` in the GitHub `test` environment. Use a dedicated single-tenant Entra web client with just the HTTPS redirect path `/operator/signin` on this exact host. Keep the GitHub deployment client separate. |
+| `ManagedIdentityClientId` | Client ID of the TEST Dispatcher user-assigned managed identity. On the web client, trust that identity's principal ID as the federated subject with the tenant-specific v2 issuer and `api://AzureADTokenExchange` audience. No shared client secret. |
+| `WahaKey` | Independent random 32-byte value in hex for the private local WAHA API. Keep the key in the runtime secret store. Never expose port 3000. |
+
+The operator starts at `/operator/login`. ASP.NET Core requests only `openid profile` through authorization code flow with PKCE. It exchanges the code using the managed identity assertion. It checks the signed ID token, issuer, lifetime, nonce, audience, tenant and user before granting access. A secure HTTP-only session cookie carries only a read grant for this sender. The grant lasts ten minutes without sliding renewal and becomes unreadable on process replacement. Sign in again after replacement.
+
+The page at `/operator/whatsapp/sender` checks status. Only a deliberate button press asks for a QR while the session needs one. The two GET requests require the session and a matching operation header. No endpoint accepts a browser-supplied destination, session ID, return URL or API credential. This page cannot create sessions, publish messages or administer groups. Verify unauthorized denial and actual operator sign-in before linking a real account.
+
 ## Private operator probe
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)

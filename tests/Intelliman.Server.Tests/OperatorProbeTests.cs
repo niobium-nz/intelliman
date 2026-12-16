@@ -129,7 +129,7 @@ public sealed class OperatorProbeTests
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(handler));
         }));
 
-    private sealed class Handler(string key) : HttpMessageHandler
+    internal sealed class Handler(string key) : HttpMessageHandler
     {
         public int Calls { get; private set; }
         public int Images { get; private set; }

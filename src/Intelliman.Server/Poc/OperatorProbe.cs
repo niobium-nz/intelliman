@@ -64,23 +64,28 @@ internal static class OperatorProbe
                     return Results.StatusCode(403);
                 }
 
-                try
-                {
-                    return await ReadAsync(client, apiKey!, operation, token);
-                }
-                catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
-                {
-                    // The sidecar may still be starting, handing off its volume or unavailable.
-                    return Results.StatusCode(503);
-                }
+                return await ObserveAsync(client, apiKey!, operation, token);
             });
         }
 
         return true;
     }
 
-    private static bool IsKey(string? value)
+    internal static bool IsKey(string? value)
         => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
+    internal static async Task<IResult> ObserveAsync(HttpClient client, string apiKey, string operation, CancellationToken token)
+    {
+        try
+        {
+            return await ReadAsync(client, apiKey, operation, token);
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            // The sidecar may still be starting, handing off its volume or unavailable.
+            return Results.StatusCode(503);
+        }
+    }
 
     internal static async Task<string?> ReadStatusAsync(HttpClient client, string apiKey, CancellationToken token)
     {
