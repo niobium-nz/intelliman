@@ -46,7 +46,12 @@ internal static class SenderSignIn
         builder.Logging.AddFilter("Microsoft.AspNetCore.Authentication", LogLevel.None);
         builder.Logging.AddFilter("Microsoft.IdentityModel", LogLevel.None);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        builder.Services.AddSingleton(new Access(host, key!));
+        bool choose = settings.GetValue<bool>("ChooseDestination");
+        builder.Services.AddSingleton(new Access(host, key!, choose));
+        if (choose)
+        {
+            builder.Services.AddDestinationClient();
+        }
         builder.Services.AddKeyedSingleton<TokenCredential>(Login, (_, _) =>
             new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity)));
         builder.Services.AddAuthentication(Cookie)
@@ -107,8 +112,13 @@ internal static class SenderSignIn
                 };
                 options.Events.OnTicketReceived = context =>
                 {
-                    // Store only the operation grant in this replica's short-lived protected ticket.
-                    context.Principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("observe", "sender")], Cookie));
+                    ClaimsIdentity grant = new([new Claim("observe", "sender")], Cookie);
+                    if (choose)
+                    {
+                        grant.AddClaim(new Claim("choose", Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
+                    }
+
+                    context.Principal = new ClaimsPrincipal(grant);
                     return Task.CompletedTask;
                 };
                 options.Events.OnRemoteFailure = context =>
@@ -161,7 +171,12 @@ internal static class SenderSignIn
         app.UseAuthentication();
         app.MapGet("/operator/login", () => Results.Challenge(new AuthenticationProperties { RedirectUri = Sender }, [Login]));
         app.MapGet(Sender, (HttpContext context) =>
-            Authorized(context) ? SenderPage.Display(context) : Results.StatusCode(403));
+            Authorized(context) ? SenderPage.Display(context, access.Choose) : Results.StatusCode(403));
+        if (access.Choose)
+        {
+            app.MapDestinationChoice(Sender, access.Host, access.Key, Authorized);
+        }
+
         foreach (string operation in new[] { "status", "qr" })
         {
             app.MapGet($"{Sender}/{operation}", async (HttpContext context,
@@ -200,9 +215,10 @@ internal static class SenderSignIn
         request.ClientAssertion = assertion.Token;
     }
 
-    private sealed class Access(string host, string key)
+    private sealed class Access(string host, string key, bool choose)
     {
         public string Host { get; } = host;
         public string Key { get; } = key;
+        public bool Choose { get; } = choose;
     }
 }

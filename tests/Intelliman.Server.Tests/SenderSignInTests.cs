@@ -97,6 +97,7 @@ public sealed class SenderSignInTests
 
     [TestMethod]
     [DataRow("valid")]
+    [DataRow("choose")]
     [DataRow("user")]
     [DataRow("tenant")]
     [DataRow("audience")]
@@ -113,10 +114,14 @@ public sealed class SenderSignInTests
         using RSA rsa = RSA.Create(2048);
         using Provider provider = new(new RsaSecurityKey(rsa) { KeyId = "synthetic" }, scenario);
         OperatorProbeTests.Handler sidecar = new(Key) { Status = "SCAN_QR_CODE" };
-        await using ScaffoldServerFactory factory = new("Production", Settings());
+        Dictionary<string, string?> settings = Settings();
+        settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
+        await using ScaffoldServerFactory factory = new("Production", settings);
+        DestinationFixture inventory = new(Key);
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
+            services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(inventory));
             services.AddKeyedSingleton<TokenCredential>("SenderEntra", new Identity(scenario));
             services.Configure<OpenIdConnectOptions>("SenderEntra", options =>
             {
@@ -145,7 +150,7 @@ public sealed class SenderSignInTests
         };
         using HttpResponseMessage callback = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(scenario is "state" or "assertion" ? 0 : 1, provider.Redemptions);
-        if (scenario != "valid")
+        if (scenario is not ("valid" or "choose"))
         {
             Assert.AreEqual(HttpStatusCode.Forbidden, callback.StatusCode);
             Assert.AreEqual("", await callback.Content.ReadAsStringAsync());
@@ -185,9 +190,33 @@ public sealed class SenderSignInTests
         Assert.IsTrue(qr.Headers.CacheControl!.NoStore);
         CollectionAssert.AreEqual(sidecar.Image, await qr.Content.ReadAsByteArrayAsync());
         Assert.AreEqual(1, sidecar.Images);
+        browser.DefaultRequestHeaders.Remove(Operation);
+        if (scenario == "choose")
+        {
+            sidecar.Status = "WORKING";
+            await inventory.ExerciseAsync(browser, outsider);
+        }
+        else
+        {
+            Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync(Sender + "/groups")).StatusCode);
+        }
+
         using HttpResponseMessage replay = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(HttpStatusCode.Forbidden, replay.StatusCode);
         Assert.AreEqual(1, provider.Redemptions);
+        if (scenario == "choose")
+        {
+            using HttpClient another = Browser(host);
+            using HttpResponseMessage next = await another.GetAsync(Login);
+            var second = QueryHelpers.ParseQuery(next.Headers.Location!.Query);
+            provider.Challenge = second["code_challenge"].ToString();
+            provider.Nonce = second["nonce"].ToString();
+            form["state"] = second["state"].ToString();
+            using HttpResponseMessage result = await another.PostAsync(Callback, new FormUrlEncodedContent(form));
+            Assert.AreEqual(HttpStatusCode.Redirect, result.StatusCode);
+            Assert.AreEqual(2, provider.Redemptions);
+            await inventory.RejectPreviousLoginAsync(another);
+        }
     }
 
     private sealed class Identity(string scenario) : TokenCredential

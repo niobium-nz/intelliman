@@ -213,6 +213,14 @@ During independent review, the first supervisor failed a local control where onl
 
 The offline runtime remained unlinked. This covers local ownership and configuration handoff only. Real SMB behavior, sign-in, pairing, authenticated credential updates, group selection and delivery require separate checks.
 
+### Offline TEST destination selection
+
+[IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Procedure](../development/build-and-run.md#offline-test-destination-selection)
+
+On 17 December 2026 (New Zealand), six Node 24 tests exercised 753 synthetic groups, duplicate names, announcement restrictions, membership and administrator aliases. A count mismatch or change of sender stopped the read. The signed-in ASP.NET tests denied anonymous, cross-origin, malformed, stale and cross-login choices. Review found that zero-width characters could hide a title or distinguish otherwise identical group names. The revised inventory blocks visually blank names. It ignores default-ignorable characters when comparing labels with the same size and creation time and retains the exact original title in the keyed reference. A successful export contained only a versioned, keyed reference.
+
+Chromium 156 at 360 and 1024 pixels used simulated responses. The page waited for an explicit request, showed all 753 entries, filtered duplicate names, reset confirmation on a new selection and required a fresh list after conflict. It downloaded only after a successful second check. With selection off, it offered no inventory. No live credentials, group details, approvals to post or delivery were involved. F02–F05 remain unverified.
+
 ### Local Dispatcher startup wait
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)
