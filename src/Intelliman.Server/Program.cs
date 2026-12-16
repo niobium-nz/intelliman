@@ -44,7 +44,8 @@ HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
 app.MapContainerHealthEndpoints();
 
-if (app.MapOperatorProbe(profile) || app.MapTransportProbe(profile))
+bool observer = app.MapOperatorProbe(profile);
+if (app.MapTransportProbe(profile, observer) || observer)
 {
     app.Run();
     return;

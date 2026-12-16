@@ -24,9 +24,10 @@ internal static class TransportProbe
         });
     }
 
-    public static bool MapTransportProbe(this WebApplication app, HostProfile profile)
+    public static bool MapTransportProbe(this WebApplication app, HostProfile profile, bool observer)
     {
-        string? value = app.Configuration["Intelliman:TransportProbeRunId"];
+        string? startup = app.Configuration["Intelliman:StartupProbeRunId"];
+        string? value = startup ?? app.Configuration["Intelliman:TransportProbeRunId"];
         if (value is null)
         {
             return false;
@@ -38,14 +39,19 @@ internal static class TransportProbe
             throw new InvalidOperationException("The transport probe requires a nonempty run UUID and a TEST Preprocessor or Dispatcher.");
         }
 
+        if (startup is not null && (!observer || profile.Role != HostRole.Dispatcher))
+        {
+            throw new InvalidOperationException("The startup probe requires the isolated TEST Dispatcher observer.");
+        }
+
         bool preprocess = profile.Role == HostRole.Preprocessor;
         string bus = $"intelliman-{profile.Role.ToString().ToLowerInvariant()}-test-bus";
         string topic = preprocess ? PreprocessQueue : DispatchQueue;
-        string publisher = preprocess ? "intelliman-probe-test" : "intelliman-preprocessor-test";
-        PreprocessPostCommand fixture = TransportFixtureFactory.Create(runId);
-        JsonElement expected = preprocess
-            ? JsonSerializer.SerializeToElement(fixture, JsonSerializerOptions.Web)
-            : JsonSerializer.SerializeToElement(fixture.Dispatch, JsonSerializerOptions.Web);
+        string publisher = preprocess || startup is not null ? "intelliman-probe-test" : "intelliman-preprocessor-test";
+        object fixture = startup is not null ? TransportFixtureFactory.CreateStartup(runId)
+            : preprocess ? TransportFixtureFactory.Create(runId) : TransportFixtureFactory.Create(runId).Dispatch;
+        JsonElement expected = JsonSerializer.SerializeToElement(fixture, JsonSerializerOptions.Web);
+        string? key = startup is null ? null : app.Configuration["Intelliman:OperatorProbe:WahaKey"];
 
         int port = app.Configuration.GetValue("DAPR_HTTP_PORT", 3500);
         if (port is < 1 or > 65535)
@@ -77,6 +83,13 @@ internal static class TransportProbe
                 return Results.Json(new { status = "RETRY" });
             }
 
+            if (startup is not null)
+            {
+                HttpClient sidecar = context.RequestServices.GetRequiredKeyedService<HttpClient>("poc-waha");
+                bool ready = await SenderStartup.WaitAsync(sidecar, key!, app.Logger, token);
+                return Results.Json(new { status = ready && !token.IsCancellationRequested ? "SUCCESS" : "RETRY" });
+            }
+
             if (preprocess && !await PublishAsync(client, publish, message.Data.GetProperty("dispatch"), token))
             {
                 return Results.Json(new { status = "RETRY" });
@@ -86,7 +99,8 @@ internal static class TransportProbe
             return Results.Json(new { status = "SUCCESS" });
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
-        app.Logger.LogInformation("F06 synthetic transport probe enabled for {Role} in TEST. Sending is disabled.", profile.Role);
+        app.Logger.LogInformation("{Probe} synthetic transport probe enabled for {Role} in TEST. Sending is disabled.",
+            startup is null ? "F06" : "F05", profile.Role);
         return true;
     }
 

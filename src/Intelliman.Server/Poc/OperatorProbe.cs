@@ -82,13 +82,18 @@ internal static class OperatorProbe
     private static bool IsKey(string? value)
         => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 
-    private static async Task<IResult> ReadAsync(HttpClient client, string apiKey, string operation, CancellationToken token)
+    internal static async Task<string?> ReadStatusAsync(HttpClient client, string apiKey, CancellationToken token)
     {
         using HttpRequestMessage request = LocalRequest("sessions/default", apiKey, "application/json");
         using HttpResponseMessage response = await client.SendAsync(request, token);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable)
+        {
+            return null;
+        }
+
         if (response.StatusCode != HttpStatusCode.OK)
         {
-            return Results.StatusCode(503);
+            throw new HttpRequestException("Unexpected session response.");
         }
 
         using JsonDocument data = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
@@ -98,15 +103,26 @@ internal static class OperatorProbe
             || !root.TryGetProperty("status", out JsonElement value) || value.ValueKind != JsonValueKind.String
             || value.GetString() is not ("STARTING" or "STOPPED" or "SCAN_QR_CODE" or "WORKING" or "FAILED"))
         {
+            throw new JsonException("Unexpected session identity or status.");
+        }
+
+        return value.GetString();
+    }
+
+    private static async Task<IResult> ReadAsync(HttpClient client, string apiKey, string operation, CancellationToken token)
+    {
+        string? status = await ReadStatusAsync(client, apiKey, token);
+        if (status is null)
+        {
             return Results.StatusCode(503);
         }
 
         if (operation == "status")
         {
-            return Results.Json(new { status = value.GetString() });
+            return Results.Json(new { status });
         }
 
-        if (value.GetString() != "SCAN_QR_CODE")
+        if (status != "SCAN_QR_CODE")
         {
             return Results.StatusCode(409);
         }
