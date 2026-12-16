@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 still require the Azure sender. F08 has [verified reader authentication](#live-test-reader-and-local-volume-reuse) and still needs real group capture. The release owner has not accepted a narrower scope.
+**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 still require the Azure sender. F08 reached [live group capture](#live-group-capture-and-verification) and still needs verified local publication of the same samples. The release owner has not accepted a narrower scope.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -15,9 +15,9 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
-| F08 · IM-103 | **PARTIAL** | [A live reader reconnected](#live-test-reader-and-local-volume-reuse) after container replacement using its own local volume. Still require actual text and a captioned image from a group where the reader is an ordinary member, plus the two normalized commands and verified Blob. |
+| F08 · IM-103 | **PARTIAL** | [Live group capture](#live-group-capture-and-verification) received an incoming text and a captioned photo after [session reuse](#live-test-reader-and-local-volume-reuse). Verify a fresh live pair through Blob readback and both Direct commands. |
 
-No mandatory check produced an observed **FAIL**. An incomplete check blocks acceptance. The following subtests passed only within their stated limits.
+An incomplete check blocks acceptance. The first live F08 pair did not complete local verification. The following subtests passed only within their stated limits.
 
 ## Scaffold and infrastructure definitions
 
@@ -267,6 +267,16 @@ On 16 December 2026 (New Zealand) the operator linked a dedicated TEST reader in
 The [reader harness](../../scripts/poc/edge-local.sh) and Release assemblies came from [`ee99895`](https://github.com/niobium-nz/intelliman/commit/ee998952f575fafc077081fc997181a3287e8d73), with the same Git tree as [PR #50](https://github.com/niobium-nz/intelliman/pull/50) on main. The private controller and group selector were local test tools. They are outside the deployed application.
 
 The account and group details, QR, session files and sample contents stay out of the repository. This experiment concerns local reader authentication. It cannot establish delivery, Azure Files semantics or exclusive ownership for the independent Azure sender.
+
+### Live group capture and verification
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · 16 December 2026, New Zealand · [Procedure](../development/build-and-run.md#local-whatsapp-reader-check)
+
+A second dedicated TEST reader linked with WhatsApp Web `2.3000.1059312063`. The lab ran NOWEB 2026.11.1 and Node from the pinned WAHA image as read-only mounts in lightweight containers. The replacement used the same isolated authentication volume and returned to the same identity. It later reconnected again without a QR after the original setup container was removed.
+
+The [reader at 8941b2c](https://github.com/niobium-nz/intelliman/blob/8941b2cc15aec90f6d05ba293f3e0f2408517ebf/scripts/poc/whatsapp-reader.cjs) checked ordinary membership and matched two distinct incoming messages in the selected group. It downloaded the captioned photo before passing the pair to the local lab. Docker started Redis, Azurite and Dapr. The Edge runner was destroyed before it started. No Blob readback or event verification was established for this pair. Cleanup discarded the samples.
+
+Storage pressure is the likely cause. The Docker 29.9.2 VFS host had about 1,179 MiB free after the failure. A successful synthetic run with the original layout used about 1,646 MiB at peak. The controller did not retain the original Docker error. With the smaller Dapr base and advance runner allocation, a synthetic run used about 1,260 MiB. The simulated reader and the input fixture both passed independent Blob readback and two no-send event checks. Neither result proves live publication.
 
 ## CheckpointNZ public provider experiment
 
