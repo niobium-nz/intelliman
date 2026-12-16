@@ -151,9 +151,9 @@ The documented Niobium development, in-scope test coverage, independent review a
 
 ## 10. Evidence and next-stage inputs
 
-The approved region/prefix are `westus2` and `intelliman`. Operator identity and WhatsApp account/group selection are explicitly owner-deferred. Those actual references and grants must be supplied before the corresponding pairing, protected endpoint exposure or live posting work; they do not block the isolated scaffold or shared-framework work. Selected Facebook backend credentials and verified Page mapping, tenant/subscription and environment resource bindings/access, pinned WAHA/Dapr/package versions and the PoC results remain pending. Do not replace these with invented values. Keep TEST and PROD credentials distinct and outside the documents.
+The approved region and prefix are `westus2` and `intelliman`. See the [input inventory](development/deployment-inputs.md) for the TEST account choices and outstanding grants. Keep TEST and PROD credentials separate and outside the repository.
 
-The main unresolved technical gate is the Azure sender's complete persistence and ownership lifecycle. The local Podman authentication clarification is accepted and should be kept simple; it does not prove the Azure network-share candidate. The Facebook provider observation reduces uncertainty about a possible reader, but the configured application still must prove Page-authored text/image normalization and transfer through the selected architecture.
+The main unresolved technical gate is the Azure sender's persistence and ownership lifecycle. Local reader authentication and the two [source checks](evidence/core-poc.md) do not establish Azure sender readiness.
 
 Record evidence as PASS, FAIL or NOT EXECUTED with the tested version/configuration. Approval of this architecture authorizes its documented development scope; it is not evidence that the mandatory PoC or production acceptance has already succeeded.
 
@@ -161,6 +161,12 @@ Record evidence as PASS, FAIL or NOT EXECUTED with the tested version/configurat
 
 **Confirmed:** Azure West US 2 (`westus2`) and resource prefix `intelliman`. The local AppHost export takes explicit TEST/PROD, prefix and location inputs and assigns the selected region to both top-level Azure resources. TEST/PROD isolation remains unchanged. This confirms the desired model, not subscription selection, name availability, existing resources or access.
 
-**Deferred by the owner:** operator identity and WhatsApp reader/sender account and group selection. Keep them visibly deferred in the [input inventory](development/deployment-inputs.md), without asking for them again merely to continue scaffold work. Actual credentials or permissions have not been inferred; Facebook application access remains a separate pending input.
+The owner initially deferred operator identity and WhatsApp account and group selection so scaffold work could continue. Section 12 records the subsequent TEST account choices.
 
 **Shared framework.** The owner requested reusable Niobium container defaults for readiness (`/health`) and liveness (`/alive`). [Niobium PR #11](https://github.com/niobium-nz/Niobium/pull/11) supplied `AddContainerServiceDefaults()` and `MapContainerHealthEndpoints()`. Server consumes the [published 5.0.94 package](development/dependency-baseline.md). [Local verification](development/verification.md) covers the scaffold. Live hosting and provider validation remain open.
+
+## 12. TEST WhatsApp roles on 16 December 2026
+
+The owner designated the first linked account **Sender A** for the Azure Dispatcher. The second account remains **Reader B** for Edge. Reader B completed the [read-only F08 trial](evidence/core-poc.md#live-group-capture-and-verification). Keep both local sessions paused between tests.
+
+Retire the original local reader on A. Pair Sender A independently through the protected Azure endpoint and ask the operator to select the TEST destination before the controlled send. The F08 source is never an implicit destination. Keep the allowlist empty until that selection. No PROD account or route was assigned.

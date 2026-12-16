@@ -206,6 +206,6 @@ Apply Contracts/Core/Server ownership, model-owned identities and Blob reference
 
 The repository and project name are confirmed as `niobium-nz/intelliman` and `intelliman`. On 14 December 2026 (New Zealand), the owner also confirmed resource prefix `intelliman` and Azure region West US 2 (`westus2`). TEST and PROD remain isolated; those choices define export-model naming and location, not existing resources or verified access.
 
-Operator identity and WhatsApp reader/sender account and group selection are explicitly deferred by the owner. Remaining live-work prerequisites include tenant/subscription and actual resource bindings/grants, the PoC-selected Facebook backend and verified application access/Page mapping, and the proven Azure sender persistence/ownership recipe. The [deployment input inventory](development/deployment-inputs.md) records these statuses without inventing identities or credentials.
+The owner assigned the first linked TEST account to the Dispatcher as Sender A and the second to Edge as Reader B. The [deployment input inventory](development/deployment-inputs.md) tracks the remaining operator access, independent Azure pairing, destination selection and runtime grants. The Azure sender persistence and ownership tests remain open.
 
 The bounded public-Page discovery read and subsequent [scaffold verification](development/verification.md) are separate evidence. Neither establishes authenticated WhatsApp sessions, deployed TEST/PROD infrastructure or completion of the mandatory provider/hosting PoC.
