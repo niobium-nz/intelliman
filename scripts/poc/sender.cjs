@@ -41,7 +41,11 @@ async function check() {
     assert.equal(await fs.readFile(witness, 'utf8'), owner);
     if (configured) assert.ok((await fs.lstat(config)).isFile());
     assert.ok((await fs.lstat(directory)).isDirectory());
-    const probe = claim + '/.check-' + randomUUID();
+    // A healthy claim does not imply WAHA can update its configuration or keys.
+    // During initial creation the session directory does not exist yet.
+    const target = configured ? directory + '/default' : directory;
+    assert.ok((await fs.lstat(target)).isDirectory());
+    const probe = target + '/.check-' + randomUUID();
     await writeChecked(probe, owner);
     await fs.unlink(probe);
 }

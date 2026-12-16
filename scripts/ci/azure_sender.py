@@ -16,8 +16,8 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "8ec6975ee7e5db7b871ff68864b1e4faba25affc3e24dc935ea52b158a74830d")
-SCRIPT = "f11c3f0df5fe20344d8a653f4b26c2ac7d72700d24d9d4d91ec2ad1f14259f0b"
+TEMPLATE = ("sender", "de067401c76423632c874edee2f08615f7ccc4f91f563fe3f00819f22695650d")
+SCRIPT = "e78babdba6c6bf64eba1445c12881833ec097579b26bb9ada345dfdfc0d787a0"
 SERVER = "docker.io/niobiumnz/intelliman@sha256:24252ffd3fae7be71930adaa8b8bc9c0b2524ee21c24c739b2fb0f2cb051cdad"
 VENDOR = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 APP = "intelliman-sender-test"

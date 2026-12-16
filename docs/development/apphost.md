@@ -204,7 +204,8 @@ dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
   --export-azure-model /tmp/intelliman-sender --environment TEST \
   --prefix intelliman --location westus2 --include-test-sender
 bicep build /tmp/intelliman-sender/intelliman-sender.bicep --no-restore
-bash scripts/poc/sender-local.sh
+bash scripts/poc/sender-local.sh owner
+bash scripts/poc/sender-local.sh readonly
 ```
 
 The [protected manual workflow](../../.github/workflows/azure-test-services.yml) uses the [sender checks](../../scripts/ci/azure_sender.py). Start a fresh run for each operation on verified main.
@@ -217,7 +218,7 @@ The [protected manual workflow](../../.github/workflows/azure-test-services.yml)
 
 The sender uses the existing TEST Dispatcher managed identity. Keep that identity's federation exclusive to the approved web client. The app has one active revision, zero to one replicas and HTTPS ingress to the C# port only. It has no queue subscription, send API or group route. The existing F06 apps are unchanged. The new storage account uses shared keys only for the Azure Files binding. The application media account retains its separate access policy. Storage and transactions may continue to incur charges at zero replicas.
 
-The operator and web client identifiers and a generated observer key are secure ARM parameters. Keep them out of command arguments, artifacts and logs. The supervisor accepts only keyed status and QR reads on loopback. The first authorized status request wakes it. Only after an exclusive directory claim and a checked write does it start WAHA with a separate runtime key and suppressed output. Only NOWEB data uses the share. SQLite metadata stays local. A normal shutdown waits for WAHA exit and checks ownership before releasing the claim. A storage fault or uncertain exit can leave a claim. Never reclaim it automatically. Confirm all prior owners have exited and inspect privately before recovery.
+The operator and web client identifiers and a generated observer key are secure ARM parameters. Keep them out of command arguments, artifacts and logs. The supervisor accepts only keyed status and QR reads on loopback. The first authorized status request wakes it. Only after an exclusive directory claim and a checked write does it start WAHA with a separate runtime key and suppressed output. The guard checks that the owner marker is intact and independently writes, syncs, reads and removes a temporary file in the active NOWEB session directory. Only NOWEB data uses the share. SQLite metadata stays local. A normal shutdown waits for WAHA exit and checks ownership before releasing the claim. A storage fault or uncertain exit can leave a claim. Never reclaim it automatically. Confirm all prior owners have exited and inspect privately before recovery.
 
 Ask the selected operator to sign in only after the deployment checks pass. The operator uses the original Sender A phone, independently of Reader B. Never share a QR or session data. Wait for separate authorization of a TEST group and confirmation of its administrators before any delivery trial.
 

@@ -209,6 +209,8 @@ The [sign-in change](https://github.com/niobium-nz/intelliman/pull/68) merged as
 
 On 17 December 2026 (New Zealand), isolated Docker runs exercised the supervisor with WAHA NOWEB 2026.11.1 and Node 24.22.3. To fit the local VFS driver the pinned vendor application, dependencies and binary were mounted read-only on a smaller Linux base. Networking was disabled. A substitute mount report let the real supervisor exercise local filesystem operations. Invalid requests left the share unclaimed. The holder created one stopped configuration and requested startup. A waiting peer issued no vendor requests while the holder was active. After the holder exited cleanly, the peer reused the configuration and requested startup without recreating it. No SQLite files appeared in the shared tree. Removing the ownership directory caused the peer to terminate with failure.
 
+During independent review, the first supervisor failed a local control where only the vendor session directory became read-only. Its owner directory remained writable. The corrected guard checks the owner marker and also writes, syncs, reads and removes a temporary file in the actual session directory after creation. In separate fresh runs, changing that directory to read-only and removing the ownership directory each caused a nonzero supervisor exit. These controls cover local failures only.
+
 The offline runtime remained unlinked. This covers local ownership and configuration handoff only. Real SMB behavior, sign-in, pairing, authenticated credential updates, group selection and delivery require separate checks.
 
 ### Local Dispatcher startup wait
