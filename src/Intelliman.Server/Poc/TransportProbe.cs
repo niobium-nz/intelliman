@@ -86,7 +86,8 @@ internal static class TransportProbe
             if (startup is not null)
             {
                 HttpClient sidecar = context.RequestServices.GetRequiredKeyedService<HttpClient>("poc-waha");
-                bool ready = await SenderStartup.WaitAsync(sidecar, key!, app.Logger, token);
+                TimeProvider clock = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+                bool ready = await SenderStartup.WaitAsync(sidecar, key!, clock, app.Logger, token);
                 return Results.Json(new { status = ready && !token.IsCancellationRequested ? "SUCCESS" : "RETRY" });
             }
 

@@ -197,13 +197,15 @@ The dispatch queue had a 60-second lock and a maximum delivery count of 10. The 
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)
 
-On 17 December 2026 (New Zealand), two isolated Linux runs used the Release Server with ASP.NET 10.0.16, Dapr 1.19.3 stable components, Redis 7.4.12 and a Node 24.22.3 status stub. Each standalone Dapr publisher stopped after one Direct input. Redis held one event with no consumer group before Dispatcher started. The callback observed HTTP 503 and then `STARTING`. Health and authorized status remained available while anonymous QR access was denied. Once the stub returned `WORKING`, the single callback acknowledged the exact `no-send` fixture. Each run ended with zero pending entries and lag and no preprocessing input.
+On 17 December 2026 (New Zealand), three isolated Linux runs used the Release Server with ASP.NET 10.0.16, Dapr 1.19.3 stable components, Redis 7.4.12 and a Node 24.22.3 status stub. Each standalone Dapr publisher stopped after one Direct input. Redis held one event with no consumer group before Dispatcher started. The callback observed HTTP 503 and then `STARTING`. Health and authorized status remained available while anonymous QR access was denied. Once the stub returned `WORKING`, the single callback acknowledged the exact `no-send` fixture. Each run ended with zero pending entries and lag and no preprocessing input.
 
-| Callback observation | Run 1 | Run 2 |
-| --- | --- | --- |
-| Startup wait until simulated readiness | 1,545 ms | 1,539 ms |
-| QR required and failed controls | Both returned `RETRY` after one read each | Same |
-| Deadline during initialization | `RETRY` at 29,997 ms | `RETRY` at 30,010 ms. The pending HTTP read was cancelled. |
+| Callback observation | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| Startup wait until simulated readiness | 1,545 ms | 1,539 ms | 1,544 ms |
+| QR required and failed controls | Both returned `RETRY` after one read each | Same | Same |
+| Deadline during initialization | `RETRY` at 29,997 ms | `RETRY` at 30,010 ms | `RETRY` at 30,013 ms |
+
+The second and third runs deliberately stalled the last HTTP read and verified that the deadline cancelled it. Run 3 used the final clock implementation. A separate automated test advanced the clock past the deadline before the timeout timer fired. A late `WORKING` result returned `RETRY`.
 
 Times measure the in-handler wait. Failure controls used separate loopback requests without queue delivery. The test allows 30 seconds for initialization inside one callback, leaving a nominal 30 seconds of the observed F06 timeout for the rest of the work. This is a candidate budget. While the sidecar is unavailable, starting or stopped during handoff, the handler waits 500 ms between status reads. The deadline includes the reads. Tests also verified caller cancellation and rejection of an incorrect session, publisher, run or destination.
 

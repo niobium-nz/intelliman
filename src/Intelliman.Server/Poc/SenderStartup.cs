@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 
 namespace Intelliman.Server.Poc;
@@ -9,15 +8,15 @@ internal static class SenderStartup
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
 
-    internal static async Task<bool> WaitAsync(HttpClient client, string key, ILogger logger, CancellationToken token)
+    internal static async Task<bool> WaitAsync(HttpClient client, string key, TimeProvider clock, ILogger logger, CancellationToken token)
     {
-        long start = Stopwatch.GetTimestamp();
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(Budget);
+        long start = clock.GetTimestamp();
+        using CancellationTokenSource limit = new(Budget, clock);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token, limit.Token);
         string outcome;
         try
         {
-            outcome = await ObserveAsync(client, key, deadline.Token);
+            outcome = await ObserveAsync(client, key, clock, deadline.Token);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
@@ -28,7 +27,8 @@ internal static class SenderStartup
             outcome = "invalid-response";
         }
 
-        TimeSpan elapsed = Stopwatch.GetElapsedTime(start);
+        // Also reject a late WORKING response if timer delivery itself was delayed.
+        TimeSpan elapsed = clock.GetElapsedTime(start);
         if (token.IsCancellationRequested)
         {
             outcome = "cancelled";
@@ -42,7 +42,7 @@ internal static class SenderStartup
         return outcome == "WORKING";
     }
 
-    private static async Task<string> ObserveAsync(HttpClient client, string key, CancellationToken token)
+    private static async Task<string> ObserveAsync(HttpClient client, string key, TimeProvider clock, CancellationToken token)
     {
         while (true)
         {
@@ -64,7 +64,7 @@ internal static class SenderStartup
                 // One local HTTP read timed out. The original callback deadline still applies.
             }
 
-            await Task.Delay(Interval, token);
+            await Task.Delay(Interval, clock, token);
         }
     }
 }

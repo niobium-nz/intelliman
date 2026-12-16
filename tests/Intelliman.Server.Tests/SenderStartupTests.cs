@@ -96,6 +96,17 @@ public sealed class SenderStartupTests
     }
 
     [TestMethod]
+    public async Task WorkingAfterTheBudgetCannotAcknowledgeEvenBeforeTheTimerFiresAsync()
+    {
+        await using ScaffoldServerFactory factory = new("Production", this.Settings());
+        Handler sidecar = new(this.key, "WORKING");
+        await using WebApplicationFactory<Program> host = WithSidecar(factory, sidecar, clock: new LateClock());
+        using HttpClient client = host.CreateClient();
+        Assert.AreEqual("RETRY", await DeliverAsync(client, this.Event()));
+        Assert.AreEqual(1, sidecar.Calls);
+    }
+
+    [TestMethod]
     public async Task AbortingTheRequestCancelsTheInFlightReadAsync()
     {
         await using ScaffoldServerFactory factory = new("Production", this.Settings());
@@ -111,12 +122,21 @@ public sealed class SenderStartupTests
         Assert.AreEqual(1, sidecar.Calls);
     }
 
-    private static WebApplicationFactory<Program> WithSidecar(ScaffoldServerFactory factory, Handler handler, string ip = "127.0.0.1")
+    private static WebApplicationFactory<Program> WithSidecar(ScaffoldServerFactory factory, Handler handler,
+        string ip = "127.0.0.1", TimeProvider? clock = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PeerAddress(IPAddress.Parse(ip)));
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(handler));
+            services.AddSingleton(clock ?? TimeProvider.System);
         }));
+
+    private sealed class LateClock : TimeProvider
+    {
+        private long stamp;
+
+        public override long GetTimestamp() => Interlocked.Add(ref this.stamp, 31 * this.TimestampFrequency);
+    }
 
     private Dictionary<string, string?> Settings() => new()
     {
