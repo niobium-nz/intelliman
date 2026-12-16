@@ -9,8 +9,9 @@ from uuid import uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("files", "f4e1f8f8f69adfd7743f0646ec54e0d72297532c89cbaebe8e01e3e51bd5bf9a")
-PROBE = "c43117866fcfbaebefd5d535246756197952d82615d14131dde93cdae1c5e38e"
+TEMPLATE = ("files", "35a6549f3b1e1e29ce17029d046cd31c9a8622871fa184fbabd5f11811e81baa")
+PROBE = "0282bfed8deccc72c3a7790beebd17e1b8d04d145f04864a89ad75a18d79a6c3"
+FIRST_TRIAL = "8996f7ad-eeca-4b56-af25-77533848d992"
 IMAGE = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 ACCOUNT = "intellimanpocfilestest"
 STORAGE = "Microsoft.Storage/storageAccounts/" + ACCOUNT
@@ -65,6 +66,21 @@ def check_mount(item):
     binding = item["properties"]["azureFile"]
     require(binding["accountName"] == ACCOUNT and binding["shareName"] == "synthetic"
             and binding["accessMode"] == "ReadWrite", "Unexpected environment storage binding.")
+
+
+def markers(trial):
+    # Only metadata on the dedicated synthetic account, after scope and ownership checks.
+    # Never request key output or list/open files. The CLI handles storage authentication internally.
+    steps = ("held", "refused", "releasing" if trial == FIRST_TRIAL else "released", "acquired")
+    try:
+        for step in steps:
+            seen = host.az("storage", "file", "exists", "--account-name", ACCOUNT,
+                           "--share-name", "synthetic", "--path", trial + "." + step, "--query", "exists")
+            require(isinstance(seen, bool), "Unexpected marker result.")
+            print(f"Marker {trial} {step} — {'present' if seen else 'absent'}.")
+    except (RuntimeError, ValueError):
+        # Diagnostics cannot promote failed executions or replace the actual handoff.
+        print("Marker metadata unavailable. No inference about the failure stage.")
 
 
 def preflight(scope):
@@ -149,13 +165,15 @@ def exercise(scope, trial):
             writes = False
             break
     if writes:
-        print("PASS — fresh jobs verified synthetic NOWEB configuration, credentials, keys and local metadata.")
+        print("PASS — fresh jobs verified NOWEB writes, local metadata and rejection of the abandoned claim.")
     owner = start(scope, "owner", trial)
     peer = start(scope, "peer", trial)
     held = finish("owner", owner)
     handed_off = finish("peer", peer)
     if held and handed_off:
-        print("PASS — competing file lock refused, then acquired after release.")
+        print("PASS — competing directory claim refused, then acquired after release.")
+    else:
+        markers(trial)
     require(writes and held and handed_off, "Synthetic Azure Files proof incomplete. Do not pair a sender.")
 
 
@@ -179,6 +197,7 @@ def run(operation, directory):
     require(share["enabledProtocols"] == "SMB" and share["shareQuota"] == 1, "Unexpected TEST share.")
     check_mount(host.read_resource(scope + MOUNT, host.APP_VERSION))
     print(f"PASS — isolated 1 GiB SMB quota and TEST environment binding. Synthetic trial {trial}.")
+    markers(FIRST_TRIAL)
     exercise(scope, trial)
 
 

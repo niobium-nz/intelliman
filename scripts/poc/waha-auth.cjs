@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const {join} = require('node:path');
-const {spawnSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 
 const root = '/tmp/intelliman-auth-lab';
@@ -20,12 +19,22 @@ const record = revision => ({registered: false, fixture: run, revision});
 const value = revision => Buffer.from('synthetic-' + revision);
 const read = path => JSON.parse(fs.readFileSync(path, 'utf8'));
 
-function acquire(fd) {
-    const {status} = spawnSync('flock', ['--nonblock', '--conflict-exit-code', '73', '3'], {
-        stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 3000
-    });
-    assert.ok(status === 0 || status === 73);
-    return status === 0;
+// Azure Files experiment only. A crash leaves a claim. Never steal or expire one.
+function claim(path) {
+    try {
+        fs.mkdirSync(path);
+    } catch (error) {
+        if (error.code === 'EEXIST') return null;
+        throw error;
+    }
+    const token = randomUUID();
+    const witness = join(path, token);
+    fs.writeFileSync(witness, token, {flag: 'wx'});
+    return () => {
+        assert.equal(fs.readFileSync(witness, 'utf8'), token);
+        fs.unlinkSync(witness);
+        fs.rmdirSync(path);
+    };
 }
 
 async function waitFor(check) {
@@ -36,7 +45,7 @@ async function waitFor(check) {
     }
 }
 
-// No inherited lock from the launcher. Both jobs must observe the other's marker.
+// Independent jobs must observe each other on the same share.
 async function contend() {
     const marker = name => join(share, run + '.' + name);
     const signal = name => fs.writeFileSync(marker(name), run, {flag: 'wx'});
@@ -48,25 +57,25 @@ async function contend() {
             return false;
         }
     });
-    const fd = fs.openSync(marker('lock'), 'a+');
-    try {
-        if (phase === 'owner') {
-            assert.ok(acquire(fd));
-            signal('held');
-            await wait('refused');
-            signal('releasing');
-        } else {
-            await wait('held');
-            assert.equal(acquire(fd), false);
-            signal('refused');
-            await wait('releasing');
-            await waitFor(() => acquire(fd));
-            signal('acquired');
-        }
-    } finally {
-        fs.closeSync(fd);
+    const path = marker('claim');
+    if (phase === 'owner') {
+        const release = claim(path);
+        assert.ok(release);
+        signal('held');
+        await wait('refused');
+        release();
+        signal('released');
+        await wait('acquired');
+    } else {
+        await wait('held');
+        assert.equal(claim(path), null);
+        signal('refused');
+        await wait('released');
+        const release = claim(path);
+        assert.ok(release);
+        release();
+        signal('acquired');
     }
-    if (phase === 'owner') await wait('acquired');
     return 'OK';
 }
 
@@ -138,6 +147,10 @@ async function main() {
         fs.mkdirSync(root);
         assert.notEqual(fs.statSync(root).dev, fs.statSync(share).dev);
         if (phase === 'owner' || phase === 'peer') return contend();
+        // Seed exits with this separate synthetic claim still present. Fresh processes must refuse it.
+        const orphan = join(share, run + '.abandoned');
+        if (phase === 'seed') assert.ok(claim(orphan));
+        else assert.equal(claim(orphan), null);
         const isolated = join(share, run);
         if (phase === 'seed') fs.mkdirSync(isolated);
         assert.ok(fs.lstatSync(isolated).isDirectory());

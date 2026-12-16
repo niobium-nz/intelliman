@@ -10,8 +10,8 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | --- | --- | --- |
 | F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST resources and outstanding runtime, operator and account assignments. Keep #7 open. |
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **NOT EXECUTED** | Pair the Azure-owned sender through authorized QR access. Verify controlled text and an image with caption in the approved TEST group without any Edge session. |
-| F03 · IM-102 | **NOT EXECUTED** | [Synthetic NOWEB updates](#offline-noweb-file-updates) and local stopped configuration survived recreation. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
-| F04 · IM-102 | **NOT EXECUTED** | [Local runtime exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. HTTP health remained available during WAHA replacement. [Local faults](#local-storage-loss-and-runtime-exit) stopped an unpaired runtime. Demonstrate exclusive authenticated ownership during ACA replacement, loss of storage or ownership, and surviving WAHA. Verify availability of protected status/QR and HTTP readiness during handoff. |
+| F03 · IM-102 | **NOT EXECUTED** | [Synthetic Azure Files updates](#synthetic-noweb-on-azure-files) survived fresh jobs. Still need actual credential and key updates on the proposed share, zero ACA replicas, fresh metadata and a successful send using valid credentials without another scan. |
+| F04 · IM-102 | **NOT EXECUTED** | [Local exclusion](#protected-session-observation-in-the-local-lab) survived C# failure. [Local faults](#local-storage-loss-and-runtime-exit) stopped an unpaired runtime. The [first Azure file-lock test failed](#synthetic-noweb-on-azure-files). Demonstrate exclusive authenticated ownership during ACA replacement, storage or ownership loss, and surviving WAHA. Verify protected status/QR and HTTP readiness during handoff. |
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
@@ -218,6 +218,19 @@ On 16 December 2026 (New Zealand) the [storage test](../../scripts/poc/waha-auth
 | Diagnostic exposure | During recovery of a malformed synthetic fixture, the vendor error stream included its marker. The test intercepted the output in memory and recorded only the finding. |
 
 **F03 and F04 remain open.** A successful key-store call alone cannot confirm durable removal. Suppress raw vendor diagnostics at source, test failure and ownership loss on the actual share, and verify that valid credentials survive a full Azure restart. Do not link the sender until these storage and diagnostic risks have been addressed. The live reader has separate storage and disabled container logging.
+
+### Synthetic NOWEB on Azure Files
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03/F04 · 16 December 2026, New Zealand · [Procedure](../development/build-and-run.md#synthetic-azure-files-check)
+
+[PR #62](https://github.com/niobium-nz/intelliman/pull/62) merged at [2492b8e](https://github.com/niobium-nz/intelliman/commit/2492b8e596aef7f8b86677767ce8a20a75235d66). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49767348932) passed 49 policy and 136 application tests with 542/546 authored lines covered (99.27%). The separate [Azure run](https://github.com/niobium-nz/intelliman/actions/runs/49767531846/job/153318068895) **failed overall**. Trial `8996f7ad-eeca-4b56-af25-77533848d992` used a dedicated Standard LRS account, a 1 GiB SMB quota and manual jobs in the TEST Consumption environment. Azure validated the template and the runner verified the account, mount and pinned job definitions.
+
+| Phase | Observed outcome |
+| --- | --- |
+| Seed, update, verify | Three fresh jobs succeeded. The runner first observed success after 40.1, 39.8 and 34.1 seconds respectively. The [pinned script](https://github.com/niobium-nz/intelliman/blob/2492b8e596aef7f8b86677767ce8a20a75235d66/scripts/poc/waha-auth.cjs) exercised NOWEB 2026.11.1 with Node 24.22.3. The vendor repositories wrote and reopened synthetic configuration, credentials and keys, including deletion of a retired key. Each job used fresh SQLite metadata off the share. |
+| Owner and peer | Both jobs failed. The runner observed those failures after 211.6 and 210.8 seconds. It started both before waiting for the owner, then checked the peer. These are polling observations, not individual execution times. The file-lock experiment did not establish exclusion and handoff. The statuses alone cannot distinguish overlapping ownership from a failed marker exchange. |
+
+The first trial exercised vendor storage modules and a separate `flock` experiment. No WAHA messaging session started. No linked credentials, operator access, queue publication or delivery were tested. Keep F03 and F04 open. A fresh trial uses exclusive directory creation and refuses abandoned claims. Normal release and recovery after abrupt failure need separate evidence before authentication.
 
 ### Local storage loss and runtime exit
 
