@@ -112,7 +112,8 @@ class AzureFilesTests(unittest.TestCase):
                 events.append("finish " + phase)
                 return phase != failure
 
-            with patch.object(probe, "start", launch), patch.object(probe, "finish", observe):
+            with patch.object(probe, "start", launch), patch.object(probe, "finish", observe), \
+                    patch.object(probe, "markers") as markers:
                 if failure:
                     with self.assertRaisesRegex(RuntimeError, "incomplete"):
                         probe.exercise(SCOPE, TRIAL)
@@ -122,7 +123,26 @@ class AzureFilesTests(unittest.TestCase):
                                                  "start verify", "finish verify"])
                 if failure == "seed":
                     self.assertNotIn("start update", events)
+                if failure in ("owner", "peer"):
+                    markers.assert_called_once_with(TRIAL)
+                else:
+                    markers.assert_not_called()
                 self.assertEqual(events[-4:], ["start owner", "start peer", "finish owner", "finish peer"])
+
+    def test_marker_diagnostics_only_check_specific_synthetic_paths(self):
+        for trial, release in ((probe.FIRST_TRIAL, "releasing"), (TRIAL, "released")):
+            with patch.object(host, "az", side_effect=[True, False, False, False]) as az:
+                probe.markers(trial)
+                self.assertEqual([entry.args for entry in az.call_args_list], [
+                    ("storage", "file", "exists", "--account-name", "intellimanpocfilestest",
+                     "--share-name", "synthetic", "--path", trial + "." + step, "--query", "exists")
+                    for step in ("held", "refused", release, "acquired")])
+
+    def test_unavailable_marker_metadata_is_inconclusive_and_sanitized(self):
+        for result in (RuntimeError("private"), {"unexpected": "private"}):
+            with patch.object(host, "az", side_effect=[result]), patch("builtins.print") as log:
+                probe.markers(TRIAL)
+                log.assert_called_once_with("Marker metadata unavailable. No inference about the failure stage.")
 
     def test_only_the_expected_manual_job_is_started_without_overrides(self):
         with patch.object(host, "read_resource", return_value=definition()), \
