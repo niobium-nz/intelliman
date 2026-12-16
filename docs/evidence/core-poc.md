@@ -225,9 +225,28 @@ Chromium 156 at 360 and 1024 pixels used simulated responses. The page waited fo
 
 The [chooser](https://github.com/niobium-nz/intelliman/pull/70) merged as [94d6b0c](https://github.com/niobium-nz/intelliman/commit/94d6b0c8fca4b98aa7dc5b206ff159def30df054). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49805429312) passed 73 policy checks, six inventory tests and 179 application tests with 1076/1080 authored lines covered. [Docker Hub publication](https://github.com/niobium-nz/intelliman/actions/runs/49805658269) verified all three roles and an anonymous pull of `docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82`. The [TEST host](../development/apphost.md#isolated-test-sender-host) uses that digest.
 
-On 17 December 2026 (New Zealand), the network-isolated Docker lab used the same pinned WAHA application and read-only mounts as the [original handoff check](#isolated-test-sender-host). It requested the Web protocol revision from the successful reader test. Private inventory requests could not start WAHA. Wrong keys, query strings, raw groups and POST were denied. After real unpaired startup the supervisor refused the inventory. The lab then substituted linked responses for the six fixed vendor reads. Two simultaneous requests produced one minimal result and one empty refusal. The peer repeated the checks after handoff. Losing the owner marker or session directory write access still terminated the supervisor.
+On 17 December 2026 (New Zealand), the network-isolated Docker lab used the same pinned WAHA application and read-only mounts as the [original handoff check](#isolated-test-sender-host). The supervisor requested Web revision `2.3000.1059190106` from the [first account's local link](#live-test-reader-and-local-volume-reuse). That account is now Sender A. [Reader B](#live-group-capture-and-verification) used `2.3000.1059312063`. The first revision still needs a live Azure check.
+
+Private inventory requests could not start WAHA. Wrong keys, query strings, raw groups and POST were denied. After real unpaired startup the supervisor refused the inventory. The lab then substituted linked responses for the six fixed vendor reads. Two simultaneous requests produced one minimal result and one empty refusal. The peer repeated the checks after handoff. Losing the owner marker or session directory write access still terminated the supervisor.
 
 The local Bicep 0.49.2 output changed only the Server digest, combined supervisor, choice flag and generator hash. A Kestrel check with simulated settings confirmed anonymous denial on both list and confirmation paths. The [previous Azure validation](https://github.com/niobium-nz/intelliman/actions/runs/49800325022) used disposable inputs and reported the separate web client unavailable. Neither local checks nor template validation prove a live login, pairing, destination authorization or delivery.
+
+The [supervisor integration](https://github.com/niobium-nz/intelliman/pull/71) merged as [8f48200](https://github.com/niobium-nz/intelliman/commit/8f48200e7b10c8ae584a84af87be597933325c69). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49807502194) passed 73 policy checks, six inventory tests and 179 application tests at 1078/1082 authored lines. The [protected TEST run](https://github.com/niobium-nz/intelliman/actions/runs/49807730871/job/153456805044) validated the revised template in West US 2 with synthetic inputs. The separate web client setting remained unavailable. The run created no sender resources. The earlier [operator selection](https://github.com/niobium-nz/intelliman/actions/runs/49792699736/job/153404099471) remains a separate prerequisite.
+
+### Offline NOWEB payload check
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02 · [Local procedure](../development/build-and-run.md#offline-noweb-payload-check)
+
+On 17 December 2026 (New Zealand), three isolated Docker runs exercised WAHA Core 2026.11.1 with Node 24.22.3. To fit local storage, the pinned application, dependencies and Node binary were mounted read-only on a smaller Linux base. No account or session directory was mounted. The test called the vendor chat controller directly with a simulated working session, identity hooks and socket.
+
+| Synthetic input | Observed at the method or simulated socket |
+| --- | --- |
+| Multiline original text | Exact whitespace, Unicode and line breaks arrived with link preview disabled. |
+| Inline PNG and caption | Image bytes, MIME type, filename and original caption matched. No external media fetch occurred. |
+| File without data or URL | The method raised a 422 exception without invoking the socket. |
+| Socket refusal | The text and image methods each propagated the simulated error after one call. |
+
+A separate negative control substituted a different caption at the socket and the check failed as expected. These are local method results. They do not establish access to an HTTP endpoint, actual transport retries, image encoding by WhatsApp or delivery. F02 remains unexecuted against the live group.
 
 ### Local Dispatcher startup wait
 
