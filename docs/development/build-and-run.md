@@ -344,6 +344,20 @@ After pairing, **Load TEST groups** explicitly requests the list. Check the name
 
 **Save private selection** requires a same-origin POST with a choice from the current login and explicit confirmation. The host reads the inventory again. Changes to the sender, group, title, administrator set, posting restriction or displayed details invalidate the choice. On success keep `intelliman-test-destination.txt` private. Its opaque reference is specific to this deployment key. Key rotation requires a new selection. Do not paste the file, group list or QR into chat or source control. Exporting the reference leaves routing disabled. No live delivery uses this file in this step.
 
+## Offline NOWEB payload check
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02 · [Launcher](../../scripts/poc/noweb-payload.sh) · [Experiment](../../scripts/poc/noweb-payload.cjs) · [Results](../evidence/core-poc.md#offline-noweb-payload-check)
+
+From the repository root on Linux AMD64 with Docker, run the following. Docker may need to pull the pinned WAHA image first.
+
+```sh
+bash scripts/poc/noweb-payload.sh
+```
+
+The launcher sends fixed test code to Node on standard input. It disables the container network, runs without root and provides no accounts, secrets or host data. The test uses the vendor chat controller, request types and NOWEB methods with a simulated session manager, hooks and socket. It checks a Unicode text message and an inline PNG with a caption, then checks refusal with a missing file source and simulated socket failures. Do not supply real destinations or attach session storage.
+
+This exercises message construction up to the socket boundary. The lab does not start a WAHA server, exercise HTTP policy, connect to WhatsApp, or confirm a group received anything. F02 still needs an independently paired Azure sender and observed delivery in the approved TEST group.
+
 ## Private operator probe
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F02/F04 and [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · [C# endpoints](../../src/Intelliman.Server/Poc/OperatorProbe.cs) · [offline checks](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs)
