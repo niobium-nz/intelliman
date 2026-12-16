@@ -9,8 +9,8 @@ param wahaKey string
 var location = 'westus2'
 var purpose = 'intelliman-im102-sender'
 var script = loadTextContent('sender.cjs')
-// Protected main 3e81a81, verified anonymous Docker Hub pull in 49796105683.
-var server = 'docker.io/niobiumnz/intelliman@sha256:24252ffd3fae7be71930adaa8b8bc9c0b2524ee21c24c739b2fb0f2cb051cdad'
+// Protected main 94d6b0c, verified anonymous Docker Hub pull in 49805658269.
+var server = 'docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82'
 var vendor = 'docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
 var appName = 'intelliman-sender-test'
 var host = '${appName}.${environment.properties.defaultDomain}'
@@ -151,6 +151,10 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
             }
             {
               name: 'Intelliman__SenderSignIn__Enabled'
+              value: 'true'
+            }
+            {
+              name: 'Intelliman__SenderSignIn__ChooseDestination'
               value: 'true'
             }
             {

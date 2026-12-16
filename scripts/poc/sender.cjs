@@ -18,6 +18,8 @@ const key = randomBytes(32).toString('hex');
 const secret = process.env.INTELLIMAN_OBSERVER;
 const statusPath = '/api/sessions/default';
 const qrPath = '/api/default/auth/qr';
+const destinationsPath = '/api/intelliman/destinations';
+let readingGroups = false;
 let phase = 'idle';
 let runtime;
 let exited;
@@ -87,9 +89,9 @@ async function acquire() {
     await boundedCheck();
 }
 
-async function vendor(path, method = 'GET', data) {
+async function vendor(path, method = 'GET', data, signal = AbortSignal.timeout(3500)) {
     const response = await fetch('http://127.0.0.1:3001' + path, {
-        redirect: 'error', method, signal: AbortSignal.timeout(3500),
+        redirect: 'error', method, signal,
         headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: path === qrPath ? 'image/png' : 'application/json'},
         body: data ? JSON.stringify(data) : undefined
     });
@@ -139,6 +141,8 @@ async function run() {
     runtime = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: 'ignore', env: {
         PATH: process.env.PATH, HOME: '/tmp', PORT: '3001', WAHA_API_KEY: key,
         WHATSAPP_DEFAULT_ENGINE: 'NOWEB', WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata',
+        // Match the Web protocol revision used by the successful independent TEST reader trial.
+        WAHA_NOWEB_WA_VERSION: '2.3000.1059190106',
         WAHA_WORKER_RESTART_SESSIONS: 'False', WHATSAPP_RESTART_ALL_SESSIONS: 'False',
         WAHA_PRINT_QR: 'False', WAHA_DASHBOARD_ENABLED: 'False', WHATSAPP_SWAGGER_ENABLED: 'False'
     }});
@@ -185,7 +189,7 @@ function reply(res, code, data) {
 
 async function handle(req, res) {
     const supplied = Buffer.from(req.headers['x-api-key'] || '');
-    if (req.method !== 'GET' || ![statusPath, qrPath].includes(req.url)
+    if (req.method !== 'GET' || ![statusPath, qrPath, destinationsPath].includes(req.url)
         || supplied.length !== 64 || !timingSafeEqual(supplied, Buffer.from(secret))) return reply(res, 403);
     if (phase === 'idle' && req.url === statusPath) {
         phase = 'starting';
@@ -194,6 +198,23 @@ async function handle(req, res) {
     const status = value => reply(res, 200, {name: 'default', status: value});
     if (phase === 'starting' && req.url === statusPath) return status('STARTING');
     if (phase !== 'ready') return reply(res, 503);
+    if (req.url === destinationsPath) {
+        if (readingGroups) return reply(res, 503);
+        readingGroups = true;
+        try {
+            // One deadline for all six fixed GETs, shorter than the Dispatcher's timeout.
+            const deadline = AbortSignal.timeout(17000);
+            const get = async path => {
+                assert.equal(phase, 'ready');
+                return (await vendor(path, 'GET', undefined, deadline)).json();
+            };
+            const rows = await senderDestinations.observe(get, Buffer.from(secret, 'hex'));
+            if (phase !== 'ready' || deadline.aborted) return reply(res, 503);
+            return reply(res, 200, rows);
+        } finally {
+            readingGroups = false;
+        }
+    }
     const response = await vendor(req.url);
     if (req.url === statusPath) {
         const state = await response.json();
