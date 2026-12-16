@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Manage TEST services or the isolated F06 hosting experiment
+        description: Manage TEST services, F06 hosting or the isolated IM-102 synthetic Files lab
         required: true
         type: choice
         options:
@@ -13,6 +13,8 @@ on:
           - validate-hosting
           - provision-hosting
           - check-hosting
+          - validate-files
+          - run-files
         default: validate
 
 permissions: {}
@@ -71,6 +73,9 @@ jobs:
           if [[ "$OPERATION" == *-hosting ]]; then
             options+=(--include-test-hosting)
             templates+=(hosting)
+          elif [[ "$OPERATION" == *-files ]]; then
+            options+=(--include-test-files)
+            templates=(files)
           fi
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$RUNNER_TEMP/model" --environment TEST "${options[@]}" \
@@ -124,4 +129,8 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          python3 -I scripts/ci/azure_test.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == *-files ]]; then
+            python3 -B -E -s -u scripts/ci/azure_files.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python3 -I scripts/ci/azure_test.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

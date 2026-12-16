@@ -20,7 +20,9 @@ internal static class AppHostEntryPoint
         Owner-confirmed prefix/region: intelliman / westus2. No subscription or account is selected.
         For IM-103 synthetic queue verification, add --include-test-hosting to the intelliman / westus2
         TEST export with --include-preprocessor. It models Container Apps, Dapr and queue scaling.
-        Export alone never deploys hosting or grants access. No WhatsApp runtime is included.
+        For IM-102 synthetic NOWEB storage checks, add --include-test-files to a separate
+        intelliman TEST export in westus2. The manual jobs do not start a WhatsApp session.
+        Export alone never deploys hosting or grants access.
         """;
 
     public static async Task<int> RunAsync(string[] arguments)
