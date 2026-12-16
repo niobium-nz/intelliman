@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Manage TEST services, F06 hosting or the isolated IM-102 synthetic Files lab
+        description: Manage TEST services, F06 hosting, synthetic Files or isolated Sender A observation
         required: true
         type: choice
         options:
@@ -17,6 +17,9 @@ on:
           - run-files
           - validate-guard
           - run-guard
+          - validate-sender
+          - provision-sender
+          - check-sender
         default: validate
 
 permissions: {}
@@ -78,6 +81,9 @@ jobs:
           elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
             options+=(--include-test-files)
             templates=("${OPERATION##*-}")
+          elif [[ "$OPERATION" == *-sender ]]; then
+            options=(--include-test-sender)
+            templates=(sender)
           fi
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$RUNNER_TEMP/model" --environment TEST "${options[@]}" \
@@ -122,7 +128,24 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
+      - name: Validate or create the dedicated read-only TEST sender host
+        if: endsWith(inputs.operation, '-sender')
+        env:
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OPERATION: ${{ inputs.operation }}
+          ATTEMPT: ${{ github.run_attempt }}
+          CLIENT_PRESENT: ${{ secrets.AZURE_OPERATOR_CLIENT_ID != '' }}
+          WEB_CLIENT: ${{ inputs.operation != 'validate-sender' && secrets.AZURE_OPERATOR_CLIENT_ID || '' }}
+          DEPLOYMENT_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          SELECTED_OPERATOR: ${{ inputs.operation == 'provision-sender' && secrets.AZURE_OPERATOR_OBJECT_ID || '' }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_sender.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
+        if: ${{ !endsWith(inputs.operation, '-sender') }}
         env:
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

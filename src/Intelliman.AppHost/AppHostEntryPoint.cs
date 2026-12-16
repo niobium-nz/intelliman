@@ -22,6 +22,8 @@ internal static class AppHostEntryPoint
         TEST export with --include-preprocessor. It models Container Apps, Dapr and queue scaling.
         For IM-102 synthetic NOWEB storage checks, add --include-test-files to a separate
         intelliman TEST export in westus2. The guard jobs run WAHA with an unpaired, stopped session.
+        For IM-102 operator access, add --include-test-sender alone to a separate intelliman TEST
+        export in westus2. It adds a sender with no queue subscription and no send operation.
         Export alone never deploys hosting or grants access.
         """;
 

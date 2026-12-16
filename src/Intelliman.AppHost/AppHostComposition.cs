@@ -106,6 +106,12 @@ internal static class AppHostComposition
             builder.AddBicepTemplateString("intelliman-hosting", template.ReadToEnd());
         }
 
+        if (options.IncludeTestSender)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestSender.bicep")!);
+            builder.AddBicepTemplateString("intelliman-sender", template.ReadToEnd());
+        }
+
         if (options.IncludeTestFiles)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestFiles.bicep")!);

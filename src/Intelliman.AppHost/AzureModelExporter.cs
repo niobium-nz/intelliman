@@ -36,6 +36,12 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
+        if (options.IncludeTestSender)
+        {
+            using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender.cjs")!);
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), await script.ReadToEndAsync());
+        }
+
         if (options.IncludeTestFiles)
         {
             foreach (string name in new[] { "waha-auth.cjs", "waha-runtime.cjs", "waha-session.mjs", "dispatcher-crash.sh" })
@@ -64,7 +70,10 @@ internal static class AzureModelExporter
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
                 : ["Edge", "Dispatcher"],
             SyntheticFilesProbe = options.IncludeTestFiles,
-            Deferred = options.IncludeTestHosting
+            SenderObservation = options.IncludeTestSender,
+            Deferred = options.IncludeTestSender
+                ? new[] { "Group selection", "Sending", "Dapr", "Queue scaling" }
+                : options.IncludeTestHosting
                 ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }
                 : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],
             Templates = templates.Select(template => template.FileName).ToArray()
