@@ -206,15 +206,18 @@ The private selector can call `groupOptions(groups, me)` with the linked reader'
 
 For matching names, provide enough context for the operator to distinguish the intended TEST group, such as its creation date and member count. Leave indistinguishable choices unavailable. Keep group IDs in the controller and use opaque selection tokens tied to both ID and name on the private page. Never expose the roster. The reader checks the selection again on fresh group data before listening. A supplied ID must match the exact name and a unique ID. If the ID is absent, the name must be unique. In both cases exactly one participant must match the reader and have no administrator role.
 
-Once listening, a different member posts `Intelliman text <challenge>` and an original photo captioned `Intelliman photo <challenge>` within four minutes. Use ordinary posts without replies or disappearing media. The reader only makes local GET requests and subscribes to incoming messages. It never calls a send or membership API.
+When the controller receives `LISTENING`, ask a different member to post `Intelliman text <challenge>` and an original photo captioned `Intelliman photo <challenge>` within four minutes. Use ordinary posts without replies or disappearing media. The reader only makes local GET requests and subscribes to incoming messages. It never calls a send or membership API.
 
-Run this pipeline only with the paired container ID in `READER`, the binary path in `DAPRD` and file descriptor 3 supplied by the private controller. Pass the exact name in `group`, the selected ID in `groupId` when available, and a fresh 12-character lowercase hexadecimal challenge in `nonce`. Never enable shell tracing, attach a terminal, save the input or sample to a file, or log either end of the pipe. The pinned vendor WebSocket requires an API key query parameter. The Node process builds that URL internally on container loopback.
+Run the live command with the paired TEST container ID in `READER`, the binary path in `DAPRD` and file descriptor 3 supplied by the private controller. Pass the exact name in `group`, the selected ID in `groupId` when available, and a fresh 12-character lowercase hexadecimal challenge in `nonce`. Never enable shell tracing, attach a terminal, save the input or sample to a file, or log either end of the pipe. The pinned vendor WebSocket requires an API key query parameter. The Node process builds that URL internally on container loopback.
 
 ```bash
 set -euo pipefail
-docker exec -i "$READER" node -e "$(cat scripts/poc/whatsapp-reader.cjs)" f08-reader <&3 |
-  bash scripts/poc/edge-local.sh "$DAPRD" --whatsapp
+bash scripts/poc/edge-local.sh "$DAPRD" --whatsapp-reader "$READER" <&3
 ```
+
+The live command checks Dapr and Azurite and creates the Edge test container before opening the reader. Docker VFS can copy the full image on container creation. The static Dapr binary runs in its own container using the smaller pinned Alpine image already pulled for Redis. The Edge runner still uses the pinned .NET image. The `F08 lab prepared.` message only confirms resource preparation. Wait for the reader’s separate `LISTENING` signal on stderr before showing the prompts.
+
+If preparation fails, check free space on the Docker data filesystem and in tmpfs. If a later step fails, keep the reader volume and use a fresh challenge for the next attempt. The lab discards the samples even after a failure.
 
 The reader forwards only the matching pair. The harness decodes the image in memory, stages the pair in private tmpfs and checks the complete two direct commands, media digest and independent Blob download. Both destinations are `no-send`. The exit trap removes the temporary samples and lab services. Keep only aggregate status and the random run ID. For F08, independently demonstrate that a fresh reader container using the same authentication volume reconnects without another scan. A fixture pass or an unpaired connection check cannot establish this.
 

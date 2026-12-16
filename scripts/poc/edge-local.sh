@@ -2,11 +2,18 @@
 # IM-103 F07 and F08. TEST Edge with TLS Azurite and Dapr on an isolated loopback.
 set -euo pipefail
 mode=${2:---synthetic}
+reader=
+edge=
 unset f07_key
 case "$mode" in
     --synthetic|--whatsapp) ;;
+    --whatsapp-reader)
+        reader=${3:-}
+        [[ $reader =~ ^[a-f0-9]{12,64}$ ]] || { echo 'Expected a paired TEST reader container ID.' >&2; exit 2; }
+        mode=--whatsapp
+        ;;
     --live) f07_key=${SCRAPECREATORS_API_KEY:?Missing provider key} ;;
-    *) echo 'Expected --synthetic, --live or --whatsapp' >&2; exit 2 ;;
+    *) echo 'Expected --synthetic, --live, --whatsapp or --whatsapp-reader' >&2; exit 2 ;;
 esac
 unset SCRAPECREATORS_API_KEY
 private=''
@@ -21,6 +28,8 @@ work=$(mktemp -d)
 containers=()
 # shellcheck disable=SC2329 # Runs via the EXIT trap.
 cleanup() {
+    # A prepared runner may never have started, e.g. when the listener times out.
+    if [[ -n $edge ]]; then docker container rm -f "$edge" >/dev/null 2>&1 || true; fi
     if (( ${#containers[@]} )); then
         docker stop --time 3 "${containers[@]}" >/dev/null || true
     fi
@@ -28,6 +37,7 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM
 # Stage a readable copy for rootless Docker without changing host build permissions.
 cp -R "$tests" "$work/tests"
 chmod -R a+rX "$work/tests"
@@ -65,23 +75,24 @@ containers+=("$broker")
 common+=(--network "container:$broker")
 storage=$(AZURITE_ACCOUNTS="devstoreaccount1:$(cat "$work/azurite-key")" docker run "${common[@]}" \
     --detach --user 1000:1000 --tmpfs /data:rw,noexec,nosuid -e AZURITE_ACCOUNTS \
-    --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
+    --mount "type=bind,source=$work/server.crt,target=/run/server.crt,readonly" \
     --mount type=bind,source="$work/server.key",target=/run/server.key,readonly \
     --entrypoint azurite-blob "$azurite" --location /data --blobHost 127.0.0.1 --blobPort 10443 --silent \
     --cert /run/server.crt --key /run/server.key --skipApiVersionCheck)
 containers+=("$storage")
+# daprd is the checksum-verified static Linux binary. Use the small pinned Alpine
+# image already present for the broker to avoid a second .NET copy on Docker VFS.
 sidecar=$(docker run "${common[@]}" --detach --user 1654:1654 -e DAPR_HOST_IP=127.0.0.1 \
     --mount type=bind,source="$work/daprd",target=/opt/daprd,readonly \
     --mount type=bind,source="$work/components",target=/opt/components,readonly \
-    --entrypoint /opt/daprd "$runtime" --app-id intelliman-edge-test \
+    --entrypoint /opt/daprd "$redis" --app-id intelliman-edge-test \
     --dapr-listen-addresses 127.0.0.1 --resources-path /opt/components --enable-metrics=false)
 containers+=("$sidecar")
 ready() {
-    docker exec "$sidecar" bash -ec '
-        exec 4<>/dev/tcp/127.0.0.1/10443
-        exec 3<>/dev/tcp/127.0.0.1/3500
-        printf "GET /v1.0/healthz/outbound HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3
-        cat <&3' 2>/dev/null | grep -E '^HTTP/1\.[01] 204 ' >/dev/null
+    docker exec "$sidecar" sh -ec '
+        nc -w 2 127.0.0.1 10443 </dev/null >/dev/null
+        printf "GET /v1.0/healthz/outbound HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n" | nc -w 3 127.0.0.1 3500' 2>/dev/null |
+        grep -E '^HTTP/1\.[01] 204 ' >/dev/null
 }
 for _ in {1..30}; do
     if ready; then break; fi
@@ -96,8 +107,6 @@ if [[ $mode == --whatsapp ]]; then
     run_var=INTELLIMAN_F08_LOCAL_RUN
     test "$(stat --file-system --format=%T /dev/shm)" = tmpfs
     private=$(mktemp -d /dev/shm/intelliman-reader.XXXXXXXX)
-    python3 -B scripts/poc/whatsapp_handoff.py capture "$private" "$run"
-    chmod 644 "$private/pair.json"
     common+=(-e INTELLIMAN_F08_VERIFIED_PAIR=1 --mount "type=bind,source=$private/pair.json,target=/run/verified-pair.json,readonly")
 elif [[ $mode == --live ]]; then
     # Wait until the isolated services are ready before spending any credits.
@@ -110,14 +119,37 @@ elif [[ $mode == --live ]]; then
     common+=(-e INTELLIMAN_F07_VERIFIED_PAGE=1 --mount "type=bind,source=$private/sample.json,target=/run/verified-page.json,readonly")
 fi
 
+edge_args=("${common[@]}" --user 1654:1654 -w /tmp -e HOME=/tmp -e SSL_CERT_FILE=/run/server.crt
+    -e "$run_var=$run" -e ASPNETCORE_TEST_CONTENTROOT_INTELLIMAN_SERVER=/tests
+    --mount "type=bind,source=$work/server.crt,target=/run/server.crt,readonly"
+    --mount "type=bind,source=$work/azurite-key,target=/run/azurite-key,readonly"
+    --mount "type=bind,source=$work/tests,target=/tests,readonly"
+    --entrypoint dotnet "$runtime" /tests/Intelliman.Server.Tests.dll --results-directory /tmp/results
+    --filter "FullyQualifiedName=Intelliman.Server.Tests.$test_method")
+
+if [[ $mode == --whatsapp ]]; then
+    # Reserve the runner before asking anyone to post. Docker validates the bind
+    # source on create and resolves it again on start. The handoff uses exclusive create.
+    touch "$private/pair.json"
+    edge=$(docker create "${edge_args[@]}")
+    unlink "$private/pair.json"
+    echo "F08 lab prepared." >&2
+    capture=(python3 -B scripts/poc/whatsapp_handoff.py capture "$private" "$run")
+    if [[ -n $reader ]]; then
+        docker exec -i "$reader" node -e "$(cat scripts/poc/whatsapp-reader.cjs)" f08-reader |
+            "${capture[@]}"
+    else
+        "${capture[@]}"
+    fi
+    chmod 644 "$private/pair.json"
+fi
+
 run_edge() {
-    docker run "${common[@]}" --user 1654:1654 -w /tmp -e HOME=/tmp -e SSL_CERT_FILE=/run/server.crt \
-        -e "$run_var=$run" -e ASPNETCORE_TEST_CONTENTROOT_INTELLIMAN_SERVER=/tests \
-        --mount type=bind,source="$work/server.crt",target=/run/server.crt,readonly \
-        --mount type=bind,source="$work/azurite-key",target=/run/azurite-key,readonly \
-        --mount type=bind,source="$work/tests",target=/tests,readonly \
-        --entrypoint dotnet "$runtime" /tests/Intelliman.Server.Tests.dll --results-directory /tmp/results \
-        --filter "FullyQualifiedName=Intelliman.Server.Tests.$test_method"
+    if [[ -n $edge ]]; then
+        docker start --attach "$edge"
+    else
+        docker run "${edge_args[@]}"
+    fi
 }
 
 if [[ $mode != --synthetic ]]; then
@@ -127,6 +159,7 @@ if [[ $mode != --synthetic ]]; then
         exit 1
     fi
     if [[ $mode == --whatsapp ]]; then
+        edge=  # --rm disposed of the completed runner.
         docker exec "$broker" redis-cli --json XRANGE dispatchpostcommand - + |
             python3 -B scripts/poc/whatsapp_handoff.py verify "$private" "$run"
         test "$(docker exec "$broker" redis-cli XLEN preprocesspostcommand)" = 0
