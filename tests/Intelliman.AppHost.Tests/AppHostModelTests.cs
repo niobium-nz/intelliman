@@ -13,6 +13,61 @@ namespace Intelliman.AppHost.Tests;
 public sealed class AppHostModelTests
 {
     [TestMethod]
+    public async Task SenderExportRequiresDedicatedTestScopeAndContainsOnlyObserverAndIsolatedShareAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im102-sender-");
+        try
+        {
+            string[] args = ["--export-azure-model", folder.FullName, "--environment", "TEST",
+                "--prefix", "intelliman", "--location", "westus2", "--include-test-sender"];
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-test-sender"]));
+            foreach (string option in new[] { "--include-test-files", "--include-test-hosting", "--include-preprocessor" })
+            {
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, option]));
+            }
+
+            foreach ((int index, string value) in new[] { (3, "PROD"), (5, "other"), (7, "eastus") })
+            {
+                string[] invalid = [.. args];
+                invalid[index] = value;
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(invalid));
+            }
+
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+            string template = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "intelliman-sender.bicep"));
+            foreach (string field in new[]
+            {
+                "name: 'intellimansendtest'", "shareQuota: 1", "loadTextContent('sender.cjs')",
+                "activeRevisionsMode: 'Single'", "allowInsecure: false", "targetPort: 8080",
+                "minReplicas: 0", "maxReplicas: 1", "name: 'dispatcher'", "name: 'supervisor'",
+                "name: 'Intelliman__SenderSignIn__Enabled'", "mountPath: '/mnt/sender'"
+            })
+            {
+                StringAssert.Contains(template, field);
+            }
+
+            Assert.AreEqual(3, Regex.Count(template, "@secure"));
+            Assert.AreEqual(1, Regex.Count(template, "volumeMounts:"));
+            Assert.AreEqual(1, Regex.Count(template, "targetPort:"));
+            Assert.AreEqual(2, Regex.Count(template, "@sha256:[0-9a-f]{64}"));
+            Assert.IsFalse(Regex.IsMatch(template, "OperatorProbe|TransportProbe|synthetic|dapr|queue|output "));
+            string script = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender.cjs"));
+            StringAssert.Contains(script, "WAHA_NAMESPACE: 'metadata'");
+            StringAssert.Contains(script, "WAHA_PRINT_QR: 'False'");
+            StringAssert.Contains(script, "listen(3000, '127.0.0.1')");
+            Assert.IsFalse(Regex.IsMatch(script, "sendText|sendImage|/groups|console\\."));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task LocalModelUsesTheSameServerForIndependentDisabledProviderRolesAsync()
     {
         IDistributedApplicationBuilder builder = CreateBuilder();

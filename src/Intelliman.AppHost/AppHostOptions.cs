@@ -8,6 +8,7 @@ internal sealed record AppHostOptions(
     bool IncludePreprocessor = false,
     bool IncludeTestHosting = false,
     bool IncludeTestFiles = false,
+    bool IncludeTestSender = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -21,6 +22,7 @@ internal sealed record AppHostOptions(
         bool includePreprocessor = false;
         bool includeTestHosting = false;
         bool includeTestFiles = false;
+        bool includeTestSender = false;
 
         if (arguments is ["--help"])
         {
@@ -60,6 +62,9 @@ internal sealed record AppHostOptions(
                 case "--include-test-files":
                     includeTestFiles = true;
                     break;
+                case "--include-test-sender":
+                    includeTestSender = true;
+                    break;
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
@@ -75,6 +80,12 @@ internal sealed record AppHostOptions(
             || prefix != "intelliman" || location != "westus2"))
         {
             throw new ArgumentException("--include-test-files requires a separate intelliman TEST export in westus2.");
+        }
+
+        if (includeTestSender && (exportDirectory is null || environment != "TEST" || includeTestHosting || includeTestFiles
+            || includePreprocessor || prefix != "intelliman" || location != "westus2"))
+        {
+            throw new ArgumentException("--include-test-sender requires a separate intelliman TEST export in westus2.");
         }
 
         if (exportDirectory is null)
@@ -117,7 +128,13 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("This directory contains a synthetic TEST Files template. Export to a separate directory.");
         }
 
-        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting, includeTestFiles);
+        if (!includeTestSender && (File.Exists(Path.Combine(destination, "intelliman-sender.bicep"))
+            || File.Exists(Path.Combine(destination, "intelliman-sender.json"))))
+        {
+            throw new ArgumentException("This directory contains a TEST sender template. Export to a separate directory.");
+        }
+
+        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting, includeTestFiles, includeTestSender);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

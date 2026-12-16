@@ -201,6 +201,18 @@ On 17 December 2026 (New Zealand), the [local browser protocol tests](../develop
 
 A separate Chromium 156 check at 360 and 1024 pixels used simulated browser responses. It requested only status before the button press, removed the image when the session became ready and offered sign-in again after denial. These tests used no live account, QR data or Azure login. F02–F05 remain open until the protected Azure trials.
 
+### Isolated TEST sender host
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Host and lab instructions](../development/apphost.md#isolated-test-sender-host)
+
+The [sign-in change](https://github.com/niobium-nz/intelliman/pull/68) merged as [3e81a81](https://github.com/niobium-nz/intelliman/commit/3e81a817b518129586be3f9dcebc0ff7d35f5002). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49795888354) passed 61 policy checks and 177 application tests at 839/843 authored lines. [Docker Hub publication](https://github.com/niobium-nz/intelliman/actions/runs/49796105683) checked all three roles and the anonymous digest pull. The dedicated observer pins `docker.io/niobiumnz/intelliman@sha256:24252ffd3fae7be71930adaa8b8bc9c0b2524ee21c24c739b2fb0f2cb051cdad`.
+
+On 17 December 2026 (New Zealand), isolated Docker runs exercised the supervisor with WAHA NOWEB 2026.11.1 and Node 24.22.3. To fit the local VFS driver the pinned vendor application, dependencies and binary were mounted read-only on a smaller Linux base. Networking was disabled. A substitute mount report let the real supervisor exercise local filesystem operations. Invalid requests left the share unclaimed. The holder created one stopped configuration and requested startup. A waiting peer issued no vendor requests while the holder was active. After the holder exited cleanly, the peer reused the configuration and requested startup without recreating it. No SQLite files appeared in the shared tree. Removing the ownership directory caused the peer to terminate with failure.
+
+During independent review, the first supervisor failed a local control where only the vendor session directory became read-only. Its owner directory remained writable. The corrected guard checks the owner marker and also writes, syncs, reads and removes a temporary file in the actual session directory after creation. In separate fresh runs, changing that directory to read-only and removing the ownership directory each caused a nonzero supervisor exit. These controls cover local failures only.
+
+The offline runtime remained unlinked. This covers local ownership and configuration handoff only. Real SMB behavior, sign-in, pairing, authenticated credential updates, group selection and delivery require separate checks.
+
 ### Local Dispatcher startup wait
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)
