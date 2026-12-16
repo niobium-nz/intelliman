@@ -111,8 +111,8 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("This directory contains a TEST hosting template. Export to a separate directory.");
         }
 
-        if (!includeTestFiles && (File.Exists(Path.Combine(destination, "intelliman-files.bicep"))
-            || File.Exists(Path.Combine(destination, "intelliman-files.json"))))
+        if (!includeTestFiles && new[] { "intelliman-files", "intelliman-guard" }.Any(name =>
+            File.Exists(Path.Combine(destination, name + ".bicep")) || File.Exists(Path.Combine(destination, name + ".json"))))
         {
             throw new ArgumentException("This directory contains a synthetic TEST Files template. Export to a separate directory.");
         }

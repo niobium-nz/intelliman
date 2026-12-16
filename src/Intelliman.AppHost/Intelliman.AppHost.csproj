@@ -19,6 +19,9 @@
     <EmbeddedResource Include="TestHosting.bicep" LogicalName="TestHosting.bicep" />
     <EmbeddedResource Include="TestFiles.bicep" LogicalName="TestFiles.bicep" />
     <EmbeddedResource Include="../../scripts/poc/waha-auth.cjs" LogicalName="waha-auth.cjs" />
+    <EmbeddedResource Include="TestGuard.bicep" LogicalName="TestGuard.bicep" />
+    <EmbeddedResource Include="../../scripts/poc/waha-runtime.cjs" LogicalName="waha-runtime.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/waha-session.mjs" LogicalName="waha-session.mjs" />
     <InternalsVisibleTo Include="Intelliman.AppHost.Tests" />
   </ItemGroup>
 </Project>

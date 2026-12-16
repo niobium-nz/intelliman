@@ -260,6 +260,18 @@ Do not start any of the five jobs separately during the trial. The runner compar
 
 The manual job definitions, binding and small synthetic files remain in TEST for inspection. Idle jobs have no running replicas. Storage and transactions may incur charges. A pass covers this filesystem experiment only. It cannot prove isolation under a network partition, authenticated WAHA ownership, recovery from zero or WhatsApp delivery. Keep the sender unpaired until the runtime and protected operator checks are ready.
 
+## Unpaired runtime on the synthetic share
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [AppHost template](../../src/Intelliman.AppHost/TestGuard.bicep) · [runtime supervisor](../../scripts/poc/waha-runtime.cjs) · [session check](../../scripts/poc/waha-session.mjs)
+
+Use the same isolated `--include-test-files` export. Compile `intelliman-guard.bicep` for a separate pair of manual jobs. In **Azure TEST PoC services**, `validate-guard` checks the existing synthetic share and template without deploying. `run-guard` repeats validation, deploys only those two jobs and runs them together. Leave all other manual jobs idle. There is no ingress, queue, application identity, linked account or additional storage binding.
+
+Each job uses a fresh private WAHA API key and discards both vendor output streams. The first runtime creates and updates a stopped session with history disabled. The second job must be denied ownership while the first is alive. Once the first confirms its session is still stopped, it hides only its own disposable NOWEB directory. The supervisor must detect the missing path and confirm process exit. Only then may it restore storage, check its witness and release ownership.
+
+The successor must recover that stopped configuration with fresh local SQLite metadata. A missing ownership witness must stop the successor and leave its claim intact. Both jobs must refuse a new claim. The check never removes someone else's claim. A fresh trial uses a new directory. If a job fails, inspect the four handoff markers and both executions before retrying.
+
+These faults simulate an inaccessible path and a lost witness. They leave the share online. The jobs do not exercise a network partition, a C# crash in ACA, an authenticated session, queue activation or real delivery.
+
 ## Local WAHA storage loss
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [launcher](../../scripts/poc/waha-guard-local.sh) · [fault injection](../../scripts/poc/test-waha-guard.mjs) · [local observations](../evidence/core-poc.md#local-storage-loss-and-runtime-exit)

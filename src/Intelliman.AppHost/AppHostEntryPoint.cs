@@ -21,7 +21,7 @@ internal static class AppHostEntryPoint
         For IM-103 synthetic queue verification, add --include-test-hosting to the intelliman / westus2
         TEST export with --include-preprocessor. It models Container Apps, Dapr and queue scaling.
         For IM-102 synthetic NOWEB storage checks, add --include-test-files to a separate
-        intelliman TEST export in westus2. The manual jobs do not start a WhatsApp session.
+        intelliman TEST export in westus2. The guard jobs run WAHA with an unpaired, stopped session.
         Export alone never deploys hosting or grants access.
         """;
 

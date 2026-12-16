@@ -38,8 +38,11 @@ internal static class AzureModelExporter
 
         if (options.IncludeTestFiles)
         {
-            using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("waha-auth.cjs")!);
-            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "waha-auth.cjs"), await script.ReadToEndAsync());
+            foreach (string name in new[] { "waha-auth.cjs", "waha-runtime.cjs", "waha-session.mjs" })
+            {
+                using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream(name)!);
+                await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, name), await script.ReadToEndAsync());
+            }
         }
 
         var description = new
