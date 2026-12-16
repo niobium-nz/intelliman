@@ -22,6 +22,7 @@ TENANT, CLIENT, HUMAN, DEPLOYER, IDENTITY = (str(uuid4()) for _ in range(5))
 def app():
     prefix = "Intelliman__SenderSignIn__"
     values = {"AllowedHosts": "localhost;127.0.0.1;" + DOMAIN, "Intelliman__Environment": "TEST",
+              prefix+"ChooseDestination": "true",
               "Intelliman__Role": "Dispatcher", prefix+"Enabled": "true", prefix+"Host": DOMAIN,
               prefix+"TenantId": TENANT, prefix+"ManagedIdentityClientId": IDENTITY}
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
@@ -133,7 +134,7 @@ class SenderTests(unittest.TestCase):
         self.assertRegex(key, r"^[a-f0-9]{64}$")
         self.assertFalse(self.path.exists())
         self.assertEqual(self.requests, ["/health", "/operator/whatsapp/sender", "/operator/whatsapp/sender/status",
-                                         "/operator/whatsapp/sender/qr", "/operator/login"])
+                                         "/operator/whatsapp/sender/qr", "/operator/whatsapp/sender/groups", "/operator/login"])
         for value in [TENANT, HUMAN, CLIENT, IDENTITY, key, DOMAIN]:
             self.assertNotIn(value, output.getvalue())
 
@@ -188,6 +189,8 @@ class SenderTests(unittest.TestCase):
             lambda config, layout: layout["containers"][1].update(args=["--eval", "changed"]),
             lambda config, layout: layout["containers"][0].update(volumeMounts=[{}]),
             lambda config, layout: layout["containers"][0]["env"].append({"name": "OTHER", "value": "true"}),
+            lambda config, layout: next(item for item in layout["containers"][0]["env"]
+                                        if item["name"].endswith("__ChooseDestination")).update(value="false"),
             lambda config, layout: layout["volumes"][0].update(storageName="synthetic"),
         ):
             data = app()

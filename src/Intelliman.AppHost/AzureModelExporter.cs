@@ -38,8 +38,11 @@ internal static class AzureModelExporter
 
         if (options.IncludeTestSender)
         {
+            // The pinned WAHA container runs a single Node command with no mounted application code.
+            using StreamReader inventory = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-destinations.cjs")!);
             using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender.cjs")!);
-            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), await script.ReadToEndAsync());
+            string source = await inventory.ReadToEndAsync() + await script.ReadToEndAsync();
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), source);
         }
 
         if (options.IncludeTestFiles)
@@ -72,7 +75,7 @@ internal static class AzureModelExporter
             SyntheticFilesProbe = options.IncludeTestFiles,
             SenderObservation = options.IncludeTestSender,
             Deferred = options.IncludeTestSender
-                ? new[] { "Group selection", "Sending", "Dapr", "Queue scaling" }
+                ? new[] { "Route activation", "Sending", "Dapr", "Queue scaling" }
                 : options.IncludeTestHosting
                 ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }
                 : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],

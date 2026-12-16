@@ -19,21 +19,37 @@ trap cleanup EXIT
 INTELLIMAN_OBSERVER=$(openssl rand -hex 32)
 export INTELLIMAN_OBSERVER
 
-# Substitute only the Linux mount report in this isolated local test. The deployed script
-# has no bypass. Count completed vendor POST requests without printing the URL or body.
+# Substitute the Linux mount report in this isolated local test. Count completed vendor POST
+# requests without printing the URL or body. Simulate linked inventory only after real startup.
 prelude=$(cat <<'JS'
 const stub = require('node:fs/promises'), original = stub.readFile;
 stub.readFile = (path, ...args) => path === '/proc/self/mountinfo'
     ? Promise.resolve('0 0 0 / /mnt/sender mode - cifs fake share') : original(path, ...args);
 const rawFetch = globalThis.fetch;
 globalThis.fetch = async (...args) => {
+    if (require('node:fs').existsSync('/tmp/synthetic-inventory')) {
+        const path = new URL(args[0]).pathname;
+        const fixtures = {
+            '/api/sessions/default': {name:'default', status:'WORKING'},
+            '/api/sessions/default/me': {id:'100@c.us'},
+            '/api/default/groups': {'101@g.us': {id:'101@g.us', subject:'Lab', announce:false,
+                participants:[{id:'100@c.us',admin:'admin'}, {id:'102@lid',admin:'superadmin'}]}},
+            '/api/default/groups/count': {count:1}
+        };
+        if (args[1]?.method !== 'GET' || !Object.hasOwn(fixtures, path)) throw Error();
+        await stub.appendFile('/tmp/synthetic-inventory', '1');
+        if (path === '/api/default/groups') {
+            await require('node:timers/promises').setTimeout(250);
+        }
+        return Response.json(fixtures[path]);
+    }
     const response = await rawFetch(...args);
     if (args[1]?.method === 'POST' && response.ok) await stub.appendFile('/tmp/test-requests', '1');
     return response;
 };
 JS
 )
-script=$(cat scripts/poc/sender.cjs)
+script=$(cat scripts/poc/sender-destinations.cjs scripts/poc/sender.cjs)
 launch() {
     id=$(docker run -d --network none --log-driver none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
@@ -67,6 +83,11 @@ const get = (path, auth = true, method = 'GET') => fetch('http://127.0.0.1:3000/
             }
         }
         assert.equal((await get('default/auth/qr')).status, 503);
+        assert.equal((await get('intelliman/destinations')).status, 503);
+        assert.equal((await get('intelliman/destinations', false)).status, 403);
+        assert.equal((await get('intelliman/destinations', true, 'POST')).status, 403);
+        assert.equal((await get('intelliman/destinations?raw=true')).status, 403);
+        assert.equal((await get('default/groups')).status, 403);
         assert.equal((await get('sessions/default/start', true, 'POST')).status, 403);
         assert.equal((await get('sessions/default/me')).status, 403);
         if (phase === 'holder') assert.ok(!existsSync(share + '/owner'));
@@ -80,6 +101,22 @@ const get = (path, auth = true, method = 'GET') => fetch('http://127.0.0.1:3000/
         if (existsSync(posts) && readFileSync(posts, 'utf8') === (phase === 'holder' ? '11' : '1')) {
             assert.ok(existsSync(share + '/noweb/default/.waha.session.config.json'));
             assert.ok(!readdirSync(share, {recursive: true}).some(name => name.includes('sqlite')));
+            const inventory = 'intelliman/destinations';
+            assert.equal((await get(inventory)).status, 503);
+            const marker = '/tmp/synthetic-inventory';
+            require('node:fs').writeFileSync(marker, '');
+            const responses = await Promise.all([get(inventory), get(inventory)]);
+            assert.deepEqual(responses.map(result => result.status).sort(), [200,503]);
+            const response = responses.find(result => result.ok);
+            assert.equal(await responses.find(result => !result.ok).text(), '');
+            assert.equal(response.headers.get('cache-control'), 'no-store');
+            const output = await response.text();
+            assert.doesNotMatch(output, /@|participants|phoneNumber|admin/);
+            const rows = JSON.parse(output);
+            assert.equal(rows.length, 1);
+            assert.match(rows[0].binding, /^[0-9a-f]{64}$/);
+            assert.deepEqual({...rows[0], binding:null}, {name:'Lab', size:2, created:null, reason:null, binding:null});
+            assert.equal(readFileSync(marker, 'utf8'), '111111');
             return;
         }
         await wait(250);
@@ -102,4 +139,4 @@ test "$(docker wait "$holder")" = 0
 check "$peer" restored
 check "$peer" "$fault"
 test "$(timeout 12 docker wait "$peer")" = 1
-echo "PASS — network disabled, denied requests, exclusive startup, fresh WAHA reuse of stopped configuration and $fault fault."
+echo "PASS — isolated startup and handoff, denied requests, synthetic inventory after real WAHA startup and $fault fault."

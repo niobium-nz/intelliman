@@ -16,9 +16,9 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "de067401c76423632c874edee2f08615f7ccc4f91f563fe3f00819f22695650d")
-SCRIPT = "e78babdba6c6bf64eba1445c12881833ec097579b26bb9ada345dfdfc0d787a0"
-SERVER = "docker.io/niobiumnz/intelliman@sha256:24252ffd3fae7be71930adaa8b8bc9c0b2524ee21c24c739b2fb0f2cb051cdad"
+TEMPLATE = ("sender", "0055adf40ea8e260e8c9b8013f5d0e30e0d48bc9850c03b70eaf5ae88bbde78c")
+SCRIPT = "bdef617cb667a78ae30bca3e9df9961755ccb012779da4f63cc51ef5acb7f983"
+SERVER = "docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82"
 VENDOR = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 APP = "intelliman-sender-test"
 RESOURCE = "Microsoft.App/containerApps/" + APP
@@ -112,6 +112,7 @@ def check_app(item, scope, domain, identity):
             "Unexpected WAHA supervisor.")
     prefix = "Intelliman__SenderSignIn__"
     values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
+              prefix+"ChooseDestination": "true",
               "AllowedHosts": "localhost;127.0.0.1;" + domain, prefix+"Enabled": "true", prefix+"Host": domain,
               prefix+"TenantId": os.environ["EXPECTED_TENANT"], prefix+"ManagedIdentityClientId": identity}
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
@@ -145,7 +146,7 @@ def check_https(domain, tenant, client):
         if attempt == 9:
             raise RuntimeError("Sender HTTPS health unavailable.")
         time.sleep(6)
-    for path in ("", "/status", "/qr"):
+    for path in ("", "/status", "/qr", "/groups"):
         status, headers, body = get(domain, "/operator/whatsapp/sender" + path)
         require(status == 403 and not body and "no-store" in headers.get("Cache-Control", ""),
                 "Unexpected anonymous sender response.")

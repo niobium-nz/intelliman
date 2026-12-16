@@ -43,7 +43,8 @@ public sealed class AppHostModelTests
                 "name: 'intellimansendtest'", "shareQuota: 1", "loadTextContent('sender.cjs')",
                 "activeRevisionsMode: 'Single'", "allowInsecure: false", "targetPort: 8080",
                 "minReplicas: 0", "maxReplicas: 1", "name: 'dispatcher'", "name: 'supervisor'",
-                "name: 'Intelliman__SenderSignIn__Enabled'", "mountPath: '/mnt/sender'"
+                "name: 'Intelliman__SenderSignIn__Enabled'", "mountPath: '/mnt/sender'",
+                "name: 'Intelliman__SenderSignIn__ChooseDestination'"
             })
             {
                 StringAssert.Contains(template, field);
@@ -57,8 +58,13 @@ public sealed class AppHostModelTests
             string script = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender.cjs"));
             StringAssert.Contains(script, "WAHA_NAMESPACE: 'metadata'");
             StringAssert.Contains(script, "WAHA_PRINT_QR: 'False'");
+            StringAssert.Contains(script, "WAHA_NOWEB_WA_VERSION: '2.3000.1059190106'");
             StringAssert.Contains(script, "listen(3000, '127.0.0.1')");
-            Assert.IsFalse(Regex.IsMatch(script, "sendText|sendImage|/groups|console\\."));
+            StringAssert.Contains(script, "senderDestinations.observe(");
+            StringAssert.Contains(script, "'/api/intelliman/destinations'");
+            CollectionAssert.AreEquivalent(new[] { "/api/default/groups", "/api/default/groups/count" },
+                Regex.Matches(script, "'([^']*/groups[^']*)'").Select(match => match.Groups[1].Value).ToArray());
+            Assert.IsFalse(Regex.IsMatch(script, "sendText|sendImage|/participants|/join|/leave|console\\."));
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
         }
         finally
