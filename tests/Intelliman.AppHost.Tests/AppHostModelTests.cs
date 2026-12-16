@@ -238,6 +238,19 @@ public sealed class AppHostModelTests
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
             File.Move(target, Path.ChangeExtension(target, ".json"));
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            File.Delete(Path.ChangeExtension(target, ".json"));
+            string guard = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "intelliman-guard.bicep"));
+            StringAssert.Contains(guard, "loadTextContent('waha-runtime.cjs')");
+            StringAssert.Contains(guard, "loadTextContent('waha-session.mjs')");
+            StringAssert.Contains(guard, "triggerType: 'Manual'");
+            StringAssert.Contains(guard, "storages@2025-07-01' existing");
+            Assert.IsFalse(guard.Contains("listKeys", StringComparison.OrdinalIgnoreCase));
+            Assert.IsFalse(guard.Contains("ingress:", StringComparison.OrdinalIgnoreCase));
+            string runtime = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "waha-runtime.cjs"));
+            StringAssert.Contains(runtime, "stdio: 'ignore'");
+            string check = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "waha-session.mjs"));
+            StringAssert.Contains(check, "start: false");
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
         }
         finally
         {

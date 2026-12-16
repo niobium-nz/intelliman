@@ -5,8 +5,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const phase = process.argv[2];
 const api = 'http://127.0.0.1:3000/api/';
-const metadata = '/app/.sessions/metadata/';
-const sessions = '/app/.sessions/noweb/';
+const root = process.env.WAHA_LOCAL_STORE_BASE_DIR || '/app/.sessions';
+const metadata = root + '/metadata/';
+const sessions = root + '/noweb/';
 const headers = {'X-Api-Key': process.env.WAHA_API_KEY, 'Content-Type': 'application/json'};
 
 async function request(path, method = 'GET', body) {

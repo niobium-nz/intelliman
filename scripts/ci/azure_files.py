@@ -11,6 +11,9 @@ from azure_test import require
 
 TEMPLATE = ("files", "35a6549f3b1e1e29ce17029d046cd31c9a8622871fa184fbabd5f11811e81baa")
 PROBE = "0282bfed8deccc72c3a7790beebd17e1b8d04d145f04864a89ad75a18d79a6c3"
+GUARD = ("guard", "b3f5c14d59c6643a699ec4d43489089671d803326bef5d88f13756df1f25abc2")
+RUNTIME = "716b1d1b245119b8b51ac92c208906e9fe1c1e21415b0d93c9a66003c309d27d"
+SESSION = "50eaaf52ae3e2b0fd99bc538e156154cdcfb5e4e47ea21c3580051fe565b0141"
 FIRST_TRIAL = "8996f7ad-eeca-4b56-af25-77533848d992"
 IMAGE = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 ACCOUNT = "intellimanpocfilestest"
@@ -18,12 +21,13 @@ STORAGE = "Microsoft.Storage/storageAccounts/" + ACCOUNT
 MOUNT = host.ENVIRONMENT + "/storages/im102-synthetic"
 PURPOSE = "intelliman-im102-synthetic"
 PHASES = ("seed", "update", "verify", "owner", "peer")
+GUARD_PHASES = ("holder", "successor")
 TERMINAL = ("Succeeded", "Failed", "Stopped", "Degraded")
 API = "2024-01-01"
 
 
 def job(scope, phase):
-    require(phase in PHASES, "Invalid probe phase.")
+    require(phase in PHASES + GUARD_PHASES, "Invalid probe phase.")
     return scope + "Microsoft.App/jobs/intelliman-files-" + phase + "-test"
 
 
@@ -68,6 +72,13 @@ def check_mount(item):
             and binding["accessMode"] == "ReadWrite", "Unexpected environment storage binding.")
 
 
+def check_lab(scope):
+    check_storage(scope)
+    share = host.read_resource(scope + STORAGE + "/fileServices/default/shares/synthetic", API)["properties"]
+    require(share["enabledProtocols"] == "SMB" and share["shareQuota"] == 1, "Unexpected TEST share.")
+    check_mount(host.read_resource(scope + MOUNT, host.APP_VERSION))
+
+
 def markers(trial):
     # Only metadata on the dedicated synthetic account, after scope and ownership checks.
     # Never request key output or list/open files. The CLI handles storage authentication internally.
@@ -93,7 +104,7 @@ def preflight(scope):
     for storage in items(scope + host.ENVIRONMENT + "/storages"):
         if storage["id"].lower() == (scope + MOUNT).lower():
             check_mount(storage)
-    for phase in PHASES:
+    for phase in PHASES + GUARD_PHASES:
         resource = job(scope, phase)
         if resource.lower() in occupied:
             tagged(host.read_resource(resource, host.APP_VERSION))
@@ -120,9 +131,10 @@ def check_job(item, environment, phase, trial):
     require(volume["name"] == mount["volumeName"] == "synthetic" and volume["storageType"] == "AzureFile"
             and volume["storageName"] == "im102-synthetic" and mount["mountPath"] == "/mnt/synthetic"
             and not mount.get("subPath"), "Unexpected probe volume.")
+    scripts = [RUNTIME, SESSION] if phase in GUARD_PHASES else [PROBE]
     require(container["image"] == IMAGE and container["command"] == ["/usr/local/bin/node"]
-            and len(container["args"]) == 2 and container["args"][0] == "--eval"
-            and hashlib.sha256(container["args"][1].encode()).hexdigest() == PROBE
+            and container["args"][:1] == ["--eval"]
+            and [hashlib.sha256(arg.encode()).hexdigest() for arg in container["args"][1:]] == scripts
             and len(container["env"]) == 2 and all(not e.get("secretRef") for e in container["env"])
             and {e["name"]: e["value"] for e in container["env"]} == {
                 "INTELLIMAN_FILES_PHASE": phase, "INTELLIMAN_STORAGE_FIXTURE": trial},
@@ -177,28 +189,45 @@ def exercise(scope, trial):
     require(writes and held and handed_off, "Synthetic Azure Files proof incomplete. Do not pair a sender.")
 
 
+def exercise_guard(scope, trial):
+    holder = start(scope, "holder", trial)
+    successor = start(scope, "successor", trial)
+    first = finish("holder", holder)
+    second = finish("successor", successor)
+    if not (first and second):
+        markers(trial)
+        raise RuntimeError("Unpaired runtime guard incomplete. Do not pair a sender.")
+    print("PASS — live unpaired holder refused overlap and exited after synthetic storage path loss.")
+    print("PASS — successor restored STOPPED configuration and exited after witness loss. Takeover refused.")
+
+
 def run(operation, directory):
-    require(operation in ("validate-files", "run-files"), "Unknown TEST Files operation.")
-    host.template(directory, TEMPLATE)
+    require(operation in ("validate-files", "run-files", "validate-guard", "run-guard"),
+            "Unknown TEST Files operation.")
+    guard = operation.endswith("-guard")
+    spec = GUARD if guard else TEMPLATE
+    host.template(directory, spec)
     scope = host.checked_scope()
     preflight(scope)
-    options = host.validate(directory, TEMPLATE)
-    if operation == "validate-files":
+    if guard:
+        check_lab(scope)
+    options = host.validate(directory, spec)
+    if operation.startswith("validate-"):
         print("Validation only. No deployment or job start requested.")
         return
     preflight(scope)
-    host.template(directory, TEMPLATE)
-    print("Deploying the isolated synthetic Azure Files lab in TEST.", flush=True)
+    host.template(directory, spec)
+    print(f"Deploying isolated TEST template {spec[0]}.", flush=True)
     trial = str(uuid4())
     result = host.az("deployment", "group", "create", *options, "--parameters", "trial=" + trial)["properties"]
     require(result["provisioningState"] == "Succeeded", "Files deployment failed.")
-    check_storage(scope)
-    share = host.read_resource(scope + STORAGE + "/fileServices/default/shares/synthetic", API)["properties"]
-    require(share["enabledProtocols"] == "SMB" and share["shareQuota"] == 1, "Unexpected TEST share.")
-    check_mount(host.read_resource(scope + MOUNT, host.APP_VERSION))
+    check_lab(scope)
     print(f"PASS — isolated 1 GiB SMB quota and TEST environment binding. Synthetic trial {trial}.")
-    markers(FIRST_TRIAL)
-    exercise(scope, trial)
+    if guard:
+        exercise_guard(scope, trial)
+    else:
+        markers(FIRST_TRIAL)
+        exercise(scope, trial)
 
 
 if __name__ == "__main__":

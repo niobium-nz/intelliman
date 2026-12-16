@@ -156,3 +156,53 @@ class AzureFilesTests(unittest.TestCase):
             launch.return_value.returncode = 1
             with self.assertRaisesRegex(RuntimeError, "Start failed"):
                 probe.start(SCOPE, "seed", TRIAL)
+
+    def test_guard_requires_existing_lab_and_separate_reviewed_template(self):
+        with self.assertRaises(FileNotFoundError):
+            probe.run("validate-guard", self.directory)
+        (self.directory / "intelliman-guard.json").write_bytes(b"guard")
+        with patch.object(probe, "GUARD", ("guard", hashlib.sha256(b"guard").hexdigest())), \
+                patch.object(probe, "check_lab") as lab, patch.object(probe, "preflight"), \
+                patch.object(host, "validate") as validate, patch.object(host, "az") as deploy, \
+                patch.object(probe, "exercise_guard") as guard, patch.object(probe, "exercise") as files:
+            validate.return_value = []
+            lab.side_effect = RuntimeError("missing")
+            with self.assertRaisesRegex(RuntimeError, "missing"):
+                probe.run("run-guard", self.directory)
+            validate.assert_not_called()
+            lab.side_effect = None
+            probe.run("validate-guard", self.directory)
+            validate.assert_called_once_with(self.directory, probe.GUARD)
+            deploy.assert_not_called()
+            deploy.return_value = {"properties": {"provisioningState": "Succeeded"}}
+            probe.run("run-guard", self.directory)
+            self.assertEqual(lab.call_count, 4)
+            guard.assert_called_once()
+            files.assert_not_called()
+
+    def test_guard_accepts_only_pinned_runtime_and_stopped_session_checker(self):
+        item = definition("holder")
+        container = item["properties"]["template"]["containers"][0]
+        with patch.object(probe, "RUNTIME", hashlib.sha256(b"runtime").hexdigest()), \
+                patch.object(probe, "SESSION", hashlib.sha256(b"check").hexdigest()):
+            for scripts in (["fixture"], ["runtime"], ["runtime", "other"], ["check", "runtime"]):
+                container["args"] = ["--eval", *scripts]
+                with self.assertRaisesRegex(RuntimeError, "Unexpected image"):
+                    probe.check_job(item, SCOPE + host.ENVIRONMENT, "holder", TRIAL)
+            container["args"] = ["--eval", "runtime", "check"]
+            probe.check_job(item, SCOPE + host.ENVIRONMENT, "holder", TRIAL)
+
+    def test_guard_requires_success_by_both_jobs(self):
+        for first, second in ((False, True), (True, False), (True, True)):
+            with patch.object(probe, "start", side_effect=["first", "second"]) as start, \
+                    patch.object(probe, "finish", side_effect=[first, second]) as finish, \
+                    patch.object(probe, "markers") as markers:
+                if first and second:
+                    probe.exercise_guard(SCOPE, TRIAL)
+                    markers.assert_not_called()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "guard incomplete"):
+                        probe.exercise_guard(SCOPE, TRIAL)
+                    markers.assert_called_once_with(TRIAL)
+                self.assertEqual([c.args[1] for c in start.call_args_list], ["holder", "successor"])
+                self.assertEqual([c.args[1] for c in finish.call_args_list], ["first", "second"])

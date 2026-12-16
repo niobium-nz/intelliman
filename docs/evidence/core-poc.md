@@ -230,7 +230,16 @@ On 16 December 2026 (New Zealand) the [storage test](../../scripts/poc/waha-auth
 | Seed, update, verify | Three fresh jobs succeeded. The runner first observed success after 40.1, 39.8 and 34.1 seconds respectively. The [pinned script](https://github.com/niobium-nz/intelliman/blob/2492b8e596aef7f8b86677767ce8a20a75235d66/scripts/poc/waha-auth.cjs) exercised NOWEB 2026.11.1 with Node 24.22.3. The vendor repositories wrote and reopened synthetic configuration, credentials and keys, including deletion of a retired key. Each job used fresh SQLite metadata off the share. |
 | Owner and peer | Both jobs failed. The runner observed those failures after 211.6 and 210.8 seconds. It started both before waiting for the owner, then checked the peer. These are polling observations, not individual execution times. The file-lock experiment did not establish exclusion and handoff. The statuses alone cannot distinguish overlapping ownership from a failed marker exchange. |
 
-The first trial exercised vendor storage modules and a separate `flock` experiment. No WAHA messaging session started. No linked credentials, operator access, queue publication or delivery were tested. Keep F03 and F04 open. A fresh trial uses exclusive directory creation and refuses abandoned claims. Normal release and recovery after abrupt failure need separate evidence before authentication.
+The first trial exercised vendor storage modules and a separate `flock` experiment. A [later check](https://github.com/niobium-nz/intelliman/actions/runs/49770739785/job/153328984865) found the original `held` marker. The `refused`, `releasing` and `acquired` markers were absent. We cannot confirm that the peer was refused or identify why it never recorded refusal.
+
+**Directory handoff passed on the synthetic share.** [PR #63](https://github.com/niobium-nz/intelliman/pull/63) merged at [d4db5e3](https://github.com/niobium-nz/intelliman/commit/d4db5e3c838f8946b8b36ab64612f10b5a08c170). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49770553215) passed 51 policy and 136 application tests with 542/546 lines covered. [Trial f980a614-08fe-49b7-9112-1d85892a4ef4](https://github.com/niobium-nz/intelliman/actions/runs/49770739785) ran five fresh manual jobs against the same SMB binding with a new directory.
+
+| Phase | Runner observation |
+| --- | --- |
+| Seed, update, verify | All succeeded after 32.9, 41.1 and 46.7 seconds of observation respectively. The vendor storage checks passed again. Both fresh processes refused a separate abandoned directory claim. |
+| Owner and peer | Both succeeded after 41.6 and 40.8 seconds of observation. Exclusive directory creation refused the peer while the first claim was held. Only after a clean release could the peer claim and release the same path. |
+
+The two trials used synthetic records only. Neither started a WAHA server or used a linked session. An abandoned claim prevents automatic replacement. Never clear it while an earlier runtime could still operate. Keep F03 and F04 open pending [runtime checks](../development/build-and-run.md#unpaired-runtime-on-the-synthetic-share), protected operator access, verified real updates, ownership through replacement and authenticated recovery from zero.
 
 ### Local storage loss and runtime exit
 
