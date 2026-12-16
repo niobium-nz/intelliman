@@ -3,6 +3,9 @@ param trial string = newGuid()
 
 var probe = loadTextContent('waha-runtime.cjs')
 var session = loadTextContent('waha-session.mjs')
+var dispatcher = loadTextContent('dispatcher-crash.sh')
+// Protected main 68e408a, anonymous digest pull checked in run 49775768165.
+var server = 'docker.io/niobiumnz/intelliman@sha256:99ad9d0309a35392849e5c8db7413f5b9dc41db6b676db383a0ae8d65ff102b5'
 var phases = [
   'holder'
   'successor'
@@ -47,6 +50,10 @@ resource jobs 'Microsoft.App/jobs@2025-07-01' = [for phase in phases: {
           storageType: 'AzureFile'
           storageName: mount.name
         }
+        {
+          name: 'control'
+          storageType: 'EmptyDir'
+        }
       ]
       containers: [
         {
@@ -76,6 +83,35 @@ resource jobs 'Microsoft.App/jobs@2025-07-01' = [for phase in phases: {
             {
               volumeName: 'synthetic'
               mountPath: '/mnt/synthetic'
+            }
+            {
+              volumeName: 'control'
+              mountPath: '/mnt/test-control'
+            }
+          ]
+        }
+        {
+          name: 'dispatcher'
+          image: server
+          command: ['/bin/bash']
+          args: [
+            '-c'
+            dispatcher
+          ]
+          env: [
+            {
+              name: 'INTELLIMAN_FILES_PHASE'
+              value: phase
+            }
+          ]
+          resources: {
+            cpu: json('0.25')
+            memory: '0.5Gi'
+          }
+          volumeMounts: [
+            {
+              volumeName: 'control'
+              mountPath: '/mnt/test-control'
             }
           ]
         }

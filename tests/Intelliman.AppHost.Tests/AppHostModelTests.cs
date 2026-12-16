@@ -242,6 +242,13 @@ public sealed class AppHostModelTests
             string guard = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "intelliman-guard.bicep"));
             StringAssert.Contains(guard, "loadTextContent('waha-runtime.cjs')");
             StringAssert.Contains(guard, "loadTextContent('waha-session.mjs')");
+            StringAssert.Contains(guard, "loadTextContent('dispatcher-crash.sh')");
+            StringAssert.Contains(guard, "storageType: 'EmptyDir'");
+            StringAssert.Contains(guard, "name: 'dispatcher'");
+            StringAssert.Contains(guard, "docker.io/niobiumnz/intelliman@sha256:");
+            string dispatcher = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "dispatcher-crash.sh"));
+            StringAssert.Contains(dispatcher, "ASPNETCORE_URLS=http://127.0.0.1:8080");
+            StringAssert.Contains(dispatcher, "Intelliman__Role=Dispatcher");
             StringAssert.Contains(guard, "triggerType: 'Manual'");
             StringAssert.Contains(guard, "storages@2025-07-01' existing");
             Assert.IsFalse(guard.Contains("listKeys", StringComparison.OrdinalIgnoreCase));

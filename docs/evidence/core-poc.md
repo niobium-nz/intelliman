@@ -239,7 +239,26 @@ The first trial exercised vendor storage modules and a separate `flock` experime
 | Seed, update, verify | All succeeded after 32.9, 41.1 and 46.7 seconds of observation respectively. The vendor storage checks passed again. Both fresh processes refused a separate abandoned directory claim. |
 | Owner and peer | Both succeeded after 41.6 and 40.8 seconds of observation. Exclusive directory creation refused the peer while the first claim was held. Only after a clean release could the peer claim and release the same path. |
 
-The two trials used synthetic records only. Neither started a WAHA server or used a linked session. An abandoned claim prevents automatic replacement. Never clear it while an earlier runtime could still operate. Keep F03 and F04 open pending [runtime checks](../development/build-and-run.md#unpaired-runtime-on-the-synthetic-share), protected operator access, verified real updates, ownership through replacement and authenticated recovery from zero.
+The two trials used synthetic records only. Neither started a WAHA server or used a linked session. An abandoned claim prevents automatic replacement. Never clear it while an earlier runtime could still operate.
+
+### Unpaired runtime on Azure Files
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · 16 December 2026, New Zealand · [Procedure](../development/build-and-run.md#unpaired-runtime-on-the-synthetic-share)
+
+[PR #64](https://github.com/niobium-nz/intelliman/pull/64) merged at [68e408a](https://github.com/niobium-nz/intelliman/commit/68e408a9458ee5735d8076571648720c7427fec9). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49773814151) passed 54 policy and 136 application tests with 545/549 lines covered. [Azure trial 5510a470-de73-4105-a412-018391ef9421](https://github.com/niobium-nz/intelliman/actions/runs/49774025425/job/153340178382) passed both manual jobs on the synthetic share. The [original supervisor](https://github.com/niobium-nz/intelliman/blob/68e408a9458ee5735d8076571648720c7427fec9/scripts/poc/waha-runtime.cjs) ran WAHA NOWEB 2026.11.1 and Node 24.22.3 without a C# process.
+
+The holder refused overlap, detected loss of its synthetic storage path and confirmed WAHA exit. After storage returned, it checked the witness and released ownership. The successor recovered the updated stopped configuration with fresh metadata. It detected a lost witness, stopped WAHA and left the claim intact. Both jobs refused another claim. The runner observed success after 55.2 and 53.8 seconds respectively. Those intervals cover observation of each whole job. No duration for WAHA shutdown alone was measured. The share stayed online.
+
+### Dispatcher failure with an unpaired WAHA process
+
+The [public image workflow](https://github.com/niobium-nz/intelliman/actions/runs/49775768165) built the Server at `68e408a`, checked all three isolated roles and compared the anonymously pulled image with the tested image ID. A second anonymous Docker pull confirmed the same ID and passed the three role checks.
+
+- Image `docker.io/niobiumnz/intelliman@sha256:99ad9d0309a35392849e5c8db7413f5b9dc41db6b676db383a0ae8d65ff102b5`
+- Linux AMD64 image ID `sha256:378041329bb095f010bb21a9b5ac107d35404cfab000f714d436f21b2b0304d6`
+
+Two network-isolated local rehearsals passed with opposite startup orders. Docker VFS ran out of space during an earlier setup. The successful runs mounted the published Server files, its .NET runtime and the vendor application files read-only in four lightweight containers. Each Dispatcher shared loopback with its own WAHA supervisor. The successor-first run used the scripts extracted from the compiled AppHost template.
+
+While the first Dispatcher was down, the second job still could not take the claim. The restarted Dispatcher observed the same stopped session. Before and after WAHA availability, HTTP health was available and the protected status and QR routes reported unavailable. While stopped, the session returned `STOPPED` and QR requests returned 409. The observer denied anonymous QR access. No QR was issued. The lab used private random test credentials only. Keep F03 and F04 open for the Azure Dispatcher trial, protected human access, real credential writes, ownership through replacement and authenticated recovery from zero.
 
 ### Local storage loss and runtime exit
 

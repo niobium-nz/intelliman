@@ -38,7 +38,7 @@ internal static class AzureModelExporter
 
         if (options.IncludeTestFiles)
         {
-            foreach (string name in new[] { "waha-auth.cjs", "waha-runtime.cjs", "waha-session.mjs" })
+            foreach (string name in new[] { "waha-auth.cjs", "waha-runtime.cjs", "waha-session.mjs", "dispatcher-crash.sh" })
             {
                 using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream(name)!);
                 await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, name), await script.ReadToEndAsync());
