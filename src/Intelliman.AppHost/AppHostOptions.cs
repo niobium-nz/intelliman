@@ -7,6 +7,7 @@ internal sealed record AppHostOptions(
     string? Location = null,
     bool IncludePreprocessor = false,
     bool IncludeTestHosting = false,
+    bool IncludeTestFiles = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -19,6 +20,7 @@ internal sealed record AppHostOptions(
         string? location = null;
         bool includePreprocessor = false;
         bool includeTestHosting = false;
+        bool includeTestFiles = false;
 
         if (arguments is ["--help"])
         {
@@ -55,6 +57,9 @@ internal sealed record AppHostOptions(
                 case "--include-test-hosting":
                     includeTestHosting = true;
                     break;
+                case "--include-test-files":
+                    includeTestFiles = true;
+                    break;
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
@@ -64,6 +69,12 @@ internal sealed record AppHostOptions(
             || prefix != "intelliman" || location != "westus2"))
         {
             throw new ArgumentException("--include-test-hosting requires an Azure export with --environment TEST --include-preprocessor --prefix intelliman --location westus2.");
+        }
+
+        if (includeTestFiles && (exportDirectory is null || environment != "TEST" || includeTestHosting
+            || prefix != "intelliman" || location != "westus2"))
+        {
+            throw new ArgumentException("--include-test-files requires a separate intelliman TEST export in westus2.");
         }
 
         if (exportDirectory is null)
@@ -100,7 +111,13 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("This directory contains a TEST hosting template. Export to a separate directory.");
         }
 
-        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting);
+        if (!includeTestFiles && (File.Exists(Path.Combine(destination, "intelliman-files.bicep"))
+            || File.Exists(Path.Combine(destination, "intelliman-files.json"))))
+        {
+            throw new ArgumentException("This directory contains a synthetic TEST Files template. Export to a separate directory.");
+        }
+
+        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting, includeTestFiles);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

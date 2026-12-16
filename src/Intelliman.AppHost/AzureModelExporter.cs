@@ -36,6 +36,12 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
+        if (options.IncludeTestFiles)
+        {
+            using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("waha-auth.cjs")!);
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "waha-auth.cjs"), await script.ReadToEndAsync());
+        }
+
         var description = new
         {
             Scope = "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
@@ -54,6 +60,7 @@ internal static class AzureModelExporter
             IndependentRoles = options.IncludePreprocessor
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
                 : ["Edge", "Dispatcher"],
+            SyntheticFilesProbe = options.IncludeTestFiles,
             Deferred = options.IncludeTestHosting
                 ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }
                 : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],

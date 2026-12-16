@@ -237,6 +237,26 @@ The phases seed the fixture, test a read-only mount, update it after restoring w
 
 Before using the Azure sender with real credentials, keep raw WAHA output out of all logs, including live console access. Check the selected share can accept changes while its owner holds the lock. On loss of storage or ownership, stop the runtime and refuse a competing owner until the previous process has been fenced. Validate this behavior on the target share with disposable data first.
 
+## Synthetic Azure Files check
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03/F04 · [AppHost template](../../src/Intelliman.AppHost/TestFiles.bicep) · [job runner](../../scripts/ci/azure_files.py) · [workflow](../../.github/workflows/azure-test-services.yml)
+
+Use the protected `main` branch and the GitHub `test` environment. The existing TEST Container Apps environment must be available. No WhatsApp account, queue grant or additional GitHub secret is used. To inspect the separate export locally after a Release build, use a fresh output directory and Linux Bicep 0.49.2.
+
+```sh
+dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+  --export-azure-model ./artifacts/files --environment TEST --prefix intelliman \
+  --location westus2 --include-test-files
+bicep build ./artifacts/files/intelliman-files.bicep --no-restore
+```
+
+1. Select `validate-files` in **Azure TEST PoC services** for provider validation only. The runner checks the compiled template hash, Azure scope, environment and existing resource names. An unrelated or active target stops the run.
+2. Select `run-files` to repeat validation and deploy only the synthetic resources. The separate Standard LRS account `intellimanpocfilestest` has one 1 GiB quota SMB share. The environment obtains its key inside Resource Manager. The application media account keeps shared keys disabled. Never use this lab share for a linked session.
+3. Three manual Consumption jobs run the pinned NOWEB storage code on fresh filesystems. A random directory on the mount backs only the NOWEB namespace. The seed, update and verify jobs check configuration, credential replacement, key creation and removal, with fresh SQLite metadata off the share. The cloud test uses ordinary vendor writes. The extra open-file and repair experiments run only locally.
+4. Two more jobs contend for one file. The owner holds an exclusive lock until the peer confirms refusal. The peer must then acquire the lock and signal the owner. The runner requires a fresh successful execution for each phase. Inspect the job history before retrying a timeout. Jobs have no schedule or automatic retries. A new run uses a new directory.
+
+The manual job definitions, binding and small synthetic files remain in TEST for inspection. Idle jobs have no running replicas. Storage and transactions may incur charges. A pass covers this filesystem experiment only. It cannot prove isolation under a network partition, authenticated WAHA ownership, recovery from zero or WhatsApp delivery. Keep the sender unpaired until the runtime and protected operator checks are ready.
+
 ## Local WAHA storage loss
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [launcher](../../scripts/poc/waha-guard-local.sh) · [fault injection](../../scripts/poc/test-waha-guard.mjs) · [local observations](../evidence/core-poc.md#local-storage-loss-and-runtime-exit)

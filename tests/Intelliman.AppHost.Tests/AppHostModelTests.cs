@@ -193,6 +193,59 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task SyntheticFilesExportRequiresIsolatedTargetAndContainsOnlyManualJobsAsync()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("im102-");
+        try
+        {
+            string[] args = ["--export-azure-model", directory.FullName, "--environment", "TEST", "--prefix",
+                "intelliman", "--location", "westus2"];
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-test-files"]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
+                [.. args, "--include-test-files", "--include-test-hosting", "--include-preprocessor"]));
+            foreach ((int index, string value) in new[] { (3, "PROD"), (5, "other"), (7, "eastus") })
+            {
+                string[] invalid = [.. args, "--include-test-files"];
+                invalid[index] = value;
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(invalid));
+            }
+
+            AppHostOptions options = AppHostOptions.Parse([.. args, "--include-test-files"]);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+            string target = Path.Combine(directory.FullName, "intelliman-files.bicep");
+            string template = await File.ReadAllTextAsync(target);
+            foreach (string field in new[]
+            {
+                "loadTextContent('waha-auth.cjs')", "triggerType: 'Manual'", "replicaRetryLimit: 0",
+                "replicaTimeout: 360", "shareQuota: 1", "name: 'intellimanpocfilestest'",
+                "accountKey: files.listKeys()", "enabledProtocols: 'SMB'", "mountPath: '/mnt/synthetic'",
+                "'owner'", "'peer'", "'seed'", "'update'", "'verify'"
+            })
+            {
+                StringAssert.Contains(template, field);
+            }
+            foreach (string field in new[] { "intellimanstdtest", "roleAssignments", "ingress:", "servicebus", "output " })
+            {
+                Assert.IsFalse(template.Contains(field, StringComparison.OrdinalIgnoreCase));
+            }
+            string script = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "waha-auth.cjs"));
+            StringAssert.Contains(script, "NowebAuthFactoryCore");
+            StringAssert.Contains(script, "LocalSessionConfigRepository");
+            Assert.IsFalse(script.Contains("dist/main", StringComparison.Ordinal));
+
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            File.Move(target, Path.ChangeExtension(target, ".json"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task TestHostingExportsScopedQueueScalingWithoutGrantsOrIngressAsync()
     {
         DirectoryInfo directory = Directory.CreateTempSubdirectory("intelliman-hosting-");

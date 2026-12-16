@@ -1,20 +1,74 @@
-// IM-102 F03. Run only through waha-auth-local.sh on its empty, disposable volume.
+// IM-102 F03/F04. Only the disposable local volume or the dedicated synthetic TEST share.
 // No account, session startup, sockets, service credentials or real auth material.
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const {join} = require('node:path');
+const {spawnSync} = require('node:child_process');
+const {setTimeout: delay} = require('node:timers/promises');
 
 const root = '/tmp/intelliman-auth-lab';
 const volume = join(root, 'noweb');
 const directory = join(volume, 'default');
 const file = join(directory, 'creds.json');
-const phase = process.argv[2];
+const shared = process.env.INTELLIMAN_FILES_PHASE;
+const phase = shared || process.argv[2];
 const run = process.env.INTELLIMAN_STORAGE_FIXTURE;
+const share = '/mnt/synthetic';
 const factoryPath = '/app/dist/core/engines/noweb/NowebAuthFactoryCore';
 const record = revision => ({registered: false, fixture: run, revision});
 const value = revision => Buffer.from('synthetic-' + revision);
 const read = path => JSON.parse(fs.readFileSync(path, 'utf8'));
+
+function acquire(fd) {
+    const {status} = spawnSync('flock', ['--nonblock', '--conflict-exit-code', '73', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 3000
+    });
+    assert.ok(status === 0 || status === 73);
+    return status === 0;
+}
+
+async function waitFor(check) {
+    const end = Date.now() + 180000;
+    while (!check()) {
+        assert.ok(Date.now() < end);
+        await delay(500);
+    }
+}
+
+// No inherited lock from the launcher. Both jobs must observe the other's marker.
+async function contend() {
+    const marker = name => join(share, run + '.' + name);
+    const signal = name => fs.writeFileSync(marker(name), run, {flag: 'wx'});
+    const wait = name => waitFor(() => {
+        try {
+            return fs.readFileSync(marker(name), 'utf8') === run;
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            return false;
+        }
+    });
+    const fd = fs.openSync(marker('lock'), 'a+');
+    try {
+        if (phase === 'owner') {
+            assert.ok(acquire(fd));
+            signal('held');
+            await wait('refused');
+            signal('releasing');
+        } else {
+            await wait('held');
+            assert.equal(acquire(fd), false);
+            signal('refused');
+            await wait('releasing');
+            await waitFor(() => acquire(fd));
+            signal('acquired');
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    if (phase === 'owner') await wait('acquired');
+    return 'OK';
+}
 
 async function exercise(auth, revision) {
     assert.deepEqual(auth.state.creds, record(revision));
@@ -42,15 +96,15 @@ async function exercise(auth, revision) {
     }
     if (phase === 'verify') return 'OK';
 
-    // A reader of the old file should continue to see it after the vendor replaces it.
-    const old = fs.openSync(file, 'r');
+    // The extra open-handle stress test is specific to the offline POSIX experiment.
+    const old = shared ? null : fs.openSync(file, 'r');
     try {
         auth.state.creds.revision = revision + 1;
         await auth.saveCreds();
-        assert.deepEqual(read(old), record(revision));
+        if (old !== null) assert.deepEqual(read(old), record(revision));
         assert.deepEqual(read(file), record(revision + 1));
     } finally {
-        fs.closeSync(old);
+        if (old !== null) fs.closeSync(old);
     }
     await auth.state.keys.set({session: {fixture: value(revision + 1), retired: revision ? null : value(0)}});
     return 'OK';
@@ -77,9 +131,19 @@ async function checkRepair(factory, store) {
 
 async function main() {
     const stages = {seed: 0, readonly: 1, update: 1, verify: 2};
-    assert.ok(Object.hasOwn(stages, phase));
-    assert.match(run, /^[0-9a-f-]{36}$/);
+    assert.match(run, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     assert.equal(process.version, 'v24.22.3');
+    if (shared) {
+        assert.ok(['seed', 'update', 'verify', 'owner', 'peer'].includes(phase));
+        fs.mkdirSync(root);
+        assert.notEqual(fs.statSync(root).dev, fs.statSync(share).dev);
+        if (phase === 'owner' || phase === 'peer') return contend();
+        const isolated = join(share, run);
+        if (phase === 'seed') fs.mkdirSync(isolated);
+        assert.ok(fs.lstatSync(isolated).isDirectory());
+        fs.symlinkSync(isolated, volume);
+    }
+    assert.ok(Object.hasOwn(stages, phase));
     assert.ok(!fs.existsSync(join(root, 'metadata')));
     if (phase === 'seed') {
         assert.deepEqual(fs.readdirSync(volume), []);
@@ -95,6 +159,11 @@ async function main() {
     const factory = new NowebAuthFactoryCore();
     const store = new LocalStoreCore('metadata', 'noweb');
     assert.equal(store.getSessionDirectory('default'), directory);
+    const {LocalSessionConfigRepository} = require('/app/dist/core/storage/LocalSessionConfigRepository');
+    const configs = new LocalSessionConfigRepository(store);
+    const config = revision => ({metadata: {run, revision}, noweb: {store: {enabled: false}}});
+    const revision = stages[phase];
+    assert.deepEqual(await configs.getConfig('default'), revision ? config(revision) : null);
     const auth = await factory.buildAuth(store, 'default');
     try {
         // Opening an idle SQLite database alone need not create its WAL and shared-memory files.
@@ -102,11 +171,15 @@ async function main() {
         for (const suffix of ['', '-shm', '-wal']) {
             assert.ok(fs.existsSync(join(root, 'metadata', 'waha.sqlite3' + suffix)));
         }
-        const result = await exercise(auth, stages[phase]);
-        const expected = ['creds.json', 'session-fixture.json'];
+        const result = await exercise(auth, revision);
+        if (phase === 'seed' || phase === 'update') {
+            await configs.saveConfig('default', config(revision + 1));
+            assert.deepEqual(await configs.getConfig('default'), config(revision + 1));
+        }
+        const expected = ['.waha.session.config.json', 'creds.json', 'session-fixture.json'];
         if (phase === 'seed' || phase === 'readonly') expected.push('session-retired.json');
         assert.deepEqual(fs.readdirSync(directory).sort(), expected);
-        const logged = phase === 'update' && await checkRepair(factory, store);
+        const logged = !shared && phase === 'update' && await checkRepair(factory, store);
         assert.ok(!fs.readdirSync(volume, {recursive: true}).some(path => /sqlite|-(wal|shm)$/i.test(path)));
         return logged ? 'REPAIR_INCLUDES_CONTENT' : result;
     } finally {
