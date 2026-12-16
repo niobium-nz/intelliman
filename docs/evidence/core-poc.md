@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Three of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped) and F07 covers [a real public Page through local publication](#live-page-and-local-publication). F02–F05 still require the Azure sender. F08 reached [live group capture](#live-group-capture-and-verification) and still needs verified local publication of the same samples. The release owner has not accepted a narrower scope.
+**No-Go for MVP implementation or release.** Four of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped), F07 covers [the configured public Page](#live-page-and-local-publication) and F08 covers [live WhatsApp capture through local publication](#live-group-capture-and-verification). F02–F05 still require the independent Azure sender. The release owner has not accepted a narrower scope.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -15,9 +15,9 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | Both Basic queues are active. Dapr publication, scale from zero and observed WhatsApp delivery still require the joint cold-start test below. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
-| F08 · IM-103 | **PARTIAL** | [Live group capture](#live-group-capture-and-verification) received an incoming text and a captioned photo after [session reuse](#live-test-reader-and-local-volume-reuse). Verify a fresh live pair through Blob readback and both Direct commands. |
+| F08 · IM-103 | **PASS** for the local reader | [Reader B](#live-group-capture-and-verification) resumed from its own authentication volume, received an ordinary group's text and captioned photo, verified the stored bytes and published two matching Direct commands in the isolated lab. |
 
-An incomplete check blocks acceptance. The first live F08 pair did not complete local verification. The following subtests passed only within their stated limits.
+An incomplete check blocks acceptance. Each result applies only to the tested environment and operation.
 
 ## Scaffold and infrastructure definitions
 
@@ -272,11 +272,24 @@ The account and group details, QR, session files and sample contents stay out of
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F08 · 16 December 2026, New Zealand · [Procedure](../development/build-and-run.md#local-whatsapp-reader-check)
 
-A second dedicated TEST reader linked with WhatsApp Web `2.3000.1059312063`. The lab ran NOWEB 2026.11.1 and Node from the pinned WAHA image as read-only mounts in lightweight containers. The replacement used the same isolated authentication volume and returned to the same identity. It later reconnected again without a QR after the original setup container was removed.
+The second TEST account, **Reader B**, linked with WhatsApp Web `2.3000.1059312063`. The lab ran NOWEB 2026.11.1 and Node from the pinned WAHA image as read-only mounts in lightweight containers. The replacement used the same isolated authentication volume and returned to the same identity. It later reconnected again without a QR after the original setup container was removed.
 
 The [reader at 8941b2c](https://github.com/niobium-nz/intelliman/blob/8941b2cc15aec90f6d05ba293f3e0f2408517ebf/scripts/poc/whatsapp-reader.cjs) checked ordinary membership and matched two distinct incoming messages in the selected group. It downloaded the captioned photo before passing the pair to the local lab. Docker started Redis, Azurite and Dapr. The Edge runner was destroyed before it started. No Blob readback or event verification was established for this pair. Cleanup discarded the samples.
 
-Storage pressure is the likely cause. The Docker 29.9.2 VFS host had about 1,179 MiB free after the failure. A successful synthetic run with the original layout used about 1,646 MiB at peak. The controller did not retain the original Docker error. With the smaller Dapr base and advance runner allocation, a synthetic run used about 1,260 MiB. The simulated reader and the input fixture both passed independent Blob readback and two no-send event checks. Neither result proves live publication.
+Storage pressure is the likely cause. The Docker 29.9.2 VFS host had about 1,179 MiB free after the failure. A successful synthetic run with the original layout used about 1,646 MiB at peak. The controller did not retain the original Docker error. With the smaller Dapr base and advance runner allocation, a synthetic run used about 1,260 MiB. The simulated reader and the input fixture both passed independent Blob readback and two no-send event checks. The live result below uses a fresh pair.
+
+**F08 PASS on 16 December 2026 at 21:37 NZDT.** Run `d5ced06f-8041-45d0-91ab-d4f1d8bb755b` completed after the operator selected the TEST source again. The private controller reserved the verification container before opening the listener. The operator saw the success result and the controller recorded the verified run ID followed by `complete`.
+
+| Check | Live observation |
+| --- | --- |
+| Reader | Reader B resumed from its dedicated local volume. The reader rechecked the selected group ID, name and ordinary membership before listening. Two distinct incoming messages matched the fresh challenge. |
+| Media | The lab decoded the captioned photo. Edge checked the media reference and SHA-256 digest. An independent consumer read the Blob from TLS Azurite and matched its bytes to the received image. |
+| Events | Dapr 1.19.3 published two distinct `dispatchpostcommand` CloudEvents to local Redis. The verifier compared the original IDs, text, caption, timestamps and media references against the inputs. Both destinations were `no-send`. The preprocessing stream was empty. |
+| Cleanup | The verifier exited successfully. The temporary services and private sample files were removed. Reader B stopped with its authentication volume retained. No WhatsApp send, membership change or Azure publication occurred. |
+
+The live run used the private controller, the [reader from #59](https://github.com/niobium-nz/intelliman/pull/59), the Release test assemblies described [above](#live-test-reader-and-local-volume-reuse) and the [handoff verifier](../../scripts/poc/whatsapp_handoff.py). Its local launcher used the preparation order and smaller Dapr base reproduced in [#60](https://github.com/niobium-nz/intelliman/pull/60). The repository CLI was tested separately with synthetic input.
+
+The owner assigned the first linked TEST account to **Sender A** and the second to **Reader B**. The initial reader session on A is retired from reading. Sender A must pair independently through the Azure Dispatcher. The TEST destination is still unselected. The [role assignment](../development/deployment-inputs.md#4-manual-destination-administrator-inventory) grants no posting access.
 
 ## CheckpointNZ public provider experiment
 
@@ -335,7 +348,7 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Remaining TEST run and decision
 
-1. Verify the outstanding runtime permissions for the media container and direct delivery. Complete the hosting and source prerequisites. Confirm operator access, distinct reader and sender, source and approved TEST destination, and manually assigned owner administrators. Preserve the [owner's deferrals](../06_Decisions_and_Conversation_Context.md#11-decision-recorded-on-14-december-2026-deployment-inputs-and-container-defaults) until those inputs are available.
-2. Complete F02–F04 and F08. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
+1. Verify the outstanding runtime permissions for media and direct delivery. Establish operator access and pair Sender A through the protected Azure Dispatcher endpoint. Select the authorized TEST destination with the operator and verify the owner-controlled administrators. Keep Reader B’s local credentials separate.
+2. Complete F02–F04. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.

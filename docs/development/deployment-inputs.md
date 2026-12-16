@@ -2,7 +2,7 @@
 
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Design baseline: v0.4
 
-This is a nonsecret inventory for the scaffold and the subsequent feasibility/deployment work. A confirmed design choice is not an existing Azure resource, an authenticated provider session or a verified permission. Pending values remain pending; they do not prevent an isolated scaffold build/test. On 14 December 2026 (New Zealand), the owner confirmed Azure region **West US 2 (`westus2`)** and resource prefix **`intelliman`**, and explicitly deferred operator identity and WhatsApp account/group selection.
+This is a nonsecret inventory for the scaffold and the subsequent feasibility/deployment work. A confirmed design choice is not an existing Azure resource, an authenticated provider session or a verified permission. Pending values remain pending; they do not prevent an isolated scaffold build/test. On 14 December 2026 (New Zealand), the owner confirmed Azure region **West US 2 (`westus2`)** and resource prefix **`intelliman`**, and deferred operator identity and WhatsApp selection. The [16 December decision](../06_Decisions_and_Conversation_Context.md#12-test-whatsapp-roles-on-16-december-2026) assigns the two TEST accounts.
 
 Read this with the [architecture](../01_Architecture.md), [implementation design](../02_Implementation_Design.md), [Niobium conventions](../04_Niobium_Reuse_and_Evidence.md) and [owner decisions](../06_Decisions_and_Conversation_Context.md). The [scope and verification checklist](im-101-scope.md) defines what IM-101 establishes.
 
@@ -13,7 +13,7 @@ Read this with the [architecture](../01_Architecture.md), [implementation design
 | Identity | `niobium-nz/intelliman`; `Intelliman.Contracts`, `Intelliman.Core`, `Intelliman.Server`, `Intelliman.AppHost`; configuration root `Intelliman` | The owner selected the product/repository and the accepted design defines these boundaries. |
 | Azure region | West US 2 (`westus2`) for the planned TEST/PROD model | Confirmed by the owner on 14 December 2026 (New Zealand). No subscription, resource or access is inferred. |
 | Resource prefix | `intelliman` | Confirmed by the owner on 14 December 2026 (New Zealand). Exported names are derived names, not proof of availability or existing resources. |
-| Deferred account inputs | Operator identity and WhatsApp reader/sender account and group references | Explicitly deferred by the owner on 14 December 2026 (New Zealand); they are not prerequisites for continuing the scaffold. |
+| TEST WhatsApp roles | First linked account = Sender A. Second linked account = Reader B. | The owner assigned the roles on 16 December 2026 (New Zealand). Operator identity, Azure pairing and the destination remain pending. |
 | Local scaffold | `Intelliman:Environment=LOCAL`; .NET host environment `ASPNETCORE_ENVIRONMENT=Development` | An isolated development profile, not an Azure TEST deployment. |
 | Application roles | `Edge`, `Dispatcher`, and the separately hosted future `Preprocessor`; one Server build with role configuration | Selecting a role in the scaffold does not implement that role's provider jobs. |
 | MVP pipeline | `Direct`; one logical post can map to several configured WhatsApp destinations | No AI transformation, target ledger or transactional fanout in this first release. |
@@ -67,7 +67,7 @@ The following established paths remain the target shape for later features. They
 | `Watchers:WhatsApp:Waha`, `Watchers:WhatsApp:Sources` | Reader API/session configuration, credential reference and configured source groups | Applicable only when the reader is enabled. |
 | `Watchers:FacebookPage:Backend`, `Backends`, `Sources` | Selected backend, credential references, source identities and first-read policy | Backend/access/initial read time remain PoC inputs. No secret value belongs in this inventory. |
 | `Routes` | Edge-owned source IDs to logical destination IDs | Actual pilot routing is pending; Edge does not own sender accounts or target group credentials. |
-| `WhatsApp:AccountAlias`, `WhatsApp:Waha`, `Destinations` | Dispatcher-owned sender/session and destination allowlist | Account/group selection is owner-deferred and independent of Edge. |
+| `WhatsApp:AccountAlias`, `WhatsApp:Waha`, `Destinations` | Dispatcher-owned sender/session and destination allowlist | Sender A is designated for TEST. Pair independently in Azure and keep the allowlist empty until the operator selects a destination. |
 | `Operator:AuthenticationScheme` and its authorization-policy inputs | Operator identity boundary used by protected pairing/status endpoints | Operator identity is owner-deferred; authority, principals and the supported integration must be verified before exposure. |
 | `SenderInitialization:ReadyWaitTimeout` | Dispatcher startup readiness bound | Must come from the joint cold-start PoC, not an invented timeout. |
 
@@ -124,10 +124,10 @@ To publish publicly, explicitly choose `publish` in [Actions](https://github.com
 | Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | `intellimanstdtest` and private `intelliman-media` verified. Application tables pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
 | Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | `docker.io/niobiumnz/intelliman` public push and anonymous pull verified. Container Apps startup verified with the pinned no-send image | No promotion. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login, deployment and resource checks passed. [Queue permissions verified](../evidence/core-poc.md#test-queue-permissions-and-resume). Storage access pending | Pending | Reviewed workflow/bootstrap and live resource access |
-| Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Local container for the PoC. Persistent authentication test pending | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
+| Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Local PoC container. [Reader B resumed and passed F08](../evidence/core-poc.md#live-group-capture-and-verification) | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
 | Independent Azure sender auth-storage arrangement | Application/deployment owner / sender WAHA | Candidate requires PoC | Pending PoC result | [IM-102 (#8)](https://github.com/niobium-nz/intelliman/issues/8); no blanket Azure Files mount assumed |
-| Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Deferred by owner | Deferred by owner | Actual read-only capture |
-| Sender account reference and destination group allowlist | WhatsApp operator / Dispatcher | Deferred by owner | Deferred by owner | Actual controlled sends |
+| Reader account reference and allowed source groups | WhatsApp operator / enabled Edge watcher | Reader B. The operator selected one source privately for F08. No standing route was created. | Deferred by owner | Actual read-only capture |
+| Sender account reference and destination group allowlist | WhatsApp operator / Dispatcher | Sender A. The original local reader is paused. Azure pairing and destination selection pending. | Deferred by owner | Actual controlled sends |
 | Operator authentication authority, scheme and allowed principal/group references | Operator-access owner / protected pairing/status | Deferred by owner | Deferred by owner | Real account pairing or operator endpoint exposure |
 | Facebook backend service-account/API-credential reference | Source owner / selected shared reader adapter | Repository secret `SCRAPECREATOR_KEY` verified in the bounded workflow. Runtime binding pending | Pending | Actual backend access in [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) |
 | Verified Page identity, source list, first-read UTC boundary and route mapping | Source/pilot owner / Edge | CheckpointNZ provider match observed. Deployment mapping and start time pending | Pending | Source activation and scoped pilot |
@@ -139,11 +139,11 @@ TEST credentials/resources never fall back to PROD, and PROD never falls back to
 
 ## 4. Manual destination-administrator inventory
 
-Maintain actual account references in the operator's controlled inventory. Masked aliases or private inventory references are sufficient here; do not invent phone numbers, participants or ownership verification. Group/account selection is owner-deferred. These rows describe information required before a live destination pilot, not newly created accounts or a request to supply them during scaffold work.
+Maintain actual account and group references in the operator’s private inventory. Sender A and Reader B are TEST aliases. The first account’s earlier local link stays inactive. Never import an Edge session into the Dispatcher. The source selected for F08 grants no permission to post there.
 
 | Environment | Destination group reference | Sender account reference | Owner-controlled administrator references | Manual assignment/access evidence |
 | --- | --- | --- | --- | --- |
-| TEST | Deferred by owner | Deferred by owner | Required before pilot; selection deferred with destination accounts/groups | Not supplied; not verified |
+| TEST | Awaiting operator selection | Sender A | Awaiting private administrator references | Pending verification |
 | PROD | Deferred by owner | Deferred by owner | Required for each pilot group; selection deferred with destination accounts/groups | Not supplied; not verified |
 
 Before a live destination pilot, the operator supplies the actual group/account references and records that the additional administrators are assigned and retain access. The application does not assign administrators in MVP. The source reader has no administrator requirement, and the owner accepted the reader-account restriction risk separately.
@@ -153,7 +153,7 @@ Before a live destination pilot, the operator supplies the actual group/account 
 None of these inputs is required to run the isolated scaffold restore/build/test. They become blocking inputs only at the named live PoC or deployment gate:
 
 1. Provision the remaining TEST hosting and identity resources from AppHost. Verify each runtime identity’s grants with the operations it needs. Before any production deployment, confirm the separate PROD subscription, resource and identity bindings.
-2. The owner-deferred source/destination accounts and groups, operator identity and manual administrator references before pairing, protected endpoint exposure or controlled posting. This deferral does not block scaffold and shared-framework work.
+2. Confirm operator identity before exposing the protected endpoint. Pair Sender A in Azure, then ask the operator to choose the TEST destination. Verify the destination allowlist and owner-controlled administrators before posting.
 3. A real application credential reference for the selected Facebook backend, verified Page list, first-read UTC boundary and destination mapping before source activation. No Facebook credential or additional access approval has been supplied by the region/prefix decision.
 
 An owner's answer selects inputs; it does not prove access. Record actual access/permission results separately in the relevant PoC or feature evidence. Never request secret values in a GitHub issue or commit them to configuration examples.
