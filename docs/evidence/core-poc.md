@@ -193,6 +193,14 @@ On 17 December 2026 (New Zealand), the protected TEST job reported the operator 
 
 The dispatch queue had a 60-second lock and a maximum delivery count of 10. The F06 Dapr components had `handlerTimeoutInSec=60` and `lockRenewalInSec=20`. Verify these values again on the sender revision. The settings alone cannot show that renewal occurred.
 
+After the owner selected the operator, the [second protected inspection](https://github.com/niobium-nz/intelliman/actions/runs/49792699736/job/153404099471) on [main 7ce5fc3](https://github.com/niobium-nz/intelliman/commit/7ce5fc3261676c9a4caadbb935aecc62f9984683) confirmed the setting was available. It used only the presence flag. Queue state, replica count, permission observations and timing settings were unchanged. Human sign-in, media access and direct queue publication remain unverified.
+
+### TEST sender sign-in
+
+On 17 December 2026 (New Zealand), the [local browser protocol tests](../development/build-and-run.md#test-sender-sign-in) exercised the ASP.NET Core 10.0.16 OpenID Connect handler with a simulated identity provider and local signing keys. The code exchange checked PKCE and a simulated managed identity assertion. Only the selected user received a protected sender session. Wrong user, tenant, audience, issuer, version, app identity, expiry, signature, nonce, state, assertion failure and callback replay were denied. The authenticated client read a minimal status and a synthetic PNG. Other aliases, missing operation headers and anonymous requests had no access to WAHA.
+
+A separate Chromium 156 check at 360 and 1024 pixels used simulated browser responses. It requested only status before the button press, removed the image when the session became ready and offered sign-in again after denial. These tests used no live account, QR data or Azure login. F02–F05 remain open until the protected Azure trials.
+
 ### Local Dispatcher startup wait
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)

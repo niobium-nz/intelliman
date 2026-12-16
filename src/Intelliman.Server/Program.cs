@@ -7,6 +7,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
 builder.Services.AddProbeClient();
 builder.Services.AddOperatorClient();
+builder.AddSenderSignIn();
 
 builder.Services.AddSingleton(serviceProvider =>
 {
@@ -43,6 +44,12 @@ WebApplication app = builder.Build();
 HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
 app.MapContainerHealthEndpoints();
+
+if (app.MapSenderSignIn(profile))
+{
+    app.Run();
+    return;
+}
 
 bool observer = app.MapOperatorProbe(profile);
 if (app.MapTransportProbe(profile, observer) || observer)
