@@ -1,22 +1,51 @@
 // F08 only. Run in the private, logging-disabled NOWEB container with a dedicated TEST reader.
-// Input is a private group name and challenge on stdin. Pipe stdout only to the isolated Edge lab.
+// Private input on stdin: exact group name, optional group ID and challenge. Pipe stdout only to the Edge lab.
 'use strict';
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 
-function source(groups, me, name) {
+function address(value) {
+    if (typeof value !== 'string' || !/^\d+@(c\.us|s\.whatsapp\.net|lid)$/.test(value)) return;
+    return value.replace(/@s\.whatsapp\.net$/, '@c.us');
+}
+
+function exclusion(group, reader) {
+    if (typeof group?.subject !== 'string' || !group.subject.trim() || group.subject.length > 128 ||
+        typeof group.id !== 'string' || !/^\d+(-\d+)?@g\.us$/.test(group.id)) return 'unsupported';
+    const participants = Array.isArray(group.participants) ? group.participants : [];
+    const rows = participants.filter(p => [p?.id, p?.phoneNumber, p?.lid].some(id => reader.has(address(id))));
+    if (rows.length !== 1) return group.isCommunity ? 'community' : 'unverified';
+    const [member] = rows;
+    return member.admin || member.isAdmin || member.isSuperAdmin ? 'admin' : null;
+}
+
+// Retain every row for the private selector. Never log this list or expose participant records.
+function groupOptions(groups, me) {
+    const reader = new Set([me.id, me.lid].map(address).filter(Boolean));
+    const all = Object.values(groups);
+    const names = new Map();
+    const ids = new Set();
+    const repeated = new Set();
+    for (const group of all) {
+        names.set(group?.subject, (names.get(group?.subject) || 0) + 1);
+        if (ids.has(group?.id)) repeated.add(group?.id);
+        ids.add(group?.id);
+    }
+    return all.map(group => ({
+        id: typeof group?.id === 'string' ? group.id : null,
+        name: typeof group?.subject === 'string' ? group.subject : null,
+        duplicate: names.get(group?.subject) > 1,
+        reason: repeated.has(group?.id) ? 'unsupported' : exclusion(group, reader)
+    }));
+}
+
+function source(groups, me, name, groupId) {
     assert(typeof name === 'string' && name.trim() && name.length <= 128);
-    const matches = Object.values(groups).filter(group => group.subject === name);
+    const matches = groupOptions(groups, me).filter(row =>
+        row.name === name && (groupId === undefined || row.id === groupId));
     assert.equal(matches.length, 1);
-    const group = matches[0];
-    assert.match(group.id, /^\d+(-\d+)?@g\.us$/);
-    const normalize = id => id?.replace(/@s\.whatsapp\.net$/, '@c.us');
-    const reader = new Set([me.id, me.lid].filter(Boolean).map(normalize));
-    const rows = group.participants.filter(person =>
-        [person.id, person.phoneNumber].some(id => reader.has(normalize(id))));
-    assert.equal(rows.length, 1);
-    assert(!rows[0].admin && !rows[0].isAdmin && !rows[0].isSuperAdmin);
-    return group.id;
+    assert.equal(matches[0].reason, null);
+    return matches[0].id;
 }
 
 function select(event, group, nonce, since) {
@@ -43,7 +72,7 @@ function select(event, group, nonce, since) {
     return {kind: 'photo', result, path: url.pathname, type: photo.mimetype};
 }
 
-async function readPair(groupName, nonce) {
+async function readPair({group: groupName, groupId, nonce}) {
     const WebSocket = require('ws');
     const key = process.env.WAHA_API_KEY;
     assert(key && /^[0-9a-f]{12}$/.test(nonce));
@@ -55,7 +84,7 @@ async function readPair(groupName, nonce) {
         return r;
     }
     const me = await (await get('/api/sessions/default/me')).json();
-    const group = source(await (await get('/api/default/groups')).json(), me, groupName);
+    const group = source(await (await get('/api/default/groups')).json(), me, groupName, groupId);
     // WAHA 2026.11.1 only accepts WebSocket keys in the query. Never print the URL or socket errors.
     const query = new URLSearchParams({session: 'default', events: 'message', 'x-api-key': key});
     const socket = new WebSocket('ws://127.0.0.1:3000/ws?' + query, {followRedirects: false, maxPayload: 2097152});
@@ -103,11 +132,11 @@ if (require.main === module || (require.main === undefined && process.argv[1] ==
     (async () => {
         assert(!process.stdout.isTTY && !process.stdin.isTTY);
         const input = JSON.parse(readFileSync(0, 'utf8'));
-        const result = await readPair(input.group, input.nonce);
+        const result = await readPair(input);
         process.stdout.write(JSON.stringify(result));
     })().catch(() => {
         process.stderr.write('F08 reader incomplete. Check the session, ordinary membership and test messages.\n');
         process.exitCode = 1;
     });
 }
-module.exports = {source, select};
+module.exports = {groupOptions, source, select};
