@@ -31,13 +31,14 @@ internal sealed class DestinationFixture(string key) : HttpMessageHandler
         string json = await list.Content.ReadAsStringAsync();
         Assert.IsFalse(json.Contains(this.binding) || json.Contains("participants") || json.Contains("binding"));
         JsonElement[] rows = JsonSerializer.Deserialize<JsonElement[]>(json)!;
-        Assert.AreEqual(5, rows.Length);
+        Assert.AreEqual(6, rows.Length);
         string choice = rows[0].GetProperty("choice").GetString()!;
         Assert.AreEqual(64, choice.Length);
         Assert.AreNotEqual(choice, rows[1].GetProperty("choice").GetString());
         Assert.AreEqual("ambiguous", rows[2].GetProperty("reason").GetString());
         Assert.AreEqual("ambiguous", rows[3].GetProperty("reason").GetString());
         Assert.AreEqual("restricted", rows[4].GetProperty("reason").GetString());
+        Assert.AreEqual("ambiguous", rows[5].GetProperty("reason").GetString());
         Assert.IsTrue(rows.Skip(2).All(r => r.GetProperty("choice").ValueKind == JsonValueKind.Null));
 
         foreach (string invalid in new[] { "error", "missing", "timeout", "repeat", "malformed", "unknown", "unsafe" })
@@ -73,7 +74,7 @@ internal sealed class DestinationFixture(string key) : HttpMessageHandler
 
         Assert.AreEqual(before, this.calls);
         Assert.AreEqual(HttpStatusCode.Conflict, (await Confirm(this.binding)).StatusCode);
-        foreach (string changed in new[] { "changed", "size", "denied" })
+        foreach (string changed in new[] { "changed", "size", "denied", "namesake" })
         {
             this.mode = changed;
             Assert.AreEqual(HttpStatusCode.Conflict, (await Confirm(choice)).StatusCode);
@@ -81,7 +82,7 @@ internal sealed class DestinationFixture(string key) : HttpMessageHandler
 
         this.mode = "ok";
         using HttpResponseMessage export = await Confirm(choice);
-        Assert.AreEqual(before + 5, this.calls);
+        Assert.AreEqual(before + 6, this.calls);
         Assert.AreEqual(HttpStatusCode.OK, export.StatusCode);
         Assert.IsTrue(export.Headers.CacheControl!.NoStore);
         Assert.AreEqual("attachment", export.Content.Headers.ContentDisposition!.DispositionType);
@@ -116,15 +117,22 @@ internal sealed class DestinationFixture(string key) : HttpMessageHandler
         var rows = new[]
         {
             new { name = "TEST", size = this.mode == "size" ? 100 : 5, created = 100,
-                binding = this.mode switch { "changed" => new string('f', 64), "denied" => null, _ => this.binding },
-                reason = this.mode == "denied" ? "administrators" : null, participants = "private" },
+                binding = this.mode switch { "changed" => new string('f', 64), "denied" or "namesake" => null, _ => this.binding },
+                reason = this.mode switch { "denied" => "administrators", "namesake" => "ambiguous", _ => null }, participants = "private" },
             new { name = "TEST", size = 6, created = 101, binding = (string?)(this.mode == "repeat" ? this.binding : new string('b',64)),
                 reason = (string?)null, participants = "private" },
             new { name = "Other", size = 6, created = 100, binding = (string?)new string('c',64), reason = (string?)null, participants = "" },
             new { name = "Other", size = 6, created = 100, binding = (string?)new string('d',64), reason = (string?)null, participants = "" },
             new { name = "Staff", size = this.mode == "malformed" ? -1 : 3, created = 100,
-                binding = this.mode == "unsafe" ? this.binding : null, reason = (string?)(this.mode == "unknown" ? "private" : "restricted"), participants = "" }
+                binding = this.mode == "unsafe" ? this.binding : null, reason = (string?)(this.mode == "unknown" ? "private" : "restricted"), participants = "" },
+            new { name = "Te\u200Bam", size = 4, created = 100, binding = (string?)null, reason = (string?)"ambiguous", participants = "" }
         };
+        if (this.mode == "namesake")
+        {
+            rows = [.. rows, new { name = "TE\u200BST", size = 5, created = 100, binding = (string?)null,
+                reason = (string?)"ambiguous", participants = "" }];
+        }
+
         return Task.FromResult(new HttpResponseMessage(this.mode == "missing" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
         {
             Content = this.mode == "error" ? Json("not an array") : JsonContent.Create(rows)

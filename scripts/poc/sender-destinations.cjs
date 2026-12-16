@@ -45,6 +45,12 @@ const senderDestinations = (() => {
         return {identity, ids: new Set([identity, address(me.lid)].filter(Boolean))};
     }
 
+    function displayKey(name) {
+        // Keep joiners and emoji selectors in the visible label but never rely on them for identity.
+        return name.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC')
+            .replace(/[\s\u2800]+/g, ' ').trim();
+    }
+
     function options(groups, me, key) {
         if (!groups || typeof groups !== 'object' || !Buffer.isBuffer(key) || key.length !== 32) throw Error();
         const current = account(me);
@@ -55,10 +61,10 @@ const senderDestinations = (() => {
             if (seen.has(row?.id)) duplicates.add(row?.id);
             seen.add(row?.id);
         }
-        return rows.map(group => {
+        const entries = rows.map(group => {
             // Compare display names as shown in the selector. Never let a title reorder the metadata.
             const name = typeof group?.subject === 'string' && group.subject.trim() && group.subject.length <= 256
-                && !/[\p{Cc}\p{Bidi_Control}]/u.test(group.subject)
+                && !/[\p{Cc}\p{Bidi_Control}]/u.test(group.subject) && displayKey(group.subject)
                 ? group.subject.trim().normalize('NFC').replace(/\s+/g, ' ') : null;
             const size = Array.isArray(group?.participants) ? group.participants.length : null;
             const created = Number.isSafeInteger(group?.creation) && group.creation > 0 && group.creation <= 253402300799
@@ -74,6 +80,22 @@ const senderDestinations = (() => {
             const binding = createHmac('sha256', key).update(material).digest('hex');
             return {name, size, created, reason: null, binding};
         });
+        const labels = new Map();
+        for (const row of entries) {
+            if (!row.name) continue;
+            const label = JSON.stringify([displayKey(row.name), row.size, row.created]);
+            const other = labels.get(label);
+            if (other) {
+                // An ineligible namesake still makes an otherwise eligible choice ambiguous.
+                for (const item of [other, row]) {
+                    item.reason ??= 'ambiguous';
+                    item.binding = null;
+                }
+            } else {
+                labels.set(label, row);
+            }
+        }
+        return entries;
     }
 
     async function observe(get, key) {

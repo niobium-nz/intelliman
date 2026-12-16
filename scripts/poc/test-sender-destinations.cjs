@@ -32,6 +32,7 @@ function provider(rows = [group], settings = {}) {
 
 test('read the full NOWEB map, compare count and retain unavailable and duplicate names', async () => {
     const data = Array.from({length: 753}, (_, i) => ({...group, id: (1200+i)+'@g.us', subject: 'TEST '+(i%750)}));
+    for (const i of [750,751,752]) data[i].creation++;
     data[600].isCommunity = true;
     data[700].participants = [];
     const {get, paths} = provider(Object.fromEntries(data.map(row => [row.id, row])));
@@ -42,11 +43,37 @@ test('read the full NOWEB map, compare count and retain unavailable and duplicat
     assert.equal(result[0].name, result[750].name);
     assert.notEqual(result[0].binding, result[750].binding);
     assert.equal(result[752].size, 3);
-    assert.equal(result[752].created, group.creation);
+    assert.equal(result[752].created, group.creation + 1);
     assert.equal(new Set(result.filter(r => r.binding).map(r => r.binding)).size, 751);
     assert.doesNotMatch(JSON.stringify(result), /@|participants|phoneNumber|superadmin/);
     assert.deepEqual(paths, ['/api/sessions/default', '/api/sessions/default/me', '/api/default/groups',
         '/api/default/groups/count', '/api/sessions/default', '/api/sessions/default/me']);
+});
+
+test('invisible characters cannot create a blank or distinguish otherwise identical choices', async () => {
+    const row = (id, subject, change) => ({...group, id:id+'@g.us', subject, ...change});
+    for (const blank of ['\u200B', ' \u200C\uFE0F ', '\u2800', '\u3164']) {
+        const [entry] = await observe(provider([row(1, blank)]).get, key);
+        assert.equal(entry.reason, 'unsupported');
+        assert.equal(entry.binding, null);
+    }
+    const title = 'Team';
+    for (const label of [title, 'Te\u200Bam', 'Te\u200Dam', 'Team\uFE0F', '\uFF34eam', ' Team ']) {
+        const result = await observe(provider([row(1, title), row(2, label), row(3, title)]).get, key);
+        assert.ok(result.every(item => item.binding === null && item.reason === 'ambiguous'));
+    }
+    const [original, denied] = await observe(provider([row(1, title), row(2, 'Te\u200Bam', {announce:true})]).get, key);
+    assert.equal(original.reason, 'ambiguous');
+    assert.equal(denied.reason, 'restricted');
+    assert.equal(original.binding, null);
+    const one = async label => (await observe(provider([row(1, label)]).get, key))[0];
+    const decorated = await one('Te\u200Bam');
+    assert.equal(decorated.name, 'Te\u200Bam');
+    assert.notEqual(decorated.binding, (await one(title)).binding);
+    const originalChoice = (await one(title)).binding;
+    assert.ok(originalChoice);
+    const refresh = await observe(provider([row(1, title), row(2, 'Te\u200Bam')]).get, key);
+    assert.ok(refresh.every(entry => !entry.binding && entry.reason === 'ambiguous'));
 });
 
 test('invalid inventory, wrong session, incomplete count and account change fail closed', async () => {

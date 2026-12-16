@@ -158,7 +158,7 @@ internal static class DestinationChoice
                 && bindings.Add(row.Binding!);
         }
 
-        return row.Binding is null && row.Reason is "membership" or "administrators" or "restricted" or "community" or "unsupported";
+        return row.Binding is null && row.Reason is "membership" or "administrators" or "restricted" or "community" or "unsupported" or "ambiguous";
     }
 
     private sealed record Entry(string? Name, int? Size, long? Created, string? Reason, string? Binding);
