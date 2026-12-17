@@ -226,6 +226,20 @@ The guard checks that the owner marker is intact and independently writes, syncs
 
 Ask the selected operator to sign in only after the deployment checks pass. The operator uses the original Sender A phone, independently of Reader B. Never share a QR or session data. Wait for separate authorization of a TEST group and confirmation of its administrators before any delivery trial.
 
+### Check Sender A replicas without waking the app
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03 · [Deployment evidence](../evidence/core-poc.md#first-azure-test-sender-deployment) · [Management reads](../../scripts/ci/azure_activation.py)
+
+After the operator closes the page, leave the trial ID blank and run this inspection from protected `main`. Keep the browser closed. The separate `check-sender` operation would wake the app.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main -f operation=inspect-sender-replicas
+```
+
+The workflow checks the deployed configuration, dispatcher identity and dedicated storage. It reads the running app and its active revision before and after listing replicas. The revision and count must agree across the three observations. A stopped app, incomplete inventory or conflicting reads cannot establish zero. If one replica remains, allow idle scale-down and inspect again. No application request, queue operation or session file read is involved.
+
+Record the run link and observed count. After a confirmed zero **with a previously linked account**, a fresh operator login can test whether the sender reconnects without a QR. If it requests pairing again, record that outcome before any further scan. This operator wake cannot establish F05. The joint queue trial needs a separate zero observation and no intervening HTTP request.
+
 ### Observe the F06 trial in Azure
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [manual workflow](../../.github/workflows/azure-test-activation.yml) · [activation check](../../scripts/ci/azure_activation.py) · [publisher component](../../scripts/poc/activation/publisher.yaml)

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
 
+import azure_activation as activation
 import azure_sender as sender
 import azure_test as host
 
@@ -143,6 +144,75 @@ class SenderTests(unittest.TestCase):
         sender.run("check-sender", self.directory)
         self.assertEqual(self.commands, [])
         self.assertEqual(self.requests[-1], "/operator/login")
+
+    def inspect(self, count, *, change=None):
+        # Use the real routing, host checks and inventory parser with ARM replies only.
+        path = SCOPE + sender.RESOURCE + "/revisions"
+        name = sender.APP + "--test"
+        props = self.data["properties"]
+        props.update(runningStatus="Running", latestRevisionName=name, latestReadyRevisionName=name)
+        revision = {"name": name, "id": path+"/"+name, "properties": {"active": True, "replicas": count}}
+        replicas = path + "/" + name + "/replicas"
+        replica = {"name": name+"-private", "id": replicas+"/"+name+"-private"}
+        first = {"value": [revision]}
+        inventory = {"value": [replica] if count else []}
+        last = json.loads(json.dumps(first))
+        if change:
+            change(props, first, inventory, last)
+        calls = []
+
+        def rest(*args):
+            self.assertEqual(args[:4], ("rest", "--method", "get", "--url"))
+            calls.append(args[4])
+            return [first, inventory, last][len(calls)-1]
+
+        with patch.object(host, "az", side_effect=rest), redirect_stdout(StringIO()) as out:
+            activation.run("inspect-sender-replicas", "", None)
+        self.assertEqual(calls, ["https://management.azure.com"+p+"?api-version="+host.APP_VERSION
+                                 for p in [path, replicas, path]])
+        self.assertIn("Observed TEST sender replicas — "+str(count), out.getvalue())
+        for value in (name, "private", DOMAIN, IDENTITY, CLIENT, TENANT):
+            self.assertNotIn(value, out.getvalue())
+        self.assertFalse(self.requests or self.commands or self.inputs)
+
+    def test_replica_inspection_uses_management_only(self):
+        with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
+            self.inspect(0)
+            self.inspect(1)
+
+    def test_replica_inspection_rejects_trial_and_configuration_drift(self):
+        with self.assertRaises(RuntimeError):
+            activation.run("inspect-sender-replicas", host.PROBE, None)
+        self.data["properties"]["template"]["containers"][1]["image"] = "different"
+        self.assertRaises(RuntimeError, self.inspect, 0)
+        self.assertFalse(self.requests or self.commands)
+
+    def test_replica_inspection_does_not_confuse_stopped_or_ambiguous_with_zero(self):
+        for change in [
+            lambda p, a, r, b: p.update(runningStatus="Stopped"),
+            lambda p, a, r, b: p.update(runningStatus="Progressing"),
+            lambda p, a, r, b: a.update(nextLink="more"),
+            lambda p, a, r, b: r.update(nextLink="more"),
+            lambda p, a, r, b: a["value"].append(a["value"][0]),
+            lambda p, a, r, b: b["value"].append({"properties": {"active": False, "replicas": 1}}),
+            lambda p, a, r, b: a["value"][0].update(id="other"),
+            lambda p, a, r, b: a["value"][0]["properties"].update(active=False),
+            lambda p, a, r, b: a["value"][0]["properties"].update(active=None),
+            lambda p, a, r, b: b["value"][0]["properties"].update(replicas=1),
+            lambda p, a, r, b: b["value"][0].update(name="other"),
+            lambda p, a, r, b: r["value"].append({"name": "unexpected"})
+        ]:
+            with self.subTest(change=change):
+                self.assertRaises(RuntimeError, self.inspect, 0, change=change)
+        self.assertFalse(self.requests or self.commands)
+
+    def test_replica_inspection_rejects_invalid_count_or_unrelated_replica(self):
+        for count in (False, True, -1, 2, "0", None):
+            with self.subTest(count=count):
+                self.assertRaises(RuntimeError, self.inspect, count)
+        self.assertRaises(RuntimeError, self.inspect, 1, change=lambda p, a, r, b: r["value"][0].update(id="other"))
+        self.assertRaises(RuntimeError, self.inspect, 1, change=lambda p, a, r, b: r["value"].clear())
+        self.assertFalse(self.requests or self.commands)
 
     def test_fail_closed_for_rerun_or_wrong_operation(self):
         for operation in ["provision", "run-guard", "send"]:
