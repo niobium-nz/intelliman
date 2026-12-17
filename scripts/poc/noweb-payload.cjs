@@ -4,18 +4,16 @@ const assert = require('node:assert/strict');
 const {networkInterfaces} = require('node:os');
 assert.ok(Object.values(networkInterfaces()).flat().every(item => item.internal));
 const {ChattingController} = require('./dist/api/chatting.controller');
+const {GroupsController} = require('./dist/api/groups.controller');
 const {WhatsappSessionNoWebCore} = require('./dist/core/engines/noweb/session.noweb.core');
 const {NowebInMemoryStore} = require('./dist/core/engines/noweb/store/NowebInMemoryStore');
 const {MessageTextRequest, MessageImageRequest} = require('./dist/structures/chatting.dto');
 
 const group = '0-0@g.us';
-const target = {session:'default', chatId:group};
 const text = '  Intelliman TEST\nKia ora • pōhutukawa 🌿\n第二行  ';
 const caption = 'TEST 📷\nTāmaki Makaurau';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
 const inline = {mimetype:'image/png', filename:'test.png', data:png.toString('base64')};
-const message = () => Object.assign(new MessageTextRequest(), target, {text, linkPreview:false});
-const photo = file => Object.assign(new MessageImageRequest(), target, {file, caption});
 
 async function check() {
     const calls = [];
@@ -54,8 +52,42 @@ async function check() {
             return session;
         }
     });
-    assert.deepEqual(await controller.sendText(message()), {acceptedByStub:true});
-    assert.deepEqual(await controller.sendImage(photo(inline)), {acceptedByStub:true});
+    // Exercise the vendor's group and count methods against an in-memory socket.
+    // A saved export must resolve again before each payload can reach the chat controller.
+    const groups = new GroupsController({});
+    const key = require('node:crypto').randomBytes(32);
+    const me = {id:'100@c.us'};
+    const selected = {id:group, subject:'TEST', announce:false, participants:[
+        {...me, admin:'admin'}, {id:'200@lid', admin:'superadmin'}
+    ]};
+    let reads = 0;
+    session.store.socket = {async groupFetchAllParticipating() {
+        reads++;
+        return {[group]:structuredClone(selected)};
+    }};
+    async function get(path) {
+        switch (path) {
+            case '/api/sessions/default': return {name:'default', status:'WORKING'};
+            case '/api/sessions/default/me': return me;
+            case '/api/default/groups': return groups.getGroups(session, {}, {});
+            case '/api/default/groups/count': return groups.getGroupsCount(session);
+            default: throw Error();
+        }
+    }
+    const [row] = await senderDestinations.observe(get, key);
+    const reference = 'test-sender-v1.' + row.binding;
+    const target = async () => ({session:'default', chatId:await senderDestinations.resolve(get, key, reference)});
+    const message = async () => controller.sendText(Object.assign(new MessageTextRequest(), await target(),
+        {text, linkPreview:false}));
+    const photo = async file => controller.sendImage(Object.assign(new MessageImageRequest(), await target(),
+        {file, caption}));
+    assert.deepEqual(await message(), {acceptedByStub:true});
+    selected.participants[1].admin = null;
+    await assert.rejects(photo(inline), /TEST destination unavailable/);
+    assert.equal(calls.length, 1);
+    selected.participants[1].admin = 'superadmin';
+    assert.deepEqual(await photo(inline), {acceptedByStub:true});
+    assert.equal(reads, 8);
     assert.equal(calls.length, 2);
     assert.equal(calls[0].text, text);
     assert.equal(calls[0].linkPreview, false);
@@ -64,18 +96,18 @@ async function check() {
     assert.equal(calls[1].mimetype, inline.mimetype);
     assert.equal(calls[1].fileName, inline.filename);
 
-    await assert.rejects(controller.sendImage(photo({})), error => error.getStatus?.() === 422);
+    await assert.rejects(photo({}), error => error.getStatus?.() === 422);
     assert.equal(calls.length, 2);
     refuse = true;
-    await assert.rejects(controller.sendText(message()), error => error === failure);
+    await assert.rejects(message(), error => error === failure);
     assert.equal(calls.length, 3);
-    await assert.rejects(controller.sendImage(photo(inline)), error => error === failure);
+    await assert.rejects(photo(inline), error => error === failure);
     assert.equal(calls.length, 4);
     assert.equal(fetches, 0);
 }
 
 check().then(() => {
-    console.log('PASS — synthetic text, inline PNG, caption, missing source and socket refusals. No live session.');
+    console.log('PASS — synthetic destination, administrator change, text, inline PNG, caption and refusals. No live session.');
     process.exit(0);
 }, () => {
     console.error('FAIL — offline NOWEB payload check.');

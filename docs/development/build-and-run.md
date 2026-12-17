@@ -354,9 +354,11 @@ From the repository root on Linux AMD64 with Docker, run the following. Docker m
 bash scripts/poc/noweb-payload.sh
 ```
 
-The launcher sends fixed test code to Node on standard input. It disables the container network, runs without root and provides no accounts, secrets or host data. The test uses the vendor chat controller, request types and NOWEB methods with a simulated session manager, hooks and socket. It checks a Unicode text message and an inline PNG with a caption, then checks refusal with a missing file source and simulated socket failures. Do not supply real destinations or attach session storage.
+The launcher passes the [inventory module](../../scripts/poc/sender-destinations.cjs) and test code to Node on standard input. It disables the container network, runs without root and supplies no real accounts, credentials or user files. The test uses the vendor group and chat controllers, request types and NOWEB methods with a simulated session manager, hooks and socket. It checks a Unicode text message and an inline PNG with a caption, then checks refusal with a missing file source and simulated socket failures. Do not supply real destinations or attach session storage.
 
-This exercises message construction up to the socket boundary. The lab does not start a WAHA server, exercise HTTP policy, connect to WhatsApp, or confirm a group received anything. F02 still needs an independently paired Azure sender and observed delivery in the approved TEST group.
+The [offline trial](../evidence/core-poc.md#private-destination-resolution-in-the-offline-lab) uses a synthetic export. Before each payload, the private resolver repeats the full inventory and requires exactly one eligible match with a stable working sender. Losing an administrator between requests blocks the photo. The returned address stays inside the test process. No endpoint accepts a file or enables a send.
+
+The export binds the exact group ID, title, sender, posting restriction and observed administrator identities. It does not freeze all group members or attest to ownership. Check the group privately before a live trial. A change after the last inventory read remains possible. The socket boundary test does not establish WhatsApp receipt. F02 still needs observed delivery in the approved TEST group.
 
 ## Private operator probe
 

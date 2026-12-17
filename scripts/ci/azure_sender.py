@@ -16,9 +16,10 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "6924d4ab053384e0c32a55d6cc1304ca89c9647ee3bfbb8d7bf9cf3ef5eda9eb")
-SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
-PREVIOUS_SCRIPT = "bdef617cb667a78ae30bca3e9df9961755ccb012779da4f63cc51ef5acb7f983"
+TEMPLATE = ("sender", "ca1510463a25a16daa9f4ca43bc340413035b757792e1fd8983831f2bd659ab5")
+SCRIPT = "2d59f1b0f88619d8da9b85ca06c3d6e8c3708eb62a6e6a1ce589ecd52ed3a98b"
+# The live pairing revision from #74 remains valid for inspection until the next controlled upgrade.
+PREVIOUS_SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
 SERVER = "docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82"
 VENDOR = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 APP = "intelliman-sender-test"
@@ -228,7 +229,7 @@ def deploy(directory, scope, validate, client, user):
 
 
 def refresh(scope, domain, identity, directory):
-    """One transition from the first observer. Keep all secrets, storage and ingress in place."""
+    """One transition from the prior pinned observer. Keep all secrets, storage and ingress in place."""
     template = json.loads(Path(host.template(directory, TEMPLATE)).read_bytes())
     script = template["variables"]["script"]
     require(hashlib.sha256(script.encode()).hexdigest() == SCRIPT, "Unexpected exported supervisor.")
@@ -293,7 +294,9 @@ def run(operation, directory):
     if not validate:
         check_storage(scope)
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
-        check_app(item, scope, domain, identity)
+        # Only a read-only check can accept either version. A write must produce the new one.
+        allowed = (PREVIOUS_SCRIPT, SCRIPT) if operation == "check-sender" else (SCRIPT,)
+        check_app(item, scope, domain, identity, allowed_scripts=allowed)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
         check_https(domain, tenant, client)
 

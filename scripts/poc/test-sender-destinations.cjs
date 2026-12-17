@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {observe} = require('./sender-destinations.cjs');
+const {observe, resolve} = require('./sender-destinations.cjs');
 
 const key = randomBytes(32);
 const me = {id: '100@c.us', lid: '900@lid'};
@@ -134,4 +134,53 @@ test('the private binding changes with the group, subject, administrators, restr
         await one({participants: [{id:'300@c.us'}, ...participants.slice(1)]}, key, {me:{id:'300@c.us'},after:{id:'300@c.us'}})]) {
         assert.ok(changed && changed !== initial);
     }
+});
+
+async function exported() {
+    const [row] = await observe(provider().get, key);
+    return 'test-sender-v1.' + row.binding;
+}
+
+test('resolve a saved TEST export against a new working session and the complete current map', async () => {
+    const reference = await exported();
+    const other = {...group, id:'999@g.us', subject:'Other'};
+    const map = {[other.id]:other, [group.id]:{...group, participants:[...participants].reverse()}};
+    const {get, paths} = provider(map);
+    assert.equal(await resolve(get, key, reference), group.id);
+    assert.deepEqual(paths, ['/api/sessions/default', '/api/sessions/default/me', '/api/default/groups',
+        '/api/default/groups/count', '/api/sessions/default', '/api/sessions/default/me']);
+    assert.ok((await observe(get, key)).every(row => !Object.hasOwn(row, 'id') && !Object.hasOwn(row, 'participants')));
+    delete map[group.id];
+    await assert.rejects(resolve(get, key, reference), /TEST destination unavailable/);
+});
+
+test('refuse malformed files or raw group addresses before any inventory request', async () => {
+    const reference = await exported();
+    const {get, paths} = provider();
+    for (const value of [null, undefined, 1, [reference], Buffer.from(reference), group.id, reference.slice(15),
+        ' '+reference, reference+'\n', reference+'\0', reference+reference, reference.slice(0,-1),
+        reference.replace('v1.', 'v2.'), reference.replace('v1.', 'v1/'), reference.slice(0,-1)+'G']) {
+        await assert.rejects(resolve(get, key, value), /^Error: TEST destination unavailable\.$/);
+    }
+    assert.deepEqual(paths, []);
+});
+
+test('refuse stale exports, changed roles, ambiguous names and incomplete or unstable snapshots', async () => {
+    const reference = await exported();
+    const altered = reference.slice(0,-1)+(reference.endsWith('f') ? 'e' : 'f');
+    const reject = async (source, secret = key, file = reference) =>
+        assert.rejects(resolve(source.get, secret, file), /^Error: TEST destination unavailable\.$/);
+    await reject(provider(), key, altered);
+    await reject(provider(), randomBytes(32));
+    await reject(provider([group, group]));
+    await reject(provider([group, {...group, id:'456@g.us', subject:'Private\u200B TEST'}]));
+    for (const change of [{id:'455@g.us'}, {subject:'Renamed'}, {isCommunity:true}, {announce:true},
+        {participants:participants.slice(0,2)}, {participants:[ordinary,participants[1],{id:'209@lid',admin:'admin'}]}]) {
+        await reject(provider([{...group,...change}]));
+    }
+    for (const change of [{session:'other'}, {first:'STARTING'}, {last:'SCAN_QR_CODE'}, {count:2},
+        {after:{id:'700@c.us'}}, {me:{id:'800@c.us', lid:me.lid}, after:{id:'800@c.us', lid:me.lid}}]) {
+        await reject(provider([group], change));
+    }
+    await reject({get:async () => { throw Error('Raw provider body ' + reference); }});
 });
