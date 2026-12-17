@@ -191,6 +191,21 @@ The [isolated sender](../../scripts/poc/direct-local.cjs) uses a synthetic selec
 
 Require the approval process to exit before the publisher starts. The new sender must match a single eligible destination and check the audience again before reserving. An equal-sized group with a different participant must fail. Require one accepted text with exact Unicode content, no pending Redis entry or lag, no preprocessing input and refusal of both the loopback duplicate and the fresh process replay. No real account, group or publisher permission is exercised. See the [three local runs](../evidence/core-poc.md#direct-approval-across-processes).
 
+### Separate queue approval and cold delivery
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Private consent](../../scripts/poc/direct-consent.cjs) · [Offline checks](../../scripts/poc/test-direct-consent.cjs) · [Results](../evidence/core-poc.md#queue-consent-and-dedicated-sender-subscription)
+
+The two-post TEST page and the queued text need separate operator decisions. The following modes describe application behavior. The local rehearsal uses synthetic inputs. A real trial requires the matched private supervisor, a separate reviewed deployment and live operator confirmation.
+
+| TEST Dispatcher mode | Inputs and scope |
+| --- | --- |
+| Consent | Enable the existing protected sign-in with `Intelliman__SenderSignIn__QueueTrialRunId` set to one canonical lowercase nonempty UUID. Disable destination export and immediate delivery. The browser can preview the saved selection and authorize only the displayed text. The login, run, two-minute ticket, membership and current ownership must still match. The page cannot call a delivery or Dapr route. |
+| Cold consumer | Disable the operator page. Use the matching `Intelliman__DirectProbe__RunId` and private key. The Direct callback subscribes to `dispatchpostcommand` via `intelliman-sender-test-bus`. The local Dapr app ID is `intelliman-sender-test`. The earlier F06 no-send role keeps its separate component. Both would read the same queue, so isolate the consumer before any real publication. |
+
+After explicit consent the private issuer creates a new per-run directory, writes and syncs the time and two HMACs, reads them back and checks ownership again before creating a ready marker. Any existing directory blocks a replacement. A missing marker, expired record or changed audience blocks use. The later sender independently verifies the HMACs before taking its one-attempt reservation. The approval and the reservation serve different purposes. Neither constitutes delivery evidence.
+
+The [local lab](../../scripts/poc/startup-local.sh) starts the synthetic issuer without network access. It transfers the synthetic record to a read-only test mount before starting the publisher. It verifies exactly one Redis subscriber with the expected app ID for each mode. Never copy real operator files into this lab or pass the permit, session or selection through GitHub.
+
 ### Read the Direct callback diagnostics
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Local observations](../evidence/core-poc.md#direct-delivery-metadata)

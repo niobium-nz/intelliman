@@ -8,7 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Intelliman.Server.Tests;
 
 // Only synthetic logins and receipts. This handler never opens a network connection.
-internal sealed class DeliveryFixture(string key) : HttpMessageHandler
+internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageHandler
 {
     private const string Sender = "/operator/whatsapp/sender";
     private const string Operation = "X-Intelliman-Operation";
@@ -20,9 +20,19 @@ internal sealed class DeliveryFixture(string key) : HttpMessageHandler
 
     public async Task CheckAsync(HttpClient browser, HttpClient other, string html)
     {
-        StringAssert.Contains(html, "Send both TEST posts");
-        StringAssert.Contains(html, "Kia ora 🌿");
-        StringAssert.Contains(html, "Tāmaki Makaurau 📷");
+        if (queueRun is Guid run)
+        {
+            StringAssert.Contains(html, "Authorize one queued text");
+            StringAssert.Contains(WebUtility.HtmlDecode(html), $"Intelliman TEST · {run:D}\nKia ora 🌿");
+            Assert.IsFalse(html.Contains("Send both TEST posts") || html.Contains("data:image/") || html.Contains("confirmBothPosts"));
+        }
+        else
+        {
+            StringAssert.Contains(html, "Send both TEST posts");
+            StringAssert.Contains(html, "Kia ora 🌿");
+            StringAssert.Contains(html, "Tāmaki Makaurau 📷");
+            Assert.IsFalse(html.Contains("confirmQueuePost"));
+        }
         Assert.IsFalse(html.Contains("Show pairing code") || html.Contains("innerHTML"));
         string origin = browser.BaseAddress!.GetLeftPart(UriPartial.Authority);
         var preview = new { this.reference };
@@ -55,12 +65,16 @@ internal sealed class DeliveryFixture(string key) : HttpMessageHandler
             }
         }
 
-        other.DefaultRequestHeaders.Add(Operation, "deliver");
+        string action = queueRun.HasValue ? "authorize" : "deliver";
+        other.DefaultRequestHeaders.Add(Operation, action);
         other.DefaultRequestHeaders.Add("Origin", origin);
-        await Check(other, "deliver", delivery, HttpStatusCode.Forbidden);
+        await Check(other, action, delivery, HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync("/dapr/subscribe")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync("/poc/receive", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync(Sender + (queueRun.HasValue ? "/deliver" : "/authorize"), null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync(Sender + "/groups")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync(Sender + "/select", null)).StatusCode);
-        Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await browser.GetAsync(Sender + "/deliver")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await browser.GetAsync(Sender + "/" + action)).StatusCode);
         browser.DefaultRequestHeaders.Add(Operation, "qr");
         Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.GetAsync(Sender + "/qr")).StatusCode);
         browser.DefaultRequestHeaders.Remove(Operation);
@@ -70,7 +84,7 @@ internal sealed class DeliveryFixture(string key) : HttpMessageHandler
         await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
         browser.DefaultRequestHeaders.Remove("Origin");
         browser.DefaultRequestHeaders.Add("Origin", origin);
-        await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
+        await Check(browser, action, delivery, HttpStatusCode.Forbidden);
         await Check(browser, "preview", new { reference = "invalid" }, HttpStatusCode.BadRequest);
         await Check(browser, "preview", new { reference = new string('a', 300) }, HttpStatusCode.BadRequest);
         await Check(browser, "preview", new { reference = true }, HttpStatusCode.BadRequest);
@@ -82,6 +96,18 @@ internal sealed class DeliveryFixture(string key) : HttpMessageHandler
         await Check(browser, "preview", preview, HttpStatusCode.ServiceUnavailable);
 
         browser.DefaultRequestHeaders.Remove(Operation);
+        if (queueRun.HasValue)
+        {
+            browser.DefaultRequestHeaders.Add(Operation, "authorize");
+            var approval = new { this.ticket, confirmQueuePost = true };
+            await Check(browser, action, delivery, HttpStatusCode.BadRequest);
+            await Check(browser, action, new { this.ticket, confirmQueuePost = false }, HttpStatusCode.BadRequest);
+            await Check(browser, action, new { this.ticket, confirmQueuePost = true, run = queueRun }, HttpStatusCode.BadRequest);
+            await Check(browser, action, approval, HttpStatusCode.ServiceUnavailable);
+            this.stage = "authorized";
+            await Check(browser, action, approval, HttpStatusCode.OK, "authorized");
+            return;
+        }
         browser.DefaultRequestHeaders.Add(Operation, "deliver");
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = false }, HttpStatusCode.BadRequest);
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = true, text = "other" }, HttpStatusCode.BadRequest);
@@ -111,7 +137,23 @@ internal sealed class DeliveryFixture(string key) : HttpMessageHandler
         this.grant ??= data.GetProperty("grant").GetString();
         Assert.AreEqual(64, this.grant!.Length);
         Assert.AreEqual(this.grant, data.GetProperty("grant").GetString());
-        if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/preview")
+        if (queueRun is Guid run)
+        {
+            Assert.AreEqual(run, data.GetProperty("run").GetGuid());
+            if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/queue-preview")
+            {
+                Assert.AreEqual(3, data.EnumerateObject().Count());
+                Assert.AreEqual(this.reference, data.GetProperty("reference").GetString());
+            }
+            else
+            {
+                Assert.AreEqual("http://127.0.0.1:3000/api/intelliman/queue-authorize", request.RequestUri.AbsoluteUri);
+                Assert.AreEqual(4, data.EnumerateObject().Count());
+                Assert.AreEqual(this.ticket, data.GetProperty("ticket").GetString());
+                Assert.AreEqual($"Intelliman TEST · {run:D}\nKia ora 🌿", data.GetProperty("text").GetString());
+            }
+        }
+        else if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/preview")
         {
             Assert.AreEqual(2, data.EnumerateObject().Count());
             Assert.AreEqual(this.reference, data.GetProperty("reference").GetString());

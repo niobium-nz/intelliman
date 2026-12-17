@@ -65,6 +65,9 @@ public sealed class SenderSignInTests
     [DataRow(Section + "ClientId", null)]
     [DataRow(Section + "ManagedIdentityClientId", "00000000-0000-0000-0000-000000000000")]
     [DataRow(Section + "WahaKey", "short")]
+    [DataRow(Section + "QueueTrialRunId", "other")]
+    [DataRow(Section + "QueueTrialRunId", "00000000-0000-0000-0000-000000000000")]
+    [DataRow(Section + "QueueTrialRunId", "13BE5360-7224-476C-B308-F892EAE5F305")]
     public async Task RejectUnsafeSettingsAsync(string setting, string? value)
     {
         Dictionary<string, string?> settings = Settings();
@@ -100,6 +103,7 @@ public sealed class SenderSignInTests
     [DataRow("valid")]
     [DataRow("choose")]
     [DataRow("delivery")]
+    [DataRow("queue")]
     [DataRow("user")]
     [DataRow("tenant")]
     [DataRow("audience")]
@@ -119,9 +123,11 @@ public sealed class SenderSignInTests
         Dictionary<string, string?> settings = Settings();
         settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
         settings[Section + "DeliveryTrial"] = (scenario == "delivery").ToString();
+        Guid? queueRun = scenario == "queue" ? Guid.NewGuid() : null;
+        if (queueRun.HasValue) settings[Section + "QueueTrialRunId"] = queueRun.Value.ToString("D");
         await using ScaffoldServerFactory factory = new("Production", settings);
         DestinationFixture inventory = new(Key);
-        DeliveryFixture delivery = new(Key);
+        DeliveryFixture delivery = new(Key, queueRun);
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
@@ -155,7 +161,7 @@ public sealed class SenderSignInTests
         };
         using HttpResponseMessage callback = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(scenario is "state" or "assertion" ? 0 : 1, provider.Redemptions);
-        if (scenario is not ("valid" or "choose" or "delivery"))
+        if (scenario is not ("valid" or "choose" or "delivery" or "queue"))
         {
             Assert.AreEqual(HttpStatusCode.Forbidden, callback.StatusCode);
             Assert.AreEqual("", await callback.Content.ReadAsStringAsync());
@@ -180,7 +186,7 @@ public sealed class SenderSignInTests
         Assert.IsFalse(new[] { User, Tenant, Client, Key, provider.Nonce }.Any(html.Contains));
         using HttpClient outsider = Browser(host);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await outsider.GetAsync(Sender)).StatusCode);
-        if (scenario == "delivery")
+        if (scenario is "delivery" or "queue")
         {
             await delivery.CheckAsync(browser, outsider, html);
             return;
@@ -232,11 +238,14 @@ public sealed class SenderSignInTests
     }
 
     [TestMethod]
-    public async Task RejectCombiningDeliveryWithDestinationExportAsync()
+    [DataRow("ChooseDestination", "DeliveryTrial")]
+    [DataRow("ChooseDestination", "QueueTrialRunId")]
+    [DataRow("DeliveryTrial", "QueueTrialRunId")]
+    public async Task RejectCombiningTrialModesAsync(string first, string second)
     {
         Dictionary<string, string?> settings = Settings();
-        settings[Section + "ChooseDestination"] = "true";
-        settings[Section + "DeliveryTrial"] = "true";
+        settings[Section + first] = "true";
+        settings[Section + second] = second == "QueueTrialRunId" ? Guid.NewGuid().ToString("D") : "true";
         await using ScaffoldServerFactory host = new("Production", settings);
         Assert.ThrowsExactly<InvalidOperationException>(() => Browser(host));
     }

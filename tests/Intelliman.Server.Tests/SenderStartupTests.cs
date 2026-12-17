@@ -168,6 +168,10 @@ public sealed class SenderStartupTests
         await using WebApplicationFactory<Program> host = WithSidecar(factory, sidecar);
         using HttpClient client = host.CreateClient();
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/operator/whatsapp/sender/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsync("/operator/whatsapp/sender/authorize", null)).StatusCode);
+        JsonElement subscription = (await client.GetFromJsonAsync<JsonElement[]>("/dapr/subscribe"))!.Single();
+        Assert.AreEqual("intelliman-sender-test-bus", subscription.GetProperty("pubsubname").GetString());
+        Assert.AreEqual("dispatchpostcommand", subscription.GetProperty("topic").GetString());
         Assert.AreEqual("RETRY", await DeliverAsync(client, this.Event()));
         JsonObject message = this.DirectEvent();
         message["data"]!["post"]!["text"] = "unapproved";

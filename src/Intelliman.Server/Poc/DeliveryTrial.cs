@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Intelliman.Core.Poc;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Intelliman.Server.Poc;
@@ -24,10 +25,12 @@ internal static class DeliveryTrial
             MaxResponseContentBufferSize = 4096
         });
 
+    internal static string QueueText(Guid run) => TransportFixtureFactory.CreateDirect(run).Post.Text;
+
     public static void MapDeliveryTrial(this WebApplication app, string sender, string host, string key,
-        Func<HttpContext, bool> authorized)
+        Func<HttpContext, bool> authorized, Guid? queueRun)
     {
-        foreach (string operation in new[] { "preview", "deliver" })
+        foreach (string operation in new[] { "preview", queueRun.HasValue ? "authorize" : "deliver" })
         {
             app.MapPost($"{sender}/{operation}", async (HttpContext context,
                 [FromKeyedServices("poc-trial")] HttpClient client, CancellationToken token) =>
@@ -42,7 +45,7 @@ internal static class DeliveryTrial
                 }
 
                 bool preview = operation == "preview";
-                object? input = await InputAsync(request, preview, grant!, token);
+                object? input = await InputAsync(request, preview, grant!, queueRun, token);
                 if (input is null)
                 {
                     return Results.StatusCode(400);
@@ -50,7 +53,8 @@ internal static class DeliveryTrial
 
                 try
                 {
-                    using HttpRequestMessage relay = new(HttpMethod.Post, "http://127.0.0.1:3000/api/intelliman/" + operation);
+                    string path = queueRun.HasValue ? "queue-" + operation : operation;
+                    using HttpRequestMessage relay = new(HttpMethod.Post, "http://127.0.0.1:3000/api/intelliman/" + path);
                     relay.Headers.Add("X-Api-Key", key);
                     relay.Content = JsonContent.Create(input);
                     using HttpResponseMessage reply = await client.SendAsync(relay, token);
@@ -58,7 +62,7 @@ internal static class DeliveryTrial
                     {
                         Outcome? value = JsonSerializer.Deserialize<Outcome>(await reply.Content.ReadAsByteArrayAsync(token),
                             JsonSerializerOptions.Web);
-                        return Result(value, preview);
+                        return Result(value, preview, queueRun.HasValue);
                     }
                 }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
@@ -70,7 +74,7 @@ internal static class DeliveryTrial
         }
     }
 
-    private static async Task<object?> InputAsync(HttpRequest request, bool preview, string grant, CancellationToken token)
+    private static async Task<object?> InputAsync(HttpRequest request, bool preview, string grant, Guid? queueRun, CancellationToken token)
     {
         if (!request.HasJsonContentType() || request.ContentLength is not (>= 1 and <= 256))
         {
@@ -89,11 +93,15 @@ internal static class DeliveryTrial
             string value = input.GetString()!;
             if (preview)
             {
-                return value.StartsWith(Prefix, StringComparison.Ordinal) && OperatorProbe.IsKey(value[Prefix.Length..])
-                    && value == value.ToLowerInvariant() ? new { grant, reference = value } : null;
+                if (!value.StartsWith(Prefix, StringComparison.Ordinal) || !OperatorProbe.IsKey(value[Prefix.Length..])
+                    || value != value.ToLowerInvariant()) return null;
+                return queueRun.HasValue ? new { grant, reference = value, run = queueRun.Value } : new { grant, reference = value };
             }
-            return OperatorProbe.IsKey(value) && item.TryGetProperty("confirmBothPosts", out JsonElement confirm)
-                && confirm.ValueKind == JsonValueKind.True ? new { grant, ticket = value, Text, Caption, Png } : null;
+            string consent = queueRun.HasValue ? "confirmQueuePost" : "confirmBothPosts";
+            if (!OperatorProbe.IsKey(value) || !item.TryGetProperty(consent, out JsonElement confirm)
+                || confirm.ValueKind != JsonValueKind.True) return null;
+            return queueRun is Guid run ? new { grant, ticket = value, run, text = QueueText(run) }
+                : new { grant, ticket = value, Text, Caption, Png };
         }
         catch (JsonException)
         {
@@ -101,7 +109,7 @@ internal static class DeliveryTrial
         }
     }
 
-    private static IResult Result(Outcome? reply, bool preview)
+    private static IResult Result(Outcome? reply, bool preview, bool queue)
     {
         if (reply?.Storage is not ("updated" or "present" or "unknown"))
         {
@@ -113,7 +121,8 @@ internal static class DeliveryTrial
         {
             return Results.Json(new { reply.Stage, reply.Storage, reply.Name, reply.Size, reply.Created, reply.Ticket });
         }
-        if (reply.Stage is "reserved" or "changed" || (!preview && reply.Stage is "text-uncertain" or "text-only" or "image-uncertain" or "accepted"))
+        if (reply.Stage is "reserved" or "changed" || (!preview && (queue ? reply.Stage == "authorized"
+            : reply.Stage is "text-uncertain" or "text-only" or "image-uncertain" or "accepted")))
         {
             return Results.Json(new { reply.Stage, reply.Storage });
         }

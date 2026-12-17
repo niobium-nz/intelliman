@@ -348,6 +348,18 @@ The approval process exited before publication. After the publisher exited, one 
 
 The simulated operator and receiver used the same temporary secret. The 30-minute window is a lab setting. Live consent, authenticated replacement, an exclusive Azure subscriber, Basic queue activation, observed lock behavior, settlement and group receipt still require separate evidence. The Direct lab does not change the deployed delivery page or grant queue access.
 
+### Queue consent and dedicated sender subscription
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Procedure](../development/build-and-run.md#separate-queue-approval-and-cold-delivery) · [Operator tests](../../tests/Intelliman.Server.Tests/DeliveryFixture.cs)
+
+On 17 December 2026 UTC the protected Server middleware ran with a synthetic Entra issuer and a local HTTP handler. The queue approval page displayed the exact single text from the command fixture. It rejected anonymous requests, mixed modes, an altered run, the two-post confirmation and a false confirmation. Immediate delivery, QR access and Dapr subscription were unavailable in this mode. A simulated delivery receipt could not be mistaken for approval. Twelve isolated browser checks across the two rendered pages covered narrow and wide layouts, double clicks, a changed group, a lost response, invalid file, expired preview and a QR-required state.
+
+The private issuer ran separately with a simulated identity and inventory. It bound the preview to a login, checked the audience again, saved a time-limited approval and exited before publication. Tests included concurrent issuers, missing or incomplete records, an ownership failure during persistence, cancellation and restart. The approval record does not carry a group name, address or operator selection.
+
+With the pinned local runtimes above, three Dapr and Redis runs used the dedicated `intelliman-sender-test` subscriber. The publisher stopped before the subscriber started. Each run reached the in-memory socket exactly once and left zero pending entries or lag. Both replay controls failed closed. The readiness waits were 1,701, 1,557 and 1,554 ms. Time to callback decision was 1,740, 1,589 and 1,569 ms respectively. These timings exclude actual Azure startup and WhatsApp delivery.
+
+**F05 remains open.** The browser, private issuer and consumer checks used synthetic boundaries. No live grant, queue publication, role assignment, hosted component change or WhatsApp delivery resulted from this lab.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)

@@ -13,7 +13,7 @@ const direct = mode === 'direct';
 const trialKey = process.env.INTELLIMAN_TRIAL_KEY;
 delete process.env.INTELLIMAN_TRIAL_KEY;
 const topic = 'dispatchpostcommand';
-const id = 'intelliman-' + role + '-test';
+const id = direct && role === 'dispatcher' ? 'intelliman-sender-test' : 'intelliman-' + role + '-test';
 const bus = id + '-bus';
 const dapr = 'http://127.0.0.1:3500/v1.0';
 const host = 'http://127.0.0.1:8080';
