@@ -194,18 +194,18 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(self.path.exists() or self.commands)
         self.assertEqual(self.requests[-1], "/operator/login")
 
-    def use_trial(self, item):
+    def use_trial(self, item, script="trial"):
         server, supervisor = item["properties"]["template"]["containers"]
         server["image"] = sender.TRIAL_SERVER
         mode, = [e for e in server["env"] if e["name"].endswith("__ChooseDestination")]
         mode["name"] = "Intelliman__SenderSignIn__DeliveryTrial"
-        supervisor["args"][1] = "trial"
+        supervisor["args"][1] = script
 
-    def transition(self, retiring):
+    def transition(self, retiring, script="trial"):
         self.setup_refresh()
         expected = app()
         if retiring:
-            self.use_trial(self.data)
+            self.use_trial(self.data, script)
         else:
             self.use_trial(expected)
 
@@ -229,6 +229,24 @@ class SenderTests(unittest.TestCase):
 
     def test_retirement_restores_non_sending_observer(self):
         self.transition(True)
+
+    def test_deployed_trial_can_retire_to_the_current_observer(self):
+        with patch.object(sender, "LEGACY_TRIAL_SCRIPT", hashlib.sha256(b"legacy").hexdigest()):
+            self.transition(True, "legacy")
+
+    def test_deployed_trial_is_readable_but_not_a_pairing_revision(self):
+        self.setup_refresh()
+        self.use_trial(self.data, "legacy")
+        with patch.object(sender, "LEGACY_TRIAL_SCRIPT", hashlib.sha256(b"legacy").hexdigest()):
+            with redirect_stdout(StringIO()) as output:
+                activation.run("inspect-sender-replicas", "", None)
+            self.assertIn("TEST supervisor — delivery trial.", output.getvalue())
+            with patch.dict(os.environ):
+                self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "trial-sender", self.directory)
+            self.data["properties"]["template"]["containers"][0]["image"] = sender.SERVER
+            self.assertRaisesRegex(RuntimeError, "Unexpected Dispatcher", sender.run, "retire-trial-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.requests or self.commands)
 
     def test_trial_refuses_active_sender_and_wrong_direction(self):
         self.setup_refresh(count=1)

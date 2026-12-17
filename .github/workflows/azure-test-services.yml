@@ -86,7 +86,7 @@ jobs:
             templates=("${OPERATION##*-}")
           elif [[ "$OPERATION" == *-sender ]]; then
             options=(--include-test-sender)
-            templates=(sender)
+            templates=(sender senderbus)
           fi
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$RUNNER_TEMP/model" --environment TEST "${options[@]}" \

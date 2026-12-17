@@ -6,7 +6,18 @@ param clientId string
 @secure()
 param wahaKey string
 
-param deliveryTrial bool = false
+@allowed(['observer', 'delivery', 'consent', 'direct'])
+param mode string = 'observer'
+param queueRun string = ''
+
+var deliveryTrial = mode == 'delivery'
+var consent = mode == 'consent'
+var direct = mode == 'direct'
+var queue = consent || direct
+var consentScript = loadTextContent('sender-consent.cjs')
+var directScript = loadTextContent('sender-direct.cjs')
+// IM-103 #9. Protected TEST queue client and isolated consumer from #81.
+var queueServer = 'docker.io/niobiumnz/intelliman@sha256:46aa10ca41d6f68a214e63b65e612ddc0bd650ddd78f5e0ed373e938869f5f31'
 
 var location = 'westus2'
 var purpose = 'intelliman-im102-sender'
@@ -93,7 +104,13 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
     workloadProfileName: 'Consumption'
     configuration: {
       activeRevisionsMode: 'Single'
-      ingress: {
+      dapr: direct ? {
+        enabled: true
+        appId: appName
+        appPort: 8080
+        appProtocol: 'http'
+      } : null
+      ingress: direct ? null : {
         external: true
         allowInsecure: false
         targetPort: 8080
@@ -125,6 +142,20 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
       scale: {
         minReplicas: 0
         maxReplicas: 1
+        rules: direct ? [
+          {
+            name: 'queue'
+            custom: {
+              type: 'azure-servicebus'
+              identity: identity.id
+              metadata: {
+                namespace: 'intelliman-sb-test'
+                queueName: 'dispatchpostcommand'
+                messageCount: '1'
+              }
+            }
+          }
+        ] : []
       }
       volumes: [
         {
@@ -136,12 +167,29 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
       containers: [
         {
           name: 'dispatcher'
-          image: deliveryTrial ? trialServer : server
+          image: queue ? queueServer : (deliveryTrial ? trialServer : server)
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
           }
-          env: [
+          env: direct ? [
+            {
+              name: 'Intelliman__Environment'
+              value: 'TEST'
+            }
+            {
+              name: 'Intelliman__Role'
+              value: 'Dispatcher'
+            }
+            {
+              name: 'Intelliman__DirectProbe__RunId'
+              value: queueRun
+            }
+            {
+              name: 'Intelliman__DirectProbe__Key'
+              secretRef: 'observer'
+            }
+          ] : [
             {
               name: 'AllowedHosts'
               value: 'localhost;127.0.0.1;${host}'
@@ -159,8 +207,8 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
               value: 'true'
             }
             {
-              name: deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'
-              value: 'true'
+              name: consent ? 'Intelliman__SenderSignIn__QueueTrialRunId' : (deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination')
+              value: consent ? queueRun : 'true'
             }
             {
               name: 'Intelliman__SenderSignIn__Host'
@@ -194,13 +242,19 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
           command: ['/usr/local/bin/node']
           args: [
             '--eval'
-            deliveryTrial ? trialScript : script
+            direct ? directScript : (consent ? consentScript : (deliveryTrial ? trialScript : script))
           ]
           env: [
             {
               name: 'INTELLIMAN_OBSERVER'
               secretRef: 'observer'
             }
+            ...(queue ? [
+              {
+                name: 'INTELLIMAN_QUEUE_RUN'
+                value: queueRun
+              }
+            ] : [])
           ]
           resources: {
             cpu: 1

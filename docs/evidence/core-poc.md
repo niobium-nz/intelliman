@@ -360,6 +360,16 @@ With the pinned local runtimes above, three Dapr and Redis runs used the dedicat
 
 **F05 remains open.** The browser, private issuer and consumer checks used synthetic boundaries. No live grant, queue publication, role assignment, hosted component change or WhatsApp delivery resulted from this lab.
 
+### Exported queue supervisors
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Queue approval #81](https://github.com/niobium-nz/intelliman/pull/81) · [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/50059164093) · [Docker Hub verification](https://github.com/niobium-nz/intelliman/actions/runs/50059560304) · [Template checks](../development/apphost.md#queue-trial-templates)
+
+On 17 December 2026 UTC the protected image workflow built commit `a80df7b9b2cf17ebb6d6f3a28baa2107cf3cbed2`, checked all three roles and verified an anonymous pull of `docker.io/niobiumnz/intelliman@sha256:46aa10ca41d6f68a214e63b65e612ddc0bd650ddd78f5e0ed373e938869f5f31`. Both queue modes reference that Linux AMD64 image. They keep the same pinned WAHA Core 2026.11.1 runtime. Linux Bicep 0.49.2 compiled the sender and its dedicated Dapr component. All four embedded Node programs matched their AppHost exports byte for byte.
+
+An offline container exercised the compiled approval and consumer programs on loopback. It used pinned WAHA controllers and NOWEB engine methods on a minimal base. The lab substituted the mount report, credential file, child startup, group inventory and WhatsApp socket. An absent permit blocked startup. The issuer could not submit a message. Normal shutdown released the claim before the consumer started. A changed member list and altered text both prevented submission. Exactly one matching text reached the simulated socket. Replay failed before and after another restart. The two-post lab, owner loss and read-only storage checks also passed.
+
+The Dapr component is scoped to the paired app with entity management disabled. It configures one active message and handler, a 60-second handler timeout and a 20-second renewal interval. Those are template values. No live permit, role assignment, Azure revision, Basic queue event or WhatsApp message resulted from these checks. F02–F05 remain open.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)

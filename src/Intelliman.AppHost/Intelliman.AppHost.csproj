@@ -18,6 +18,12 @@
   <ItemGroup>
     <EmbeddedResource Include="TestHosting.bicep" LogicalName="TestHosting.bicep" />
     <EmbeddedResource Include="TestSender.bicep" LogicalName="TestSender.bicep" />
+    <EmbeddedResource Include="TestSenderBus.bicep" LogicalName="TestSenderBus.bicep" />
+    <EmbeddedResource Include="../../scripts/poc/direct-approval.cjs" LogicalName="direct-approval.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/direct-consent.cjs" LogicalName="direct-consent.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/direct-attempt.cjs" LogicalName="direct-attempt.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/queue-consumer.cjs" LogicalName="queue-consumer.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/sender-queue.cjs" LogicalName="sender-queue.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender-destinations.cjs" LogicalName="sender-destinations.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender-version.cjs" LogicalName="sender-version.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender-trial.cjs" LogicalName="sender-trial.cjs" />

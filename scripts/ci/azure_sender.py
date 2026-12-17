@@ -16,9 +16,11 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "0302a5a8fb8cce259c120f53732f401486726064bd675cc15ecb72ff0131b323")
-SCRIPT = "a965f6c98d6c94f784366f4b6980474e251fb9ab1c4befdea41bb55945d63375"
-TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
+TEMPLATE = ("sender", "92db41f5d83462d80e2971e149706b1ebc471c35b6cd3247c91cb16dbd16a70f")
+SCRIPT = "794267d16749574578a8d2f7a4fe8ff5647a7e423682ed2e681ddc14a4ddaf51"
+TRIAL_SCRIPT = "bae618f4b240ebc4f9c848f9d1a75d74eaa7d261fd8b91d30b96781f55cee922"
+# Accept the deployed #79 pair only for observation and retirement.
+LEGACY_TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
 TRIAL_SERVER = "docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47"
 # The live pairing revision from #74 remains valid for inspection until the next controlled upgrade.
 PREVIOUS_SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
@@ -115,7 +117,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None):
             "Unexpected WAHA supervisor.")
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
-    trial = revision == TRIAL_SCRIPT
+    trial = revision in (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
     prefix = "Intelliman__SenderSignIn__"
     values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
               prefix+("DeliveryTrial" if trial else "ChooseDestination"): "true",
@@ -133,7 +135,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None):
 
 def replica_state(scope, domain, identity, *, allowed_scripts=None):
     # Read-only inspection can identify any reviewed revision, including after an uncertain update.
-    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT)
+    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
     app_path = scope + RESOURCE
     revisions = app_path + "/revisions"
 
@@ -247,8 +249,8 @@ def refresh(scope, domain, identity, directory, operation):
     script = template["variables"]["trialScript" if trial else "script"]
     target = TRIAL_SCRIPT if trial else SCRIPT
     require(hashlib.sha256(script.encode()).hexdigest() == target, "Unexpected exported supervisor.")
-    source = TRIAL_SCRIPT if retiring else PREVIOUS_SCRIPT
-    item, count = replica_state(scope, domain, identity, allowed_scripts=(source,))
+    sources = (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT) if retiring else (PREVIOUS_SCRIPT,)
+    item, count = replica_state(scope, domain, identity, allowed_scripts=sources)
     require(count == 0, "Sender is active. Close the operator page and wait for zero. No update requested.")
     old = item["properties"]["latestReadyRevisionName"]
     # ARM merge-patch replaces the containers array. Change only the checked pair and its mode.
@@ -318,7 +320,7 @@ def run(operation, directory):
         check_storage(scope)
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
         target = TRIAL_SCRIPT if operation == "trial-sender" else SCRIPT
-        allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT) if operation == "check-sender" else (target,)
+        allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT) if operation == "check-sender" else (target,)
         trial = check_app(item, scope, domain, identity, allowed_scripts=allowed)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
         check_https(domain, tenant, client, trial=trial)
