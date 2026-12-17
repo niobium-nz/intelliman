@@ -267,12 +267,30 @@ Both queue modes need the same nonempty lowercase run UUID, existing observer ke
 
 Before any live run, finish the operator trial, verify an idle sender and stop the separate F06 subscriber. Both subscribers would otherwise compete on `dispatchpostcommand`. Confirm empty queues, the scoped publisher permission and the existing Dispatcher receive permission. The [new component](../../src/Intelliman.AppHost/TestSenderBus.bicep) is scoped to `intelliman-sender-test` and creates no permissions. The scaler uses the existing Dispatcher identity with a one-message threshold. Inspect the ready revision and zero replicas through the management API. No HTTP check may intervene before queue publication.
 
+### Stage the paired Dapr component
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Control-plane checks](../../scripts/ci/azure_direct.py) · [Offline tests](../../scripts/ci/test_azure_direct.py) · [Scope and evidence](../evidence/core-poc.md#paired-component-isolation)
+
+Finish the two-post trial and return Sender A to the pinned read-only observer at zero. Stop other publishers, check the queues, and [pause both F06 apps](#observe-the-f06-trial-in-azure) with the F06 UUID. A scaled-to-zero F06 Dispatcher could wake and consume the paired trial message. An administratively stopped app cannot auto-activate.
+
+Use the protected TEST services workflow with `queue_run` blank. Dispatch one operation at a time and inspect its result before continuing.
+
+| Operation | Result |
+| --- | --- |
+| `inspect-paired-bus` | Read the TEST inventory, broker settings, direct receive role, caller's send permission, empty queues, F06 stopped states, sender at zero and Dapr component status. No writes or application requests. |
+| `stage-paired-bus` | If absent, validate the pinned AppHost component, repeat the checks and submit one incremental deployment. Verify the result. An existing component must already match the reviewed definition. |
+| `prepare-queue-sender` | Repeat the read-only checks and require the paired component before the separate web revision change. |
+
+Staging adds no permissions. It can run before the temporary publishing window. It leaves the sender's Dapr integration disabled. The component may remain in place with no subscriber. Inspect after an uncertain write and never replay automatically. These checks cover the managed TEST apps and explicit queue assignments. They cannot rule out other clients holding inherited or conditional permissions. Keep unrelated publishers and consumers stopped throughout the trial.
+
+The F06 workflow checks the paired app before resuming either role and before publishing. Leave it paused during approval and queue delivery. The shared workflow concurrency group serializes these operations. Manual changes outside the workflows can invalidate an observation.
+
 ### Prepare the queue approval page
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Preparation evidence](../evidence/core-poc.md#queue-approval-host-checks) · [Policy tests](../../scripts/ci/test_azure_sender.py)
 
 1. Finish the two-post check and record what actually arrived. Close the operator tab. Observe zero, retire the delivery trial with `retire-trial-sender` and verify the read-only revision. Let its HTTPS checks scale down. Never retire an unresolved submission to start a new trial.
-2. Prepare the rest of the live experiment before asking the operator to approve anything. The 30-minute window starts on private confirmation. Allow time for scale-down, replacement, a new zero observation and activation. The publisher must never receive the selection, approval record or sender key.
+2. [Stage the paired Dapr component](#stage-the-paired-dapr-component) and prepare the rest of the live experiment before asking the operator to approve anything. The 30-minute window starts on private confirmation. Allow time for scale-down, replacement, a new zero observation and activation. The publisher must never receive the selection, approval record or sender key.
 3. At [observed zero](#check-sender-a-replicas-without-waking-the-app), dispatch `prepare-queue-sender` on protected main with `queue_run` blank. The workflow generates a new UUID and checks it on both containers. It retains the secret references and storage binding. Anonymous checks require empty uncached denials and the absence of the immediate delivery route. A successful operation leaves the page ready for private sign-in.
 4. Only the public UUID belongs in the workflow summary. After an interrupted operation, recover the run ID with `inspect-sender-replicas` without waking the host. Before a cold baseline, `check-queue-sender` with that UUID can verify the web configuration. Never use an HTTP check between the cold baseline and queue publication.
 5. During the authorized window the operator checks the UUID, full text and group privately. Stop for any discrepancy or expired preview. A confirmation is permission for one queued text. It cannot prove publication, activation or receipt.

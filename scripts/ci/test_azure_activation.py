@@ -20,6 +20,8 @@ class ActivationTest(unittest.TestCase):
         self.enterContext(patch.object(host, "checked_scope", return_value=self.scope))
         self.verify = self.enterContext(patch.object(host, "verify"))
         self.hosts = self.enterContext(patch.object(host, "check_hosting"))
+        self.apps = {(self.scope+host.hosting_ids(role)[1]).lower() for role in host.ROLES}
+        self.enterContext(patch.object(host, "inventory", return_value=self.apps))
         self.enterContext(patch.object(host, "az", side_effect=self.azure))
         self.enterContext(patch.object(host, "read_resource", side_effect=self.resource))
         self.enterContext(patch.object(probe.subprocess, "run", side_effect=self.logs))
@@ -266,6 +268,23 @@ class ActivationTest(unittest.TestCase):
         self.assertNotIn("private", output)
         self.assertIn("not ready", output)
         self.assertFalse(self.published or self.writes)
+
+    def test_incomplete_inventory_blocks_f06_before_the_publisher(self):
+        self.apps.clear()
+        self.assertRaisesRegex(RuntimeError, "TEST apps", self.trial)
+        self.assertFalse(self.started or self.writes or self.published)
+
+    def test_f06_resume_and_publish_refuse_a_paired_queue_window(self):
+        self.apps.add((self.scope+probe.sender.RESOURCE).lower())
+        with patch.object(probe.sender, "context", return_value=("host", "client")), \
+             patch.object(probe.sender, "replica_state", side_effect=RuntimeError("paired")) as guard:
+            self.assertRaisesRegex(RuntimeError, "paired", self.trial)
+            self.states = dict.fromkeys(host.ROLES, "Stopped")
+            self.assertRaisesRegex(RuntimeError, "paired", probe.run, "resume", host.PROBE, None)
+            self.assertEqual(guard.call_count, 2)
+            self.assertEqual(set(guard.call_args.kwargs["allowed_scripts"]), {
+                probe.sender.PREVIOUS_SCRIPT, probe.sender.SCRIPT, probe.sender.TRIAL_SCRIPT, probe.sender.LEGACY_TRIAL_SCRIPT})
+        self.assertFalse(self.writes or self.published)
 
     def test_pause_and_resume_for_the_reviewed_trial_only(self):
         self.sender = False

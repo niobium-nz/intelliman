@@ -210,6 +210,17 @@ def change_power(scope, role, start):
     raise RuntimeError(f"Cannot confirm {role} state. Inspect TEST.")
 
 
+def check_f06_consumer(scope):
+    """The paired workflow holds the same concurrency group. Keep F06 out of its approval and delivery window."""
+    resources = host.inventory()
+    require(all((scope + host.hosting_ids(role)[1]).lower() in resources for role in host.ROLES),
+            "Cannot confirm TEST apps before starting F06.")
+    if (scope + sender.RESOURCE).lower() in resources:
+        domain, identity = sender.context(scope)
+        sender.replica_state(scope, domain, identity, allowed_scripts=(
+            sender.PREVIOUS_SCRIPT, sender.SCRIPT, sender.TRIAL_SCRIPT, sender.LEGACY_TRIAL_SCRIPT))
+
+
 def manage(scope, access, start):
     require(access or not start, "Resolve TEST queue access before resuming.")
     source = "Stopped" if start else "Running"
@@ -225,6 +236,8 @@ def manage(scope, access, start):
             print(f"{role} already {state}.")
             continue
         host.check_hosting(scope)
+        if start:
+            check_f06_consumer(scope)
         require(running(scope, role) == source and queues_empty(scope), "State changed. Inspect TEST first.")
         change_power(scope, role, start)
     host.check_hosting(scope)
@@ -235,6 +248,7 @@ def manage(scope, access, start):
 
 
 def baseline(scope):
+    check_f06_consumer(scope)
     require(queues_empty(scope), "Queue work present or counters unavailable. No publication allowed.")
     versions = {}
     for role in host.ROLES:

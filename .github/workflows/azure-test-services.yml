@@ -26,6 +26,8 @@ on:
           - prepare-queue-sender
           - check-queue-sender
           - retire-queue-sender
+          - inspect-paired-bus
+          - stage-paired-bus
         default: validate
       queue_run:
         description: Public run UUID for check-queue-sender or retire-queue-sender only. Leave blank for preparation.
@@ -91,7 +93,7 @@ jobs:
           elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
             options+=(--include-test-files)
             templates=("${OPERATION##*-}")
-          elif [[ "$OPERATION" == *-sender ]]; then
+          elif [[ "$OPERATION" == *-sender || "$OPERATION" == *-paired-bus ]]; then
             options=(--include-test-sender)
             templates=(sender senderbus)
           fi
@@ -154,10 +156,15 @@ jobs:
           SELECTED_OPERATOR: ${{ inputs.operation == 'provision-sender' && secrets.AZURE_OPERATOR_OBJECT_ID || '' }}
         run: |
           set -euo pipefail
+          if [[ "$OPERATION" == prepare-queue-sender ]]; then
+            python3 -B -E -s -u scripts/ci/azure_direct.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           python3 -B -E -s -u scripts/ci/azure_sender.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
         if: ${{ !endsWith(inputs.operation, '-sender') }}
         env:
+          ATTEMPT: ${{ github.run_attempt }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
@@ -165,7 +172,9 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
+          if [[ "$OPERATION" == *-paired-bus ]]; then
+            python3 -B -E -s -u scripts/ci/azure_direct.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
             python3 -B -E -s -u scripts/ci/azure_files.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 -I scripts/ci/azure_test.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"

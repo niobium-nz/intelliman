@@ -380,6 +380,16 @@ The published C# Server ran with the resulting synthetic operator settings on is
 
 **F02–F05 remain open.** The deployed delivery page is still required for the two-post observation. The approval workflow has not been run against Azure. The private operator, storage handoff, sole subscriber, broker and recipient observations are separate live requirements.
 
+### Paired component isolation
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [AppHost component](../../src/Intelliman.AppHost/TestSenderBus.bicep) · [Staging procedure](../development/apphost.md#stage-the-paired-dapr-component)
+
+On 17 December 2026 UTC, a local simulation loaded the signed-off Linux Bicep 0.49.2 output from the [queue templates](#exported-queue-supervisors). It supplied a synthetic identity for the ARM reference. Inspection, first staging, repeated staging, another inspection and the approval preflight together made one simulated validation and one simulated incremental deployment request. The template had one scoped Dapr component and no role assignment. Switching its scope to the earlier F06 consumer blocked approval preparation.
+
+Offline tests also rejected active or draining F06 apps, an unexpected app or component, an active sender, delayed or dead-lettered messages, changed queue limits, a second direct receiver assignment and a component appearing during validation. F06 resume and publication refused the paired queue window. A missing publisher permission was reported separately. The tests did not grant it.
+
+The deployed sender, F06 hosts and access assignments were unchanged. The live trial still needs separate management, publisher, broker, callback and recipient evidence. F05 remains open.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)
