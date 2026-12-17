@@ -1,4 +1,4 @@
-"""IM-103 F05/F06. Inspect TEST prerequisites, manage idle apps or submit a fixed no-send fixture."""
+"""IM-102/103. Inspect TEST replicas and prerequisites, manage F06 apps or submit a no-send fixture."""
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+import azure_sender as sender
 import azure_test as host
 from azure_test import require
 
@@ -38,6 +39,47 @@ def get_list(path, version=host.APP_VERSION):
                        f"https://management.azure.com{path}?api-version={version}")
     require(not response.get("nextLink") and isinstance(response["value"], list), "Unexpected paged inventory.")
     return response["value"]
+
+
+def inspect_sender_replicas(scope):
+    """F03. Stay on the management plane. Even a health request would wake the sender."""
+    domain, identity = sender.context(scope)
+    sender.check_storage(scope)
+    app_path = scope + sender.RESOURCE
+    revisions = app_path + "/revisions"
+
+    def snapshot():
+        app = host.read_resource(app_path, host.APP_VERSION)
+        sender.check_app(app, scope, domain, identity)
+        props = app["properties"]
+        name = props["latestReadyRevisionName"]
+        require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(sender.APP) + r"--[a-z0-9-]+", name),
+                "Expected a running TEST sender with a ready revision.")
+        rows = get_list(revisions)
+        require(all(type(row["properties"].get("active")) is bool for row in rows),
+                "Unknown sender revision state.")
+        for row in rows:
+            if not row["properties"]["active"]:
+                remaining = row["properties"].get("replicas")
+                require(type(remaining) is int and remaining == 0, "Cannot rule out a draining sender revision.")
+        active = [row for row in rows if row["properties"]["active"]]
+        require(len(active) == 1 and active[0]["name"] == name
+                and active[0]["id"].lower() == (revisions + "/" + name).lower(),
+                "Expected only the ready TEST sender revision to be active.")
+        count = active[0]["properties"]["replicas"]
+        require(type(count) is int and count in (0, 1), "Unexpected sender replica count.")
+        return name, count
+
+    name, count = snapshot()
+    path = revisions + "/" + name + "/replicas"
+    replicas = get_list(path)
+    require(len(replicas) == count and all(
+        re.fullmatch(re.escape(name) + r"-[a-z0-9-]+", row["name"])
+        and row["id"].lower() == (path + "/" + row["name"]).lower() for row in replicas),
+        "Sender replica inventory and revision disagree. Check again after scaling settles.")
+    require(snapshot() == (name, count), "Sender revision or count changed during inspection.")
+    print(f"Observed TEST sender replicas — {count}. App running, one active revision.")
+    print("Management reads only. No sender HTTP request, session check or message publication.")
 
 
 def queue(scope, name):
@@ -328,10 +370,12 @@ def observe(scope, versions, start):
 
 
 def run(operation, trial, binary):
-    require((operation in ("inspect", "inspect-sender") and not trial)
+    require((operation in ("inspect", "inspect-sender", "inspect-sender-replicas") and not trial)
             or (operation in ("pause", "resume", "publish") and trial == host.PROBE),
             "Expected inspect or one explicit matching TEST trial.")
     scope = host.checked_scope()
+    if operation == "inspect-sender-replicas":
+        return inspect_sender_replicas(scope)
     host.verify(scope + host.BUS, host.BUS)
     host.check_hosting(scope)
     access = grants(scope)
@@ -358,4 +402,6 @@ if __name__ == "__main__":
     except RuntimeError as problem:
         sys.exit(str(problem))
     except Exception as problem:
+        if os.getenv("OPERATION") == "inspect-sender-replicas":
+            sys.exit(f"Sender replica inspection incomplete ({type(problem).__name__}).")
         sys.exit(f"F06 incomplete ({type(problem).__name__}). Do not replay a possible publication.")

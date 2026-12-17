@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Inspect TEST apps or sender inputs, pause or resume, or submit the F06 no-send fixture
+        description: Inspect TEST apps, sender inputs or sender replicas, pause or resume, or submit the F06 no-send fixture
         required: true
         type: choice
-        options: [inspect, inspect-sender, pause, resume, publish]
+        options: [inspect, inspect-sender, inspect-sender-replicas, pause, resume, publish]
         default: inspect
       trial:
-        description: Leave blank for either inspection. All other operations require the deployed F06 run UUID.
+        description: Leave blank for inspections. All other operations require the deployed F06 run UUID.
         required: false
         type: string
 
