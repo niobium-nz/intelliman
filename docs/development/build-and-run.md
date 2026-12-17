@@ -181,13 +181,15 @@ node --test scripts/poc/test-direct-attempt.cjs
 bash scripts/poc/startup-local.sh "$app" "$PWD/artifacts/poc/dapr-1.19.3/daprd" "$(command -v node)" direct
 ```
 
+A disposable process first simulates a [private approval](../../scripts/poc/direct-approval.cjs) and exits. Only the issue time and two HMACs cross to the private sender. They bind the experiment UUID, fixed text, selected destination and observed membership. Neither the temporary key nor this approval is passed to the publisher. The local experiment uses a provisional 30-minute window to allow for scale-down and startup. It assumes synchronized clocks. A future or expired approval stops the attempt.
+
 The publisher exits with a single [fixed Direct command](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs) waiting on disposable Redis. The [driver](../../scripts/poc/startup-local.mjs) starts a separate TEST Dispatcher with a fresh `Intelliman__DirectProbe__RunId` and random `Intelliman__DirectProbe__Key`. This mode excludes operator endpoints and the startup and F06 probes. Keep the key in the isolated processes. No AppHost definition enables this mode.
 
 The [loopback callback](../../src/Intelliman.Server/Poc/TransportProbe.cs) checks the expected Dapr source, component, topic, run, post and logical destination. It waits up to 30 seconds for readiness. The private handoff has a separate 23-second HTTP timeout. It transmits only the run ID and approved text to a fixed address and requires HTTP 204 and one matching trial receipt. These limits are lab settings. Verify the actual callback deadline and lock renewal independently in Azure.
 
 The [isolated sender](../../scripts/poc/direct-local.cjs) uses a synthetic selection with the pinned NOWEB controllers and an in-memory socket. The [attempt check](../../scripts/poc/direct-attempt.cjs) reads the current inventory, requires ownership and reserves an empty directory for this run before submission. It never deletes the reservation on an uncertain response. A later attempt with the same ID must fail, including from another process. The entire temporary filesystem is discarded after the experiment. This is a single-use test precaution. It does not implement a general delivery ledger.
 
-Require one accepted text with exact Unicode content, no pending Redis entry or lag, no preprocessing input and refusal of both the loopback duplicate and the fresh process replay. No real account, group or publisher permission is exercised.
+Require the approval process to exit before the publisher starts. The new sender must match a single eligible destination and check the audience again before reserving. An equal-sized group with a different participant must fail. Require one accepted text with exact Unicode content, no pending Redis entry or lag, no preprocessing input and refusal of both the loopback duplicate and the fresh process replay. No real account, group or publisher permission is exercised. See the [three local runs](../evidence/core-poc.md#direct-approval-across-processes).
 
 ### Read the Direct callback diagnostics
 

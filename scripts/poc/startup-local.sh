@@ -48,15 +48,25 @@ stage() {
     active=
     test "$code" = 0
 }
+if [[ $mode == direct ]]; then
+    mkdir -m755 "$work/lab"
+    install -m644 "$(dirname "$lab")"/{direct-local,direct-attempt,direct-approval,sender-destinations}.cjs "$work/lab/"
+    INTELLIMAN_TRIAL_KEY=$(openssl rand -hex 32)
+    export INTELLIMAN_TRIAL_KEY
+    # A disposable synthetic approval must survive the issuer exiting before publication.
+    # The publisher never receives the temporary key or approval file.
+    mkdir -m700 "$work/issued"
+    docker run "${common[@]}" --network none --user "$(id -u):$(id -g)" --log-driver none \
+        --mount "type=bind,source=$work/lab,target=/lab,readonly" --mount "type=bind,source=$work/issued,target=/issued" \
+        -e HOME=/tmp -e INTELLIMAN_TRIAL_KEY --entrypoint /usr/local/bin/node "$vendor" /lab/direct-local.cjs "$run" approve
+    install -m644 "$work/issued/permit.json" "$work/lab/permit.json"
+    echo "PASS isolated approval process exited before publication"
+fi
 stage probe
 test "$(docker exec "$broker" redis-cli XLEN dispatchpostcommand)" = 1
 test "$(docker exec "$broker" redis-cli --json XINFO GROUPS dispatchpostcommand)" = '[]'
 echo "PASS one Direct event waiting with no subscriber and publisher stopped"
 if [[ $mode == direct ]]; then
-    mkdir -m755 "$work/lab"
-    install -m644 "$(dirname "$lab")"/{direct-local,direct-attempt,sender-destinations}.cjs "$work/lab/"
-    INTELLIMAN_TRIAL_KEY=$(openssl rand -hex 32)
-    export INTELLIMAN_TRIAL_KEY
     sender=$(docker run "${common[@]}" --network "container:$broker" --detach --user 1654:1654 --log-driver none \
         --mount "type=bind,source=$work/lab,target=/lab,readonly" -e HOME=/tmp -e INTELLIMAN_TRIAL_KEY \
         --entrypoint /usr/local/bin/node "$vendor" /lab/direct-local.cjs "$run")

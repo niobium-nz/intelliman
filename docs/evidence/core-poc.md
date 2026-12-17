@@ -287,6 +287,12 @@ A local network-isolated container ran the compiled trial script on loopback wit
 
 These tests establish the request shape, checks and reservation behavior locally. They used no signed-in account or real delivery. Keep F02–F05 open pending the live evidence. A successful preview or workflow cannot count as a recipient observation.
 
+### TEST delivery mode deployed
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Private supervisor #79](https://github.com/niobium-nz/intelliman/pull/79) · [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/50052258675) · [Management check](https://github.com/niobium-nz/intelliman/actions/runs/50052479184/job/154302193091) · [TEST deployment](https://github.com/niobium-nz/intelliman/actions/runs/50052591821/job/154302968500)
+
+On 17 December 2026 at 12:26:33 UTC the management check on `99e4dd095f6312bf8ccaff4d9cff9c804674306a` identified the pairing revision with one active revision and zero replicas. The workflow rechecked zero, updated the two containers in place and verified a new ready revision at 12:28:38 UTC. It checked the dedicated share, pinned container pair, C# ingress, health, empty uncached anonymous denials and tenant-specific PKCE challenge. It did not follow the sign-in redirect or submit a message. These checks woke the HTTPS host. F05 requires a separate zero observation.
+
 ### Private destination resolution in the offline lab
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Reproduction](../development/build-and-run.md#offline-noweb-payload-check) · [Resolver](../../scripts/poc/sender-destinations.cjs)
@@ -325,6 +331,22 @@ On 17 December 2026 UTC the first isolated integration run failed before the sim
 | Replays | A duplicate loopback callback returned `RETRY`. A fresh Node process reusing the temporary reservation refused a second submission. Neither control was enqueued. The final runs each recorded one socket invocation in total. |
 
 The separate [attempt tests](../../scripts/poc/test-direct-attempt.cjs) exercised concurrent callers, a stale selection, loss of ownership, cancellation and a lost response. The attempt directory is local to this experiment. It does not prove exclusive ownership or duplicate handling on Azure Files. The application tests also rejected altered commands, incomplete authentication and mismatched receipts. The deployed TEST observer has no Direct route. F05 still needs a dedicated Azure trial with the paired account and an observed group result.
+
+### Direct approval across processes
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Procedure](../development/build-and-run.md#local-direct-dispatch-rehearsal) · [Approval checks](../../scripts/poc/test-direct-attempt.cjs)
+
+On 17 December 2026 UTC a local control replaced a non-administrator while preserving group size and administrator roles. The original group selection still resolved. The audience check detected the substitution. The Direct lab now carries a time-limited record of the approved membership across startup without copying the selection or raw addresses into the command. The private sender rejects a changed audience, a different run, tampering and expiration, including expiration immediately after reservation. Reordering unchanged participants is allowed.
+
+The approval process exited before publication. After the publisher exited, one event waited without a subscriber. A new sender and Dispatcher then started. Three runs used the Release Server from #79 with the same isolated runtimes described above. Each reached the simulated socket exactly once, acknowledged the command with no Redis lag or pending entry, left preprocessing empty and refused both replay controls.
+
+| Local run | Simulated readiness | Private handoff | Callback decision |
+| --- | --- | --- | --- |
+| 1 | 1,558 ms | 13 ms | 1,573 ms |
+| 2 | 1,563 ms | 51 ms | 1,617 ms |
+| 3 | 1,637 ms | 16 ms | 1,656 ms |
+
+The simulated operator and receiver used the same temporary secret. The 30-minute window is a lab setting. Live consent, authenticated replacement, an exclusive Azure subscriber, Basic queue activation, observed lock behavior, settlement and group receipt still require separate evidence. The Direct lab does not change the deployed delivery page or grant queue access.
 
 ### Direct delivery metadata
 

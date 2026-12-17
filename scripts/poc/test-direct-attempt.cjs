@@ -5,7 +5,8 @@ const {mkdtemp, readdir, rm} = require('node:fs/promises');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const test = require('node:test');
-const {observe} = require('./sender-destinations.cjs');
+const {observe, snapshot} = require('./sender-destinations.cjs');
+const {seal} = require('./direct-approval.cjs');
 const {attempt} = require('./direct-attempt.cjs');
 
 async function fixture(t) {
@@ -24,9 +25,12 @@ async function fixture(t) {
     };
     const read = async path => structuredClone(inventory[path]);
     const [entry] = await observe(read, key);
+    const reference = 'test-sender-v1.' + entry.binding;
+    const {stamp} = await snapshot(read, key, reference);
+    const approval = JSON.parse(JSON.stringify(seal(key,run,reference,stamp)));
     const calls = [];
     const host = {
-        run, root, key, reference:'test-sender-v1.' + entry.binding, read, owned:async () => true,
+        run, root, key, approval, read, owned:async () => true,
         submit:async payload => {
             calls.push(payload);
             return {key:{fromMe:true, remoteJid:group.id, id:'test'}};
@@ -55,7 +59,7 @@ test('private configuration, exact text, sender and fresh approval are required 
     }
     assert.equal(await invoke({key:randomBytes(32)}), false);
     assert.equal(await invoke({run:'../other'}), false);
-    assert.equal(await invoke({reference:group.id}), false);
+    assert.equal(await invoke({approval:null}), false);
     assert.equal(await invoke({owned:async () => false}), false);
     assert.equal(await invoke({}, AbortSignal.abort()), false);
     const controller = new AbortController();
@@ -97,4 +101,75 @@ test('timeouts, missing or unrelated provider receipts cannot acknowledge or rep
         assert.equal(await invoke(), false, problem);
         assert.equal(calls.length, 1, problem);
     }
+});
+
+test('invalid approval inputs and a changed eligibility check cannot grant delivery', async t => {
+    const {host,group,run,calls,invoke} = await fixture(t);
+    const [entry] = await observe(host.read,host.key);
+    const reference = 'test-sender-v1.'+entry.binding;
+    const {stamp} = await snapshot(host.read,host.key,reference);
+    for (const args of [[host.key,run,'',stamp], [host.key,run,reference,''], [host.key,'../',reference,stamp],
+        [null,run,reference,stamp], [host.key,run,reference,stamp,0]]) {
+        assert.throws(()=>seal(...args));
+    }
+    let seen=0;
+    const read=async path=>{
+        if(path==='/api/default/groups' && ++seen===2) group.participants.push({id:'33@lid'});
+        return host.read(path);
+    };
+    assert.equal(await invoke({read}),false);
+    assert.equal(seen,2);
+    assert.equal(calls.length,0);
+});
+
+test('an approval binds the exact audience even if size, name and administrators stay the same', async t => {
+    const {group,calls,root,host,run,command} = await fixture(t);
+    group.participants.push({id:'40@lid'});
+    const [entry] = await observe(host.read,host.key);
+    const reference='test-sender-v1.' + entry.binding;
+    const {stamp} = await snapshot(host.read,host.key,reference);
+    const approval = seal(host.key,run,reference,stamp);
+    const raw = JSON.stringify(approval);
+    assert.deepEqual(Object.keys(approval).sort(), ['at','audience','target']);
+    for (const value of [reference,stamp,entry.binding,group.id,group.subject,run,command.text,'40@lid']) {
+        assert.equal(raw.includes(value),false);
+    }
+    const invoke = () => attempt({...host,approval:JSON.parse(raw)},command,AbortSignal.timeout(2000));
+    group.participants[2].id='41@lid';
+    assert.equal(await invoke(),false);
+    assert.equal(calls.length,0);
+    assert.deepEqual(await readdir(root),[]);
+    group.participants[2].id='40@lid';
+    group.participants.reverse();
+    assert.equal(await invoke(),true);
+    assert.equal(calls.length,1);
+});
+
+test('changed run, expired, future, mixed or forged approvals cannot authorize a submission',async t=>{
+    const {invoke,host,root,command,calls}=await fixture(t);
+    const {approval:a}=host;
+    const run=randomUUID();
+    for (const fields of [{target:'0'.repeat(64)}, {at:a.at-10}, {at:String(a.at)}, {audience:'a'.repeat(64)}, {target:[]}]){
+        assert.equal(await invoke({approval:{...a,...fields}}),false);
+    }
+    assert.equal(await attempt({...host,run},{jobId:run,text:command.text.replace(command.jobId,run)},AbortSignal.timeout(2000)),false);
+    for (const now of [NaN,a.at-1,a.at+1800000]){
+        assert.equal(await invoke({now:()=>now}),false);
+    }
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(await readdir(root),[]);
+    assert.equal(await invoke({now:()=>a.at+1799999}),true);
+});
+
+test('expiration after reservation also stops the request and bars a subsequent replay',async t=>{
+    const {invoke,host,calls}=await fixture(t);
+    let time=host.approval.at;
+    let checks=0;
+    assert.equal(await invoke({now:()=>time,owned:async()=>{
+        if (++checks===3) time+=1800000;
+        return true;
+    }}),false);
+    assert.equal(checks,3);
+    assert.equal(await invoke(),false);
+    assert.equal(calls.length,0);
 });
