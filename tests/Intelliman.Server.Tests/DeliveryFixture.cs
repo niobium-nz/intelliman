@@ -12,6 +12,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
 {
     private const string Sender = "/operator/whatsapp/sender";
     private const string Operation = "X-Intelliman-Operation";
+    private const string DisplayedRun = "X-Intelliman-Queue-Run";
     private readonly string reference = "test-sender-v1." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private readonly string ticket = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private string? grant;
@@ -23,6 +24,8 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
         if (queueRun is Guid run)
         {
             StringAssert.Contains(html, "Authorize one queued text");
+            StringAssert.Contains(html, $"const displayedRun = '{run:D}'");
+            StringAssert.Contains(html, "'X-Intelliman-Queue-Run':displayedRun");
             StringAssert.Contains(WebUtility.HtmlDecode(html), $"Intelliman TEST · {run:D}\nKia ora 🌿");
             Assert.IsFalse(html.Contains("Send both TEST posts") || html.Contains("data:image/") || html.Contains("confirmBothPosts"));
         }
@@ -68,6 +71,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
         string action = queueRun.HasValue ? "authorize" : "deliver";
         other.DefaultRequestHeaders.Add(Operation, action);
         other.DefaultRequestHeaders.Add("Origin", origin);
+        if (queueRun.HasValue) other.DefaultRequestHeaders.Add(DisplayedRun, queueRun.Value.ToString("D"));
         await Check(other, action, delivery, HttpStatusCode.Forbidden);
         Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync("/dapr/subscribe")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync("/poc/receive", null)).StatusCode);
@@ -84,6 +88,16 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
         await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
         browser.DefaultRequestHeaders.Remove("Origin");
         browser.DefaultRequestHeaders.Add("Origin", origin);
+        // Simulate a page left open across a revision change, using a fresh valid
+        // cookie from the current run in another tab. Fail before any private call.
+        browser.DefaultRequestHeaders.Add(DisplayedRun, Guid.NewGuid().ToString("D"));
+        await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+        browser.DefaultRequestHeaders.Remove(DisplayedRun);
+        if (queueRun.HasValue)
+        {
+            await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Add(DisplayedRun, queueRun.Value.ToString("D"));
+        }
         await Check(browser, action, delivery, HttpStatusCode.Forbidden);
         await Check(browser, "preview", new { reference = "invalid" }, HttpStatusCode.BadRequest);
         await Check(browser, "preview", new { reference = new string('a', 300) }, HttpStatusCode.BadRequest);
@@ -100,6 +114,14 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
         {
             browser.DefaultRequestHeaders.Add(Operation, "authorize");
             var approval = new { this.ticket, confirmQueuePost = true };
+            int calls = this.requests;
+            browser.DefaultRequestHeaders.Remove(DisplayedRun);
+            await Check(browser, action, approval, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Add(DisplayedRun, Guid.NewGuid().ToString("D"));
+            await Check(browser, action, approval, HttpStatusCode.Forbidden);
+            Assert.AreEqual(calls, this.requests);
+            browser.DefaultRequestHeaders.Remove(DisplayedRun);
+            browser.DefaultRequestHeaders.Add(DisplayedRun, queueRun.Value.ToString("D"));
             await Check(browser, action, delivery, HttpStatusCode.BadRequest);
             await Check(browser, action, new { this.ticket, confirmQueuePost = false }, HttpStatusCode.BadRequest);
             await Check(browser, action, new { this.ticket, confirmQueuePost = true, run = queueRun }, HttpStatusCode.BadRequest);

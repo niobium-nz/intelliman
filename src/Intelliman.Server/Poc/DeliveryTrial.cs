@@ -37,8 +37,11 @@ internal static class DeliveryTrial
             {
                 HttpRequest request = context.Request;
                 string? grant = context.User.FindFirst("trial")?.Value;
+                // Cookies can be replaced by a second tab. A stale page must never
+                // preview or authorize a different run from the one it displayed.
                 if (!authorized(context) || !OperatorProbe.IsKey(grant)
                     || request.Headers.Origin.ToString() != "https://" + host
+                    || request.Headers["X-Intelliman-Queue-Run"].ToString() != (queueRun?.ToString("D") ?? "")
                     || request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);
