@@ -63,7 +63,8 @@ internal static class TransportProbe
         }
 
         bool preprocess = profile.Role == HostRole.Preprocessor;
-        string bus = $"intelliman-{profile.Role.ToString().ToLowerInvariant()}-test-bus";
+        // The paired sender must be independently scoped from the F06 no-send Dispatcher.
+        string bus = direct ? "intelliman-sender-test-bus" : $"intelliman-{profile.Role.ToString().ToLowerInvariant()}-test-bus";
         string topic = preprocess ? PreprocessQueue : DispatchQueue;
         string publisher = preprocess || startup is not null || direct ? "intelliman-probe-test" : "intelliman-preprocessor-test";
         object fixture = direct ? TransportFixtureFactory.CreateDirect(runId)

@@ -1,13 +1,13 @@
 // IM-102/103. Test double for the private sender, never part of the AppHost export.
 'use strict';
 const assert = require('node:assert/strict');
-const {timingSafeEqual} = require('node:crypto');
-const {appendFile, readFile, writeFile} = require('node:fs/promises');
+const {randomBytes, timingSafeEqual} = require('node:crypto');
+const {appendFile, readFile} = require('node:fs/promises');
 const {createServer} = require('node:http');
 const {networkInterfaces} = require('node:os');
 const {attempt} = require('./direct-attempt.cjs');
-const {observe, snapshot} = require('./sender-destinations.cjs');
-const {seal} = require('./direct-approval.cjs');
+const {observe} = require('./sender-destinations.cjs');
+const {createConsent, readConsent} = require('./direct-consent.cjs');
 
 async function main() {
     const [run, mode] = process.argv.slice(2);
@@ -68,12 +68,16 @@ async function main() {
     if (mode === 'approve') {
         const [entry] = await observe(read,key);
         const reference = 'test-sender-v1.' + entry.binding;
-        const {stamp} = await snapshot(read,key,reference);
-        const permit = seal(key,run,reference,stamp);
-        await writeFile('/issued/permit.json', JSON.stringify(permit), {flag:'wx',mode:0o600});
+        const grant = randomBytes(32).toString('hex');
+        const signal = AbortSignal.timeout(5000);
+        const issue = createConsent({root:'/issued',run,key,owned:async()=>true,read});
+        const {ticket} = await issue('preview',{grant,run,reference},signal);
+        const result = await issue('authorize',{grant,run,ticket,text:expected},signal);
+        assert.equal(result.stage,'authorized');
+        assert.equal(calls,0);
         return process.exit(0);
     }
-    const approval = JSON.parse(await readFile('/lab/permit.json','utf8'));
+    const approval = await readConsent('/lab',run);
     const host = {run, key, approval, root:'/tmp', read,
         owned:async () => true,
         submit:payload => controller.sendText(Object.assign(new MessageTextRequest(), payload))};

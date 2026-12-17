@@ -33,7 +33,7 @@ jobs:
       - name: Check verification policy
         run: python3 -B -m unittest discover -s scripts/ci
       - name: Check offline sender inventory, version selection, operator and Direct trials
-        run: node --test scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs
+        run: node --test scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh
       - name: Retain test and coverage reports

@@ -50,7 +50,7 @@ stage() {
 }
 if [[ $mode == direct ]]; then
     mkdir -m755 "$work/lab"
-    install -m644 "$(dirname "$lab")"/{direct-local,direct-attempt,direct-approval,sender-destinations}.cjs "$work/lab/"
+    install -m644 "$(dirname "$lab")"/{direct-local,direct-attempt,direct-approval,direct-consent,sender-destinations}.cjs "$work/lab/"
     INTELLIMAN_TRIAL_KEY=$(openssl rand -hex 32)
     export INTELLIMAN_TRIAL_KEY
     # A disposable synthetic approval must survive the issuer exiting before publication.
@@ -59,7 +59,10 @@ if [[ $mode == direct ]]; then
     docker run "${common[@]}" --network none --user "$(id -u):$(id -g)" --log-driver none \
         --mount "type=bind,source=$work/lab,target=/lab,readonly" --mount "type=bind,source=$work/issued,target=/issued" \
         -e HOME=/tmp -e INTELLIMAN_TRIAL_KEY --entrypoint /usr/local/bin/node "$vendor" /lab/direct-local.cjs "$run" approve
-    install -m644 "$work/issued/permit.json" "$work/lab/permit.json"
+    grant="f05-permit-$run"
+    test -d "$work/issued/$grant/ready"
+    mkdir -m755 "$work/lab/$grant" "$work/lab/$grant/ready"
+    install -m644 "$work/issued/$grant/permit.json" "$work/lab/$grant/permit.json"
     echo "PASS isolated approval process exited before publication"
 fi
 stage probe
@@ -72,8 +75,10 @@ if [[ $mode == direct ]]; then
         --entrypoint /usr/local/bin/node "$vendor" /lab/direct-local.cjs "$run")
 fi
 stage dispatcher
-docker exec "$broker" redis-cli --json XINFO GROUPS dispatchpostcommand | jq -e \
-    'length == 1 and .[0].name == "intelliman-dispatcher-test" and .[0].pending == 0 and .[0].lag == 0' >/dev/null
+consumer=intelliman-dispatcher-test
+if [[ $mode == direct ]]; then consumer=intelliman-sender-test; fi
+docker exec "$broker" redis-cli --json XINFO GROUPS dispatchpostcommand | jq -e --arg consumer "$consumer" \
+    'length == 1 and .[0].name == $consumer and .[0].pending == 0 and .[0].lag == 0' >/dev/null
 test "$(docker exec "$broker" redis-cli XLEN preprocesspostcommand)" = 0
 echo "PASS Direct event acknowledged with no lag or pending entry. No preprocessing input."
 if [[ $mode == direct ]]; then

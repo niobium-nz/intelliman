@@ -4,8 +4,25 @@ namespace Intelliman.Server.Poc;
 
 internal static class TrialPage
 {
-    public static IResult Display(HttpContext context)
+    public static IResult Display(HttpContext context, Guid? queueRun)
     {
+        bool queue = queueRun.HasValue;
+        string action = queue ? "authorize" : "deliver";
+        string heading = queue ? "Sender A queue approval" : "Sender A delivery test";
+        string review = queueRun is Guid run ? $$"""
+                <div class="sample"><small>ONE QUEUED TEXT</small><pre>{{System.Net.WebUtility.HtmlEncode(DeliveryTrial.QueueText(run))}}</pre></div>
+                <p>Approval lasts 30 minutes. This page cannot send the post. After Sender A goes idle, one matching queue command can deliver this text.</p>
+                <label><input type="checkbox" id="confirm"> I checked the group and its current members. At least two owner-controlled administrators are present. I authorize this queued TEST text once.</label>
+                <button type="button" id="authorize" disabled>Authorize one queued text</button>
+                """ : $$"""
+                <div class="sample"><small>1 &nbsp; TEXT</small><pre>{{DeliveryTrial.Text}}</pre></div>
+                <div class="sample"><small>2 &nbsp; IMAGE AND CAPTION</small>
+                  <img width="240" alt="Teal, gold and coral test pattern with a white circle" src="data:image/png;base64,{{DeliveryTrial.Png}}">
+                  <div>{{DeliveryTrial.Caption}}</div>
+                </div>
+                <label><input type="checkbox" id="confirm"> I checked the group and its current members. At least two owner-controlled administrators are present. I authorize Sender A to send these two posts to this TEST group now.</label>
+                <button type="button" id="deliver" disabled>Send both TEST posts</button>
+                """;
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
         context.Response.Headers.ContentSecurityPolicy = $"default-src 'none'; connect-src 'self'; img-src data:; " +
             $"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -14,7 +31,7 @@ internal static class TrialPage
             <html lang="en">
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Sender A · TEST delivery</title>
+            <title>{{heading}} · TEST</title>
             <style nonce="{{nonce}}">
               * { box-sizing:border-box }
               body { margin:0; background:#eff4f1; color:#12352e; font:16px/1.5 system-ui,sans-serif }
@@ -26,7 +43,7 @@ internal static class TrialPage
               #status { border-left:3px solid #1a8866; padding:.4rem .9rem; margin:1rem 0; background:#eef8f2 }
               #detail, footer { color:#44645b; font-size:.92rem }
               .sample { padding:.8rem 1rem; margin:.75rem 0; background:#f2f5f4; border-radius:.7rem }
-              pre { font:inherit; white-space:pre-wrap; margin:.4rem 0 0 }
+              pre { overflow-wrap:anywhere; font:inherit; white-space:pre-wrap; margin:.4rem 0 0 }
               img { display:block; width:12rem; max-width:100%; border-radius:.35rem; margin:.4rem 0 }
               input { max-width:100%; font:inherit; accent-color:#08634b }
               input[type=file] { display:block; margin:1rem 0; font-size:.95rem }
@@ -37,33 +54,29 @@ internal static class TrialPage
             </style>
             <main>
               <small>INTELLIMAN &nbsp; / &nbsp; TEST &nbsp; / &nbsp; OPERATOR VERIFIED</small>
-              <h1>Sender A delivery test</h1>
+              <h1>{{heading}}</h1>
               <p role="status" id="status">Checking the saved WhatsApp login…</p>
               <section id="choose" hidden>
                 <label>Choose <strong>intelliman-test-destination.txt</strong> from Downloads.
                   <input type="file" id="file" accept=".txt,text/plain"></label>
                 <p>The protected TEST sender checks the saved reference. Previewing does not post anything.</p>
-                <button type="button" id="preview" disabled>Preview destination and posts</button>
+                <button type="button" id="preview" disabled>{{(queue ? "Preview queued text" : "Preview destination and posts")}}</button>
               </section>
               <section id="review" hidden>
                 <small>DESTINATION</small>
                 <h2><bdi id="name"></bdi></h2>
                 <p id="detail"></p>
-                <div class="sample"><small>1 &nbsp; TEXT</small><pre>{{DeliveryTrial.Text}}</pre></div>
-                <div class="sample"><small>2 &nbsp; IMAGE AND CAPTION</small>
-                  <img width="240" alt="Teal, gold and coral test pattern with a white circle" src="data:image/png;base64,{{DeliveryTrial.Png}}">
-                  <div>{{DeliveryTrial.Caption}}</div>
-                </div>
-                <label><input type="checkbox" id="confirm"> I checked the group and its current members. At least two owner-controlled administrators are present. I authorize Sender A to send these two posts to this TEST group now.</label>
-                <button type="button" id="deliver" disabled>Send both TEST posts</button>
+                {{review}}
               </section>
               <footer id="note">Keep the file and group information private. No pairing or membership changes are needed.</footer>
             </main>
             <script nonce="{{nonce}}">
               'use strict';
+              const queue = {{(queue ? "true" : "false")}};
+              const displayedRun = '{{queueRun?.ToString("D")}}';
               const el = id => document.getElementById(id);
               const status = text => { el('status').textContent = text; };
-              const input = el('file'), confirm = el('confirm'), send = el('deliver'), preview = el('preview');
+              const input = el('file'), confirm = el('confirm'), send = el('{{action}}'), preview = el('preview');
               let ticket, timer, closed = false, submitted = false;
               function clear() {
                 clearTimeout(timer);
@@ -77,14 +90,16 @@ internal static class TrialPage
               function finish(text, storage) {
                 clear();
                 status(text);
-                el('note').textContent = (storage ? 'Credential file check — ' + storage + '. ' : '') +
-                  'Close this tab. Report only the stage and the two receipt outcomes. Keep group details private.';
+                el('note').textContent = (!queue && storage ? 'Credential file check — ' + storage + '. ' : '') +
+                  (queue ? 'Close this tab and report the stage. Keep the group and file private.' :
+                    'Close this tab. Report only the stage and the two receipt outcomes. Keep group details private.');
               }
               async function call(op, data) {
                 const reply = await fetch(location.pathname + '/' + op, {
                   method:data ? 'POST' : 'GET', credentials:'same-origin', redirect:'error', cache:'no-store',
-                  headers:{'Content-Type':'application/json','X-Intelliman-Operation':op},
-                  body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(op === 'deliver' ? 90000 : op === 'preview' ? 25000 : 8000)
+                  headers:{'Content-Type':'application/json','X-Intelliman-Operation':op,
+                    ...(queue && data ? {'X-Intelliman-Queue-Run':displayedRun} : {})},
+                  body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(op === 'status' ? 8000 : op === 'preview' ? 25000 : 90000)
                 });
                 if (closed || !reply.ok) throw Error();
                 return reply.json();
@@ -119,13 +134,14 @@ internal static class TrialPage
                   if (!/^test-sender-v1\.[0-9a-f]{64}$/.test(reference) || closed) throw Error();
                   const row = await call('preview', {reference});
                   if (closed) return;
-                  if (row.stage === 'reserved') return finish('Trial already reserved. Check the phone. Do not retry.', row.storage);
+                  if (row.stage === 'reserved') return finish(queue ? 'Queue trial already reserved. Do not retry.' : 'Trial already reserved. Check the phone. Do not retry.', row.storage);
                   if (row.stage !== 'preview') return finish('Group verification failed. No posts requested.', row.storage);
                   ticket = row.ticket;
                   el('name').textContent = row.name;
                   el('detail').textContent = row.size + ' members' + (row.created ? ' · Created ' + new Date(row.created * 1000).toISOString().slice(0,10) : '');
                   el('review').hidden = false;
-                  status('Check the destination and both posts. The preview expires in two minutes.');
+                  status(queue ? 'Check the group and the queued text. The preview expires in two minutes.' :
+                    'Check the destination and both posts. The preview expires in two minutes.');
                   timer = setTimeout(() => finish('Preview expired. No posts requested.'), 120000);
                 } catch { finish('Preview unavailable. Check the saved file. No posts requested.'); }
               };
@@ -133,11 +149,18 @@ internal static class TrialPage
               send.onclick = async () => {
                 if (!ticket || !confirm.checked || send.disabled || closed || submitted) return;
                 submitted = true;
-                const body = {ticket, confirmBothPosts:true};
+                const body = {ticket, {{(queue ? "confirmQueuePost" : "confirmBothPosts")}}:true};
                 clear();
-                status('Checking the group again and submitting the posts. Keep this page open. Do not retry.');
+                status(queue ? 'Checking the group and recording approval. Keep this page open.' :
+                  'Checking the group again and submitting the posts. Keep this page open. Do not retry.');
                 try {
-                  const outcome = await call('deliver', body);
+                  const outcome = await call('{{action}}', body);
+                  if (queue) {
+                    const message = outcome.stage === 'authorized' ? 'Queue approval saved. No text sent by this page.' :
+                      outcome.stage === 'changed' ? 'Group or session changed. Approval declined.' :
+                      outcome.stage === 'reserved' ? 'Queue trial already reserved. Do not retry.' : 'Approval unknown. Do not retry.';
+                    return finish(message, outcome.storage);
+                  }
                   const stages = {
                     accepted:'Both requests accepted. Verify the text, image and caption on a receiving phone.',
                     reserved:'Trial already reserved. Check the phone. Do not retry.',
@@ -147,7 +170,7 @@ internal static class TrialPage
                     'image-uncertain':'Text accepted. Image outcome unknown. Do not retry.'
                   };
                   finish(stages[outcome.stage] || 'Outcome unknown. Do not retry.', outcome.storage);
-                } catch { finish('Outcome unknown. Check the receiving phone. Do not retry.'); }
+                } catch { finish(queue ? 'Approval unknown. Do not retry.' : 'Outcome unknown. Check the receiving phone. Do not retry.'); }
               };
               addEventListener('pagehide', () => { closed = true; clear(); });
               clear();
