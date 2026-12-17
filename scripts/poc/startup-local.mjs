@@ -88,24 +88,51 @@ async function directDispatcher() {
     });
     const receipts = [];
     const waits = [];
+    const observations = [];
+    const decisions = [];
+    const handoffs = [];
     createInterface({input: server.stdout}).on('line', line => {
+        if (line.includes('synthetic-lock-token')) observations.push('unexpected');
         const wait = line.match(/F05 Direct startup WORKING after (\d+) ms/);
         if (wait) waits.push(Number(wait[1]));
-        if (line.includes('F05 Direct handoff ' + jobId + ' confirmed ')) receipts.push(/confirmed True/i.test(line));
+        if (line.includes('F05 Direct callback ' + jobId)) {
+            const report = line.match(/reported delivery (unknown|\d+) initial lock remaining (unknown|-?\d+) ms/);
+            if (report) observations.push(report.slice(1));
+        }
+        if (line.includes('F05 Direct handoff ' + jobId + ' confirmed ')) {
+            receipts.push(/confirmed True/i.test(line));
+            handoffs.push(Number(line.match(/after (\d+) ms/)?.[1]));
+        }
+        if (line.includes('F05 Direct decision ' + jobId)) {
+            const decision = line.match(/(SUCCESS|RETRY) after (\d+) ms/);
+            if (decision) decisions.push([decision[1], Number(decision[2])]);
+        }
     });
     await sidecar(true);
     step = 'one matching receipt';
-    await until(() => receipts.length > 0);
+    await until(() => decisions.length > 0);
     assert.deepEqual(receipts, [true]);
     assert.equal(waits.length, 1);
     assert(waits[0] >= 1000 && waits[0] < 30000);
     console.log('PASS single queued Direct callback. Startup wait', waits[0], 'ms');
+    step = 'synthetic metadata through Redis and Dapr';
+    assert.equal(observations.length, 1);
+    assert.equal(observations[0][0], '2');
+    const remaining = Number(observations[0][1]);
+    assert(remaining > 0 && remaining <= 60000);
+    assert.equal(decisions[0][0], 'SUCCESS');
+    assert(handoffs[0] >= 0 && decisions[0][1] >= waits[0] + handoffs[0]);
+    console.log('PASS synthetic delivery 2. Initial lock remaining', remaining, 'ms. Handoff',
+        handoffs[0], 'ms. Decision', decisions[0][1], 'ms.');
     step = 'loopback duplicate control';
     const response = await fetch(host + '/poc/receive', post({specversion: '1.0', id: randomUUID(),
         source: 'intelliman-probe-test', type: 'com.dapr.event.sent', pubsubname:'intelliman-probe-test-bus', topic, data}));
     assert.equal((await response.json()).status, 'RETRY');
-    await until(() => receipts.length >= 2);
+    await until(() => decisions.length >= 2);
     assert.deepEqual(receipts, [true, false]);
+    assert.equal(decisions[1][0], 'RETRY');
+    assert.equal(observations.length, 2);
+    assert.deepEqual(observations[1], ['unknown', 'unknown']);
     assert.equal((await fetch(host + '/operator/whatsapp/sender/status')).status, 404);
     console.log('PASS duplicate control did not acknowledge a second submission. No operator route.');
 }
@@ -193,7 +220,15 @@ try {
     if (role === 'probe') {
         await sidecar(false);
         step = 'Direct publication';
-        assert.equal((await fetch(dapr + '/publish/' + bus + '/' + topic, post(data))).status, 204);
+        const url = new URL(dapr + '/publish/' + bus + '/' + topic);
+        if (direct) {
+            // Redis carries a synthetic metadata map. Dapr strips the outer "metadata." query prefix.
+            // Deliberately report 2 on the only input so the test cannot pass by counting callbacks.
+            url.searchParams.set('metadata.metadata.DeliveryCount', '2');
+            url.searchParams.set('metadata.metadata.LockedUntilUtc', new Date(Date.now() + 60000).toUTCString());
+            url.searchParams.set('metadata.metadata.LockToken', 'synthetic-lock-token');
+        }
+        assert.equal((await fetch(url, post(data))).status, 204);
     } else {
         assert.equal(role, 'dispatcher');
         if (direct) await directDispatcher();

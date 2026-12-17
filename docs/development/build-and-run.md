@@ -189,6 +189,25 @@ The [isolated sender](../../scripts/poc/direct-local.cjs) uses a synthetic selec
 
 Require one accepted text with exact Unicode content, no pending Redis entry or lag, no preprocessing input and refusal of both the loopback duplicate and the fresh process replay. No real account, group or publisher permission is exercised.
 
+### Read the Direct callback diagnostics
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Local observations](../evidence/core-poc.md#direct-delivery-metadata)
+
+Only the isolated TEST Direct callback records these fields, after loopback and command validation. Compare entries for the same public experiment UUID. Leave broker metadata unset in a real publisher.
+
+| Log entry | Meaning |
+| --- | --- |
+| `F05 Direct callback` | The reported delivery count and initial lock time remaining at callback entry. The count must be a single canonical integer from 1 through 10 for this queue. The deadline must be one RFC 1123 GMT date within 60 seconds of the receiver clock. A missing, malformed, repeated or out-of-range value becomes `unknown` independently. |
+| `F05 Direct startup` | Readiness outcome and elapsed wait. |
+| `F05 Direct handoff` | Confirmation and elapsed time for the private HTTP request. This entry is absent if readiness fails. |
+| `F05 Direct decision` | `SUCCESS` or `RETRY` and elapsed processing time from the validated callback to its decision. This includes the wait and any handoff. It excludes container activation, response transmission and broker settlement. |
+
+The pinned [Go SDK](https://github.com/Azure/azure-sdk-for-go/blob/246ab6cc71f454bbc4277fafdd31e9b6e763e320/sdk/messaging/azservicebus/message.go#L340) adds one to the AMQP prior-delivery count. The [Service Bus component](https://github.com/dapr/components-contrib/blob/19e249c945dbbbd187a86ff7b23cd214ba1e1258/common/component/azure/servicebus/message_pubsub.go#L95-L113) projects `metadata.DeliveryCount` and `metadata.LockedUntilUtc`. The [HTTP subscriber](https://github.com/dapr/dapr/blob/e2d5bfdff0ae1fc04be0ec72a96a195b6564dc70/pkg/runtime/subscription/postman/http/http.go#L83) passes message metadata to the [HTTP channel](https://github.com/dapr/dapr/blob/e2d5bfdff0ae1fc04be0ec72a96a195b6564dc70/pkg/channel/http/http_channel.go#L636). Check the deployed sidecar version separately. The isolated Redis experiment supplies both values synthetically through Dapr. One event deliberately reports delivery 2. Its loopback duplicate carries neither field.
+
+These values are diagnostic. A publisher or other local process can supply metadata. The callback never uses these fields for routing, authorization, deduplication or acknowledgement. It never logs the raw deadline, lock token, arbitrary headers or message ID. A nonpositive remainder can reflect clock skew or second-level timestamp precision. Elapsed times use a monotonic clock. The initial remainder cannot show subsequent renewal.
+
+The [component renewal loop](https://github.com/dapr/components-contrib/blob/19e249c945dbbbd187a86ff7b23cd214ba1e1258/common/component/azure/servicebus/subscription.go#L290-L379) runs on its own interval. A decision before the first deadline does not establish whether a renewal occurred. Compare observed callback attempts, elapsed times, queue state and any sanitized sidecar renewal result in the dedicated Azure trial. If the callback crosses the initial deadline without positive renewal evidence, record renewal as unverified. Do not infer a renewal from the configured interval, a short callback or an empty queue.
+
 ## Isolated Facebook media probe
 
 [IM-103 F07](https://github.com/niobium-nz/intelliman/issues/9) uses a fictitious Page and two tiny PNGs. The [test](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) starts the Server in process with the TEST Edge profile. Only the Facebook watcher is configured. The harness calls the [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) explicitly. There is no polling, new route, real account or automatic publication on Server startup.

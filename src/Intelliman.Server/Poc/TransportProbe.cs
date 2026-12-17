@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Intelliman.Contracts.Configuration;
@@ -104,15 +105,31 @@ internal static class TransportProbe
             {
                 HttpClient sidecar = context.RequestServices.GetRequiredKeyedService<HttpClient>("poc-waha");
                 TimeProvider clock = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+                long started = 0;
+                if (direct)
+                {
+                    started = clock.GetTimestamp();
+                    ObserveDelivery(context.Request.Headers, clock.GetUtcNow(), runId, app.Logger);
+                }
+
                 bool ready = await SenderStartup.WaitAsync(sidecar, key!, clock, app.Logger, token, direct);
                 if (direct && ready && !token.IsCancellationRequested)
                 {
                     HttpClient target = context.RequestServices.GetRequiredKeyedService<HttpClient>("poc-direct");
+                    long handoff = clock.GetTimestamp();
                     ready = await SubmitAsync(target, key!, (DispatchPostCommand)fixture, token);
-                    app.Logger.LogInformation("F05 Direct handoff {RunId} confirmed {Confirmed}", runId, ready);
+                    app.Logger.LogInformation("F05 Direct handoff {RunId} confirmed {Confirmed} after {HandoffMs} ms",
+                        runId, ready, (long)clock.GetElapsedTime(handoff).TotalMilliseconds);
                 }
 
-                return Results.Json(new { status = ready && !token.IsCancellationRequested ? "SUCCESS" : "RETRY" });
+                string status = ready && !token.IsCancellationRequested ? "SUCCESS" : "RETRY";
+                if (direct)
+                {
+                    app.Logger.LogInformation("F05 Direct decision {RunId} {Status} after {ElapsedMs} ms",
+                        runId, status, (long)clock.GetElapsedTime(started).TotalMilliseconds);
+                }
+
+                return Results.Json(new { status });
             }
 
             if (preprocess && !await PublishAsync(client, publish, message.Data.GetProperty("dispatch"), token))
@@ -127,6 +144,30 @@ internal static class TransportProbe
         app.Logger.LogInformation("{Probe} transport probe enabled for {Role} in TEST", direct ? "F05 Direct"
             : startup is null ? "F06" : "F05 startup", profile.Role);
         return true;
+    }
+
+    // Dapr forwards broker metadata as HTTP headers. Only record bounded diagnostics for this TEST queue.
+    // These hints cannot authorize the handoff, prove lock renewal or establish final settlement.
+    private static void ObserveDelivery(IHeaderDictionary headers, DateTimeOffset now, Guid runId, ILogger logger)
+    {
+        const string Unknown = "unknown";
+        string delivery = Unknown;
+        if (headers["metadata.DeliveryCount"] is [string count]
+            && (count == "10" || count is [>= '1' and <= '9']))
+        {
+            delivery = count;
+        }
+
+        string remaining = Unknown;
+        if (headers["metadata.LockedUntilUtc"] is [string until] && until.Length == 29
+            && DateTimeOffset.TryParseExact(until, "R", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset expiry)
+            && (expiry - now).TotalMilliseconds is >= -60000 and <= 60000)
+        {
+            remaining = ((long)(expiry - now).TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+        }
+
+        logger.LogInformation("F05 Direct callback {RunId} reported delivery {Delivery} initial lock remaining {RemainingMs} ms",
+            runId, delivery, remaining);
     }
 
     private static async Task<bool> SubmitAsync(HttpClient client, string key, DispatchPostCommand command, CancellationToken token)
