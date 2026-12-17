@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -8,6 +9,7 @@ using Intelliman.Core.Poc;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Intelliman.Server.Tests;
@@ -207,6 +209,71 @@ public sealed class SenderStartupTests
         Assert.AreEqual(state == "WORKING" ? 1 : 0, trial.Calls);
     }
 
+    [TestMethod]
+    [DataRow("1", "Sun, 06 Nov 1994 08:50:37 GMT", "1", "60000")]
+    [DataRow("10", "Sun, 06 Nov 1994 08:49:36 GMT", "10", "-1000")]
+    [DataRow("2", "Sun, 06 Nov 1994 08:49:37 GMT", "2", "0")]
+    [DataRow("0", "Sun, 06 Nov 1994 08:48:37 GMT", "unknown", "-60000")]
+    [DataRow("01", "Sun, 06 Nov 1994 08:50:38 GMT", "unknown", "unknown")]
+    [DataRow("11", "Sun, 06 Nov 1994 08:48:36 GMT", "unknown", "unknown")]
+    [DataRow("1, 2", "Sun, 06 Nov 1994 08:49:37 PST", "unknown", "unknown")]
+    [DataRow("private-count", "private-time", "unknown", "unknown")]
+    [DataRow(null, null, "unknown", "unknown")]
+    [DataRow("4", null, "4", "unknown")]
+    [DataRow(null, "Sun, 06 Nov 1994 08:49:42 GMT", "unknown", "5000")]
+    public async Task DirectReportsOnlyBoundedMetadataAsync(string? delivery, string? expiry, string count, string remaining)
+    {
+        Dictionary<string, string?> settings = this.DirectSettings();
+        settings["Logging:LogLevel:Default"] = "Information";
+        await using ScaffoldServerFactory factory = new("Production", settings);
+        DiagnosticLog log = new();
+        Handler sidecar = new(this.key, "WORKING", "FAILED");
+        TrialHandler trial = new(this.runId, this.key, "valid");
+        await using WebApplicationFactory<Program> host = WithSidecar(factory, sidecar, clock: new ReportClock(), trial: trial, log: log);
+        using HttpClient client = host.CreateClient();
+        if (delivery is not null)
+        {
+            client.DefaultRequestHeaders.Add("metadata.deliverycount", delivery);
+        }
+        if (expiry is not null)
+        {
+            client.DefaultRequestHeaders.Add("metadata.lockeduntilutc", expiry);
+        }
+        client.DefaultRequestHeaders.Add("metadata.LockToken", "private-token");
+        client.DefaultRequestHeaders.Add("metadata.MessageId", "private-id");
+        Assert.AreEqual("RETRY", await DeliverAsync(client, this.Event()));
+        Assert.IsFalse(log.Lines.Any(line => line.Contains("F05 Direct callback")));
+        Assert.AreEqual("SUCCESS", await DeliverAsync(client, this.DirectEvent()));
+        Assert.Contains($"F05 Direct callback {this.runId} reported delivery {count} initial lock remaining {remaining} ms", log.Lines);
+        Assert.IsTrue(log.Lines.Any(line => line.StartsWith($"F05 Direct decision {this.runId} SUCCESS after ")));
+
+        client.DefaultRequestHeaders.Clear();
+        client.DefaultRequestHeaders.Add("metadata.DeliveryCount", ["1", "2"]);
+        client.DefaultRequestHeaders.Add("metadata.LockedUntilUtc", ["Sun, 06 Nov 1994 08:50:37 GMT", "Sun, 06 Nov 1994 08:50:36 GMT"]);
+        Assert.AreEqual("RETRY", await DeliverAsync(client, this.DirectEvent()));
+        Assert.AreEqual(1, trial.Calls);
+        Assert.AreEqual($"F05 Direct callback {this.runId} reported delivery unknown initial lock remaining unknown ms",
+            log.Lines.Last(line => line.Contains("F05 Direct callback")));
+        Assert.IsTrue(log.Lines.Any(line => line.StartsWith($"F05 Direct decision {this.runId} RETRY after ")));
+        Assert.IsFalse(log.Lines.Any(line => line.Contains("private-") || line.Contains(this.key) || line.Contains("GMT")));
+    }
+
+    private sealed class ReportClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(1994, 11, 6, 8, 49, 37, TimeSpan.Zero);
+    }
+
+    private sealed class DiagnosticLog : ILoggerProvider, ILogger
+    {
+        internal ConcurrentQueue<string> Lines { get; } = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => this.Lines.Enqueue(formatter(state, exception));
+    }
+
     private JsonObject DirectEvent()
     {
         JsonObject message = this.Event();
@@ -254,7 +321,7 @@ public sealed class SenderStartupTests
     }
 
     private static WebApplicationFactory<Program> WithSidecar(ScaffoldServerFactory factory, Handler handler,
-        string ip = "127.0.0.1", TimeProvider? clock = null, TrialHandler? trial = null)
+        string ip = "127.0.0.1", TimeProvider? clock = null, TrialHandler? trial = null, DiagnosticLog? log = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PeerAddress(IPAddress.Parse(ip)));
@@ -264,6 +331,10 @@ public sealed class SenderStartupTests
                 services.AddKeyedSingleton("poc-direct", (_, _) => new HttpClient(trial));
             }
             services.AddSingleton(clock ?? TimeProvider.System);
+            if (log is not null)
+            {
+                services.AddSingleton<ILoggerProvider>(log);
+            }
         }));
 
     private sealed class LateClock : TimeProvider

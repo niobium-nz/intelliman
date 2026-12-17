@@ -306,6 +306,22 @@ On 17 December 2026 UTC the first isolated integration run failed before the sim
 
 The separate [attempt tests](../../scripts/poc/test-direct-attempt.cjs) exercised concurrent callers, a stale selection, loss of ownership, cancellation and a lost response. The attempt directory is local to this experiment. It does not prove exclusive ownership or duplicate handling on Azure Files. The application tests also rejected altered commands, incomplete authentication and mismatched receipts. The deployed TEST observer has no Direct route. F05 still needs a dedicated Azure trial with the paired account and an observed group result.
 
+### Direct delivery metadata
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)
+
+On 17 December 2026 UTC the isolated lab above supplied synthetic metadata through the Dapr 1.19.3 publisher and Redis 7.4.12. Each run queued a single event with a reported delivery count of **2** and a synthetic GMT expiry. This tests that the receiver reads the count independently of the number of callbacks. The local binary's build information identified Dapr components-contrib 1.19.3 and Azure Service Bus Go SDK 1.7.1. Redis handled the input. No Service Bus connection was made.
+
+| Final run | Reported delivery | Initial time left, synthetic | Readiness wait | Private handoff | Time to decision |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2 | 58,569 ms | 1,592 ms | 12 ms | 1,607 ms |
+| 2 | 2 | 58,939 ms | 1,547 ms | 11 ms | 1,560 ms |
+| 3 | 2 | 58,424 ms | 1,545 ms | 11 ms | 1,559 ms |
+
+Each command reached the simulated socket once. The separate loopback duplicate reported both fields as unknown and returned `RETRY`. A fresh sender process could not repeat the submission. The application tests covered duplicate, absent, malformed and out-of-range fields, clock offsets, redaction and both callback decisions. The separate startup test returned `RETRY` for a QR request, failed session and stalled request. The stalled request was cancelled at 30,018 ms.
+
+F05 still requires an actual Azure observation. Verify the managed sidecar version and reported delivery count in the paired run. Record the initial deadline and elapsed processing separately from evidence of any renewal. These local timings exclude queue activation and settlement.
+
 ### Local Dispatcher startup wait
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Reproduce the local test](../development/build-and-run.md#local-dispatcher-startup-wait)
@@ -534,7 +550,7 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Remaining TEST run and decision
 
-1. Verify the outstanding runtime permissions for media and direct delivery. Complete Sender A pairing through the protected Azure Dispatcher endpoint. Select the authorized TEST destination with the operator and verify the owner-controlled administrators. Keep Reader B’s local credentials separate.
+1. Keep Reader B paused. After [Sender A scaled to zero](#linked-azure-sender-and-test-destination), verify [operator recovery without another scan](../development/apphost.md#check-sender-a-replicas-without-waking-the-app). Retain the private selection and recheck group membership, posting permissions and owner-controlled administrators before any send. Verify the outstanding runtime permissions for media and direct delivery separately.
 2. Complete F02–F04. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.
