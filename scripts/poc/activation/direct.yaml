@@ -1,0 +1,20 @@
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: intelliman-probe-test-bus
+spec:
+  type: pubsub.azure.servicebus.queues
+  version: v1
+  metadata:
+  - name: namespaceName
+    value: "intelliman-sb-test.servicebus.windows.net"
+  - name: azureAuthMethods
+    value: "cli"
+  - name: disableEntityManagement
+    value: "true"
+  - name: allowedTopics
+    value: "dispatchpostcommand"
+  - name: publishingScopes
+    value: "intelliman-probe-test=dispatchpostcommand"
+scopes:
+- intelliman-probe-test

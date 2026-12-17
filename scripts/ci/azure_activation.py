@@ -24,6 +24,7 @@ PUBLISHER = "intelliman-probe-test"
 COMPONENT = Path(__file__).resolve().parents[1] / "poc/activation/publisher.yaml"
 DAPR_SHA = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
 CONFIG_SHA = "9946b148937b0a53bf1afbca26d549cf7684c4794acb2608fa15c37d9ba8e197"
+DIRECT_SHA = "2ecc0d3fa4800024d4c14742be898eb65b212bf3eda87b97e888684c0b3b1645"
 DISPATCH, PREPROCESS = host.QUEUES
 
 
@@ -260,14 +261,15 @@ def baseline(scope):
     return versions
 
 
-def exchange(key, body=None):
+def exchange(key, body=None, *, direct=False):
     connection = http.client.HTTPConnection("127.0.0.1", 3500, timeout=40 if body else 2)
     headers = {"dapr-api-token": key, "Content-Type": "application/json"}
     try:
         if body is None:
             connection.request("GET", "/v1.0/metadata", headers=headers)
         else:
-            connection.request("POST", f"/v1.0/publish/{PUBLISHER}-bus/{PREPROCESS}", json.dumps(body), headers)
+            topic = DISPATCH if direct else PREPROCESS
+            connection.request("POST", f"/v1.0/publish/{PUBLISHER}-bus/{topic}", json.dumps(body), headers)
         response = connection.getresponse()
         if body is None:
             require(response.status == 200, "Cannot confirm publisher identity.")
@@ -278,12 +280,14 @@ def exchange(key, body=None):
 
 
 @contextmanager
-def publisher(binary):
+def publisher(binary, *, direct=False):
+    component_path = COMPONENT.with_name("direct.yaml") if direct else COMPONENT
+    digest = DIRECT_SHA if direct else CONFIG_SHA
     require(hashlib.sha256(binary.read_bytes()).hexdigest() == DAPR_SHA
-            and hashlib.sha256(COMPONENT.read_bytes()).hexdigest() == CONFIG_SHA, "Publisher digest mismatch.")
+            and hashlib.sha256(component_path.read_bytes()).hexdigest() == digest, "Publisher digest mismatch.")
     key = secrets.token_hex(32)
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copyfile(COMPONENT, Path(tmp) / "publisher.yaml")
+        shutil.copyfile(component_path, Path(tmp) / "publisher.yaml")
         with subprocess.Popen([str(binary), "--app-id", PUBLISHER, "--resources-path", tmp,
                                "--dapr-listen-addresses", "127.0.0.1", "--enable-metrics=false"],
                               env=dict(os.environ, DAPR_API_TOKEN=key), stdin=subprocess.DEVNULL,
