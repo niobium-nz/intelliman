@@ -122,12 +122,147 @@ public sealed class SenderStartupTests
         Assert.AreEqual(1, sidecar.Calls);
     }
 
+    private Dictionary<string, string?> DirectSettings() => new()
+    {
+        ["Intelliman:Environment"] = "TEST",
+        ["Intelliman:Role"] = "Dispatcher",
+        ["Intelliman:DirectProbe:RunId"] = this.runId.ToString("D"),
+        ["Intelliman:DirectProbe:Key"] = this.key,
+        ["Logging:LogLevel:Default"] = "Warning"
+    };
+
+    [TestMethod]
+    [DataRow("Intelliman:Environment", "PROD")]
+    [DataRow("Intelliman:Role", "Preprocessor")]
+    [DataRow("Intelliman:Role", "Edge")]
+    [DataRow("Intelliman:DirectProbe:Key", "invalid")]
+    [DataRow("Intelliman:DirectProbe:RunId", null)]
+    [DataRow(Run, "ed88a3a3-9768-4edd-9bce-866cc614bebb")]
+    [DataRow("Intelliman:TransportProbeRunId", "ed88a3a3-9768-4edd-9bce-866cc614bebb")]
+    public async Task RejectUnsafeDirectSettingsAsync(string name, string? value)
+    {
+        Dictionary<string, string?> settings = this.DirectSettings();
+        settings[name] = value;
+        await using ScaffoldServerFactory factory = new("Production", settings);
+        Assert.ThrowsExactly<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    public async Task DirectTrialRefusesAnEnabledOperatorProbeAsync()
+    {
+        Dictionary<string, string?> settings = this.Settings();
+        settings.Remove(Run);
+        settings["Intelliman:DirectProbe:RunId"] = this.runId.ToString("D");
+        settings["Intelliman:DirectProbe:Key"] = this.key;
+        await using ScaffoldServerFactory factory = new("Production", settings);
+        Assert.ThrowsExactly<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    public async Task DirectTrialHasNoOperatorApiAndValidatesEveryFieldBeforeStartupAsync()
+    {
+        await using ScaffoldServerFactory factory = new("Production", this.DirectSettings());
+        Handler sidecar = new(this.key, "WORKING");
+        await using WebApplicationFactory<Program> host = WithSidecar(factory, sidecar);
+        using HttpClient client = host.CreateClient();
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/operator/whatsapp/sender/status")).StatusCode);
+        Assert.AreEqual("RETRY", await DeliverAsync(client, this.Event()));
+        JsonObject message = this.DirectEvent();
+        message["data"]!["post"]!["text"] = "unapproved";
+        Assert.AreEqual("RETRY", await DeliverAsync(client, message));
+        message = this.DirectEvent();
+        message["data"]!["destinations"]![0]!["destinationId"] = "different";
+        Assert.AreEqual("RETRY", await DeliverAsync(client, message));
+        message = this.DirectEvent();
+        message["data"]!["jobId"] = Guid.NewGuid();
+        Assert.AreEqual("RETRY", await DeliverAsync(client, message));
+        message = this.DirectEvent();
+        message["source"] = "other";
+        Assert.AreEqual("RETRY", await DeliverAsync(client, message));
+        await using WebApplicationFactory<Program> remote = WithSidecar(factory, sidecar, "192.0.2.8");
+        using HttpClient external = remote.CreateClient();
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await external.PostAsJsonAsync(Callback, this.DirectEvent())).StatusCode);
+        Assert.AreEqual(0, sidecar.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("SCAN_QR_CODE", "valid", "RETRY")]
+    [DataRow("FAILED", "valid", "RETRY")]
+    [DataRow("WORKING", "valid", "SUCCESS")]
+    [DataRow("WORKING", "mismatch", "RETRY")]
+    [DataRow("WORKING", "missing", "RETRY")]
+    [DataRow("WORKING", "multiple", "RETRY")]
+    [DataRow("WORKING", "conflict", "RETRY")]
+    [DataRow("WORKING", "timeout", "RETRY")]
+    [DataRow("WORKING", "disconnect", "RETRY")]
+    public async Task DirectRequiresReadinessAndOneMatchingReceiptAsync(string state, string receipt, string expected)
+    {
+        await using ScaffoldServerFactory factory = new("Production", this.DirectSettings());
+        Handler sidecar = new(this.key, state);
+        TrialHandler trial = new(this.runId, this.key, receipt);
+        await using WebApplicationFactory<Program> host = WithSidecar(factory, sidecar, trial: trial);
+        using HttpClient client = host.CreateClient();
+        Assert.AreEqual(expected, await DeliverAsync(client, this.DirectEvent()));
+        Assert.AreEqual(1, sidecar.Calls);
+        Assert.AreEqual(state == "WORKING" ? 1 : 0, trial.Calls);
+    }
+
+    private JsonObject DirectEvent()
+    {
+        JsonObject message = this.Event();
+        message["data"] = JsonSerializer.SerializeToNode(TransportFixtureFactory.CreateDirect(this.runId), JsonSerializerOptions.Web);
+        return message;
+    }
+
+    private sealed class TrialHandler(Guid run, string key, string receipt) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            this.Calls++;
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual("http://127.0.0.1:3000/api/intelliman/direct", request.RequestUri!.AbsoluteUri);
+            Assert.IsTrue(request.Headers.GetValues("X-Api-Key").Single() == key);
+            JsonElement input = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken);
+            Assert.AreEqual(2, input.EnumerateObject().Count());
+            Assert.AreEqual(run, input.GetProperty("jobId").GetGuid());
+            Assert.AreEqual($"Intelliman TEST · {run:D}\nKia ora 🌿", input.GetProperty("text").GetString());
+            if (receipt == "timeout")
+            {
+                throw new TaskCanceledException();
+            }
+
+            if (receipt == "disconnect")
+            {
+                throw new HttpRequestException();
+            }
+
+            HttpResponseMessage response = new(receipt == "conflict" ? HttpStatusCode.Conflict : HttpStatusCode.NoContent);
+            if (receipt != "missing")
+            {
+                response.Headers.Add("X-Intelliman-Trial", (receipt == "mismatch" ? Guid.NewGuid() : run).ToString("D"));
+            }
+
+            if (receipt == "multiple")
+            {
+                response.Headers.Add("X-Intelliman-Trial", run.ToString("D"));
+            }
+
+            return response;
+        }
+    }
+
     private static WebApplicationFactory<Program> WithSidecar(ScaffoldServerFactory factory, Handler handler,
-        string ip = "127.0.0.1", TimeProvider? clock = null)
+        string ip = "127.0.0.1", TimeProvider? clock = null, TrialHandler? trial = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PeerAddress(IPAddress.Parse(ip)));
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(handler));
+            if (trial is not null)
+            {
+                services.AddKeyedSingleton("poc-direct", (_, _) => new HttpClient(trial));
+            }
             services.AddSingleton(clock ?? TimeProvider.System);
         }));
 

@@ -12,7 +12,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **OPEN** | The operator [linked Sender A and saved the destination](#linked-azure-sender-and-test-destination). Verify controlled text and an image with caption in that TEST group with both local sessions stopped. |
 | F03 · IM-102 | **OPEN** | [Azure reached zero after pairing](#linked-azure-sender-and-test-destination). [Synthetic file updates](#synthetic-noweb-on-azure-files) survived fresh jobs. Verify actual key updates, recovery with fresh metadata and a successful send without another scan. |
 | F04 · IM-102 | **NOT EXECUTED** | [Local exclusion](#protected-session-observation-in-the-local-lab) and [two Azure jobs](#dispatcher-failure-with-an-unpaired-waha-process) retained ownership through C# failure. The [first Azure file-lock test failed](#synthetic-noweb-on-azure-files). Verify exclusive ownership with a linked session during replacement and loss of storage or ownership. Confirm protected human access to status and QR during handoff. |
-| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | A [local Direct callback](#local-dispatcher-startup-wait) waited for simulated readiness within a 30-second budget. Verify actual Basic activation, credential reuse, the callback and lock behavior, and controlled delivery from zero in the joint trial. |
+| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | The [local Direct rehearsal](#local-direct-dispatch-rehearsal) reached a simulated socket after the [startup wait](#local-dispatcher-startup-wait). Verify actual Basic activation, credential reuse, the callback and lock behavior, and controlled delivery from zero in the joint trial. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **PASS** for the local reader | [Reader B](#live-group-capture-and-verification) resumed from its own authentication volume, received an ordinary group's text and captioned photo, verified the stored bytes and published two matching Direct commands in the isolated lab. |
@@ -289,6 +289,22 @@ On 17 December 2026 (New Zealand), three isolated Docker runs exercised WAHA Cor
 | Socket refusal | The text and image methods each propagated the simulated error after one call. |
 
 A separate negative control substituted a different caption at the socket and the check failed as expected. These are local method results. They do not establish access to an HTTP endpoint, actual transport retries, image encoding by WhatsApp or delivery. F02 remains unexecuted against the live group.
+
+### Local Direct dispatch rehearsal
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Procedure](../development/build-and-run.md#local-direct-dispatch-rehearsal)
+
+On 17 December 2026 UTC the first isolated integration run failed before the simulated socket because the vendor test double lacked an activity hook. After supplying the synthetic hooks, three independent runs passed. We added a socket invocation count before any simulated outcome and ran the final build three more times. Each used the Release Server, ASP.NET 10.0.16, Dapr 1.19.3 stable components, Redis 7.4.12, Node 24.22.3 and the pinned WAHA Core 2026.11.1 modules. Read-only runtime mounts on a smaller Linux base kept the experiment within local disk space. The containers shared a loopback-only network with no real login or live files.
+
+| Observation | Result |
+| --- | --- |
+| Before Dispatcher started | The publisher had exited. One Direct command waited with no subscriber. |
+| Initial readiness wait | First runs took 1,550, 1,547 and 1,551 ms. Final runs took 1,610, 1,557 and 1,558 ms. These measure simulated startup inside the callback, excluding container activation. |
+| Private handoff | The actual group and chat controllers used an in-memory socket. Exactly one submission carried the expected original text to the synthetic group. |
+| Callback and queues | A matching receipt allowed acknowledgement. Redis showed zero pending and zero lag. The preprocessing stream stayed empty. |
+| Replays | A duplicate loopback callback returned `RETRY`. A fresh Node process reusing the temporary reservation refused a second submission. Neither control was enqueued. The final runs each recorded one socket invocation in total. |
+
+The separate [attempt tests](../../scripts/poc/test-direct-attempt.cjs) exercised concurrent callers, a stale selection, loss of ownership, cancellation and a lost response. The attempt directory is local to this experiment. It does not prove exclusive ownership or duplicate handling on Azure Files. The application tests also rejected altered commands, incomplete authentication and mismatched receipts. The deployed TEST observer has no Direct route. F05 still needs a dedicated Azure trial with the paired account and an observed group result.
 
 ### Local Dispatcher startup wait
 

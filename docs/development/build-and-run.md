@@ -169,6 +169,26 @@ The [launcher](../../scripts/poc/startup-local.sh) uses a fresh, loopback-only n
 
 An HTTP stub supplies only the local status response. While the command waits, test health and private status. Require a denied anonymous QR request, one successful callback, zero Redis lag and pending entries, and an empty preprocessing stream. The driver posts synthetic failure cases to the loopback callback directly so Dapr cannot requeue them. It also stalls the final status read to verify cancellation within the startup budget.
 
+## Local Direct dispatch rehearsal
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Results](../evidence/core-poc.md#local-direct-dispatch-rehearsal)
+
+Use the same clean Server publish directory, Dapr binary and prerequisites as the [startup wait](#local-dispatcher-startup-wait), plus OpenSSL and the pinned vendor image. Keep all real operator files, session storage and credentials outside the lab.
+
+```bash
+docker pull --platform linux/amd64 docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf
+node --test scripts/poc/test-direct-attempt.cjs
+bash scripts/poc/startup-local.sh "$app" "$PWD/artifacts/poc/dapr-1.19.3/daprd" "$(command -v node)" direct
+```
+
+The publisher exits with a single [fixed Direct command](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs) waiting on disposable Redis. The [driver](../../scripts/poc/startup-local.mjs) starts a separate TEST Dispatcher with a fresh `Intelliman__DirectProbe__RunId` and random `Intelliman__DirectProbe__Key`. This mode excludes operator endpoints and the startup and F06 probes. Keep the key in the isolated processes. No AppHost definition enables this mode.
+
+The [loopback callback](../../src/Intelliman.Server/Poc/TransportProbe.cs) checks the expected Dapr source, component, topic, run, post and logical destination. It waits up to 30 seconds for readiness. The private handoff has a separate 23-second HTTP timeout. It transmits only the run ID and approved text to a fixed address and requires HTTP 204 and one matching trial receipt. These limits are lab settings. Verify the actual callback deadline and lock renewal independently in Azure.
+
+The [isolated sender](../../scripts/poc/direct-local.cjs) uses a synthetic selection with the pinned NOWEB controllers and an in-memory socket. The [attempt check](../../scripts/poc/direct-attempt.cjs) reads the current inventory, requires ownership and reserves an empty directory for this run before submission. It never deletes the reservation on an uncertain response. A later attempt with the same ID must fail, including from another process. The entire temporary filesystem is discarded after the experiment. This is a single-use test precaution. It does not implement a general delivery ledger.
+
+Require one accepted text with exact Unicode content, no pending Redis entry or lag, no preprocessing input and refusal of both the loopback duplicate and the fresh process replay. No real account, group or publisher permission is exercised.
+
 ## Isolated Facebook media probe
 
 [IM-103 F07](https://github.com/niobium-nz/intelliman/issues/9) uses a fictitious Page and two tiny PNGs. The [test](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) starts the Server in process with the TEST Edge profile. Only the Facebook watcher is configured. The harness calls the [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) explicitly. There is no polling, new route, real account or automatic publication on Server startup.

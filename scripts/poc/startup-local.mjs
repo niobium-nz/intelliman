@@ -8,13 +8,20 @@ import {networkInterfaces} from 'node:os';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const [jobId, role] = process.argv.slice(2);
+const [jobId, role, mode] = process.argv.slice(2);
+const direct = mode === 'direct';
+const trialKey = process.env.INTELLIMAN_TRIAL_KEY;
+delete process.env.INTELLIMAN_TRIAL_KEY;
 const topic = 'dispatchpostcommand';
 const id = 'intelliman-' + role + '-test';
 const bus = id + '-bus';
 const dapr = 'http://127.0.0.1:3500/v1.0';
 const host = 'http://127.0.0.1:8080';
-const data = {
+const data = direct ? {
+    schemaVersion: 1, jobId, routeId: 'direct-test', configurationVersion: 'poc-v1',
+    post: {sourceId: 'synthetic', providerPostId: jobId.replaceAll('-', ''), text: 'Intelliman TEST · ' + jobId + '\nKia ora 🌿'},
+    destinations: [{destinationId: 'selected-test-group'}]
+} : {
     schemaVersion: 1, jobId, routeId: 'startup-only', configurationVersion: 'poc-v1',
     post: {sourceId: 'synthetic', providerPostId: jobId.replaceAll('-', ''), text: 'F05 startup wait'},
     destinations: [{destinationId: 'no-send'}]
@@ -70,6 +77,37 @@ scopes:
         return result.id === id && result.components?.length === 1 && result.components[0].name === bus
             && JSON.stringify((result.subscriptions ?? []).map(s => s.topic)) === JSON.stringify(subscriber ? [topic] : []);
     });
+}
+
+async function directDispatcher() {
+    step = 'Direct Dispatcher startup';
+    assert.match(trialKey || '', /^[0-9a-f]{64}$/);
+    const server = start('dotnet', ['/app/Intelliman.Server.dll'], {
+        Intelliman__Role: 'Dispatcher', Intelliman__Environment: 'TEST', Intelliman__DirectProbe__RunId: jobId,
+        Intelliman__DirectProbe__Key: trialKey, ASPNETCORE_URLS: host, DOTNET_EnableDiagnostics: '0'
+    });
+    const receipts = [];
+    const waits = [];
+    createInterface({input: server.stdout}).on('line', line => {
+        const wait = line.match(/F05 Direct startup WORKING after (\d+) ms/);
+        if (wait) waits.push(Number(wait[1]));
+        if (line.includes('F05 Direct handoff ' + jobId + ' confirmed ')) receipts.push(/confirmed True/i.test(line));
+    });
+    await sidecar(true);
+    step = 'one matching receipt';
+    await until(() => receipts.length > 0);
+    assert.deepEqual(receipts, [true]);
+    assert.equal(waits.length, 1);
+    assert(waits[0] >= 1000 && waits[0] < 30000);
+    console.log('PASS single queued Direct callback. Startup wait', waits[0], 'ms');
+    step = 'loopback duplicate control';
+    const response = await fetch(host + '/poc/receive', post({specversion: '1.0', id: randomUUID(),
+        source: 'intelliman-probe-test', type: 'com.dapr.event.sent', pubsubname:'intelliman-probe-test-bus', topic, data}));
+    assert.equal((await response.json()).status, 'RETRY');
+    await until(() => receipts.length >= 2);
+    assert.deepEqual(receipts, [true, false]);
+    assert.equal((await fetch(host + '/operator/whatsapp/sender/status')).status, 404);
+    console.log('PASS duplicate control did not acknowledge a second submission. No operator route.');
 }
 
 async function dispatcher() {
@@ -151,13 +189,15 @@ try {
     assert.equal(process.versions.node.split('.')[0], '24');
     assert(networkInterfaces().lo && Object.values(networkInterfaces()).flat().every(i => i.internal));
     assert.match(jobId, /^[0-9a-f-]{36}$/);
+    assert(['startup','direct'].includes(mode));
     if (role === 'probe') {
         await sidecar(false);
         step = 'Direct publication';
         assert.equal((await fetch(dapr + '/publish/' + bus + '/' + topic, post(data))).status, 204);
     } else {
         assert.equal(role, 'dispatcher');
-        await dispatcher();
+        if (direct) await directDispatcher();
+        else await dispatcher();
     }
 } catch {
     console.error('Local startup lab failed at', step);

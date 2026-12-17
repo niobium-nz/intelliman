@@ -140,6 +140,7 @@ internal static class SenderSignIn
 
         if (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
             || app.Configuration.GetValue<bool>("Intelliman:OperatorProbe:Enabled")
+            || app.Configuration.GetSection("Intelliman:DirectProbe").Exists()
             || app.Configuration["Intelliman:StartupProbeRunId"] is not null
             || app.Configuration["Intelliman:TransportProbeRunId"] is not null)
         {

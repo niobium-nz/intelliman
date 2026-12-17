@@ -57,6 +57,7 @@ public sealed class SenderSignInTests
     [DataRow("Intelliman:Environment", "LOCAL")]
     [DataRow("Intelliman:TransportProbeRunId", "other")]
     [DataRow("Intelliman:StartupProbeRunId", "other")]
+    [DataRow("Intelliman:DirectProbe:RunId", "other")]
     [DataRow("Intelliman:OperatorProbe:Enabled", "true")]
     [DataRow(Section + "Host", Host + ".example.org")]
     [DataRow(Section + "OperatorId", "same")]
