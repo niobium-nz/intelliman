@@ -277,6 +277,16 @@ On 17 December 2026 UTC the selected operator signed in again after the zero rea
 
 The first in-process test sent a streamed preview without a content length and received HTTP 400. Using the browser's fixed-size JSON body passed with the original request limit intact. Six additional browser simulations at widths of 390 and 1,140 pixels exercised acceptance, lost response, stale group, expired preview, invalid file and QR request. Instant double clicks produced a single delivery request in the simulations. True exclusion through replacement still requires the private sender behind the page.
 
+### Controlled sender trial preparation
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Operator page #78](https://github.com/niobium-nz/intelliman/pull/78) · [Protected main verification](https://github.com/niobium-nz/intelliman/actions/runs/50049721265) · [Public image verification](https://github.com/niobium-nz/intelliman/actions/runs/50049970876) · [Runbook](../development/apphost.md#controlled-sender-a-trial)
+
+On 17 December 2026 UTC the workflow built all three Server roles from `fe2d1ddc21e0dc377d61a006140de1d94469ea52`. A public Docker Hub pull by digest matched the checked Linux AMD64 image. The opt-in TEST Dispatcher uses `docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47`. The default observer retains its older image. The AppHost exports separate scripts for the two modes.
+
+A local network-isolated container ran the compiled trial script on loopback with the pinned WAHA 2026.11.1 controllers and NOWEB engine methods. The lab substituted the mount report, session startup, inventory source and socket. It used a temporary credential fixture. Four group snapshots covered the original selection, preview and both requests. The synthetic socket received the exact two payloads. Repeating the request returned a prior reservation. Separate tests covered competing attempts, invalid payloads, stale membership, ownership loss, cancellation, a lost response and an unrelated receipt. The observer also passed both local ownership and read-only fault scenarios using the extracted pinned runtime on a minimal base.
+
+These tests establish the request shape, checks and reservation behavior locally. They used no signed-in account or real delivery. Keep F02–F05 open pending the live evidence. A successful preview or workflow cannot count as a recipient observation.
+
 ### Private destination resolution in the offline lab
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Reproduction](../development/build-and-run.md#offline-noweb-payload-check) · [Resolver](../../scripts/poc/sender-destinations.cjs)

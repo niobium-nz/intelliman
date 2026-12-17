@@ -42,8 +42,12 @@ internal static class AzureModelExporter
             using StreamReader inventory = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-destinations.cjs")!);
             using StreamReader version = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-version.cjs")!);
             using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender.cjs")!);
-            string source = await inventory.ReadToEndAsync() + await version.ReadToEndAsync() + await script.ReadToEndAsync();
-            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), source);
+            using StreamReader trial = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-trial.cjs")!);
+            string common = await inventory.ReadToEndAsync() + await version.ReadToEndAsync();
+            string supervisor = await script.ReadToEndAsync();
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), common + supervisor);
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-trial.cjs"),
+                common + await trial.ReadToEndAsync() + supervisor);
         }
 
         if (options.IncludeTestFiles)
@@ -75,8 +79,9 @@ internal static class AzureModelExporter
                 : ["Edge", "Dispatcher"],
             SyntheticFilesProbe = options.IncludeTestFiles,
             SenderObservation = options.IncludeTestSender,
+            SenderTrialAvailable = options.IncludeTestSender,
             Deferred = options.IncludeTestSender
-                ? new[] { "Route activation", "Sending", "Dapr", "Queue scaling" }
+                ? new[] { "Trial activation", "Operator confirmation", "Dapr", "Queue scaling" }
                 : options.IncludeTestHosting
                 ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }
                 : ["Container Apps", "Dapr", "WAHA", "Identity and role assignments", "KEDA", "Deployment workflows"],

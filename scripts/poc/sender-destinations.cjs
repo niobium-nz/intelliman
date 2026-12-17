@@ -124,7 +124,7 @@ const senderDestinations = (() => {
     }
 
     // For a private sender only. Never return this result through the operator API.
-    async function resolve(get, key, reference) {
+    async function snapshot(get, key, reference) {
         const prefix = 'test-sender-v1.';
         try {
             if (typeof reference !== 'string' || reference.length !== prefix.length + 64 ||
@@ -136,7 +136,10 @@ const senderDestinations = (() => {
                 if (entry.reason !== null || !entry.binding ||
                     !timingSafeEqual(expected, Buffer.from(entry.binding, 'hex'))) continue;
                 if (found !== undefined) throw Error();
-                found = rows[index].id;
+                const row = rows[index];
+                const audience = row.participants.map(member => [...new Set(aliases(member))].sort().join('/')).sort();
+                const stamp = createHmac('sha256', key).update(JSON.stringify([entry.binding, entry.created, audience])).digest('hex');
+                found = {id:row.id, name:entry.name, size:entry.size, created:entry.created, stamp};
             }
             if (!found) throw Error();
             return found;
@@ -146,7 +149,11 @@ const senderDestinations = (() => {
         }
     }
 
-    return {observe, resolve};
+    async function resolve(get, key, reference) {
+        return (await snapshot(get, key, reference)).id;
+    }
+
+    return {observe, resolve, snapshot};
 })();
 
 module.exports = senderDestinations;
