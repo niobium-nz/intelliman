@@ -22,6 +22,7 @@ TRIAL_SCRIPT = "bae618f4b240ebc4f9c848f9d1a75d74eaa7d261fd8b91d30b96781f55cee922
 # Accept the deployed #79 pair only for observation and retirement.
 LEGACY_TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
 TRIAL_SERVER = "docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47"
+DIRECT_SCRIPT = "1fe72099298671cf42a203b028b1280640c58c054143b098fbc7bf7468575bd9"
 CONSENT_SCRIPT = "758ed1fb4c446f97ad186111f03af5d26c434438ad8e61551e0429055cfc5952"
 QUEUE_SERVER = "docker.io/niobiumnz/intelliman@sha256:46aa10ca41d6f68a214e63b65e612ddc0bd650ddd78f5e0ed373e938869f5f31"
 # The live pairing revision from #74 remains valid for inspection until the next controlled upgrade.
@@ -94,7 +95,35 @@ def consent_run(supervisor):
     return queue_id(entries[0].get("value"))
 
 
-def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_run=None):
+def check_network(config, scale, scope, domain, *, direct, detached):
+    ingress = config.get("ingress")
+    dapr = config.get("dapr") or {}
+    rules = scale.get("rules") or []
+    require(config["activeRevisionsMode"] == "Single" and scale["minReplicas"] == 0 and scale["maxReplicas"] == 1,
+            "Unexpected scaling or revision mode.")
+    if direct:
+        require(not detached and ingress is None and dapr.get("enabled") is True and dapr["appId"] == APP
+                and dapr["appPort"] == 8080 and dapr["appProtocol"] == "http"
+                and len(rules) == 1 and rules[0].get("name") == "queue", "Unexpected paired worker network.")
+        custom = rules[0]["custom"]
+        require(custom["type"] == "azure-servicebus" and custom["identity"].lower() == (scope + IDENTITY).lower()
+                and not custom.get("auth") and custom.get("metadata") == {
+                    "queueName": host.QUEUES[0], "namespace": "intelliman-sb-test", "messageCount": "1"},
+                "Unexpected paired queue scaler.")
+        return
+    require(not dapr.get("enabled") and not any(rule.get("custom") for rule in rules),
+            "Unexpected sender ingress or Dapr.")
+    if detached:
+        require(ingress is None, "The TEST web endpoint is still attached.")
+        return
+    require(ingress and ingress["external"] is True and ingress["targetPort"] == 8080 and ingress["allowInsecure"] is False
+            and ingress["fqdn"] == domain and ingress["transport"].lower() == "auto"
+            and not ingress.get("additionalPortMappings") and not ingress.get("customDomains")
+            and len(ingress["traffic"]) == 1 and ingress["traffic"][0].get("latestRevision") is True
+            and ingress["traffic"][0]["weight"] == 100, "Unexpected sender ingress or Dapr.")
+
+
+def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False):
     props = item["properties"]
     require(item["location"].lower().replace(" ", "") == host.REGION and item["tags"]["purpose"] == PURPOSE
             and item["identity"]["type"] == "UserAssigned"
@@ -103,20 +132,8 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
             and props["provisioningState"] == "Succeeded" and props["workloadProfileName"] == "Consumption"
             and props["latestRevisionName"] and props["latestRevisionName"] == props["latestReadyRevisionName"],
             "Unexpected sender deployment, identity or revision readiness.")
-    config = props["configuration"]
-    ingress = config["ingress"]
-    require(config["activeRevisionsMode"] == "Single" and not (config.get("dapr") or {}).get("enabled")
-            and ingress["external"] is True and ingress["targetPort"] == 8080 and ingress["allowInsecure"] is False
-            and ingress["fqdn"] == domain and ingress["transport"].lower() == "auto"
-            and not ingress.get("additionalPortMappings") and not ingress.get("customDomains")
-            and len(ingress["traffic"]) == 1 and ingress["traffic"][0].get("latestRevision") is True
-            and ingress["traffic"][0]["weight"] == 100, "Unexpected sender ingress or Dapr.")
     template = props["template"]
-    scale = template["scale"]
-    require(scale["minReplicas"] == 0 and scale["maxReplicas"] == 1
-            and not any(rule.get("custom") for rule in scale.get("rules") or [])
-            and not template.get("initContainers") and len(template["containers"]) == 2,
-            "Unexpected scaling or containers.")
+    require(not template.get("initContainers") and len(template["containers"]) == 2, "Unexpected scaling or containers.")
     server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
     volume, = template["volumes"]
     mounted, = supervisor["volumeMounts"]
@@ -129,12 +146,15 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
     trial = revision in (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
+    direct = revision == DIRECT_SCRIPT
     consent = revision == CONSENT_SCRIPT
+    require(not direct or expected_run is not None, "The paired worker requires an explicit TEST run.")
+    check_network(props["configuration"], template["scale"], scope, domain, direct=direct, detached=detached)
     private = [e for e in supervisor["env"] if e["name"] == "INTELLIMAN_OBSERVER"]
-    require(len(supervisor["env"]) == (2 if consent else 1) and len(private) == 1
+    require(len(supervisor["env"]) == (2 if consent or direct else 1) and len(private) == 1
             and private[0].get("secretRef") == "observer" and not private[0].get("value"),
             "Unexpected WAHA supervisor.")
-    run_id = consent_run(supervisor) if consent else None
+    run_id = consent_run(supervisor) if consent or direct else None
     require(expected_run is None or run_id == expected_run, "The active TEST queue run differs.")
     prefix = "Intelliman__SenderSignIn__"
     values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
@@ -145,7 +165,11 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
     else:
         values[prefix+("DeliveryTrial" if trial else "ChooseDestination")] = "true"
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
-    image = QUEUE_SERVER if consent else TRIAL_SERVER if trial else SERVER
+    if direct:
+        values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
+                  "Intelliman__DirectProbe__RunId": run_id}
+        refs = {"Intelliman__DirectProbe__Key": "observer"}
+    image = QUEUE_SERVER if consent or direct else TRIAL_SERVER if trial else SERVER
     require(server["name"] == "dispatcher" and server["image"] == image
             and not server.get("command")
             and not server.get("args") and len(server["env"]) == len(values)+len(refs)
@@ -155,7 +179,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
     return trial
 
 
-def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None):
+def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False):
     # Read-only inspection can identify any reviewed revision, including after an uncertain update.
     allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, CONSENT_SCRIPT)
     app_path = scope + RESOURCE
@@ -163,7 +187,7 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
 
     def snapshot():
         app = host.read_resource(app_path, host.APP_VERSION)
-        check_app(app, scope, domain, identity, allowed_scripts=allowed, expected_run=expected_run)
+        check_app(app, scope, domain, identity, allowed_scripts=allowed, expected_run=expected_run, detached=detached)
         props = app["properties"]
         name = props["latestReadyRevisionName"]
         require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(APP) + r"--[a-z0-9-]+", name),
@@ -264,6 +288,25 @@ def deploy(directory, scope, validate, client, user):
         require(result["properties"]["provisioningState"] == "Succeeded", "Sender deployment failed.")
 
 
+def patch_app(scope, item, properties):
+    """Issue one bounded patch. Never replay an uncertain response."""
+    path = scope + RESOURCE
+    with tempfile.TemporaryDirectory() as folder:
+        body = Path(folder) / "patch.json"
+        body.write_text(json.dumps({"properties": properties}))
+        command = ["az", "rest", "--method", "patch", "--url",
+                   f"https://management.azure.com{path}?api-version={host.APP_VERSION}",
+                   "--body", "@" + str(body), "--headers", "Content-Type=application/json"]
+        if item.get("etag"):
+            command.append("If-Match=" + item["etag"])
+        try:
+            result = subprocess.run([*command, "--only-show-errors", "--output", "none"], timeout=120,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (subprocess.TimeoutExpired, OSError):
+            raise RuntimeError("Uncertain sender update. Inspect before any further write.") from None
+        require(result.returncode == 0, "Sender patch failed. Inspect before any further write.")
+
+
 def transitions():
     # Allowed source hashes, source setting, and the pinned AppHost target tuple.
     observer = (SCRIPT, "script", "server", "ChooseDestination")
@@ -302,21 +345,8 @@ def refresh(scope, domain, identity, directory, operation, run_id=None):
     elif before == "QueueTrialRunId":
         supervisor["env"] = [e for e in supervisor["env"] if e["name"] != "INTELLIMAN_QUEUE_RUN"]
     check_app(item, scope, domain, identity, allowed_scripts=(target,), expected_run=expected)
+    patch_app(scope, item, {"template": {"containers": containers}})
     path = scope + RESOURCE
-    with tempfile.TemporaryDirectory() as folder:
-        body = Path(folder) / "patch.json"
-        body.write_text(json.dumps({"properties": {"template": {"containers": containers}}}))
-        command = ["az", "rest", "--method", "patch", "--url",
-                   f"https://management.azure.com{path}?api-version={host.APP_VERSION}",
-                   "--body", "@" + str(body), "--headers", "Content-Type=application/json"]
-        if item.get("etag"):
-            command.append("If-Match=" + item["etag"])
-        try:
-            result = subprocess.run([*command, "--only-show-errors", "--output", "none"], timeout=120,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except (subprocess.TimeoutExpired, OSError):
-            raise RuntimeError("Uncertain sender update. Inspect before any further write.") from None
-        require(result.returncode == 0, "Sender patch failed. Inspect before any further write.")
     for _ in range(60):
         time.sleep(5)
         updated = host.read_resource(path, host.APP_VERSION)

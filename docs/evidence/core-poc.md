@@ -390,6 +390,16 @@ Offline tests also rejected active or draining F06 apps, an unexpected app or co
 
 The deployed sender, F06 hosts and access assignments were unchanged. The live trial still needs separate management, publisher, broker, callback and recipient evidence. F05 remains open.
 
+### Paired worker handoff
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Handoff and recovery](../development/apphost.md#switch-the-approved-run-to-the-private-worker) · [Offline tests](../../scripts/ci/test_azure_worker.py)
+
+On 17 December 2026 UTC the handoff lab used the reviewed AppHost template, synthetic TEST settings, a simulated ARM API and a simulated CLI. A clean run detached HTTPS before installing the worker. Only the private worker had Dapr, one managed-identity Service Bus rule and the run-bound Direct configuration. Retirement removed the subscription and run settings before the observer regained HTTPS. No case published to a queue or opened WAHA.
+
+Timeouts at the worker update and at HTTPS restoration halted the operation. After inspection the two recovery paths restored the observer. Offline tests covered a lost response after a worker update, a wrong active revision, a stale UUID, active replicas, missing privileges, lost isolation, the wrong scaler and unexpected ingress. The workflow reads the control plane. It cannot attest to private consent or recipient observations.
+
+The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. F03–F05 remain open.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)

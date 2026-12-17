@@ -1,0 +1,217 @@
+"""Offline IM-103 paired worker transitions with a synthetic ARM control plane."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+import hashlib
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import azure_worker as worker
+import test_azure_sender as fixture
+from azure_worker import direct, host, sender
+
+
+def merge(target, update):
+    for key, value in update.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            merge(target[key], value)
+        else:
+            target[key] = deepcopy(value)
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        enter = self.enterContext
+        self.output = enter(redirect_stdout(StringIO()))
+        self.run_id = str(uuid4())
+        self.directory = Path(enter(tempfile.TemporaryDirectory()))
+        self.variables = {"server": sender.SERVER, "script": "observer", "directScript": "direct"}
+        model = json.dumps({"variables": self.variables}).encode()
+        (self.directory/"intelliman-sender.json").write_bytes(model)
+        enter(patch.object(sender, "TEMPLATE", ("sender", hashlib.sha256(model).hexdigest())))
+        for mode, label in (("SCRIPT", "observer"), ("CONSENT_SCRIPT", "approval"), ("DIRECT_SCRIPT", "direct")):
+            enter(patch.object(sender, mode, hashlib.sha256(label.encode()).hexdigest()))
+        enter(patch.dict(os.environ, EXPECTED_TENANT=fixture.TENANT, QUEUE_RUN=self.run_id, ATTEMPT="1"))
+        enter(patch.object(subprocess, "run", side_effect=AssertionError("No subprocess")))
+        enter(patch.object(sender, "get", side_effect=AssertionError("No HTTPS wake")))
+        self.scope = enter(patch.object(host, "checked_scope", return_value=fixture.SCOPE))
+        enter(patch.object(sender, "context", return_value=(fixture.DOMAIN, fixture.IDENTITY)))
+        enter(patch.object(sender, "check_storage"))
+        enter(patch.object(host, "verify"))
+        enter(patch.object(host, "check_hosting"))
+        self.isolation = enter(patch.object(direct, "isolation"))
+        self.grant = enter(patch.object(direct, "access", return_value=True))
+        self.component = enter(patch.object(direct, "component", return_value=True))
+        self.data = fixture.app()
+        self.count = 0
+        self.revision = None
+        self.props = self.data["properties"]
+        name = sender.APP+"--approval"
+        self.props.update(runningStatus="Running", latestReadyRevisionName=name, latestRevisionName=name)
+        self.config = self.props["configuration"]
+        self.config["secrets"] = [{"name": s} for s in ("client", "operator", "observer")]
+        self.template = self.props["template"]
+        server, sidecar = self.template["containers"]
+        server["image"] = sender.QUEUE_SERVER
+        mode, = [e for e in server["env"] if e["name"].endswith("__ChooseDestination")]
+        mode.update(name="Intelliman__SenderSignIn__QueueTrialRunId", value=self.run_id)
+        sidecar["args"][1] = "approval"
+        sidecar["env"].append({"name": "INTELLIMAN_QUEUE_RUN", "value": self.run_id})
+        enter(patch.object(host, "read_resource", side_effect=self.read))
+        enter(patch.object(host, "get_list", side_effect=self.listing))
+        enter(patch.object(worker.time, "sleep"))
+        self.changes = []
+        self.submit = enter(patch.object(sender, "patch_app", side_effect=self.apply))
+
+    def read(self, path, version):
+        self.assertEqual(version, host.APP_VERSION)
+        if "/revisions/" in path:
+            self.assertEqual(path, fixture.SCOPE+sender.RESOURCE+"/revisions/"+self.props["latestReadyRevisionName"])
+            return {"properties": {"active": True, "replicas": self.count, "template": self.revision or self.template}}
+        self.assertEqual(path, fixture.SCOPE+sender.RESOURCE)
+        return deepcopy(self.data)
+
+    def listing(self, path):
+        name = self.props["latestReadyRevisionName"]
+        if path.endswith("/replicas"):
+            return [{"name": name+"-one", "id": path+"/"+name+"-one"}] if self.count else []
+        self.assertEqual(path, fixture.SCOPE+sender.RESOURCE+"/revisions")
+        return [{"name": name, "id": path+"/"+name, "properties": {"active": True, "replicas": self.count}}]
+
+    def apply(self, scope, item, changes):
+        self.assertEqual(scope, fixture.SCOPE)
+        self.assertEqual(item, self.data)
+        self.assertEqual(set(changes["configuration"]).intersection({"secrets", "registries"}), set())
+        self.changes.append(deepcopy(changes))
+        if "template" in changes:
+            self.assertIsNone(self.config.get("ingress"))
+            self.assertEqual(set(changes["template"]), {"containers", "scale"})
+            name = sender.APP+"--step"+str(len(self.changes))
+            self.props.update(latestReadyRevisionName=name, latestRevisionName=name)
+        merge(self.props, changes)
+        if self.config.get("ingress"):
+            self.config["ingress"]["fqdn"] = fixture.DOMAIN
+            self.assertFalse(self.config.get("dapr"))
+
+    def invoke(self, operation="activate-paired-worker"):
+        worker.run(operation, self.directory)
+
+    def test_activate_observe_and_retire_without_exposing_worker_or_secrets(self):
+        self.invoke()
+        self.assertEqual(self.changes[0], {"configuration": {"ingress": None}})
+        self.assertEqual(self.config["dapr"]["appId"], sender.APP)
+        self.assertIsNone(self.config["ingress"])
+        self.assertEqual(self.template["scale"]["rules"][0]["custom"]["metadata"]["queueName"], "dispatchpostcommand")
+        self.assertEqual([e["name"] for e in self.template["containers"][0]["env"]],
+                         ["Intelliman__Environment", "Intelliman__Role",
+                          "Intelliman__DirectProbe__RunId", "Intelliman__DirectProbe__Key"])
+        self.count = 1
+        self.invoke("inspect-paired-worker")
+        self.assertIn("paired worker. Replica count — 1", self.output.getvalue())
+        self.assertRaises(RuntimeError, self.invoke, "retire-paired-worker")
+        self.assertEqual(len(self.changes), 2)
+        self.count = 0
+        self.grant.return_value = False
+        self.invoke("retire-paired-worker")
+        self.assertEqual(len(self.changes), 4)
+        self.assertFalse(self.config.get("dapr"))
+        self.assertTrue(self.config["ingress"]["external"])
+        self.assertEqual(self.template["scale"]["rules"], [])
+        self.assertNotIn(self.run_id, str(self.template))
+        self.assertRaises(RuntimeError, self.invoke)
+        for private in (fixture.DOMAIN, fixture.TENANT, fixture.IDENTITY, self.run_id):
+            self.assertNotIn(private, self.output.getvalue())
+
+    def test_live_revision_must_match_the_same_approval(self):
+        self.revision = deepcopy(self.template)
+        self.revision["containers"][0]["image"] = sender.TRIAL_SERVER
+        self.assertRaisesRegex(RuntimeError, "Unexpected Dispatcher", self.invoke)
+        self.submit.assert_not_called()
+
+    def test_refuse_stale_or_active_approval_before_changes(self):
+        with patch.dict(os.environ, QUEUE_RUN=str(uuid4())):
+            self.assertRaises(RuntimeError, self.invoke)
+        self.count = 1
+        self.assertRaises(RuntimeError, self.invoke)
+        self.submit.assert_not_called()
+
+    def test_wrong_operation_attempt_or_run_refused_before_login(self):
+        self.assertRaises(RuntimeError, self.invoke, "publish")
+        for args in ({"ATTEMPT": "2"}, {"QUEUE_RUN": ""}, {"QUEUE_RUN": "not-a-run"}):
+            with patch.dict(os.environ, args):
+                self.assertRaises(RuntimeError, self.invoke)
+        self.assertRaises(RuntimeError, self.invoke, "restore-offline-worker")
+        self.scope.assert_not_called()
+
+    def test_never_detach_without_confirmed_publisher_or_component(self):
+        for check in (self.component, self.grant):
+            check.return_value = False
+            self.assertRaises(RuntimeError, self.invoke)
+            check.return_value = True
+        self.submit.assert_not_called()
+
+    def test_loss_of_isolation_after_detach_prevents_worker_and_allows_cancellation(self):
+        self.isolation.side_effect = [None, RuntimeError("queue changed")]
+        self.assertRaisesRegex(RuntimeError, "queue changed", self.invoke)
+        self.isolation.side_effect = None
+        self.assertEqual(len(self.changes), 1)
+        self.invoke("inspect-paired-worker")
+        self.assertIn("offline approval", self.output.getvalue())
+        self.assertRaises(RuntimeError, self.invoke)
+        self.invoke("cancel-offline-worker")
+        self.assertTrue(self.config["ingress"]["external"])
+        self.assertFalse(self.config.get("dapr"))
+        self.assertNotIn(self.run_id, str(self.template))
+
+    def test_failed_retirement_only_restores_the_offline_observer(self):
+        self.invoke()
+        self.isolation.side_effect = [None, RuntimeError("interrupted")]
+        self.assertRaisesRegex(RuntimeError, "interrupted", self.invoke, "retire-paired-worker")
+        self.isolation.side_effect = None
+        self.invoke("inspect-paired-worker")
+        self.assertIn("offline observer", self.output.getvalue())
+        self.assertIsNone(self.config["ingress"])
+        with patch.dict(os.environ, QUEUE_RUN=""):
+            self.invoke("restore-offline-worker")
+            self.assertRaises(RuntimeError, self.invoke, "restore-offline-worker")
+        self.assertTrue(self.config["ingress"]["external"])
+
+    def test_unknown_network_change_never_advances_to_worker(self):
+        self.submit.side_effect = None
+        self.assertRaisesRegex(RuntimeError, "Unconfirmed TEST update", self.invoke)
+        self.submit.assert_called_once()
+        self.assertFalse(self.config.get("dapr"))
+
+    def test_lost_response_after_the_worker_change_is_observed_without_reactivation(self):
+        def lost(*args):
+            self.apply(*args)
+            if len(self.changes) == 2:
+                raise RuntimeError("Uncertain sender update")
+
+        self.submit.side_effect = lost
+        self.assertRaisesRegex(RuntimeError, "Uncertain", self.invoke)
+        self.invoke("inspect-paired-worker")
+        self.assertIn("paired worker. Replica count — 0", self.output.getvalue())
+        self.assertRaises(RuntimeError, self.invoke)
+        self.assertRaises(RuntimeError, self.invoke, "cancel-offline-worker")
+        self.assertEqual(len(self.changes), 2)
+        self.invoke("retire-paired-worker")
+        self.assertEqual(len(self.changes), 4)
+
+    def test_wrong_scaler_identity_subscription_or_exposed_worker_fails_inspection(self):
+        self.invoke()
+        custom = self.template["scale"]["rules"][0]["custom"]
+        for obj, changes in [(custom, {"identity": "different"}), (custom, {"auth": [{}]}),
+                             (custom["metadata"], {"queueName": host.QUEUES[1]}),
+                             (self.config, {"ingress": {"external": False}}),
+                             (self.config["dapr"], {"appId": "other"}),
+                             (self.config, {"secrets": []})]:
+            with patch.dict(obj, changes):
+                self.assertRaises(RuntimeError, self.invoke, "inspect-paired-worker")
+        self.assertEqual(len(self.changes), 2)
