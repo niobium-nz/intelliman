@@ -1,4 +1,4 @@
-"""IM-102 #8. Manage the isolated TEST sender. No authenticated session calls or message submissions."""
+"""IM-102 #8 and IM-103 #9. Manage the isolated TEST sender without sign-in or submission."""
 import hashlib
 import http.client
 import json
@@ -22,6 +22,8 @@ TRIAL_SCRIPT = "bae618f4b240ebc4f9c848f9d1a75d74eaa7d261fd8b91d30b96781f55cee922
 # Accept the deployed #79 pair only for observation and retirement.
 LEGACY_TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
 TRIAL_SERVER = "docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47"
+CONSENT_SCRIPT = "758ed1fb4c446f97ad186111f03af5d26c434438ad8e61551e0429055cfc5952"
+QUEUE_SERVER = "docker.io/niobiumnz/intelliman@sha256:46aa10ca41d6f68a214e63b65e612ddc0bd650ddd78f5e0ed373e938869f5f31"
 # The live pairing revision from #74 remains valid for inspection until the next controlled upgrade.
 PREVIOUS_SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
 SERVER = "docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82"
@@ -80,7 +82,19 @@ def check_storage(scope):
             and mount["shareName"] == "sender" and mount["accessMode"] == "ReadWrite", "Unexpected sender share.")
 
 
-def check_app(item, scope, domain, identity, *, allowed_scripts=None):
+def queue_id(value):
+    pattern = r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+    require(isinstance(value, str) and re.fullmatch(pattern, value), "Expected the exact public TEST queue UUID.")
+    return value
+
+
+def consent_run(supervisor):
+    entries = [e for e in supervisor["env"] if e["name"] == "INTELLIMAN_QUEUE_RUN"]
+    require(len(entries) == 1 and not entries[0].get("secretRef"), "Unexpected TEST queue run reference.")
+    return queue_id(entries[0].get("value"))
+
+
+def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_run=None):
     props = item["properties"]
     require(item["location"].lower().replace(" ", "") == host.REGION and item["tags"]["purpose"] == PURPOSE
             and item["identity"]["type"] == "UserAssigned"
@@ -111,20 +125,28 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None):
             and not mounted.get("subPath") and not server.get("volumeMounts"), "Unexpected sender volume.")
     require(supervisor["name"] == "supervisor" and supervisor["image"] == VENDOR
             and supervisor["command"] == ["/usr/local/bin/node"] and len(supervisor["args"]) == 2
-            and supervisor["args"][0] == "--eval"
-            and len(supervisor["env"]) == 1 and supervisor["env"][0]["name"] == "INTELLIMAN_OBSERVER"
-            and supervisor["env"][0]["secretRef"] == "observer" and not supervisor["env"][0].get("value"),
-            "Unexpected WAHA supervisor.")
+            and supervisor["args"][0] == "--eval", "Unexpected WAHA supervisor.")
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
     trial = revision in (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
+    consent = revision == CONSENT_SCRIPT
+    private = [e for e in supervisor["env"] if e["name"] == "INTELLIMAN_OBSERVER"]
+    require(len(supervisor["env"]) == (2 if consent else 1) and len(private) == 1
+            and private[0].get("secretRef") == "observer" and not private[0].get("value"),
+            "Unexpected WAHA supervisor.")
+    run_id = consent_run(supervisor) if consent else None
+    require(expected_run is None or run_id == expected_run, "The active TEST queue run differs.")
     prefix = "Intelliman__SenderSignIn__"
     values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
-              prefix+("DeliveryTrial" if trial else "ChooseDestination"): "true",
               "AllowedHosts": "localhost;127.0.0.1;" + domain, prefix+"Enabled": "true", prefix+"Host": domain,
               prefix+"TenantId": os.environ["EXPECTED_TENANT"], prefix+"ManagedIdentityClientId": identity}
+    if consent:
+        values[prefix+"QueueTrialRunId"] = run_id
+    else:
+        values[prefix+("DeliveryTrial" if trial else "ChooseDestination")] = "true"
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
-    require(server["name"] == "dispatcher" and server["image"] == (TRIAL_SERVER if trial else SERVER)
+    image = QUEUE_SERVER if consent else TRIAL_SERVER if trial else SERVER
+    require(server["name"] == "dispatcher" and server["image"] == image
             and not server.get("command")
             and not server.get("args") and len(server["env"]) == len(values)+len(refs)
             and {e["name"]: e.get("value") for e in server["env"] if not e.get("secretRef")} == values
@@ -133,15 +155,15 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None):
     return trial
 
 
-def replica_state(scope, domain, identity, *, allowed_scripts=None):
+def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None):
     # Read-only inspection can identify any reviewed revision, including after an uncertain update.
-    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
+    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, CONSENT_SCRIPT)
     app_path = scope + RESOURCE
     revisions = app_path + "/revisions"
 
     def snapshot():
         app = host.read_resource(app_path, host.APP_VERSION)
-        check_app(app, scope, domain, identity, allowed_scripts=allowed)
+        check_app(app, scope, domain, identity, allowed_scripts=allowed, expected_run=expected_run)
         props = app["properties"]
         name = props["latestReadyRevisionName"]
         require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(APP) + r"--[a-z0-9-]+", name),
@@ -189,7 +211,7 @@ def get(domain, path, *, post=False):
         conn.close()
 
 
-def check_https(domain, tenant, client, *, trial=False):
+def check_https(domain, tenant, client, *, trial=False, consent=False):
     for attempt in range(10):
         try:
             status, _, _ = get(domain, "/health")
@@ -201,10 +223,11 @@ def check_https(domain, tenant, client, *, trial=False):
         if attempt == 9:
             raise RuntimeError("Sender HTTPS health unavailable.")
         time.sleep(6)
-    paths = ("", "/status", "/qr", "/groups") + (("/preview", "/deliver") if trial else ())
-    for path in paths:
-        status, headers, body = get(domain, "/operator/whatsapp/sender" + path, post=path in ("/preview", "/deliver"))
-        expected = 404 if trial and path == "/groups" else 403
+    posts = ("/preview", "/authorize", "/deliver") if consent else ("/preview", "/deliver") if trial else ()
+    for path in ("", "/status", "/qr", "/groups", *posts):
+        status, headers, body = get(domain, "/operator/whatsapp/sender" + path, post=path in posts)
+        absent = ((trial or consent) and path == "/groups") or (consent and path == "/deliver")
+        expected = 404 if absent else 403
         require(status == expected and not body and "no-store" in headers.get("Cache-Control", ""),
                 "Unexpected anonymous sender response.")
     status, headers, _ = get(domain, "/operator/login")
@@ -241,29 +264,44 @@ def deploy(directory, scope, validate, client, user):
         require(result["properties"]["provisioningState"] == "Succeeded", "Sender deployment failed.")
 
 
-def refresh(scope, domain, identity, directory, operation):
-    """Pairing to observer or trial. Trial to observer. Keep secrets, storage and ingress in place."""
-    trial = operation == "trial-sender"
-    retiring = operation == "retire-trial-sender"
-    template = json.loads(Path(host.template(directory, TEMPLATE)).read_bytes())
-    script = template["variables"]["trialScript" if trial else "script"]
-    target = TRIAL_SCRIPT if trial else SCRIPT
+def transitions():
+    # Allowed source hashes, source setting, and the pinned AppHost target tuple.
+    observer = (SCRIPT, "script", "server", "ChooseDestination")
+    delivery = (TRIAL_SCRIPT, "trialScript", "trialServer", "DeliveryTrial")
+    approval = (CONSENT_SCRIPT, "consentScript", "queueServer", "QueueTrialRunId")
+    return {
+        "refresh-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", observer),
+        "trial-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", delivery),
+        "retire-trial-sender": ((TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT), "DeliveryTrial", observer),
+        "prepare-queue-sender": ((SCRIPT,), "ChooseDestination", approval),
+        "retire-queue-sender": ((CONSENT_SCRIPT,), "QueueTrialRunId", observer),
+    }
+
+
+def refresh(scope, domain, identity, directory, operation, run_id=None):
+    """At observed zero update only the two containers. Keep storage, secrets and ingress in place."""
+    sources, before, (target, script_name, image_name, after) = transitions()[operation]
+    variables = json.loads(Path(host.template(directory, TEMPLATE)).read_bytes())["variables"]
+    script = variables[script_name]
     require(hashlib.sha256(script.encode()).hexdigest() == target, "Unexpected exported supervisor.")
-    sources = (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT) if retiring else (PREVIOUS_SCRIPT,)
-    item, count = replica_state(scope, domain, identity, allowed_scripts=sources)
+    item, count = replica_state(scope, domain, identity, allowed_scripts=sources, expected_run=run_id)
     require(count == 0, "Sender is active. Close the operator page and wait for zero. No update requested.")
     old = item["properties"]["latestReadyRevisionName"]
-    # ARM merge-patch replaces the containers array. Change only the checked pair and its mode.
     containers = item["properties"]["template"]["containers"]
-    supervisor, = [c for c in containers if c["name"] == "supervisor"]
+    server, supervisor = sorted(containers, key=lambda c: c["name"])
     supervisor["args"][1] = script
-    if trial or retiring:
-        server, = [c for c in containers if c["name"] == "dispatcher"]
-        server["image"] = template["variables"]["trialServer" if trial else "server"]
-        prefix = "Intelliman__SenderSignIn__"
-        mode, = [e for e in server["env"] if e["name"] == prefix+("DeliveryTrial" if retiring else "ChooseDestination")]
-        mode["name"] = prefix+("DeliveryTrial" if trial else "ChooseDestination")
-    check_app(item, scope, domain, identity, allowed_scripts=(target,))
+    server["image"] = variables[image_name]
+    prefix = "Intelliman__SenderSignIn__"
+    mode, = [e for e in server["env"] if e["name"] == prefix+before]
+    mode["name"] = prefix+after
+    # Preparation cannot reuse a run chosen by a caller or a previous approval.
+    expected = str(uuid4()) if target == CONSENT_SCRIPT else None
+    mode["value"] = expected or "true"
+    if expected:
+        supervisor["env"].append({"name": "INTELLIMAN_QUEUE_RUN", "value": expected})
+    elif before == "QueueTrialRunId":
+        supervisor["env"] = [e for e in supervisor["env"] if e["name"] != "INTELLIMAN_QUEUE_RUN"]
+    check_app(item, scope, domain, identity, allowed_scripts=(target,), expected_run=expected)
     path = scope + RESOURCE
     with tempfile.TemporaryDirectory() as folder:
         body = Path(folder) / "patch.json"
@@ -287,17 +325,23 @@ def refresh(scope, domain, identity, directory, operation):
         if (props["provisioningState"] == "Succeeded" and props.get("latestReadyRevisionName")
                 and props["latestReadyRevisionName"] != old
                 and props["latestReadyRevisionName"] == props["latestRevisionName"]):
-            check_app(updated, scope, domain, identity, allowed_scripts=(target,))
+            check_app(updated, scope, domain, identity, allowed_scripts=(target,), expected_run=expected)
             print("PASS — observed zero before the update and verified a new TEST supervisor revision.")
-            return
+            return expected
     raise RuntimeError("Sender update not confirmed. Inspect TEST without replaying the patch.")
 
 
 def run(operation, directory):
-    transitions = ("refresh-sender", "trial-sender", "retire-trial-sender")
-    require(operation in ("validate-sender", "provision-sender", "check-sender", *transitions)
+    updates = transitions()
+    require(operation in ("validate-sender", "provision-sender", "check-sender", "check-queue-sender", *updates)
             and os.environ["ATTEMPT"] == "1",
             "Expected a fresh TEST sender operation.")
+    run_id = os.environ.get("QUEUE_RUN", "")
+    if operation in ("check-queue-sender", "retire-queue-sender"):
+        queue_id(run_id)
+    else:
+        require(not run_id, "Leave the TEST queue run blank for this operation.")
+        run_id = None
     validate = operation == "validate-sender"
     flag = os.environ["CLIENT_PRESENT"]
     require(flag in ("true", "false"), "Invalid client presence flag.")
@@ -310,20 +354,23 @@ def run(operation, directory):
     scope = host.checked_scope()
     domain, identity = context(scope)
     require(len({client, user, deployment, tenant, identity}) == 5, "Expected independent TEST identities.")
-    if operation in transitions:
+    if operation in updates:
         check_storage(scope)
-        refresh(scope, domain, identity, directory, operation)
-    elif operation != "check-sender":
+        run_id = refresh(scope, domain, identity, directory, operation, run_id)
+    elif operation not in ("check-sender", "check-queue-sender"):
         vacant(scope)
         deploy(directory, scope, validate, client, user)
     if not validate:
         check_storage(scope)
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
-        target = TRIAL_SCRIPT if operation == "trial-sender" else SCRIPT
+        consent = operation in ("prepare-queue-sender", "check-queue-sender")
+        target = CONSENT_SCRIPT if consent else TRIAL_SCRIPT if operation == "trial-sender" else SCRIPT
         allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT) if operation == "check-sender" else (target,)
-        trial = check_app(item, scope, domain, identity, allowed_scripts=allowed)
+        trial = check_app(item, scope, domain, identity, allowed_scripts=allowed, expected_run=run_id)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
-        check_https(domain, tenant, client, trial=trial)
+        if consent:
+            print(f"Public TEST queue run — {run_id}. No approval issued or subscriber enabled by this operation.")
+        check_https(domain, tenant, client, trial=trial, consent=consent)
 
 
 if __name__ == "__main__":
