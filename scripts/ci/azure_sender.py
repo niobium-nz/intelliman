@@ -1,4 +1,4 @@
-"""IM-102 #8. First deployment of the isolated TEST sender observer. Never overwrite a running account."""
+"""IM-102 #8. Provision, observe or refresh the isolated TEST sender without copying session data."""
 import hashlib
 import http.client
 import json
@@ -16,8 +16,9 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "0055adf40ea8e260e8c9b8013f5d0e30e0d48bc9850c03b70eaf5ae88bbde78c")
-SCRIPT = "bdef617cb667a78ae30bca3e9df9961755ccb012779da4f63cc51ef5acb7f983"
+TEMPLATE = ("sender", "6924d4ab053384e0c32a55d6cc1304ca89c9647ee3bfbb8d7bf9cf3ef5eda9eb")
+SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
+PREVIOUS_SCRIPT = "bdef617cb667a78ae30bca3e9df9961755ccb012779da4f63cc51ef5acb7f983"
 SERVER = "docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82"
 VENDOR = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 APP = "intelliman-sender-test"
@@ -74,7 +75,7 @@ def check_storage(scope):
             and mount["shareName"] == "sender" and mount["accessMode"] == "ReadWrite", "Unexpected sender share.")
 
 
-def check_app(item, scope, domain, identity):
+def check_app(item, scope, domain, identity, *, allowed_scripts=None):
     props = item["properties"]
     require(item["location"].lower().replace(" ", "") == host.REGION and item["tags"]["purpose"] == PURPOSE
             and item["identity"]["type"] == "UserAssigned"
@@ -106,7 +107,7 @@ def check_app(item, scope, domain, identity):
     require(supervisor["name"] == "supervisor" and supervisor["image"] == VENDOR
             and supervisor["command"] == ["/usr/local/bin/node"] and len(supervisor["args"]) == 2
             and supervisor["args"][0] == "--eval"
-            and hashlib.sha256(supervisor["args"][1].encode()).hexdigest() == SCRIPT
+            and hashlib.sha256(supervisor["args"][1].encode()).hexdigest() in (allowed_scripts or (SCRIPT,))
             and len(supervisor["env"]) == 1 and supervisor["env"][0]["name"] == "INTELLIMAN_OBSERVER"
             and supervisor["env"][0]["secretRef"] == "observer" and not supervisor["env"][0].get("value"),
             "Unexpected WAHA supervisor.")
@@ -121,6 +122,48 @@ def check_app(item, scope, domain, identity):
             and {e["name"]: e.get("value") for e in server["env"] if not e.get("secretRef")} == values
             and {e["name"]: e["secretRef"] for e in server["env"] if e.get("secretRef") and not e.get("value")} == refs,
             "Unexpected Dispatcher image or settings.")
+
+
+def replica_state(scope, domain, identity, *, before_refresh=False):
+    # Inspection can identify either reviewed revision, including after an uncertain update.
+    allowed = (PREVIOUS_SCRIPT,) if before_refresh else (SCRIPT, PREVIOUS_SCRIPT)
+    app_path = scope + RESOURCE
+    revisions = app_path + "/revisions"
+
+    def snapshot():
+        app = host.read_resource(app_path, host.APP_VERSION)
+        check_app(app, scope, domain, identity, allowed_scripts=allowed)
+        props = app["properties"]
+        name = props["latestReadyRevisionName"]
+        require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(APP) + r"--[a-z0-9-]+", name),
+                "Expected a running TEST sender with a ready revision.")
+        rows = host.get_list(revisions)
+        require(all(type(row["properties"].get("active")) is bool for row in rows),
+                "Unknown sender revision state.")
+        for row in rows:
+            if not row["properties"]["active"]:
+                remaining = row["properties"].get("replicas")
+                require(type(remaining) is int and remaining == 0, "Cannot rule out a draining sender revision.")
+        active = [row for row in rows if row["properties"]["active"]]
+        require(len(active) == 1 and active[0]["name"] == name
+                and active[0]["id"].lower() == (revisions + "/" + name).lower(),
+                "Expected only the ready TEST sender revision to be active.")
+        count = active[0]["properties"]["replicas"]
+        require(type(count) is int and count in (0, 1), "Unexpected sender replica count.")
+        return name, count, app
+
+    name, count, first = snapshot()
+    path = revisions + "/" + name + "/replicas"
+    replicas = host.get_list(path)
+    require(len(replicas) == count and all(
+        re.fullmatch(re.escape(name) + r"-[a-z0-9-]+", row["name"])
+        and row["id"].lower() == (path + "/" + row["name"]).lower() for row in replicas),
+        "Sender replica inventory and revision disagree. Check again after scaling settles.")
+    last_name, last_count, last = snapshot()
+    require((name, count) == (last_name, last_count) and
+            first["properties"]["template"] == last["properties"]["template"],
+            "Sender revision, configuration or count changed during inspection.")
+    return last, count
 
 
 def get(domain, path):
@@ -184,8 +227,50 @@ def deploy(directory, scope, validate, client, user):
         require(result["properties"]["provisioningState"] == "Succeeded", "Sender deployment failed.")
 
 
+def refresh(scope, domain, identity, directory):
+    """One transition from the first observer. Keep all secrets, storage and ingress in place."""
+    template = json.loads(Path(host.template(directory, TEMPLATE)).read_bytes())
+    script = template["variables"]["script"]
+    require(hashlib.sha256(script.encode()).hexdigest() == SCRIPT, "Unexpected exported supervisor.")
+    item, count = replica_state(scope, domain, identity, before_refresh=True)
+    require(count == 0, "Sender is active. Close the operator page and wait for zero. No update requested.")
+    old = item["properties"]["latestReadyRevisionName"]
+    # ARM merge-patch replaces the containers array. Change only the checked supervisor's script.
+    containers = item["properties"]["template"]["containers"]
+    supervisor, = [c for c in containers if c["name"] == "supervisor"]
+    supervisor["args"][1] = script
+    path = scope + RESOURCE
+    with tempfile.TemporaryDirectory() as folder:
+        body = Path(folder) / "patch.json"
+        body.write_text(json.dumps({"properties": {"template": {"containers": containers}}}))
+        command = ["az", "rest", "--method", "patch", "--url",
+                   f"https://management.azure.com{path}?api-version={host.APP_VERSION}",
+                   "--body", "@" + str(body), "--headers", "Content-Type=application/json"]
+        if item.get("etag"):
+            command.append("If-Match=" + item["etag"])
+        try:
+            result = subprocess.run([*command, "--only-show-errors", "--output", "none"], timeout=120,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (subprocess.TimeoutExpired, OSError):
+            raise RuntimeError("Uncertain sender update. Inspect before any further write.") from None
+        require(result.returncode == 0, "Sender patch failed. Inspect before any further write.")
+    for _ in range(60):
+        time.sleep(5)
+        updated = host.read_resource(path, host.APP_VERSION)
+        props = updated["properties"]
+        require(props["provisioningState"] not in ("Failed", "Canceled"), "Sender revision failed. Inspect TEST.")
+        if (props["provisioningState"] == "Succeeded" and props.get("latestReadyRevisionName")
+                and props["latestReadyRevisionName"] != old
+                and props["latestReadyRevisionName"] == props["latestRevisionName"]):
+            check_app(updated, scope, domain, identity)
+            print("PASS — observed zero before the update and verified a new TEST supervisor revision.")
+            return
+    raise RuntimeError("Sender update not confirmed. Inspect TEST without replaying the patch.")
+
+
 def run(operation, directory):
-    require(operation in ("validate-sender", "provision-sender", "check-sender") and os.environ["ATTEMPT"] == "1",
+    require(operation in ("validate-sender", "provision-sender", "refresh-sender", "check-sender")
+            and os.environ["ATTEMPT"] == "1",
             "Expected a fresh TEST sender operation.")
     validate = operation == "validate-sender"
     flag = os.environ["CLIENT_PRESENT"]
@@ -199,7 +284,10 @@ def run(operation, directory):
     scope = host.checked_scope()
     domain, identity = context(scope)
     require(len({client, user, deployment, tenant, identity}) == 5, "Expected independent TEST identities.")
-    if operation != "check-sender":
+    if operation == "refresh-sender":
+        check_storage(scope)
+        refresh(scope, domain, identity, directory)
+    elif operation != "check-sender":
         vacant(scope)
         deploy(directory, scope, validate, client, user)
     if not validate:

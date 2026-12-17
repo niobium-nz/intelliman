@@ -104,6 +104,13 @@ def read_resource(resource_id, version):
     return item
 
 
+def get_list(path, version=APP_VERSION):
+    response = az("rest", "--method", "get", "--url",
+                  f"https://management.azure.com{path}?api-version={version}")
+    require(not response.get("nextLink") and isinstance(response["value"], list), "Unexpected paged inventory.")
+    return response["value"]
+
+
 def verify(resource_id, service):
     version = "2024-01-01" if service == BUS else "2026-06-01"
     item = read_resource(resource_id, version)

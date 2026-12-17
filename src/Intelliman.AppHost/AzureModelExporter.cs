@@ -40,8 +40,9 @@ internal static class AzureModelExporter
         {
             // The pinned WAHA container runs a single Node command with no mounted application code.
             using StreamReader inventory = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-destinations.cjs")!);
+            using StreamReader version = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-version.cjs")!);
             using StreamReader script = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender.cjs")!);
-            string source = await inventory.ReadToEndAsync() + await script.ReadToEndAsync();
+            string source = await inventory.ReadToEndAsync() + await version.ReadToEndAsync() + await script.ReadToEndAsync();
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), source);
         }
 

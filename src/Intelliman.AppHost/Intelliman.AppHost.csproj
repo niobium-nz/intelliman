@@ -19,6 +19,7 @@
     <EmbeddedResource Include="TestHosting.bicep" LogicalName="TestHosting.bicep" />
     <EmbeddedResource Include="TestSender.bicep" LogicalName="TestSender.bicep" />
     <EmbeddedResource Include="../../scripts/poc/sender-destinations.cjs" LogicalName="sender-destinations.cjs" />
+    <EmbeddedResource Include="../../scripts/poc/sender-version.cjs" LogicalName="sender-version.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender.cjs" LogicalName="sender.cjs" />
     <EmbeddedResource Include="TestFiles.bicep" LogicalName="TestFiles.bicep" />
     <EmbeddedResource Include="../../scripts/poc/waha-auth.cjs" LogicalName="waha-auth.cjs" />

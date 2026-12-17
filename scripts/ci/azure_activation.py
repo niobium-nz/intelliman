@@ -34,50 +34,14 @@ def fixture():
         "destinations": [{"destinationId": "no-send"}]}, "profileVersion": "pass-through-v1"}
 
 
-def get_list(path, version=host.APP_VERSION):
-    response = host.az("rest", "--method", "get", "--url",
-                       f"https://management.azure.com{path}?api-version={version}")
-    require(not response.get("nextLink") and isinstance(response["value"], list), "Unexpected paged inventory.")
-    return response["value"]
-
-
 def inspect_sender_replicas(scope):
     """F03. Stay on the management plane. Even a health request would wake the sender."""
     domain, identity = sender.context(scope)
     sender.check_storage(scope)
-    app_path = scope + sender.RESOURCE
-    revisions = app_path + "/revisions"
-
-    def snapshot():
-        app = host.read_resource(app_path, host.APP_VERSION)
-        sender.check_app(app, scope, domain, identity)
-        props = app["properties"]
-        name = props["latestReadyRevisionName"]
-        require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(sender.APP) + r"--[a-z0-9-]+", name),
-                "Expected a running TEST sender with a ready revision.")
-        rows = get_list(revisions)
-        require(all(type(row["properties"].get("active")) is bool for row in rows),
-                "Unknown sender revision state.")
-        for row in rows:
-            if not row["properties"]["active"]:
-                remaining = row["properties"].get("replicas")
-                require(type(remaining) is int and remaining == 0, "Cannot rule out a draining sender revision.")
-        active = [row for row in rows if row["properties"]["active"]]
-        require(len(active) == 1 and active[0]["name"] == name
-                and active[0]["id"].lower() == (revisions + "/" + name).lower(),
-                "Expected only the ready TEST sender revision to be active.")
-        count = active[0]["properties"]["replicas"]
-        require(type(count) is int and count in (0, 1), "Unexpected sender replica count.")
-        return name, count
-
-    name, count = snapshot()
-    path = revisions + "/" + name + "/replicas"
-    replicas = get_list(path)
-    require(len(replicas) == count and all(
-        re.fullmatch(re.escape(name) + r"-[a-z0-9-]+", row["name"])
-        and row["id"].lower() == (path + "/" + row["name"]).lower() for row in replicas),
-        "Sender replica inventory and revision disagree. Check again after scaling settles.")
-    require(snapshot() == (name, count), "Sender revision or count changed during inspection.")
+    app, count = sender.replica_state(scope, domain, identity)
+    supervisor, = [c for c in app["properties"]["template"]["containers"] if c["name"] == "supervisor"]
+    refreshed = hashlib.sha256(supervisor["args"][1].encode()).hexdigest() == sender.SCRIPT
+    print("TEST supervisor — " + ("refreshed." if refreshed else "original."))
     print(f"Observed TEST sender replicas — {count}. App running, one active revision.")
     print("Management reads only. No sender HTTP request, session check or message publication.")
 
@@ -95,7 +59,7 @@ def direct_roles(path):
 
 def explicit_send_action(path):
     # Match the explicit Service Bus send action. Do not infer access from a management role.
-    permissions = get_list(path + "/providers/Microsoft.Authorization/permissions", "2022-04-01")
+    permissions = host.get_list(path + "/providers/Microsoft.Authorization/permissions", "2022-04-01")
     return any(not p.get("notDataActions") and not p.get("condition") and
                any(action.lower() == "microsoft.servicebus/*/send/action" for action in p.get("dataActions") or ())
                for p in permissions)
@@ -162,7 +126,7 @@ def queues_empty(scope):
 
 def revision(scope, role):
     app, resource, _ = host.hosting_ids(role)
-    versions = get_list(scope + resource + "/revisions")
+    versions = host.get_list(scope + resource + "/revisions")
     active = [item for item in versions if item["properties"]["active"] is True]
     require(len(active) == 1, f"Expected one active revision for {role}.")
     item = active[0]
@@ -332,7 +296,7 @@ def publisher(binary):
 
 def receipt(scope, role, name):
     app, resource, _ = host.hosting_ids(role)
-    replicas = get_list(scope + resource + "/revisions/" + name + "/replicas")
+    replicas = host.get_list(scope + resource + "/revisions/" + name + "/replicas")
     if not replicas:
         return False
     replica, = replicas

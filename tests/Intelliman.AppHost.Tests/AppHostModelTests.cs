@@ -58,7 +58,9 @@ public sealed class AppHostModelTests
             string script = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender.cjs"));
             StringAssert.Contains(script, "WAHA_NAMESPACE: 'metadata'");
             StringAssert.Contains(script, "WAHA_PRINT_QR: 'False'");
-            StringAssert.Contains(script, "WAHA_NOWEB_WA_VERSION: '2.3000.1059190106'");
+            StringAssert.Contains(script, "https://web.whatsapp.com/sw.js");
+            StringAssert.Contains(script, "const version = await senderWebVersion()");
+            StringAssert.Contains(script, "WAHA_NOWEB_WA_VERSION: version");
             StringAssert.Contains(script, "listen(3000, '127.0.0.1')");
             StringAssert.Contains(script, "senderDestinations.observe(");
             StringAssert.Contains(script, "'/api/intelliman/destinations'");
