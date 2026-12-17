@@ -42,8 +42,11 @@ def inspect_sender_replicas(scope):
     supervisor, = [c for c in app["properties"]["template"]["containers"] if c["name"] == "supervisor"]
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     labels = {sender.SCRIPT: "destination resolver", sender.PREVIOUS_SCRIPT: "pairing revision",
-              sender.TRIAL_SCRIPT: "delivery trial", sender.LEGACY_TRIAL_SCRIPT: "delivery trial"}
+              sender.TRIAL_SCRIPT: "delivery trial", sender.LEGACY_TRIAL_SCRIPT: "delivery trial",
+              sender.CONSENT_SCRIPT: "queue approval"}
     print("TEST supervisor — " + labels[revision] + ".")
+    if revision == sender.CONSENT_SCRIPT:
+        print("Public TEST queue run — " + sender.consent_run(supervisor) + ".")
     print(f"Observed TEST sender replicas — {count}. App running, one active revision.")
     print("Management reads only. No sender HTTP request, session check or message publication.")
 

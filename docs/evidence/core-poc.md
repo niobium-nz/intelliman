@@ -370,6 +370,16 @@ An offline container exercised the compiled approval and consumer programs on lo
 
 The Dapr component is scoped to the paired app with entity management disabled. It configures one active message and handler, a 60-second handler timeout and a 20-second renewal interval. Those are template values. No live permit, role assignment, Azure revision, Basic queue event or WhatsApp message resulted from these checks. F02–F05 remain open.
 
+### Queue approval host checks
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Web revision handoff](../development/apphost.md#prepare-the-queue-approval-page) · [Management checks](../../scripts/ci/azure_sender.py)
+
+On 17 December 2026 UTC an isolated control-plane simulation used the compiled AppHost sender template to move an idle observer to a new run, inspect it and restore the observer. Only the container array changed. The policy tests rejected a switch from the deployed two-post trial, caller-selected run IDs, mismatched settings, retirement of another run and an active replica.
+
+The published C# Server ran with the resulting synthetic operator settings on isolated loopback. Anonymous page, status, QR, preview and authorization requests returned 403. The inventory and immediate delivery routes returned 404. All seven responses were empty and marked `no-store`. The Dapr subscription route was absent. The lab used synthetic identities and no live issuer, session or Azure resource.
+
+**F02–F05 remain open.** The deployed delivery page is still required for the two-post observation. The approval workflow has not been run against Azure. The private operator, storage handoff, sole subscriber, broker and recipient observations are separate live requirements.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)

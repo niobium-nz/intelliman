@@ -23,7 +23,14 @@ on:
           - trial-sender
           - retire-trial-sender
           - check-sender
+          - prepare-queue-sender
+          - check-queue-sender
+          - retire-queue-sender
         default: validate
+      queue_run:
+        description: Public run UUID for check-queue-sender or retire-queue-sender only. Leave blank for preparation.
+        required: false
+        type: string
 
 permissions: {}
 
@@ -139,6 +146,7 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
           ATTEMPT: ${{ github.run_attempt }}
           CLIENT_PRESENT: ${{ secrets.AZURE_OPERATOR_CLIENT_ID != '' }}
           WEB_CLIENT: ${{ inputs.operation != 'validate-sender' && secrets.AZURE_OPERATOR_CLIENT_ID || '' }}

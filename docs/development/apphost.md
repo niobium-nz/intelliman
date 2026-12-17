@@ -222,6 +222,9 @@ The [protected manual workflow](../../.github/workflows/azure-test-services.yml)
 | `trial-sender` | At observed zero, upgrade only the pinned pairing revision to the [controlled delivery preview](build-and-run.md#operator-controlled-delivery-preview). Replace the supervisor script, Dispatcher image and mode as a matched set. No login or delivery occurs. |
 | `retire-trial-sender` | At observed zero, replace the trial with the read-only destination resolver and original Dispatcher image. Preserve the share and reservation. |
 | `check-sender` | Accept the pinned pairing, observation and delivery revisions, including the [deployed trial](../evidence/core-poc.md#test-delivery-mode-deployed). Read the deployed settings, then wake the HTTPS host to check health, anonymous denials and the initial Entra redirect. Never follow it. This check cannot measure cold queue activation. |
+| `prepare-queue-sender` | At zero, switch only the current read-only observer to the [approval page](#prepare-the-queue-approval-page). Generate a fresh public UUID for one queued text. |
+| `check-queue-sender` | Require the exact `queue_run` and check the HTTPS host. This wakes the web app. |
+| `retire-queue-sender` | At zero, require the exact `queue_run` and restore the read-only observer. Keep the share intact. |
 
 The sender uses the existing TEST Dispatcher managed identity. Keep that identity's federation exclusive to the approved web client. The app has one active revision, zero to one replicas and HTTPS ingress to the C# port only. The [destination chooser](build-and-run.md#offline-test-destination-selection) exports a private configuration reference. The default export has no send API. Neither mode subscribes to a queue. The existing F06 apps are unchanged. The new storage account uses shared keys only for the Azure Files binding. The application media account retains its separate access policy. Storage and transactions may continue to incur charges at zero replicas.
 
@@ -251,7 +254,7 @@ Close the page after the attempt. A timeout, lost response, stale claim or exist
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Local checks](../evidence/core-poc.md#exported-queue-supervisors) · [Private approval](build-and-run.md#separate-queue-approval-and-cold-delivery)
 
-The export above includes four mutually exclusive modes. The workflow compiles both templates. Its only initial deployment mode is `observer`. It can inspect and retire the earlier two-post trial. There is no workflow operation here that activates a queue trial. Never redeploy the whole template over a paired account. That would risk replacing the key used for the private selection.
+The export above includes four mutually exclusive modes. The workflow compiles both templates. Its only initial deployment mode is `observer`. It can inspect and retire the earlier two-post trial and prepare the queue approval page. These operations cannot activate the subscriber or publish a message. Never redeploy the whole template over a paired account. That would risk replacing the key used for the private selection.
 
 | Mode | Access | Supervisor |
 | --- | --- | --- |
@@ -263,6 +266,17 @@ The export above includes four mutually exclusive modes. The workflow compiles b
 Both queue modes need the same nonempty lowercase run UUID, existing observer key and linked session share. The [role adapter](../../scripts/poc/sender-queue.cjs) checks the credential file metadata. Before starting WAHA the consumer also requires a complete, unexpired permit. It verifies the two signatures against the live group inventory after startup. Only the [consumer](../../scripts/poc/queue-consumer.cjs) can submit the queued text. Invalid commands, audience changes and ambiguous outcomes must never prompt a manual replay.
 
 Before any live run, finish the operator trial, verify an idle sender and stop the separate F06 subscriber. Both subscribers would otherwise compete on `dispatchpostcommand`. Confirm empty queues, the scoped publisher permission and the existing Dispatcher receive permission. The [new component](../../src/Intelliman.AppHost/TestSenderBus.bicep) is scoped to `intelliman-sender-test` and creates no permissions. The scaler uses the existing Dispatcher identity with a one-message threshold. Inspect the ready revision and zero replicas through the management API. No HTTP check may intervene before queue publication.
+
+### Prepare the queue approval page
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Preparation evidence](../evidence/core-poc.md#queue-approval-host-checks) · [Policy tests](../../scripts/ci/test_azure_sender.py)
+
+1. Finish the two-post check and record what actually arrived. Close the operator tab. Observe zero, retire the delivery trial with `retire-trial-sender` and verify the read-only revision. Let its HTTPS checks scale down. Never retire an unresolved submission to start a new trial.
+2. Prepare the rest of the live experiment before asking the operator to approve anything. The 30-minute window starts on private confirmation. Allow time for scale-down, replacement, a new zero observation and activation. The publisher must never receive the selection, approval record or sender key.
+3. At [observed zero](#check-sender-a-replicas-without-waking-the-app), dispatch `prepare-queue-sender` on protected main with `queue_run` blank. The workflow generates a new UUID and checks it on both containers. It retains the secret references and storage binding. Anonymous checks require empty uncached denials and the absence of the immediate delivery route. A successful operation leaves the page ready for private sign-in.
+4. Only the public UUID belongs in the workflow summary. After an interrupted operation, recover the run ID with `inspect-sender-replicas` without waking the host. Before a cold baseline, `check-queue-sender` with that UUID can verify the web configuration. Never use an HTTP check between the cold baseline and queue publication.
+5. During the authorized window the operator checks the UUID, full text and group privately. Stop for any discrepancy or expired preview. A confirmation is permission for one queued text. It cannot prove publication, activation or receipt.
+6. To cancel during the approval stage, close the page, wait for zero and use `retire-queue-sender` with the same public UUID. This removes the run settings from the active web deployment. It leaves any previously written permit on the share until it expires. Never reactivate that run or reuse the UUID.
 
 ### Check Sender A replicas without waking the app
 

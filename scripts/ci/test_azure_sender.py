@@ -53,7 +53,7 @@ class SenderTests(unittest.TestCase):
         def install(patcher):
             patcher.start()
             self.addCleanup(patcher.stop)
-        install(patch.dict(os.environ, EXPECTED_TENANT=TENANT, SELECTED_OPERATOR=HUMAN, DEPLOYMENT_CLIENT=DEPLOYER,
+        install(patch.dict(os.environ, EXPECTED_TENANT=TENANT, SELECTED_OPERATOR=HUMAN, DEPLOYMENT_CLIENT=DEPLOYER, QUEUE_RUN="",
                            WEB_CLIENT=CLIENT, ATTEMPT="1", CLIENT_PRESENT="true"))
         install(patch.object(sender, "SCRIPT", hashlib.sha256(b"script").hexdigest()))
         install(patch.object(host, "checked_scope", return_value=SCOPE))
@@ -112,10 +112,14 @@ class SenderTests(unittest.TestCase):
     def get(self, domain, path, *, post=False):
         self.assertEqual(domain, DOMAIN)
         self.requests.append(path)
+        image = self.data["properties"]["template"]["containers"][0]["image"]
         if post:
-            self.assertIn(path, ["/operator/whatsapp/sender/preview", "/operator/whatsapp/sender/deliver"])
+            if image == sender.QUEUE_SERVER and path.endswith("/deliver"):
+                return 404, {"Cache-Control": "private, no-store"}, b""
+            self.assertIn(path, ["/operator/whatsapp/sender/preview", "/operator/whatsapp/sender/deliver",
+                                 "/operator/whatsapp/sender/authorize"])
             return self.post_denial
-        if path.endswith("/groups") and self.data["properties"]["template"]["containers"][0]["image"] == sender.TRIAL_SERVER:
+        if path.endswith("/groups") and image in (sender.TRIAL_SERVER, sender.QUEUE_SERVER):
             return 404, {"Cache-Control": "private, no-store"}, b""
         if path == "/health":
             return 200, {}, b""
@@ -154,11 +158,13 @@ class SenderTests(unittest.TestCase):
 
     def setup_refresh(self, count=0):
         template = json.dumps({"variables": {"script": "script", "trialScript": "trial",
+                                             "consentScript": "consent", "queueServer": sender.QUEUE_SERVER,
                                              "trialServer": sender.TRIAL_SERVER, "server": sender.SERVER}}).encode()
         (self.directory/"intelliman-sender.json").write_bytes(template)
         self.enterContext(patch.object(sender, "TEMPLATE", ("sender", hashlib.sha256(template).hexdigest())))
         self.enterContext(patch.object(sender, "PREVIOUS_SCRIPT", hashlib.sha256(b"old").hexdigest()))
         self.enterContext(patch.object(sender, "TRIAL_SCRIPT", hashlib.sha256(b"trial").hexdigest()))
+        self.enterContext(patch.object(sender, "CONSENT_SCRIPT", hashlib.sha256(b"consent").hexdigest()))
         self.enterContext(patch.object(sender.time, "sleep"))
         props = self.data["properties"]
         name = sender.APP + "--initial"
@@ -283,6 +289,131 @@ class SenderTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "anonymous"):
                 sender.check_https(DOMAIN, TENANT, CLIENT, trial=True)
             self.assertTrue(self.requests[-1].endswith("/preview"))
+
+    def use_consent(self, item, run):
+        server, supervisor = item["properties"]["template"]["containers"]
+        server["image"] = sender.QUEUE_SERVER
+        mode, = [e for e in server["env"] if e["name"].endswith("__ChooseDestination")]
+        mode.update(name="Intelliman__SenderSignIn__QueueTrialRunId", value=run)
+        supervisor["args"][1] = "consent"
+        supervisor["env"].append({"name": "INTELLIMAN_QUEUE_RUN", "value": run})
+
+    def test_preparation_patches_only_idle_observer_containers_with_a_fresh_run(self):
+        self.setup_refresh()
+        self.data["properties"]["template"]["containers"][1]["args"][1] = "script"
+        observed = []
+
+        def submit(args, **kwargs):
+            body = json.loads(Path(args[args.index("--body")+1][1:]).read_text())
+            supervisor = body["properties"]["template"]["containers"][1]
+            run = sender.consent_run(supervisor)
+            observed.append(run)
+            self.data = app()
+            self.use_consent(self.data, run)
+            self.assertEqual(body, {"properties": {"template": {
+                "containers": self.data["properties"]["template"]["containers"]}}})
+            return subprocess.CompletedProcess(args, 0)
+
+        self.submit.side_effect = submit
+        with redirect_stdout(StringIO()) as out:
+            sender.run("prepare-queue-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertIn(observed[0], out.getvalue())
+        self.assertEqual(self.requests[-4:], ["/operator/whatsapp/sender/" + action
+                         for action in ("preview", "authorize", "deliver")] + ["/operator/login"])
+        self.assertFalse(self.commands)
+
+    def test_retirement_removes_both_run_settings_and_restores_observer(self):
+        self.setup_refresh()
+        os.environ["QUEUE_RUN"] = str(uuid4())
+        self.use_consent(self.data, os.environ["QUEUE_RUN"])
+
+        def submit(args, **kwargs):
+            body = json.loads(Path(args[args.index("--body")+1][1:]).read_text())
+            self.data = app()
+            self.assertEqual(body, {"properties": {"template": {
+                "containers": self.data["properties"]["template"]["containers"]}}})
+            return subprocess.CompletedProcess(args, 0)
+
+        self.submit.side_effect = submit
+        sender.run("retire-queue-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertNotIn("/operator/whatsapp/sender/authorize", self.requests)
+        self.assertFalse(self.commands)
+
+    def test_approval_replica_inspection_recovers_only_public_run_without_wake(self):
+        self.setup_refresh()
+        run = str(uuid4())
+        self.use_consent(self.data, run)
+        with redirect_stdout(StringIO()) as output:
+            activation.run("inspect-sender-replicas", "", None)
+        self.assertIn("Public TEST queue run — " + run, output.getvalue())
+        self.assertFalse(self.requests or self.commands)
+        with patch.dict(os.environ):
+            self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "check-sender", self.directory)
+        self.assertFalse(self.requests)
+        with patch.dict(os.environ, QUEUE_RUN=run):
+            sender.run("check-queue-sender", self.directory)
+        self.assertEqual(self.requests[-1], "/operator/login")
+        self.submit.assert_not_called()
+
+    def test_preparation_refuses_the_deployed_two_post_trial(self):
+        self.setup_refresh()
+        self.use_trial(self.data)
+        self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "prepare-queue-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.requests)
+
+    def test_approval_never_accepts_an_active_or_different_run_for_retirement(self):
+        for count in (0, 1):
+            with self.subTest(count=count), patch.dict(os.environ):
+                self.data = app()
+                self.setup_refresh(count)
+                run = str(uuid4())
+                self.use_consent(self.data, run)
+                os.environ["QUEUE_RUN"] = run if count else str(uuid4())
+                error = "Sender is active" if count else "active TEST queue run differs"
+                self.assertRaisesRegex(RuntimeError, error, sender.run, "retire-queue-sender", self.directory)
+                self.submit.assert_not_called()
+        self.assertFalse(self.requests)
+
+    def test_queue_arguments_cannot_select_a_new_permit_or_omit_its_id(self):
+        for operation, run in [("prepare-queue-sender", str(uuid4())), ("retire-queue-sender", ""),
+                               ("check-queue-sender", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"), ("check-queue-sender", "bad"),
+                               ("trial-sender", str(uuid4()))]:
+            with patch.dict(os.environ, QUEUE_RUN=run):
+                self.assertRaises(RuntimeError, sender.run, operation, self.directory)
+        host.checked_scope.assert_not_called()
+
+    def test_approval_requires_matching_run_image_and_private_settings(self):
+        self.setup_refresh()
+        run = str(uuid4())
+        for change in [lambda app, side: side["env"][1].update(value=str(uuid4())),
+                       lambda app, side: side["env"][1].update(secretRef="observer"),
+                       lambda app, side: app.update(image=sender.TRIAL_SERVER),
+                       lambda app, side: side["env"].append({"name": "other"}),
+                       lambda app, side: app["env"].append({"name": "Intelliman__DirectProbe__RunId", "value": run})]:
+            self.data = app()
+            self.use_consent(self.data, run)
+            change(*self.data["properties"]["template"]["containers"])
+            with patch.dict(os.environ, QUEUE_RUN=run):
+                self.assertRaises(RuntimeError, sender.run, "check-queue-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.requests)
+
+    def test_approval_rejects_anonymous_authorization_or_enabled_delivery(self):
+        self.setup_refresh()
+        run = str(uuid4())
+        self.use_consent(self.data, run)
+        for route, status in [("authorize", 200), ("deliver", 403), ("groups", 403)]:
+            def route_change(domain, path, *, post=False):
+                if path.endswith("/"+route):
+                    return status, {"Cache-Control": "no-store"}, b""
+                return self.get(domain, path, post=post)
+
+            with patch.object(sender, "get", side_effect=route_change), patch.dict(os.environ, QUEUE_RUN=run):
+                self.assertRaisesRegex(RuntimeError, "anonymous", sender.run, "check-queue-sender", self.directory)
+        self.submit.assert_not_called()
 
     def test_refresh_refuses_live_replica(self):
         self.setup_refresh(count=1)
