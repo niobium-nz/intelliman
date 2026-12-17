@@ -1,4 +1,4 @@
-"""IM-102 #8. Provision, observe or refresh the isolated TEST sender without copying session data."""
+"""IM-102 #8. Manage the isolated TEST sender. No authenticated session calls or message submissions."""
 import hashlib
 import http.client
 import json
@@ -16,8 +16,10 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "ca1510463a25a16daa9f4ca43bc340413035b757792e1fd8983831f2bd659ab5")
-SCRIPT = "2d59f1b0f88619d8da9b85ca06c3d6e8c3708eb62a6e6a1ce589ecd52ed3a98b"
+TEMPLATE = ("sender", "0302a5a8fb8cce259c120f53732f401486726064bd675cc15ecb72ff0131b323")
+SCRIPT = "a965f6c98d6c94f784366f4b6980474e251fb9ab1c4befdea41bb55945d63375"
+TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
+TRIAL_SERVER = "docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47"
 # The live pairing revision from #74 remains valid for inspection until the next controlled upgrade.
 PREVIOUS_SCRIPT = "d168e601809f6f332126a8ce4734a86245374ebb4e04a21ce87ff52afeea915f"
 SERVER = "docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82"
@@ -108,26 +110,30 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None):
     require(supervisor["name"] == "supervisor" and supervisor["image"] == VENDOR
             and supervisor["command"] == ["/usr/local/bin/node"] and len(supervisor["args"]) == 2
             and supervisor["args"][0] == "--eval"
-            and hashlib.sha256(supervisor["args"][1].encode()).hexdigest() in (allowed_scripts or (SCRIPT,))
             and len(supervisor["env"]) == 1 and supervisor["env"][0]["name"] == "INTELLIMAN_OBSERVER"
             and supervisor["env"][0]["secretRef"] == "observer" and not supervisor["env"][0].get("value"),
             "Unexpected WAHA supervisor.")
+    revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
+    require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
+    trial = revision == TRIAL_SCRIPT
     prefix = "Intelliman__SenderSignIn__"
     values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
-              prefix+"ChooseDestination": "true",
+              prefix+("DeliveryTrial" if trial else "ChooseDestination"): "true",
               "AllowedHosts": "localhost;127.0.0.1;" + domain, prefix+"Enabled": "true", prefix+"Host": domain,
               prefix+"TenantId": os.environ["EXPECTED_TENANT"], prefix+"ManagedIdentityClientId": identity}
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
-    require(server["name"] == "dispatcher" and server["image"] == SERVER and not server.get("command")
+    require(server["name"] == "dispatcher" and server["image"] == (TRIAL_SERVER if trial else SERVER)
+            and not server.get("command")
             and not server.get("args") and len(server["env"]) == len(values)+len(refs)
             and {e["name"]: e.get("value") for e in server["env"] if not e.get("secretRef")} == values
             and {e["name"]: e["secretRef"] for e in server["env"] if e.get("secretRef") and not e.get("value")} == refs,
             "Unexpected Dispatcher image or settings.")
+    return trial
 
 
-def replica_state(scope, domain, identity, *, before_refresh=False):
-    # Inspection can identify either reviewed revision, including after an uncertain update.
-    allowed = (PREVIOUS_SCRIPT,) if before_refresh else (SCRIPT, PREVIOUS_SCRIPT)
+def replica_state(scope, domain, identity, *, allowed_scripts=None):
+    # Read-only inspection can identify any reviewed revision, including after an uncertain update.
+    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT)
     app_path = scope + RESOURCE
     revisions = app_path + "/revisions"
 
@@ -167,18 +173,21 @@ def replica_state(scope, domain, identity, *, before_refresh=False):
     return last, count
 
 
-def get(domain, path):
+def get(domain, path, *, post=False):
     # The host was obtained from the expected Azure environment. No redirects, cookies, tokens or body logging.
     conn = http.client.HTTPSConnection(domain, timeout=45)
     try:
-        conn.request("GET", path)
+        if post:
+            conn.request("POST", path, b"{}", {"Content-Type": "application/json"})
+        else:
+            conn.request("GET", path)
         response = conn.getresponse()
         return response.status, response.headers, response.read(1024)
     finally:
         conn.close()
 
 
-def check_https(domain, tenant, client):
+def check_https(domain, tenant, client, *, trial=False):
     for attempt in range(10):
         try:
             status, _, _ = get(domain, "/health")
@@ -190,9 +199,11 @@ def check_https(domain, tenant, client):
         if attempt == 9:
             raise RuntimeError("Sender HTTPS health unavailable.")
         time.sleep(6)
-    for path in ("", "/status", "/qr", "/groups"):
-        status, headers, body = get(domain, "/operator/whatsapp/sender" + path)
-        require(status == 403 and not body and "no-store" in headers.get("Cache-Control", ""),
+    paths = ("", "/status", "/qr", "/groups") + (("/preview", "/deliver") if trial else ())
+    for path in paths:
+        status, headers, body = get(domain, "/operator/whatsapp/sender" + path, post=path in ("/preview", "/deliver"))
+        expected = 404 if trial and path == "/groups" else 403
+        require(status == expected and not body and "no-store" in headers.get("Cache-Control", ""),
                 "Unexpected anonymous sender response.")
     status, headers, _ = get(domain, "/operator/login")
     location = urlsplit(headers.get("Location", ""))
@@ -204,7 +215,7 @@ def check_https(domain, tenant, client):
             and query.get("code_challenge_method") == ["S256"] and all(query.get(k) for k in ("state", "nonce", "code_challenge")),
             "Unexpected TEST sign-in challenge.")
     print("PASS — HTTPS health, empty uncached anonymous denials and tenant-specific PKCE challenge.")
-    print("Human sign-in and WhatsApp pairing are separate operator actions. No redirect followed.")
+    print("No redirect followed. Human sign-in and delivery require separate operator actions.")
 
 
 def deploy(directory, scope, validate, client, user):
@@ -228,18 +239,29 @@ def deploy(directory, scope, validate, client, user):
         require(result["properties"]["provisioningState"] == "Succeeded", "Sender deployment failed.")
 
 
-def refresh(scope, domain, identity, directory):
-    """One transition from the prior pinned observer. Keep all secrets, storage and ingress in place."""
+def refresh(scope, domain, identity, directory, operation):
+    """Pairing to observer or trial. Trial to observer. Keep secrets, storage and ingress in place."""
+    trial = operation == "trial-sender"
+    retiring = operation == "retire-trial-sender"
     template = json.loads(Path(host.template(directory, TEMPLATE)).read_bytes())
-    script = template["variables"]["script"]
-    require(hashlib.sha256(script.encode()).hexdigest() == SCRIPT, "Unexpected exported supervisor.")
-    item, count = replica_state(scope, domain, identity, before_refresh=True)
+    script = template["variables"]["trialScript" if trial else "script"]
+    target = TRIAL_SCRIPT if trial else SCRIPT
+    require(hashlib.sha256(script.encode()).hexdigest() == target, "Unexpected exported supervisor.")
+    source = TRIAL_SCRIPT if retiring else PREVIOUS_SCRIPT
+    item, count = replica_state(scope, domain, identity, allowed_scripts=(source,))
     require(count == 0, "Sender is active. Close the operator page and wait for zero. No update requested.")
     old = item["properties"]["latestReadyRevisionName"]
-    # ARM merge-patch replaces the containers array. Change only the checked supervisor's script.
+    # ARM merge-patch replaces the containers array. Change only the checked pair and its mode.
     containers = item["properties"]["template"]["containers"]
     supervisor, = [c for c in containers if c["name"] == "supervisor"]
     supervisor["args"][1] = script
+    if trial or retiring:
+        server, = [c for c in containers if c["name"] == "dispatcher"]
+        server["image"] = template["variables"]["trialServer" if trial else "server"]
+        prefix = "Intelliman__SenderSignIn__"
+        mode, = [e for e in server["env"] if e["name"] == prefix+("DeliveryTrial" if retiring else "ChooseDestination")]
+        mode["name"] = prefix+("DeliveryTrial" if trial else "ChooseDestination")
+    check_app(item, scope, domain, identity, allowed_scripts=(target,))
     path = scope + RESOURCE
     with tempfile.TemporaryDirectory() as folder:
         body = Path(folder) / "patch.json"
@@ -263,14 +285,15 @@ def refresh(scope, domain, identity, directory):
         if (props["provisioningState"] == "Succeeded" and props.get("latestReadyRevisionName")
                 and props["latestReadyRevisionName"] != old
                 and props["latestReadyRevisionName"] == props["latestRevisionName"]):
-            check_app(updated, scope, domain, identity)
+            check_app(updated, scope, domain, identity, allowed_scripts=(target,))
             print("PASS — observed zero before the update and verified a new TEST supervisor revision.")
             return
     raise RuntimeError("Sender update not confirmed. Inspect TEST without replaying the patch.")
 
 
 def run(operation, directory):
-    require(operation in ("validate-sender", "provision-sender", "refresh-sender", "check-sender")
+    transitions = ("refresh-sender", "trial-sender", "retire-trial-sender")
+    require(operation in ("validate-sender", "provision-sender", "check-sender", *transitions)
             and os.environ["ATTEMPT"] == "1",
             "Expected a fresh TEST sender operation.")
     validate = operation == "validate-sender"
@@ -285,20 +308,20 @@ def run(operation, directory):
     scope = host.checked_scope()
     domain, identity = context(scope)
     require(len({client, user, deployment, tenant, identity}) == 5, "Expected independent TEST identities.")
-    if operation == "refresh-sender":
+    if operation in transitions:
         check_storage(scope)
-        refresh(scope, domain, identity, directory)
+        refresh(scope, domain, identity, directory, operation)
     elif operation != "check-sender":
         vacant(scope)
         deploy(directory, scope, validate, client, user)
     if not validate:
         check_storage(scope)
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
-        # Only a read-only check can accept either version. A write must produce the new one.
-        allowed = (PREVIOUS_SCRIPT, SCRIPT) if operation == "check-sender" else (SCRIPT,)
-        check_app(item, scope, domain, identity, allowed_scripts=allowed)
+        target = TRIAL_SCRIPT if operation == "trial-sender" else SCRIPT
+        allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT) if operation == "check-sender" else (target,)
+        trial = check_app(item, scope, domain, identity, allowed_scripts=allowed)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
-        check_https(domain, tenant, client)
+        check_https(domain, tenant, client, trial=trial)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Manage TEST services, F06 hosting, synthetic Files or isolated Sender A observation
+        description: Manage TEST services, F06 hosting, synthetic Files or the isolated Sender A host
         required: true
         type: choice
         options:
@@ -20,6 +20,8 @@ on:
           - validate-sender
           - provision-sender
           - refresh-sender
+          - trial-sender
+          - retire-trial-sender
           - check-sender
         default: validate
 
@@ -129,7 +131,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
-      - name: Validate or create the dedicated read-only TEST sender host
+      - name: Manage the dedicated TEST sender without submitting messages
         if: endsWith(inputs.operation, '-sender')
         env:
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}

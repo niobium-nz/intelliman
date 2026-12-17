@@ -79,6 +79,7 @@ class SenderTests(unittest.TestCase):
                          "redirect_uri": "https://"+DOMAIN+"/operator/signin", "state": "state", "nonce": "nonce",
                          "code_challenge": "test", "code_challenge_method": "S256"}
         self.denial = (403, {"Cache-Control": "private, no-store"}, b"")
+        self.post_denial = self.denial
         self.collision = False
 
     def read(self, resource, version):
@@ -108,9 +109,14 @@ class SenderTests(unittest.TestCase):
             self.occupied.add((SCOPE+sender.RESOURCE).lower())
         return {"properties": {"provisioningState": "Succeeded"}}
 
-    def get(self, domain, path):
+    def get(self, domain, path, *, post=False):
         self.assertEqual(domain, DOMAIN)
         self.requests.append(path)
+        if post:
+            self.assertIn(path, ["/operator/whatsapp/sender/preview", "/operator/whatsapp/sender/deliver"])
+            return self.post_denial
+        if path.endswith("/groups") and self.data["properties"]["template"]["containers"][0]["image"] == sender.TRIAL_SERVER:
+            return 404, {"Cache-Control": "private, no-store"}, b""
         if path == "/health":
             return 200, {}, b""
         if path == "/operator/login":
@@ -147,10 +153,12 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(self.requests[-1], "/operator/login")
 
     def setup_refresh(self, count=0):
-        template = json.dumps({"variables": {"script": "script"}}).encode()
+        template = json.dumps({"variables": {"script": "script", "trialScript": "trial",
+                                             "trialServer": sender.TRIAL_SERVER, "server": sender.SERVER}}).encode()
         (self.directory/"intelliman-sender.json").write_bytes(template)
         self.enterContext(patch.object(sender, "TEMPLATE", ("sender", hashlib.sha256(template).hexdigest())))
         self.enterContext(patch.object(sender, "PREVIOUS_SCRIPT", hashlib.sha256(b"old").hexdigest()))
+        self.enterContext(patch.object(sender, "TRIAL_SCRIPT", hashlib.sha256(b"trial").hexdigest()))
         self.enterContext(patch.object(sender.time, "sleep"))
         props = self.data["properties"]
         name = sender.APP + "--initial"
@@ -185,6 +193,78 @@ class SenderTests(unittest.TestCase):
         self.submit.assert_called_once()
         self.assertFalse(self.path.exists() or self.commands)
         self.assertEqual(self.requests[-1], "/operator/login")
+
+    def use_trial(self, item):
+        server, supervisor = item["properties"]["template"]["containers"]
+        server["image"] = sender.TRIAL_SERVER
+        mode, = [e for e in server["env"] if e["name"].endswith("__ChooseDestination")]
+        mode["name"] = "Intelliman__SenderSignIn__DeliveryTrial"
+        supervisor["args"][1] = "trial"
+
+    def transition(self, retiring):
+        self.setup_refresh()
+        expected = app()
+        if retiring:
+            self.use_trial(self.data)
+        else:
+            self.use_trial(expected)
+
+        def submit(args, **options):
+            data = json.loads(Path(args[args.index("--body")+1][1:]).read_text())
+            self.assertEqual(data, {"properties": {"template": {
+                "containers": expected["properties"]["template"]["containers"]}}})
+            self.data = expected
+            return subprocess.CompletedProcess(args, 0)
+
+        self.submit.side_effect = submit
+        sender.run("retire-trial-sender" if retiring else "trial-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertEqual(self.requests[-1], "/operator/login")
+        for action in ("preview", "deliver"):
+            self.assertEqual("/operator/whatsapp/sender/"+action in self.requests, not retiring)
+        self.assertFalse(self.commands)
+
+    def test_trial_enables_only_pinned_pair_on_idle_pairing_host(self):
+        self.transition(False)
+
+    def test_retirement_restores_non_sending_observer(self):
+        self.transition(True)
+
+    def test_trial_refuses_active_sender_and_wrong_direction(self):
+        self.setup_refresh(count=1)
+        with patch.dict(os.environ):
+            self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "retire-trial-sender", self.directory)
+        self.assertRaisesRegex(RuntimeError, "Sender is active", sender.run, "trial-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_trial_refuses_mismatched_image_or_script_before_write(self):
+        self.setup_refresh()
+        for setting in ("TRIAL_SCRIPT", "TRIAL_SERVER"):
+            with patch.dict(os.environ), patch.object(sender, setting, "wrong"):
+                self.assertRaises(RuntimeError, sender.run, "trial-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_trial_inspection_stays_read_only_and_checks_mode(self):
+        self.setup_refresh()
+        self.use_trial(self.data)
+        with redirect_stdout(StringIO()) as output:
+            activation.run("inspect-sender-replicas", "", None)
+        self.assertIn("TEST supervisor — delivery trial.", output.getvalue())
+        self.submit.assert_not_called()
+        self.assertFalse(self.requests or self.commands)
+        server = self.data["properties"]["template"]["containers"][0]
+        server["env"].append({"name": "Intelliman__SenderSignIn__ChooseDestination", "value": "true"})
+        self.assertRaisesRegex(RuntimeError, "Unexpected Dispatcher", sender.run, "check-sender", self.directory)
+
+    def test_trial_rejects_anonymous_post_success_or_disclosure(self):
+        self.use_trial(self.data)
+        for response in [(403, {}, b""), (403, {"Cache-Control": "no-store"}, b"private"), (200, {}, b"")]:
+            self.post_denial = response
+            with self.assertRaisesRegex(RuntimeError, "anonymous"):
+                sender.check_https(DOMAIN, TENANT, CLIENT, trial=True)
+            self.assertTrue(self.requests[-1].endswith("/preview"))
 
     def test_refresh_refuses_live_replica(self):
         self.setup_refresh(count=1)

@@ -1,4 +1,4 @@
-// IM-102 #8. One dedicated TEST app. HTTPS to the read-only C# observer only.
+// IM-102 #8. One dedicated TEST app. HTTPS terminates at the protected C# host.
 @secure()
 param operatorId string
 @secure()
@@ -6,9 +6,14 @@ param clientId string
 @secure()
 param wahaKey string
 
+param deliveryTrial bool = false
+
 var location = 'westus2'
 var purpose = 'intelliman-im102-sender'
 var script = loadTextContent('sender.cjs')
+var trialScript = loadTextContent('sender-trial.cjs')
+// Protected TEST delivery client from #78. The default pairing client cannot send.
+var trialServer = 'docker.io/niobiumnz/intelliman@sha256:39ca94b3c292e214df39c43c7753fbcbe72aac45e5b7f593e9c79a5e7555cd47'
 // Protected main 94d6b0c, verified anonymous Docker Hub pull in 49805658269.
 var server = 'docker.io/niobiumnz/intelliman@sha256:9e75e1f1be345ee9158ae3df3867376d91ba4d8b749eb2d0c9076facb2f00f82'
 var vendor = 'docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
@@ -131,7 +136,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
       containers: [
         {
           name: 'dispatcher'
-          image: server
+          image: deliveryTrial ? trialServer : server
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -154,7 +159,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
               value: 'true'
             }
             {
-              name: 'Intelliman__SenderSignIn__ChooseDestination'
+              name: deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'
               value: 'true'
             }
             {
@@ -189,7 +194,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
           command: ['/usr/local/bin/node']
           args: [
             '--eval'
-            script
+            deliveryTrial ? trialScript : script
           ]
           env: [
             {

@@ -1,4 +1,4 @@
-// IM-102 #8. Executed inside the pinned TEST WAHA image. Only Dispatcher can wake this observer.
+// IM-102 #8. Executed inside the pinned TEST WAHA image. Only Dispatcher can start the supervised WAHA process.
 'use strict';
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
@@ -19,6 +19,9 @@ const secret = process.env.INTELLIMAN_OBSERVER;
 const statusPath = '/api/sessions/default';
 const qrPath = '/api/default/auth/qr';
 const destinationsPath = '/api/intelliman/destinations';
+// Only the separate trial export embeds the fixed-content module.
+const trial = typeof senderTrial !== 'undefined';
+let perform;
 let readingGroups = false;
 let phase = 'idle';
 let runtime;
@@ -135,6 +138,22 @@ async function configure() {
 
 async function run() {
     await acquire();
+    if (trial) {
+        assert.ok(configured);
+        perform = await senderTrial.create({
+            root:share, key:Buffer.from(secret, 'hex'), inventory:senderDestinations,
+            owned:async () => {
+                if (phase !== 'ready') return false;
+                await boundedCheck();
+                return phase === 'ready';
+            },
+            read:async (path, signal) => (await vendor(path, 'GET', undefined, signal)).json(),
+            submit:async (path, payload, signal) => {
+                assert.equal(phase, 'ready');
+                return (await vendor(path, 'POST', payload, signal)).json();
+            }
+        });
+    }
     const version = await senderWebVersion();
     await boundedCheck();
     const root = await fs.mkdtemp('/tmp/sender-');
@@ -191,8 +210,22 @@ function reply(res, code, data) {
 
 async function handle(req, res) {
     const supplied = Buffer.from(req.headers['x-api-key'] || '');
-    if (req.method !== 'GET' || ![statusPath, qrPath, destinationsPath].includes(req.url)
-        || supplied.length !== 64 || !timingSafeEqual(supplied, Buffer.from(secret))) return reply(res, 403);
+    if (supplied.length !== 64 || !timingSafeEqual(supplied, Buffer.from(secret))) return reply(res, 403);
+    if (trial && req.method === 'POST' && ['/api/intelliman/preview', '/api/intelliman/deliver'].includes(req.url)) {
+        if (phase !== 'ready' || !perform || !/^application\/json(;|$)/i.test(req.headers['content-type'] || '')) return reply(res, 503);
+        const op = req.url.slice(req.url.lastIndexOf('/') + 1);
+        const controller = new AbortController();
+        res.on('close', () => controller.abort());
+        const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(op === 'preview' ? 17000 : 78000)]);
+        let raw = '';
+        for await (const chunk of req.setEncoding('utf8')) {
+            if ((raw += chunk).length > 2048) return reply(res, 400);
+        }
+        const outcome = await perform(op, JSON.parse(raw), deadline);
+        if (phase !== 'ready' || deadline.aborted) return reply(res, 503);
+        return reply(res, 200, outcome);
+    }
+    if (req.method !== 'GET' || !(trial ? [statusPath] : [statusPath, qrPath, destinationsPath]).includes(req.url)) return reply(res, 403);
     if (phase === 'idle' && req.url === statusPath) {
         phase = 'starting';
         run().catch(() => stop(true));
