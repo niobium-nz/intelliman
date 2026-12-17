@@ -296,6 +296,26 @@ The F06 workflow checks the paired app before resuming either role and before pu
 5. During the authorized window the operator checks the UUID, full text and group privately. Stop for any discrepancy or expired preview. A confirmation is permission for one queued text. It cannot prove publication, activation or receipt.
 6. To cancel during the approval stage, close the page, wait for zero and use `retire-queue-sender` with the same public UUID. This removes the run settings from the active web deployment. It leaves any previously written permit on the share until it expires. Never reactivate that run or reuse the UUID.
 
+### Switch the approved run to the private worker
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Handoff policy](../../scripts/ci/azure_worker.py) · [Offline rehearsal](../evidence/core-poc.md#paired-worker-handoff)
+
+HTTPS restoration uses the original AppHost defaults. Stop before detaching any endpoint with IP restrictions, client certificate checks, a CORS policy, sticky routing, extra ports or custom traffic labels. A run must never silently drop those settings.
+
+Use the protected TEST services workflow only within the live trial window. Keep Reader B paused. The selected operator must already have confirmed the exact queued text and the destination on the private page. Close the tab, retain the public UUID from preparation and wait for zero. Do not put group data, the saved file, signatures or credentials into any workflow input. Time the 30-minute permit from the operator's confirmation. Leave enough time for rollout, scale-down and one delivery.
+
+| Operation | Required starting state and result |
+| --- | --- |
+| `activate-paired-worker` | Start with the exact approval run at zero. Verify stopped F06 roles, queue and grant checks and the scoped component. Remove web ingress and verify it is absent. Recheck the guards and zero replicas before switching to Direct with the Service Bus scaler and Dapr. |
+| `inspect-paired-worker` | Read the active and desired templates and the replica count for the handoff. No application request. This also works during an interrupted change or after grant removal. |
+| `retire-paired-worker` | After settlement and scale-down, remove Dapr and the queue rule and restore the read-only observer without ingress. Recheck that revision at zero before restoring the original HTTPS settings. |
+| `cancel-offline-worker` | Only after inspection confirms **offline approval**. Abandon the run by replacing the detached approval with the offline observer, then restoring HTTPS. |
+| `restore-offline-worker` | Only after inspection confirms **offline observer**. Restore HTTPS to the verified read-only observer. This is the only worker operation that takes a blank `queue_run`. |
+
+All other worker operations require the public `queue_run` from preparation. The workflow checks both the desired app template and the active revision before a change. An inspection of a restored observer cannot associate it with an old run because the observer has no queue settings. An unknown result requires inspection. Never repeat a write to learn whether it succeeded. If no documented recovery operation matches, stop and investigate privately.
+
+An activated worker may initially have a replica because a new revision was deployed. Let it scale down automatically. Confirm the exact private worker at zero without an HTTP wake and recheck the broker before any authorized publication. The management workflow cannot verify a permit on disk or send a command. Only the private supervisor can check the permit against fresh group membership. Do not infer a successful cold start or delivery from a configuration check.
+
 ### Check Sender A replicas without waking the app
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03 · [Deployment evidence](../evidence/core-poc.md#first-azure-test-sender-deployment) · [Management reads](../../scripts/ci/azure_activation.py)

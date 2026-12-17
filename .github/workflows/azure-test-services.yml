@@ -28,9 +28,14 @@ on:
           - retire-queue-sender
           - inspect-paired-bus
           - stage-paired-bus
+          - activate-paired-worker
+          - inspect-paired-worker
+          - retire-paired-worker
+          - cancel-offline-worker
+          - restore-offline-worker
         default: validate
       queue_run:
-        description: Public run UUID for check-queue-sender or retire-queue-sender only. Leave blank for preparation.
+        description: Public UUID for approval checks, retirement and paired worker operations. Leave blank for preparation or restoring an offline observer.
         required: false
         type: string
 
@@ -93,7 +98,7 @@ jobs:
           elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
             options+=(--include-test-files)
             templates=("${OPERATION##*-}")
-          elif [[ "$OPERATION" == *-sender || "$OPERATION" == *-paired-bus ]]; then
+          elif [[ "$OPERATION" == *-sender || "$OPERATION" == *-paired-bus || "$OPERATION" == *-worker ]]; then
             options=(--include-test-sender)
             templates=(sender senderbus)
           fi
@@ -172,7 +177,9 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == *-paired-bus ]]; then
+          if [[ "$OPERATION" == *-worker ]]; then
+            python3 -B -E -s -u scripts/ci/azure_worker.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == *-paired-bus ]]; then
             python3 -B -E -s -u scripts/ci/azure_direct.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
             python3 -B -E -s -u scripts/ci/azure_files.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
