@@ -48,6 +48,7 @@ internal static class AzureModelExporter
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), common + supervisor);
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-trial.cjs"),
                 common + await trial.ReadToEndAsync() + supervisor);
+            await SenderQueueExport.WriteAsync(options.ExportDirectory!, common, supervisor);
         }
 
         if (options.IncludeTestFiles)
@@ -80,6 +81,7 @@ internal static class AzureModelExporter
             SyntheticFilesProbe = options.IncludeTestFiles,
             SenderObservation = options.IncludeTestSender,
             SenderTrialAvailable = options.IncludeTestSender,
+            SenderQueueTemplates = options.IncludeTestSender,
             Deferred = options.IncludeTestSender
                 ? new[] { "Trial activation", "Operator confirmation", "Dapr", "Queue scaling" }
                 : options.IncludeTestHosting

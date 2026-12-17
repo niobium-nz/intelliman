@@ -204,6 +204,10 @@ dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
   --export-azure-model /tmp/intelliman-sender --environment TEST \
   --prefix intelliman --location westus2 --include-test-sender
 bicep build /tmp/intelliman-sender/intelliman-sender.bicep --no-restore
+bicep build /tmp/intelliman-sender/intelliman-senderbus.bicep --no-restore
+node --check /tmp/intelliman-sender/sender-consent.cjs
+node --check /tmp/intelliman-sender/sender-direct.cjs
+node --test scripts/poc/test-direct-consent.cjs scripts/poc/test-direct-attempt.cjs
 bash scripts/poc/sender-local.sh owner
 bash scripts/poc/sender-local.sh readonly
 ```
@@ -217,7 +221,7 @@ The [protected manual workflow](../../.github/workflows/azure-test-services.yml)
 | `refresh-sender` | Upgrade only the pinned [pairing revision](../evidence/core-poc.md#linked-azure-sender-and-test-destination) to the reviewed supervisor with the private destination resolver, once at observed zero replicas. Verify a new ready revision, storage, HTTPS access controls and Entra challenge. |
 | `trial-sender` | At observed zero, upgrade only the pinned pairing revision to the [controlled delivery preview](build-and-run.md#operator-controlled-delivery-preview). Replace the supervisor script, Dispatcher image and mode as a matched set. No login or delivery occurs. |
 | `retire-trial-sender` | At observed zero, replace the trial with the read-only destination resolver and original Dispatcher image. Preserve the share and reservation. |
-| `check-sender` | Accept any of the three matched revisions for observation. Read the deployed settings, then wake the HTTPS host to check health, anonymous denials and the initial Entra redirect. Never follow it. This check cannot measure cold queue activation. |
+| `check-sender` | Accept the pinned pairing, observation and delivery revisions, including the [deployed trial](../evidence/core-poc.md#test-delivery-mode-deployed). Read the deployed settings, then wake the HTTPS host to check health, anonymous denials and the initial Entra redirect. Never follow it. This check cannot measure cold queue activation. |
 
 The sender uses the existing TEST Dispatcher managed identity. Keep that identity's federation exclusive to the approved web client. The app has one active revision, zero to one replicas and HTTPS ingress to the C# port only. The [destination chooser](build-and-run.md#offline-test-destination-selection) exports a private configuration reference. The default export has no send API. Neither mode subscribes to a queue. The existing F06 apps are unchanged. The new storage account uses shared keys only for the Azure Files binding. The application media account retains its separate access policy. Storage and transactions may continue to incur charges at zero replicas.
 
@@ -242,6 +246,23 @@ The separate trial script exposes status and two keyed operations on loopback. I
 The first valid delivery takes a persistent, exclusive directory reservation at `/mnt/sender/f02-v1`. Only the reviewed text and inline PNG with caption are accepted. Each request checks the group, membership, posting eligibility, credential file presence and ownership. An uncertain first result stops the image. Two distinct matching outbound receipts allow the accepted stage. Verify the actual text, image and caption independently on a receiving phone. Report the credential file indicator too. `updated` means its size or modification time changed since startup. `present` alone cannot establish a write. No credential contents are read by this check.
 
 Close the page after the attempt. A timeout, lost response, stale claim or existing reservation requires investigation. Do not delete the reservation, retry the submission or replace the credentials. Observe zero before retiring this revision. Retirement preserves the reservation. Use a separate cold trial for F05.
+
+### Queue trial templates
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Local checks](../evidence/core-poc.md#exported-queue-supervisors) · [Private approval](build-and-run.md#separate-queue-approval-and-cold-delivery)
+
+The export above includes four mutually exclusive modes. The workflow compiles both templates. Its only initial deployment mode is `observer`. It can inspect and retire the earlier two-post trial. There is no workflow operation here that activates a queue trial. Never redeploy the whole template over a paired account. That would risk replacing the key used for the private selection.
+
+| Mode | Access | Supervisor |
+| --- | --- | --- |
+| `observer` | Operator HTTPS | Pairing and group inventory |
+| `delivery` | Operator HTTPS | Two fixed posts on confirmation |
+| `consent` | Operator HTTPS | Preview and authorize one run. No message submission |
+| `direct` | Dapr on port 8080 without public ingress | Read the approval and attempt one permitted text |
+
+Both queue modes need the same nonempty lowercase run UUID, existing observer key and linked session share. The [role adapter](../../scripts/poc/sender-queue.cjs) checks the credential file metadata. Before starting WAHA the consumer also requires a complete, unexpired permit. It verifies the two signatures against the live group inventory after startup. Only the [consumer](../../scripts/poc/queue-consumer.cjs) can submit the queued text. Invalid commands, audience changes and ambiguous outcomes must never prompt a manual replay.
+
+Before any live run, finish the operator trial, verify an idle sender and stop the separate F06 subscriber. Both subscribers would otherwise compete on `dispatchpostcommand`. Confirm empty queues, the scoped publisher permission and the existing Dispatcher receive permission. The [new component](../../src/Intelliman.AppHost/TestSenderBus.bicep) is scoped to `intelliman-sender-test` and creates no permissions. The scaler uses the existing Dispatcher identity with a one-message threshold. Inspect the ready revision and zero replicas through the management API. No HTTP check may intervene before queue publication.
 
 ### Check Sender A replicas without waking the app
 

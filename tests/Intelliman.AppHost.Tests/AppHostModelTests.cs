@@ -44,7 +44,10 @@ public sealed class AppHostModelTests
                 "activeRevisionsMode: 'Single'", "allowInsecure: false", "targetPort: 8080",
                 "minReplicas: 0", "maxReplicas: 1", "name: 'dispatcher'", "name: 'supervisor'",
                 "name: 'Intelliman__SenderSignIn__Enabled'", "mountPath: '/mnt/sender'",
-                "param deliveryTrial bool = false", "deliveryTrial ? trialServer : server",
+                "param mode string = 'observer'", "image: queue ? queueServer", "ingress: direct ? null", "dapr: direct ?",
+                "rules: direct ?", "queueName: 'dispatchpostcommand'", "name: 'INTELLIMAN_QUEUE_RUN'",
+                "Intelliman__SenderSignIn__QueueTrialRunId", "Intelliman__DirectProbe__RunId",
+                "Intelliman__DirectProbe__Key", "deliveryTrial ? trialServer : server",
                 "deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'",
                 "deliveryTrial ? trialScript : script", "loadTextContent('sender-trial.cjs')"
             })
@@ -55,8 +58,8 @@ public sealed class AppHostModelTests
             Assert.AreEqual(3, Regex.Count(template, "@secure"));
             Assert.AreEqual(1, Regex.Count(template, "volumeMounts:"));
             Assert.AreEqual(1, Regex.Count(template, "targetPort:"));
-            Assert.AreEqual(3, Regex.Count(template, "@sha256:[0-9a-f]{64}"));
-            Assert.IsFalse(Regex.IsMatch(template, "OperatorProbe|TransportProbe|synthetic|dapr|queue|output "));
+            Assert.AreEqual(4, Regex.Count(template, "@sha256:[0-9a-f]{64}"));
+            Assert.IsFalse(Regex.IsMatch(template, "OperatorProbe|TransportProbe|synthetic|preprocesspostcommand|output "));
             string script = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender.cjs"));
             StringAssert.Contains(script, "WAHA_NAMESPACE: 'metadata'");
             StringAssert.Contains(script, "WAHA_PRINT_QR: 'False'");
@@ -75,6 +78,20 @@ public sealed class AppHostModelTests
             StringAssert.Contains(trial, "files.mkdir(reservation");
             Assert.IsFalse(Regex.IsMatch(trial, "/participants|/join|/leave|console\\."));
             Assert.IsFalse(Regex.IsMatch(script, "sendText|sendImage|/participants|/join|/leave|console\\."));
+            string consent = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-consent.cjs"));
+            StringAssert.Contains(consent, "directConsent.createConsent(");
+            Assert.IsFalse(Regex.IsMatch(consent, "sendText|sendImage|directAttempt|const queueConsumer|console\\."));
+            string direct = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-direct.cjs"));
+            StringAssert.Contains(direct, "const queueConsumer");
+            StringAssert.Contains(direct, "directConsent.readConsent(");
+            StringAssert.Contains(direct, "directAttempt.attempt(");
+            Assert.AreEqual(1, Regex.Count(direct, "'/api/sendText'"));
+            Assert.IsFalse(Regex.IsMatch(direct, "sendImage|/participants|/join|/leave|console\\."));
+            string bus = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "intelliman-senderbus.bicep"));
+            StringAssert.Contains(bus, "pubsub.azure.servicebus.queues");
+            StringAssert.Contains(bus, "scopes: ['intelliman-sender-test']");
+            StringAssert.Contains(bus, "intelliman-dispatcher-test-identity");
+            Assert.IsFalse(Regex.IsMatch(bus, "connectionString|roleAssignments|listKeys|output "));
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
         }
         finally

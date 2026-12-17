@@ -9,6 +9,10 @@ const test = require('node:test');
 const {observe} = require('./sender-destinations.cjs');
 const {createConsent, readConsent} = require('./direct-consent.cjs');
 const {attempt} = require('./direct-attempt.cjs');
+const createQueueAccess = require('./sender-queue.cjs');
+const createConsumer = require('./queue-consumer.cjs');
+const consent = require('./direct-consent.cjs');
+const approval = require('./direct-approval.cjs');
 
 async function fixture(t) {
     const root = await fs.mkdtemp(join(tmpdir(),'im103-consent-'));
@@ -33,6 +37,8 @@ async function fixture(t) {
     const reference = 'test-sender-v1.' + (await observe(read,key))[0].binding;
     const text = 'Intelliman TEST · ' + run + '\nKia ora 🌿';
     const settings = {root,run,key,read,owned:async()=>state.owned,elapsed:()=>state.elapsed};
+    state.settings = settings;
+    state.reference = reference;
     state.issue = createConsent(settings);
     state.newIssuer = (changes={}) => createConsent({...settings,...changes});
     state.signal = AbortSignal.timeout(5000);
@@ -123,4 +129,52 @@ test('malformed and oversized approval records are unusable',async t=>{
         await fs.writeFile(join(s.path,'permit.json'),contents);
         await assert.rejects(readConsent(s.root,s.run));
     }
+});
+
+test('hosted roles check linked credentials, permit completion and fixed routes separately',async t=>{
+    const s = await fixture(t);
+    const consumer = createConsumer(consent,{attempt});
+    assert.throws(()=>createQueueAccess('',approval,consent));
+    const issuer = createQueueAccess(s.run,approval,consent);
+    const worker = createQueueAccess(s.run,approval,consent,consumer);
+    assert.deepEqual(issuer.routes,['/api/intelliman/queue-preview','/api/intelliman/queue-authorize']);
+    assert.deepEqual(worker.routes,['/api/intelliman/direct']);
+    assert.equal(await issuer.permitted(s.root),false);
+    const folder = join(s.root,'noweb','default');
+    await fs.mkdir(folder,{recursive:true});
+    const file = join(folder,'creds.json');
+    await fs.writeFile(file,'');
+    assert.equal(await issuer.permitted(s.root),false);
+    await fs.writeFile(file,'synthetic');
+    assert.equal(await issuer.permitted(s.root),true);
+    assert.equal(await worker.permitted(s.root),false);
+    const issue = issuer.connect(s.settings);
+    const run = s.run, grant = s.grant, text = approval.content(run);
+    const command = {jobId:run,text};
+    assert.equal(await issue('direct',command,s.signal),false);
+    const {ticket} = await issue('queue-preview',{grant,run,reference:s.reference},s.signal);
+    const body = {grant,run,ticket,text};
+    assert.equal((await issue('queue-authorize',body,s.signal)).stage,'authorized');
+    assert.equal(await worker.permitted(s.root),true);
+    const dispatch = worker.connect({...s.settings,submit:async (path,payload,signal)=>{
+        s.calls++;
+        assert.equal(path,'/api/sendText');
+        assert.equal(signal,s.signal);
+        assert.deepEqual(payload,{session:'default',chatId:s.group.id,text,linkPreview:false});
+        return {key:{fromMe:true,remoteJid:s.group.id,id:'receipt'}};
+    }});
+    assert.equal(await dispatch('queue-authorize',body,s.signal),false);
+    assert.equal(await dispatch('direct',{...command,text:'other'},s.signal),false);
+    s.group.participants[2].id='4@lid';
+    assert.equal(await dispatch('direct',command,s.signal),false);
+    assert.equal(s.calls,0);
+    s.group.participants[2].id='3@lid';
+    assert.equal(await dispatch('direct',command,s.signal),true);
+    assert.equal(await dispatch('direct',command,s.signal),false);
+    assert.equal(s.calls,1);
+    await fs.rmdir(join(s.path,'ready'));
+    assert.equal(await worker.permitted(s.root),false);
+    assert.equal(await dispatch('direct',command,s.signal),false);
+    await fs.unlink(file);
+    assert.equal(await issuer.linked(s.root),false);
 });

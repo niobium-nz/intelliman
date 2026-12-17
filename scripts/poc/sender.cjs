@@ -21,6 +21,10 @@ const qrPath = '/api/default/auth/qr';
 const destinationsPath = '/api/intelliman/destinations';
 // Only the separate trial export embeds the fixed-content module.
 const trial = typeof senderTrial !== 'undefined';
+// Only the two purpose-built queue exports include queueAccess.
+const queue = typeof queueAccess !== 'undefined' ? queueAccess : null;
+const restricted = trial || queue !== null;
+const operations = queue ? queue.routes : trial ? ['/api/intelliman/preview','/api/intelliman/deliver'] : [];
 let perform;
 let readingGroups = false;
 let phase = 'idle';
@@ -138,13 +142,14 @@ async function configure() {
 
 async function run() {
     await acquire();
-    if (trial) {
+    if (restricted) {
         assert.ok(configured);
-        perform = await senderTrial.create({
+        const settings = {
             root:share, key:Buffer.from(secret, 'hex'), inventory:senderDestinations,
             owned:async () => {
                 if (phase !== 'ready') return false;
                 await boundedCheck();
+                if (queue && !await queue.linked(share)) return false;
                 return phase === 'ready';
             },
             read:async (path, signal) => (await vendor(path, 'GET', undefined, signal)).json(),
@@ -152,7 +157,8 @@ async function run() {
                 assert.equal(phase, 'ready');
                 return (await vendor(path, 'POST', payload, signal)).json();
             }
-        });
+        };
+        perform = queue ? queue.connect(settings) : await senderTrial.create(settings);
     }
     const version = await senderWebVersion();
     await boundedCheck();
@@ -211,26 +217,33 @@ function reply(res, code, data) {
 async function handle(req, res) {
     const supplied = Buffer.from(req.headers['x-api-key'] || '');
     if (supplied.length !== 64 || !timingSafeEqual(supplied, Buffer.from(secret))) return reply(res, 403);
-    if (trial && req.method === 'POST' && ['/api/intelliman/preview', '/api/intelliman/deliver'].includes(req.url)) {
+    if (req.method === 'POST' && operations.includes(req.url)) {
         if (phase !== 'ready' || !perform || !/^application\/json(;|$)/i.test(req.headers['content-type'] || '')) return reply(res, 503);
         const op = req.url.slice(req.url.lastIndexOf('/') + 1);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
-        const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(op === 'preview' ? 17000 : 78000)]);
+        const budget = op === 'direct' ? 20000 : op.endsWith('preview') ? 17000 : 78000;
+        const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(budget)]);
         let raw = '';
         for await (const chunk of req.setEncoding('utf8')) {
             if ((raw += chunk).length > 2048) return reply(res, 400);
         }
         const outcome = await perform(op, JSON.parse(raw), deadline);
         if (phase !== 'ready' || deadline.aborted) return reply(res, 503);
+        if (queue && op === 'direct') {
+            if (outcome !== true) return reply(res, 409);
+            res.writeHead(204, {'X-Intelliman-Trial':queue.run,'Cache-Control':'no-store'});
+            return res.end();
+        }
         return reply(res, 200, outcome);
     }
-    if (req.method !== 'GET' || !(trial ? [statusPath] : [statusPath, qrPath, destinationsPath]).includes(req.url)) return reply(res, 403);
+    if (req.method !== 'GET' || !(restricted ? [statusPath] : [statusPath, qrPath, destinationsPath]).includes(req.url)) return reply(res, 403);
+    const status = value => reply(res, 200, {name: 'default', status: value});
+    if (queue && !await queue.permitted(share)) return status('FAILED');
     if (phase === 'idle' && req.url === statusPath) {
         phase = 'starting';
         run().catch(() => stop(true));
     }
-    const status = value => reply(res, 200, {name: 'default', status: value});
     if (phase === 'starting' && req.url === statusPath) return status('STARTING');
     if (phase !== 'ready') return reply(res, 503);
     if (req.url === destinationsPath) {

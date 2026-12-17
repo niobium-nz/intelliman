@@ -129,7 +129,12 @@ internal sealed record AppHostOptions(
         }
 
         if (!includeTestSender && (File.Exists(Path.Combine(destination, "intelliman-sender.bicep"))
+            || File.Exists(Path.Combine(destination, "sender.cjs"))
             || File.Exists(Path.Combine(destination, "sender-trial.cjs"))
+            || File.Exists(Path.Combine(destination, "sender-consent.cjs"))
+            || File.Exists(Path.Combine(destination, "sender-direct.cjs"))
+            || File.Exists(Path.Combine(destination, "intelliman-senderbus.bicep"))
+            || File.Exists(Path.Combine(destination, "intelliman-senderbus.json"))
             || File.Exists(Path.Combine(destination, "intelliman-sender.json"))))
         {
             throw new ArgumentException("This directory contains a TEST sender template. Export to a separate directory.");
