@@ -40,8 +40,8 @@ def inspect_sender_replicas(scope):
     sender.check_storage(scope)
     app, count = sender.replica_state(scope, domain, identity)
     supervisor, = [c for c in app["properties"]["template"]["containers"] if c["name"] == "supervisor"]
-    refreshed = hashlib.sha256(supervisor["args"][1].encode()).hexdigest() == sender.SCRIPT
-    print("TEST supervisor — " + ("refreshed." if refreshed else "original."))
+    current = hashlib.sha256(supervisor["args"][1].encode()).hexdigest() == sender.SCRIPT
+    print("TEST supervisor — " + ("destination resolver." if current else "pairing revision."))
     print(f"Observed TEST sender replicas — {count}. App running, one active revision.")
     print("Management reads only. No sender HTTP request, session check or message publication.")
 

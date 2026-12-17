@@ -2,7 +2,7 @@
 'use strict';
 
 const senderDestinations = (() => {
-    const {createHmac} = require('node:crypto');
+    const {createHmac, timingSafeEqual} = require('node:crypto');
 
     function address(value) {
         if (typeof value !== 'string' || !/^\d+@(c\.us|s\.whatsapp\.net|lid)$/.test(value)) return null;
@@ -95,10 +95,12 @@ const senderDestinations = (() => {
                 labels.set(label, row);
             }
         }
-        return entries;
+        // Keep the private addresses in the same snapshot as the eligibility results.
+        // Only observe() can supply the public selector, and it never returns these rows.
+        return {entries, rows};
     }
 
-    async function observe(get, key) {
+    async function inventory(get, key) {
         async function sender() {
             const status = await get('/api/sessions/default');
             if (status?.name !== 'default' || status.status !== 'WORKING') throw Error('Sender unavailable.');
@@ -113,11 +115,38 @@ const senderDestinations = (() => {
         if (after.identity !== before.identity || after.ids.size !== before.ids.size ||
             [...before.ids].some(id => !after.ids.has(id))) throw Error('Sender changed.');
         const result = options(groups, me, key);
-        if (total?.count !== result.length) throw Error('Group inventory changed.');
+        if (total?.count !== result.entries.length) throw Error('Group inventory changed.');
         return result;
     }
 
-    return {observe};
+    async function observe(get, key) {
+        return (await inventory(get, key)).entries;
+    }
+
+    // For a private sender only. Never return this result through the operator API.
+    async function resolve(get, key, reference) {
+        const prefix = 'test-sender-v1.';
+        try {
+            if (typeof reference !== 'string' || reference.length !== prefix.length + 64 ||
+                !reference.startsWith(prefix) || !/^[0-9a-f]{64}$/.test(reference.slice(prefix.length))) throw Error();
+            const expected = Buffer.from(reference.slice(prefix.length), 'hex');
+            const {entries, rows} = await inventory(get, key);
+            let found;
+            for (const [index, entry] of entries.entries()) {
+                if (entry.reason !== null || !entry.binding ||
+                    !timingSafeEqual(expected, Buffer.from(entry.binding, 'hex'))) continue;
+                if (found !== undefined) throw Error();
+                found = rows[index].id;
+            }
+            if (!found) throw Error();
+            return found;
+        } catch {
+            // Neither provider errors nor the selection may enter a caller's failure report.
+            throw Error('TEST destination unavailable.');
+        }
+    }
+
+    return {observe, resolve};
 })();
 
 module.exports = senderDestinations;

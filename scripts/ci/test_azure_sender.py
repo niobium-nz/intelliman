@@ -193,13 +193,21 @@ class SenderTests(unittest.TestCase):
         self.submit.assert_not_called()
         self.assertFalse(self.commands or self.requests)
 
-    def test_inspection_recognizes_original_without_updating_it(self):
+    def test_inspection_recognizes_pairing_revision_without_updating_it(self):
         self.setup_refresh()
         with redirect_stdout(StringIO()) as output:
             activation.run("inspect-sender-replicas", "", None)
-        self.assertIn("TEST supervisor — original.", output.getvalue())
+        self.assertIn("TEST supervisor — pairing revision.", output.getvalue())
         self.submit.assert_not_called()
         self.assertFalse(self.requests or self.commands)
+
+    def test_check_accepts_prior_pinned_script_but_does_not_allow_it_as_upgrade_result(self):
+        self.setup_refresh()
+        sender.run("check-sender", self.directory)
+        self.assertEqual(self.requests[-1], "/operator/login")
+        self.submit.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, "Unexpected WAHA"):
+            sender.check_app(self.data, SCOPE, DOMAIN, IDENTITY)
 
     def test_refresh_refuses_unknown_or_already_updated_supervisor(self):
         self.setup_refresh()

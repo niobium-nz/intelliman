@@ -214,8 +214,8 @@ The [protected manual workflow](../../.github/workflows/azure-test-services.yml)
 | --- | --- |
 | `validate-sender` | Check TEST scope, the existing environment and Dispatcher identity, vacant resource names and the reviewed template hash. Validate with disposable identifiers and a random key. Only report whether the web client setting is available. |
 | `provision-sender` | Use only after the dedicated Entra registration, operator selection and federation are configured. Validate again and create a separate Standard LRS account, 1 GiB SMB share, ACA storage binding and Consumption app. Refuse existing targets. A partial deployment needs inspection before any further write. |
-| `refresh-sender` | For the [first pairing failure](../evidence/core-poc.md#first-azure-qr-attempt), replace the reviewed original supervisor script once, at observed zero replicas. Verify a new ready revision, storage, HTTPS access controls and Entra challenge. |
-| `check-sender` | Read the deployed settings, then wake the HTTPS host to check health, anonymous denials and the initial Entra redirect. Never follow it. This check cannot measure cold queue activation. |
+| `refresh-sender` | Upgrade only the pinned [pairing revision](../evidence/core-poc.md#linked-azure-sender-and-test-destination) to the reviewed supervisor with the private destination resolver, once at observed zero replicas. Verify a new ready revision, storage, HTTPS access controls and Entra challenge. |
+| `check-sender` | Accept either pinned supervisor for observation. Read the deployed settings, then wake the HTTPS host to check health, anonymous denials and the initial Entra redirect. Never follow it. This check cannot measure cold queue activation. |
 
 The sender uses the existing TEST Dispatcher managed identity. Keep that identity's federation exclusive to the approved web client. The app has one active revision, zero to one replicas and HTTPS ingress to the C# port only. The [destination chooser](build-and-run.md#offline-test-destination-selection) exports a private configuration reference. There is no queue subscription, send API or active delivery route. The existing F06 apps are unchanged. The new storage account uses shared keys only for the Azure Files binding. The application media account retains its separate access policy. Storage and transactions may continue to incur charges at zero replicas.
 
@@ -241,7 +241,7 @@ gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref mai
 
 The workflow checks the deployed configuration, dispatcher identity and dedicated storage. It reads the running app and its active revision before and after listing replicas. The revision and count must agree across the three observations. A stopped app, incomplete inventory or conflicting reads cannot establish zero. If one replica remains, allow idle scale-down and inspect again. No application request, queue operation or session file read is involved.
 
-Record the run link and observed count. After a confirmed zero **with a previously linked account**, a fresh operator login can test whether the sender reconnects without a QR. If it requests pairing again, record that outcome before any further scan. This operator wake cannot establish F05. The joint queue trial needs a separate zero observation and no intervening HTTP request.
+Record the run link and observed count. After a confirmed zero **with a previously linked account**, open a fresh operator login. Without requesting a code, wait for **Sender A is linked**. Verify the approved group is present privately and close the tab. If the page requests pairing or stays unavailable, stop without scanning or reselecting. Record only the stage. Keep the previous export on the operator machine. This operator wake cannot establish F05. The joint queue trial needs a separate zero observation and no intervening HTTP request.
 
 ### Observe the F06 trial in Azure
 
