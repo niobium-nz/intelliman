@@ -47,7 +47,16 @@ internal static class SenderSignIn
         builder.Logging.AddFilter("Microsoft.IdentityModel", LogLevel.None);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         bool choose = settings.GetValue<bool>("ChooseDestination");
-        builder.Services.AddSingleton(new Access(host, key!, choose));
+        bool delivery = settings.GetValue<bool>("DeliveryTrial");
+        if (delivery && choose)
+        {
+            throw new InvalidOperationException("A TEST delivery must use the previously saved destination.");
+        }
+        builder.Services.AddSingleton(new Access(host, key!, choose, delivery));
+        if (delivery)
+        {
+            builder.Services.AddTrialClient();
+        }
         if (choose)
         {
             builder.Services.AddDestinationClient();
@@ -113,6 +122,10 @@ internal static class SenderSignIn
                 options.Events.OnTicketReceived = context =>
                 {
                     ClaimsIdentity grant = new([new Claim("observe", "sender")], Cookie);
+                    if (delivery)
+                    {
+                        grant.AddClaim(new Claim("trial", Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
+                    }
                     if (choose)
                     {
                         grant.AddClaim(new Claim("choose", Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
@@ -171,8 +184,12 @@ internal static class SenderSignIn
         });
         app.UseAuthentication();
         app.MapGet("/operator/login", () => Results.Challenge(new AuthenticationProperties { RedirectUri = Sender }, [Login]));
-        app.MapGet(Sender, (HttpContext context) =>
-            Authorized(context) ? SenderPage.Display(context, access.Choose) : Results.StatusCode(403));
+        app.MapGet(Sender, (HttpContext context) => !Authorized(context) ? Results.StatusCode(403)
+            : access.Delivery ? TrialPage.Display(context) : SenderPage.Display(context, access.Choose));
+        if (access.Delivery)
+        {
+            app.MapDeliveryTrial(Sender, access.Host, access.Key, Authorized);
+        }
         if (access.Choose)
         {
             app.MapDestinationChoice(Sender, access.Host, access.Key, Authorized);
@@ -183,7 +200,8 @@ internal static class SenderSignIn
             app.MapGet($"{Sender}/{operation}", async (HttpContext context,
                 [FromKeyedServices("poc-waha")] HttpClient client, CancellationToken token) =>
             {
-                if (!Authorized(context) || context.Request.Headers["X-Intelliman-Operation"].ToString() != operation)
+                if ((access.Delivery && operation == "qr") || !Authorized(context)
+                    || context.Request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);
                 }
@@ -216,10 +234,11 @@ internal static class SenderSignIn
         request.ClientAssertion = assertion.Token;
     }
 
-    private sealed class Access(string host, string key, bool choose)
+    private sealed class Access(string host, string key, bool choose, bool delivery)
     {
         public string Host { get; } = host;
         public string Key { get; } = key;
         public bool Choose { get; } = choose;
+        public bool Delivery { get; } = delivery;
     }
 }

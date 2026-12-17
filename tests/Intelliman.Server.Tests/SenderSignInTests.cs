@@ -99,6 +99,7 @@ public sealed class SenderSignInTests
     [TestMethod]
     [DataRow("valid")]
     [DataRow("choose")]
+    [DataRow("delivery")]
     [DataRow("user")]
     [DataRow("tenant")]
     [DataRow("audience")]
@@ -117,12 +118,15 @@ public sealed class SenderSignInTests
         OperatorProbeTests.Handler sidecar = new(Key) { Status = "SCAN_QR_CODE" };
         Dictionary<string, string?> settings = Settings();
         settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
+        settings[Section + "DeliveryTrial"] = (scenario == "delivery").ToString();
         await using ScaffoldServerFactory factory = new("Production", settings);
         DestinationFixture inventory = new(Key);
+        DeliveryFixture delivery = new(Key);
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
             services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(inventory));
+            services.AddKeyedSingleton("poc-trial", (_, _) => new HttpClient(delivery));
             services.AddKeyedSingleton<TokenCredential>("SenderEntra", new Identity(scenario));
             services.Configure<OpenIdConnectOptions>("SenderEntra", options =>
             {
@@ -151,7 +155,7 @@ public sealed class SenderSignInTests
         };
         using HttpResponseMessage callback = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(scenario is "state" or "assertion" ? 0 : 1, provider.Redemptions);
-        if (scenario is not ("valid" or "choose"))
+        if (scenario is not ("valid" or "choose" or "delivery"))
         {
             Assert.AreEqual(HttpStatusCode.Forbidden, callback.StatusCode);
             Assert.AreEqual("", await callback.Content.ReadAsStringAsync());
@@ -176,6 +180,13 @@ public sealed class SenderSignInTests
         Assert.IsFalse(new[] { User, Tenant, Client, Key, provider.Nonce }.Any(html.Contains));
         using HttpClient outsider = Browser(host);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await outsider.GetAsync(Sender)).StatusCode);
+        if (scenario == "delivery")
+        {
+            await delivery.CheckAsync(browser, outsider, html);
+            return;
+        }
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync(Sender + "/deliver", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync(Sender + "/preview", null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.GetAsync(Sender + "/qr")).StatusCode);
         browser.DefaultRequestHeaders.Add(Operation, "status");
         Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.GetAsync(Sender + "/qr")).StatusCode);
@@ -218,6 +229,16 @@ public sealed class SenderSignInTests
             Assert.AreEqual(2, provider.Redemptions);
             await inventory.RejectPreviousLoginAsync(another);
         }
+    }
+
+    [TestMethod]
+    public async Task RejectCombiningDeliveryWithDestinationExportAsync()
+    {
+        Dictionary<string, string?> settings = Settings();
+        settings[Section + "ChooseDestination"] = "true";
+        settings[Section + "DeliveryTrial"] = "true";
+        await using ScaffoldServerFactory host = new("Production", settings);
+        Assert.ThrowsExactly<InvalidOperationException>(() => Browser(host));
     }
 
     private sealed class Identity(string scenario) : TokenCredential
