@@ -135,14 +135,16 @@ async function configure() {
 
 async function run() {
     await acquire();
+    const version = await senderWebVersion();
+    await boundedCheck();
     const root = await fs.mkdtemp('/tmp/sender-');
     await fs.symlink(directory, root + '/noweb');
     assert.equal(phase, 'starting');
     runtime = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: 'ignore', env: {
         PATH: process.env.PATH, HOME: '/tmp', PORT: '3001', WAHA_API_KEY: key,
         WHATSAPP_DEFAULT_ENGINE: 'NOWEB', WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata',
-        // Match the Web protocol revision used by the successful independent TEST reader trial.
-        WAHA_NOWEB_WA_VERSION: '2.3000.1059190106',
+        WAHA_NOWEB_WA_VERSION: version,
+        NODE_OPTIONS: '--network-family-autoselection-attempt-timeout=2000',
         WAHA_WORKER_RESTART_SESSIONS: 'False', WHATSAPP_RESTART_ALL_SESSIONS: 'False',
         WAHA_PRINT_QR: 'False', WAHA_DASHBOARD_ENABLED: 'False', WHATSAPP_SWAGGER_ENABLED: 'False'
     }});

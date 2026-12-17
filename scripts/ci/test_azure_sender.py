@@ -5,6 +5,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -144,6 +145,91 @@ class SenderTests(unittest.TestCase):
         sender.run("check-sender", self.directory)
         self.assertEqual(self.commands, [])
         self.assertEqual(self.requests[-1], "/operator/login")
+
+    def setup_refresh(self, count=0):
+        template = json.dumps({"variables": {"script": "script"}}).encode()
+        (self.directory/"intelliman-sender.json").write_bytes(template)
+        self.enterContext(patch.object(sender, "TEMPLATE", ("sender", hashlib.sha256(template).hexdigest())))
+        self.enterContext(patch.object(sender, "PREVIOUS_SCRIPT", hashlib.sha256(b"old").hexdigest()))
+        self.enterContext(patch.object(sender.time, "sleep"))
+        props = self.data["properties"]
+        name = sender.APP + "--initial"
+        props.update(runningStatus="Running", latestRevisionName=name, latestReadyRevisionName=name)
+        props["template"]["containers"][1]["args"][1] = "old"
+        revision = SCOPE + sender.RESOURCE + "/revisions/" + name
+        row = {"name": name, "id": revision, "properties": {"active": True, "replicas": count}}
+        replicas = [{"name": name+"-one", "id": revision+"/replicas/"+name+"-one"}] if count else []
+        self.enterContext(patch.object(host, "get_list", side_effect=[[row], replicas, [row]]))
+        self.submit = self.enterContext(patch.object(subprocess, "run", side_effect=AssertionError("Unexpected write")))
+
+    def test_refresh_replaces_only_reviewed_script_from_idle_revision(self):
+        self.setup_refresh()
+        expected = app()["properties"]["template"]["containers"]
+        self.data["etag"] = '"test"'
+
+        def submit(args, **options):
+            self.assertEqual(args[:6], ["az", "rest", "--method", "patch", "--url",
+                "https://management.azure.com"+SCOPE+sender.RESOURCE+"?api-version="+host.APP_VERSION])
+            self.assertIn('If-Match="test"', args)
+            self.assertEqual(options["stdout"], subprocess.DEVNULL)
+            self.assertEqual(options["stderr"], subprocess.DEVNULL)
+            for value in (HUMAN, CLIENT, IDENTITY, "dispatcher", "--eval"):
+                self.assertNotIn(value, str(args))
+            self.path = Path(args[args.index("--body")+1][1:])
+            self.assertEqual(json.loads(self.path.read_text()), {"properties": {"template": {"containers": expected}}})
+            self.data = app()
+            return subprocess.CompletedProcess(args, 0)
+
+        self.submit.side_effect = submit
+        sender.run("refresh-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertFalse(self.path.exists() or self.commands)
+        self.assertEqual(self.requests[-1], "/operator/login")
+
+    def test_refresh_refuses_live_replica(self):
+        self.setup_refresh(count=1)
+        with self.assertRaisesRegex(RuntimeError, "Sender is active"):
+            sender.run("refresh-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_inspection_recognizes_original_without_updating_it(self):
+        self.setup_refresh()
+        with redirect_stdout(StringIO()) as output:
+            activation.run("inspect-sender-replicas", "", None)
+        self.assertIn("TEST supervisor — original.", output.getvalue())
+        self.submit.assert_not_called()
+        self.assertFalse(self.requests or self.commands)
+
+    def test_refresh_refuses_unknown_or_already_updated_supervisor(self):
+        self.setup_refresh()
+        for script in ("different", "script"):
+            self.data["properties"]["template"]["containers"][1]["args"][1] = script
+            with patch.dict(os.environ):
+                self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "refresh-sender", self.directory)
+        self.submit.assert_not_called()
+
+    def test_refresh_refuses_mismatched_export(self):
+        self.setup_refresh()
+        with patch.object(sender, "SCRIPT", "wrong"):
+            self.assertRaisesRegex(RuntimeError, "exported supervisor", sender.run, "refresh-sender", self.directory)
+        self.submit.assert_not_called()
+
+    def test_refresh_does_not_repeat_uncertain_write(self):
+        self.setup_refresh()
+        self.submit.side_effect = subprocess.TimeoutExpired("secret", 120)
+        with self.assertRaisesRegex(RuntimeError, "Uncertain sender update") as error:
+            sender.run("refresh-sender", self.directory)
+        self.assertNotIn("secret", str(error.exception))
+        self.submit.assert_called_once()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_refresh_requires_new_ready_revision(self):
+        self.setup_refresh()
+        self.submit.side_effect = [subprocess.CompletedProcess([], 0)]
+        self.assertRaisesRegex(RuntimeError, "not confirmed", sender.run, "refresh-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertFalse(self.commands or self.requests)
 
     def inspect(self, count, *, change=None):
         # Use the real routing, host checks and inventory parser with ARM replies only.

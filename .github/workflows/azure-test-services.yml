@@ -19,6 +19,7 @@ on:
           - run-guard
           - validate-sender
           - provision-sender
+          - refresh-sender
           - check-sender
         default: validate
 

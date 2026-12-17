@@ -49,7 +49,7 @@ globalThis.fetch = async (...args) => {
 };
 JS
 )
-script=$(cat scripts/poc/sender-destinations.cjs scripts/poc/sender.cjs)
+script=$(cat scripts/poc/sender-destinations.cjs scripts/poc/sender-version.cjs scripts/poc/sender.cjs)
 launch() {
     id=$(docker run -d --network none --log-driver none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
