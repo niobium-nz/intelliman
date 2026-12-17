@@ -128,6 +128,25 @@ class WorkerTests(unittest.TestCase):
         for private in (fixture.DOMAIN, fixture.TENANT, fixture.IDENTITY, self.run_id):
             self.assertNotIn(private, self.output.getvalue())
 
+    def test_nondefault_ingress_must_not_be_discarded_by_detachment(self):
+        ingress = self.config["ingress"]
+        for changes in ({"ipSecurityRestrictions": [{"name": "test", "action": "Allow",
+                                                      "ipAddressRange": "192.0.2.0/26"}]},
+                        {"clientCertificateMode": "Require"}, {"clientCertificateMode": "accept"},
+                        {"corsPolicy": {"allowedOrigins": ["https://example.invalid"]}},
+                        {"exposedPort": 3000}, {"stickySessions": {"affinity": "sticky"}},
+                        {"traffic": [{"latestRevision": True, "weight": 100, "label": "test"}]}):
+            with self.subTest(changes=changes), patch.dict(ingress, changes):
+                self.assertRaisesRegex(RuntimeError, "Unexpected sender ingress", self.invoke)
+                self.submit.assert_not_called()
+        ingress.update(ipSecurityRestrictions=[], clientCertificateMode="ignore", exposedPort=0,
+                       stickySessions={"affinity": "none"}, corsPolicy=None)
+        self.invoke()
+        self.invoke("retire-paired-worker")
+        self.assertEqual(len(self.changes), 4)
+        self.assertTrue(self.config["ingress"]["external"])
+        self.assertFalse(self.config["ingress"]["allowInsecure"])
+
     def test_live_revision_must_match_the_same_approval(self):
         self.revision = deepcopy(self.template)
         self.revision["containers"][0]["image"] = sender.TRIAL_SERVER

@@ -119,7 +119,12 @@ def check_network(config, scale, scope, domain, *, direct, detached):
     require(ingress and ingress["external"] is True and ingress["targetPort"] == 8080 and ingress["allowInsecure"] is False
             and ingress["fqdn"] == domain and ingress["transport"].lower() == "auto"
             and not ingress.get("additionalPortMappings") and not ingress.get("customDomains")
+            and ingress.get("ipSecurityRestrictions") in (None, [])
+            and ingress.get("clientCertificateMode") in (None, "ignore", "Ignore")
+            and not ingress.get("corsPolicy") and not ingress.get("exposedPort")
+            and (ingress.get("stickySessions") or {}).get("affinity") in (None, "none", "None")
             and len(ingress["traffic"]) == 1 and ingress["traffic"][0].get("latestRevision") is True
+            and not ingress["traffic"][0].get("label")
             and ingress["traffic"][0]["weight"] == 100, "Unexpected sender ingress or Dapr.")
 
 

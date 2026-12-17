@@ -300,6 +300,8 @@ The F06 workflow checks the paired app before resuming either role and before pu
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Handoff policy](../../scripts/ci/azure_worker.py) · [Offline rehearsal](../evidence/core-poc.md#paired-worker-handoff)
 
+HTTPS restoration uses the original AppHost defaults. Stop before detaching any endpoint with IP restrictions, client certificate checks, a CORS policy, sticky routing, extra ports or custom traffic labels. A run must never silently drop those settings.
+
 Use the protected TEST services workflow only within the live trial window. Keep Reader B paused. The selected operator must already have confirmed the exact queued text and the destination on the private page. Close the tab, retain the public UUID from preparation and wait for zero. Do not put group data, the saved file, signatures or credentials into any workflow input. Time the 30-minute permit from the operator's confirmation. Leave enough time for rollout, scale-down and one delivery.
 
 | Operation | Required starting state and result |
