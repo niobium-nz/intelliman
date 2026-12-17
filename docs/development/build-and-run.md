@@ -208,6 +208,19 @@ These values are diagnostic. A publisher or other local process can supply metad
 
 The [component renewal loop](https://github.com/dapr/components-contrib/blob/19e249c945dbbbd187a86ff7b23cd214ba1e1258/common/component/azure/servicebus/subscription.go#L290-L379) runs on its own interval. A decision before the first deadline does not establish whether a renewal occurred. Compare observed callback attempts, elapsed times, queue state and any sanitized sidecar renewal result in the dedicated Azure trial. If the callback crosses the initial deadline without positive renewal evidence, record renewal as unverified. Do not infer a renewal from the configured interval, a short callback or an empty queue.
 
+## Operator-controlled delivery preview
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Web handler](../../src/Intelliman.Server/Poc/DeliveryTrial.cs) · [Operator page](../../src/Intelliman.Server/Poc/TrialPage.cs)
+
+The TEST Dispatcher can run the isolated sign-in client with `Intelliman__SenderSignIn__DeliveryTrial=true` in place of `ChooseDestination`. It still requires the selected Entra identity and exact sender host. The two modes cannot run together. The delivery page offers no QR or group export. Use the existing private file on the operator machine. Do not put the file or group details in chat, CI, logs or a public URL.
+
+1. The signed-in operator checks the saved login and chooses the existing `intelliman-test-destination.txt`. Preview posts the opaque reference to the same host. It submits no message. The supervisor must resolve the original selection and issue an expiring preview ticket for this login.
+2. Verify the group name, size, creation date when available, current membership, posting permissions and two owner-controlled administrators. The page shows the exact Unicode text, inline 240 × 144 color pattern and caption. Close the page to cancel. The preview expires after two minutes.
+3. Only an explicit checkbox and **Send both TEST posts** submit the two-post request. The browser can supply only the ticket and confirmation. The Dispatcher supplies the fixed content to the private local host. The browser never receives a send credential or raw WhatsApp address. The private host must validate freshness, current membership and ownership, then reserve the trial before submission.
+4. Check actual receipt on a receiving phone. Report only the stage, credential file indicator and whether the text and image with caption arrived. A timeout, uncertain request, lost reply or prior reservation requires inspection. Never repeat the submission automatically. The callback does not use Service Bus and cannot establish F05.
+
+The isolated [sign-in test](../../tests/Intelliman.Server.Tests/SenderSignInTests.cs) uses a simulated identity provider and [local HTTP test double](../../tests/Intelliman.Server.Tests/DeliveryFixture.cs). It checks login scope, origin, operation, input bounds, payload digest and redacted responses. A checked Server image alone cannot enable live delivery. The AppHost and private supervisor require a separate reviewed deployment.
+
 ## Isolated Facebook media probe
 
 [IM-103 F07](https://github.com/niobium-nz/intelliman/issues/9) uses a fictitious Page and two tiny PNGs. The [test](../../tests/Intelliman.Server.Tests/FacebookCaptureTests.cs) starts the Server in process with the TEST Edge profile. Only the Facebook watcher is configured. The harness calls the [capture probe](../../src/Intelliman.Core/Poc/FacebookCaptureProbe.cs) explicitly. There is no polling, new route, real account or automatic publication on Server startup.
