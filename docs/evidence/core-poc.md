@@ -400,6 +400,16 @@ Timeouts at the worker update and at HTTPS restoration halted the operation. Aft
 
 The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. F03–F05 remain open.
 
+### Direct publisher rehearsal
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Run procedure](../development/apphost.md#observe-a-single-direct-publication) · [Offline checks](../../scripts/ci/test_azure_publish.py)
+
+On 17 December 2026 UTC, the local lab supplied the exact Python command to an isolated Dapr 1.19.3 and Redis publisher. The approval process exited before publication. One event was waiting with no subscriber when the publisher exited. The Dispatcher and the pinned WAHA controller with a simulated socket then started. With synthetic delivery count 1, the receipt parser observed 58,750 ms of initial lock time, 2,115 ms waiting for WORKING, 43 ms for the private handoff and 2,164 ms to SUCCESS.
+
+Redis had no pending event or lag and no preprocessing input. The separate loopback duplicate returned RETRY. The parser rejected the combined records and a new worker could not repeat the simulated submission. Offline checks also covered incomplete run history, a changed baseline, unconfirmed publication, a competing role, subsequent receipt changes, lock ambiguity and an unsettled queue.
+
+The lab injected the metadata and used a local Redis component. The new Azure workflow has no live publication evidence. It still needs actual Service Bus isolation and wake, verifiable broker timing and settlement, authenticated WAHA recovery and one independently observed matching delivery. F05 remains open.
+
 ### Direct delivery metadata
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protocol and interpretation](../development/build-and-run.md#read-the-direct-callback-diagnostics)
