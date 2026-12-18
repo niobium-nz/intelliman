@@ -42,7 +42,7 @@ Use the [proven storage layout](../evidence/core-poc.md) with one dedicated Azur
 
 Use a private local connection to the C# service. Supply the operator token as a Bearer credential. Read `/operator/whatsapp/sender/status` and substitute the configured account alias where appropriate. The first authenticated request can initiate ownership acquisition. A 503 can indicate initialization. Only a linked working session may send. An authorized operator can read a no-store PNG at `/operator/whatsapp/sender/qr` when the session requests a scan. Treat the QR as a credential. Never scan to replace a valid login. Pairing, membership and live messages need the appropriate private operator actions.
 
-Application readiness at `/health` remains independent of sender state. Operator-only mode advertises no subscription. On a private worker the released Dapr adapter validates the CloudEvent at `/dapr/receive`. Restrict queue writers and Dapr components to the intended environment. Producer metadata provides a routing check only.
+Application readiness at `/health` remains independent of sender state. Operator-only mode advertises no subscription. On a private worker the released Dapr adapter validates the CloudEvent at `/dapr/receive`. The host rejects Forwarded and X-Forwarded-For headers on discovery and callback routes. Keep ingress disabled even if a proxy removes these headers. Restrict queue writers and Dapr components to the intended environment. Producer metadata provides a routing check only.
 
 ## Delivery and recovery
 

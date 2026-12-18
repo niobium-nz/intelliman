@@ -20,7 +20,22 @@ internal sealed class DispatchSubscription
         component = root["Dapr:PublisherComponent"] ?? "";
     }
 
-    public void Map(WebApplication app) => app.MapDaprQueue(queue, publisher, component);
+    public void Map(WebApplication app)
+    {
+        // Loopback alone also matches a local proxy. Keep both subscription routes private.
+        RouteGroupBuilder local = app.MapGroup("");
+        local.AddEndpointFilter((context, next) =>
+        {
+            IHeaderDictionary headers = context.HttpContext.Request.Headers;
+            if (headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Forwarded-For"))
+            {
+                return ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden));
+            }
+
+            return next(context);
+        });
+        local.MapDaprQueue(queue, publisher, component);
+    }
 }
 
 // WAHA itself never receives the operator or guard credentials. A plain WAHA

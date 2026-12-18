@@ -136,6 +136,27 @@ public sealed class DirectDispatchTests
     }
 
     [TestMethod]
+    [DataRow("Forwarded", "for=192.0.2.20")]
+    [DataRow("X-Forwarded-For", "192.0.2.20")]
+    public async Task LoopbackProxyCannotDiscoverOrInvokeThePrivateWorker(string header, string value)
+    {
+        using Supervisor guard = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Start(factory, guard);
+        using HttpClient client = app.CreateClient();
+        client.DefaultRequestHeaders.Add(header, value);
+        using HttpResponseMessage result = await client.PostAsJsonAsync("/dapr/receive", new
+        {
+            specversion = "1.0", type = "com.dapr.event.sent", id = "synthetic", source = "edge",
+            pubsubname = "publisher", topic = "dispatchpostcommand", data = Command()
+        });
+        Assert.HasCount(0, guard.Sends);
+        Assert.AreEqual(0, guard.Reads);
+        Assert.AreEqual(HttpStatusCode.Forbidden, result.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/dapr/subscribe")).StatusCode);
+    }
+
+    [TestMethod]
     public async Task ColdWorkerSendsExactTextToEachConfiguredGroupWithoutAReader()
     {
         using Supervisor guard = new();
