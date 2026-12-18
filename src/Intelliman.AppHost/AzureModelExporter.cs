@@ -37,6 +37,28 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
+        if (options.IncludeDirectWorker)
+        {
+            // The pinned sidecar accepts one Node command. Bind the reviewed version selector
+            // and the guard as CommonJS modules without needing a writable code mount.
+            using StreamReader selector = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-version.cjs")!);
+            using StreamReader guard = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("direct-guard.cjs")!);
+            string script = $$$"""
+                'use strict';
+                const selection = {exports: {}};
+                ((module) => {
+                {{{await selector.ReadToEndAsync()}}}
+                })(selection);
+                const entry = {exports: {}};
+                const resolve = name => name === '../poc/sender-version.cjs' ? selection.exports : require(name);
+                resolve.main = entry;
+                ((module, require) => {
+                {{{await guard.ReadToEndAsync()}}}
+                })(entry, resolve);
+                """;
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "direct-guard.cjs"), script);
+        }
+
         if (options.IncludeTestSender)
         {
             // The pinned WAHA container runs a single Node command with no mounted application code.
@@ -68,7 +90,9 @@ internal static class AzureModelExporter
 
         var description = new
         {
-            Scope = "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
+            Scope = options.IncludeDirectWorker
+                ? "Direct worker resource definitions only. No deployment or activation."
+                : "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
             options.Environment,
             options.Prefix,
             AzureLocation = options.Location,
@@ -82,6 +106,8 @@ internal static class AzureModelExporter
             ApplicationTableNames = new[] { SourceObservation.Table, FacebookPollProgress.Table },
             TableCreation = options.IncludeDirectState
                 ? "The separate intelliman-state template defines the two tables under the existing storage account."
+                : options.IncludeDirectWorker
+                ? "Prepare and verify the two application tables separately before activating the Direct worker."
                 : "Table service is modeled. Individual application tables are reserved names, not created by this scaffold.",
             IndependentRoles = options.IncludePreprocessor
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
@@ -90,7 +116,9 @@ internal static class AzureModelExporter
             SenderObservation = options.IncludeTestSender,
             SenderTrialAvailable = options.IncludeTestSender,
             SenderQueueTemplates = options.IncludeTestSender,
-            Deferred = options.IncludeTestSender
+            Deferred = options.IncludeDirectWorker
+                ? new[] { "Existing environment, identity and auth share", "Role assignments", "Worker activation", "Live verification" }
+                : options.IncludeTestSender
                 ? new[] { "Trial activation", "Operator confirmation", "Dapr", "Queue scaling" }
                 : options.IncludeTestHosting
                 ? new[] { "Queue grants", "Initial publisher", "WAHA", "Live queue verification" }

@@ -14,6 +14,72 @@ namespace Intelliman.AppHost.Tests;
 public sealed class AppHostModelTests
 {
     [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task PrivateDirectExportSeparatesEnvironmentsAndContainsOnlyTheSelectedWorkerAsync(string stage)
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-direct-");
+        try
+        {
+            string[] basic = ["--export-azure-model", folder.FullName, "--environment", stage,
+                "--prefix", "intelliman", "--location", "westus2"];
+            string[] args = [.. basic, "--include-direct-worker"];
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-direct-worker"]));
+            foreach (string other in new[] { "--include-direct-state", "--include-preprocessor", "--include-test-files", "--include-test-hosting", "--include-test-sender" })
+            {
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
+            }
+
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(basic));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. basic, "--include-direct-state"]));
+            string worker = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "intelliman-direct.bicep"));
+            foreach (string required in new[]
+            {
+                $"var stage = '{stage}'", "param mode string = 'standby'", "var consuming = mode == 'worker'",
+                "var queue = 'dispatchpostcommand'", "name: 'intelliman-aca-${suffix}'",
+                "name: 'intelliman-dispatcher-${suffix}-identity'", "name: 'intellimansend${suffix}'",
+                "intellimanstd${suffix}",
+                "componentType: 'pubsub.azure.servicebus.queues'", "scopes: [senderName]",
+                "name: 'disableEntityManagement', value: 'true'", "activeRevisionsMode: 'Single'",
+                "minReplicas: mode == 'operator' ? 1 : 0", "maxReplicas: 1", "rules: consuming ?",
+                "ingress: null", "dapr: consuming ?", "identity: identity.id", "mountPath: '/mnt/sender'",
+                "image: 'docker.io/niobiumnz/intelliman@sha256:${serverDigest}'",
+                "secretRef: 'operator-key'", "secretRef: 'guard-key'", "secretRef: 'destination-${index}'",
+                "value: consuming ? 'worker' : 'operator'", "loadTextContent('direct-guard.cjs')"
+            })
+            {
+                StringAssert.Contains(worker, required);
+            }
+
+            Assert.AreEqual(3, Regex.Matches(worker, @"@secure\(\)").Count);
+            Assert.AreEqual(1, Regex.Matches(worker, "volumeMounts:").Count);
+            Assert.IsFalse(Regex.IsMatch(worker, "__STAGE__|external: true|preprocesspostcommand|/app/.sessions|WHATSAPP_READER|DirectProbe|tableServices|roleAssignments"));
+            string guard = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "direct-guard.cjs"));
+            StringAssert.Contains(guard, "function senderWebVersion(");
+            StringAssert.Contains(guard, "resolve.main = entry;");
+            StringAssert.Contains(guard, "if (require.main === module) main();");
+            StringAssert.Contains(guard, "X-Intelliman-Guard");
+            Assert.IsFalse(Regex.IsMatch(guard, "adapterTrial|directAttempt|INTELLIMAN_QUEUE_RUN|senderTrial|senderDestinations"));
+            using JsonDocument description = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            JsonElement model = description.RootElement;
+            Assert.AreEqual(stage, model.GetProperty("environment").GetString());
+            Assert.AreEqual("Basic", model.GetProperty("serviceBusTier").GetString());
+            Assert.AreEqual("dispatchpostcommand", model.GetProperty("queues").EnumerateArray().Single().GetString());
+            Assert.IsFalse(model.GetProperty("senderTrialAvailable").GetBoolean());
+            Assert.AreEqual(3, model.GetProperty("templates").GetArrayLength());
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task SenderExportIsTestOnlyWithSeparateObserverAndOptInDeliveryScriptsAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im102-sender-");

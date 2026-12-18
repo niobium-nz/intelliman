@@ -1,0 +1,53 @@
+# Direct worker model and release checks
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds a private [Direct Dispatcher](direct-dispatch.md) export to [AppHost](apphost.md). This is an offline model. Building it does not sign in, grant access, change Azure or activate a sender.
+
+## Reproduce the export
+
+Use the [pinned tools](build-and-run.md) and separate empty directories. From the repository root on a Linux x64 runner with the repository-pinned Bicep 0.49.2 compiler on PATH, run the following after a locked Release build.
+
+```bash
+set -euo pipefail
+umask 077
+root=$(mktemp -d)
+for stage in TEST PROD; do
+  dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+    --export-azure-model "$root/$stage" --environment "$stage" \
+    --prefix intelliman --location westus2 --include-direct-worker
+  node --check "$root/$stage/direct-guard.cjs"
+  for file in "$root/$stage"/*.bicep; do
+    bicep build "$file" --no-restore
+  done
+done
+python3 -I -B scripts/ci/check_direct_model.py "$root"
+```
+
+The export rejects the preprocessing and PoC switches. Each environment gets its own Basic namespace and `dispatchpostcommand` definition, private media container, scoped Dapr component and supervisor bundle. Use the compiled deployment definitions for inspection. The script checks the generated resources and the exact embedded supervisor bytes. It does not apply them.
+
+## Check one release image
+
+Use the [local Linux image check](build-and-run.md#local-linux-image) or the protected [image workflow](../../.github/workflows/server-image.yml) with `check`. Alongside the five existing startup profiles, the script runs each Dispatcher mode with both environment names in the non-development host. It checks health, liveness and the private subscription descriptor using synthetic settings. Only worker mode may declare a subscription, and it must use its own environment's bus. The unauthenticated operator route and development scaffold must stay hidden. All probes use loopback in containers with networking disabled. They do not exercise a supervisor, external account, Dapr process or scaler.
+
+## Before deployment
+
+Confirm the subscription, resource group, environment and service identities against the [deployment inventory](deployment-inputs.md). Use separate account credentials, application storage, Azure Files shares, queue access and Edge volumes per environment. Do not apply a PROD definition to TEST or vice versa. Preserve existing storage and account bindings. The direct template uses the existing dedicated sender application name. A deployment can replace its active revision. Finish all earlier account checks and retire other consumers before making that change.
+
+| Input | Binding |
+| --- | --- |
+| Environment | Existing `intelliman-aca-<stage>` and `intelliman-dispatcher-<stage>-identity` in westus2. Names use the lowercase stage. |
+| Authentication | Existing dedicated `intellimansend<stage>` account and `sender` share. The supervisor alone gets `/mnt/sender`. The C# service receives no storage key or authentication volume. |
+| Application data | Verify both application tables and the private media container under `intellimanstd<stage>` separately. Worker deployment never creates or updates application tables. The Edge needs Table and Blob access. The Dispatcher needs media read access. |
+| Service Bus | Scope receiver and scale access to the Dispatcher. Grant publishing only to the intended Edge. Confirm the Basic queue and that no other consumer is running. |
+| Edge publisher | App ID `intelliman-edge-<stage>`, publishing component `intelliman-edge-queues` and the exact shared configuration version. Restrict publisher credentials to the environment. |
+| Server image | Supply only the reviewed 64-character lowercase SHA-256 digest from the verified image record. Promotion keeps the tested digest. |
+| Sender settings | Supply a unique configuration version, ordered logical destination aliases and a private object keyed by those aliases. Only administrator-approved groups belong in the map. Use secret inputs for destination addresses, a dedicated supervisor key and a separate operator key. Never log deployment inputs or share raw deployment history. |
+
+Reconcile the dedicated sender storage, environment, identity, quota and grants independently. The model references existing resources and does not create role assignments. The initial operator bootstrap is separate. An existing account must never be paired again as a deployment step.
+
+## Activation boundary
+
+Standby is the default. It has no ingress, subscription, queue rule or minimum replica. Operator mode requests one private replica and keeps consumption disabled. Use protected local session access inside the replica. Worker mode enables private Dapr and queue activation from zero with one nominal replica, the reviewed supervisor and the shared key. Keep the Dapr callback inaccessible through HTTP ingress and external proxies. Check health, storage, queue state and ownership separately. An empty queue does not establish a successful send.
+
+For a stop, pause the intended Edge publisher, inspect pending and in-flight work privately and return the dedicated sender to standby after safe drain. Verify zero replicas and no competing owners before changing revisions. Keep the auth volume, application data and queue intact. Investigate uncertain sends privately. A rollback uses the previous verified image and its matching configuration with delivery disabled until reconciled.
+
+This model leaves workflow activation, protected environment bindings, deployment grants, live TEST verification and the production release decision open. Neither the template nor the offline CI check is a pilot release.

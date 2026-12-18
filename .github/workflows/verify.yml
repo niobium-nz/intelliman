@@ -38,6 +38,27 @@ jobs:
         run: node --test scripts/direct/test-guard.cjs
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh
+      - name: Compile Direct worker definitions without credentials
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d "$RUNNER_TEMP/direct.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            --output "$root/bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $root/bicep" | sha256sum --check
+          chmod +x "$root/bicep"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/$stage" --environment "$stage" \
+              --prefix intelliman --location westus2 --include-direct-worker
+            node --check "$root/$stage/direct-guard.cjs"
+            for file in "$root/$stage"/*.bicep; do
+              "$root/bicep" build "$file" --no-restore
+            done
+          done
+          python3 -I -B scripts/ci/check_direct_model.py "$root"
       - name: Retain test and coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
