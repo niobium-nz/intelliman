@@ -114,7 +114,8 @@ def check_network(config, scale, scope, domain, *, direct, detached):
     require(not dapr.get("enabled") and not any(rule.get("custom") for rule in rules),
             "Unexpected sender ingress or Dapr.")
     if detached:
-        require(ingress is None, "The TEST web endpoint is still attached.")
+        require(ingress is None and scale.get("rules") in (None, []),
+                "Expected a detached TEST intermediate without ingress or scale rules.")
         return
     require(ingress and ingress["external"] is True and ingress["targetPort"] == 8080 and ingress["allowInsecure"] is False
             and ingress["fqdn"] == domain and ingress["transport"].lower() == "auto"
@@ -184,7 +185,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
     return trial
 
 
-def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False):
+def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False, stopped=False):
     # Read-only inspection can identify any reviewed revision, including after an uncertain update.
     allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, CONSENT_SCRIPT)
     app_path = scope + RESOURCE
@@ -195,8 +196,9 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
         check_app(app, scope, domain, identity, allowed_scripts=allowed, expected_run=expected_run, detached=detached)
         props = app["properties"]
         name = props["latestReadyRevisionName"]
-        require(props.get("runningStatus") == "Running" and re.fullmatch(re.escape(APP) + r"--[a-z0-9-]+", name),
-                "Expected a running TEST sender with a ready revision.")
+        require(props.get("runningStatus") == ("Stopped" if stopped else "Running")
+                and re.fullmatch(re.escape(APP) + r"--[a-z0-9-]+", name),
+                "Unexpected TEST sender power or revision state.")
         rows = host.get_list(revisions)
         require(all(type(row["properties"].get("active")) is bool for row in rows),
                 "Unknown sender revision state.")
@@ -204,12 +206,14 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
             if not row["properties"]["active"]:
                 remaining = row["properties"].get("replicas")
                 require(type(remaining) is int and remaining == 0, "Cannot rule out a draining sender revision.")
-        active = [row for row in rows if row["properties"]["active"]]
-        require(len(active) == 1 and active[0]["name"] == name
-                and active[0]["id"].lower() == (revisions + "/" + name).lower(),
+        ready = [row for row in rows if row["name"] == name]
+        require(len(ready) == 1 and ready[0]["id"].lower() == (revisions + "/" + name).lower()
+                and (stopped or ready[0]["properties"]["active"])
+                and all(row["name"] == name or not row["properties"]["active"] for row in rows),
                 "Expected only the ready TEST sender revision to be active.")
-        count = active[0]["properties"]["replicas"]
-        require(type(count) is int and count in (0, 1), "Unexpected sender replica count.")
+        count = ready[0]["properties"]["replicas"]
+        require(type(count) is int and count in (0, 1) and (not stopped or count == 0),
+                "Unexpected sender replica count.")
         return name, count, app
 
     name, count, first = snapshot()
