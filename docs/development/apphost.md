@@ -307,12 +307,15 @@ Use the protected TEST services workflow only within the live trial window. Keep
 | Operation | Required starting state and result |
 | --- | --- |
 | `activate-paired-worker` | Start with the exact approval run at zero. Verify stopped F06 roles, queue and grant checks and the scoped component. Remove web ingress and verify it is absent. Recheck the guards and zero replicas before switching to Direct with the Service Bus scaler and Dapr. |
+| `resume-offline-worker` | If detaching ingress woke a replica, wait for automatic scale-down. Only after inspection confirms **offline approval** at zero for the same privately approved UUID, run the second transition alone. It repeats the isolation, access, version and zero checks without detaching again. This cannot renew a permit or publish. |
 | `inspect-paired-worker` | Read the active and desired templates and the replica count for the handoff. No application request. This also works during an interrupted change or after grant removal. |
 | `retire-paired-worker` | After settlement and scale-down, remove Dapr and the queue rule and restore the read-only observer without ingress. Recheck that revision at zero before restoring the original HTTPS settings. |
 | `cancel-offline-worker` | Only after inspection confirms **offline approval**. Abandon the run by replacing the detached approval with the offline observer, then restoring HTTPS. |
 | `restore-offline-worker` | Only after inspection confirms **offline observer**. Restore HTTPS to the verified read-only observer. This is the only worker operation that takes a blank `queue_run`. |
 
 All other worker operations require the public `queue_run` from preparation. The workflow checks both the desired app template and the active revision before a change. An inspection of a restored observer cannot associate it with an old run because the observer has no queue settings. An unknown result requires inspection. Never repeat a write to learn whether it succeeded. If no documented recovery operation matches, stop and investigate privately.
+
+The linked [TEST handoff](https://github.com/niobium-nz/intelliman/actions/runs/50253951457/job/154996175110) observed zero before detaching ingress and an active replica at the next check. The operation stopped before installing the worker. Keep the original 30-minute limit. If there is insufficient time for rollout, scale-down and delivery, cancel from the inspected offline approval at zero. Never use resume for a cancelled, expired or uncertain approval.
 
 An activated worker may initially have a replica because a new revision was deployed. Let it scale down automatically. Confirm the exact private worker at zero without an HTTP wake and recheck the broker before any authorized publication. The management workflow cannot verify a permit on disk or send a command. Only the private supervisor can check the permit against fresh group membership. Do not infer a successful cold start or delivery from a configuration check.
 
