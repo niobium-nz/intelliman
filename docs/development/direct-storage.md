@@ -1,6 +1,6 @@
 # Direct routing and storage
 
-[IM-107 (#13)](https://github.com/niobium-nz/intelliman/issues/13) adds an opt-in host profile for the [Direct design](../02_Implementation_Design.md). The configurations below start without contacting a provider or opening an account. [Page polling](page-polling.md) has its own explicit switch. [WhatsApp capture](reader-capture.md) has an independent switch. Dispatch belongs to IM-110. Leave existing PoC deployments on their own pinned images.
+[IM-107 (#13)](https://github.com/niobium-nz/intelliman/issues/13) adds an opt-in host profile for the [Direct design](../02_Implementation_Design.md). The configurations below start without contacting a provider or opening an account. [Page polling](page-polling.md) has its own explicit switch. [WhatsApp capture](reader-capture.md) has an independent switch. [Dispatch](direct-dispatch.md) has separate operator and worker settings. Leave existing PoC deployments on their own pinned images.
 
 ## Host configuration
 

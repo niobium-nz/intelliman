@@ -48,6 +48,7 @@ internal static class DirectComposition
                 root.GetSection("Destinations").GetChildren().Select(d =>
                     KeyValuePair.Create(d.Key, d["GroupId"] ?? ""))));
             services.AddTransient<ImageReader>();
+            builder.AddSenderRuntime(root);
             return true;
         }
 
