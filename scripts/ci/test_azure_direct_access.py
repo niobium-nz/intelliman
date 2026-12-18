@@ -148,6 +148,14 @@ class DirectAccessTests(unittest.TestCase):
                 access.inspect()
         self.scope_check.assert_not_called()
 
+    def test_distinct_issuers_cannot_reuse_the_same_subject(self):
+        storage = self.trust["storage"]
+        publisher = dict(issuer="https://another.invalid/", subject=storage["subject"])
+        os.environ["EDGE_FEDERATION"] = json.dumps(dict(storage=storage, publisher=publisher))
+        with self.assertRaisesRegex(RuntimeError, "distinct"):
+            access.inspect()
+        self.scope_check.assert_not_called()
+
     def test_reject_wrong_identity_or_tenant(self):
         item = self.items[self.paths[0]]
         for change in [dict(tenantId=str(uuid4())), dict(principalId=self.principals[2]), dict(clientId="0" * 32)]:

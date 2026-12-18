@@ -34,7 +34,8 @@ def expected_trust(raw):
         url = urlsplit(value["issuer"])
         require(url.scheme == "https" and url.hostname and not url.query and not url.fragment
                 and url.username is None and url.password is None, "Invalid issuer.")
-    require(settings["storage"] != settings["publisher"], "Edge trust must be distinct.")
+    require(settings["storage"]["subject"] != settings["publisher"]["subject"],
+            "Edge workload subjects must be distinct.")
     return settings
 
 
