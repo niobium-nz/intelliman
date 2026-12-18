@@ -123,8 +123,7 @@ def power(scope, domain, identity, run_id, *, start):
     guard(scope, identity, mode == WORKER)
     before, count = snapshot(scope, domain, identity, mode, run_id, stopped=start)
     if not start:
-        require(count == 1 and not before["properties"]["template"]["scale"].get("rules"),
-                "Expected one detached replica without scale rules. Inspect before proceeding.")
+        require(count == 1, "Expected one detached replica. Inspect before proceeding.")
     action = "start" if start else "stop"
     url = f"https://management.azure.com{scope}{sender.RESOURCE}/{action}?api-version={host.APP_VERSION}"
     try:

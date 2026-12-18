@@ -322,6 +322,17 @@ class WorkerTests(unittest.TestCase):
         self.submit.assert_not_called()
         self.cli.assert_not_called()
 
+    def test_ready_revision_scaler_blocks_detached_stop_independently_of_desired_template(self):
+        self.detached()
+        for kind in ("http", "tcp", "azureQueue", "custom"):
+            self.revision = deepcopy(self.template)
+            self.revision["scale"]["rules"] = [{kind: {}}]
+            with self.subTest(kind=kind):
+                self.assertRaisesRegex(RuntimeError, "without ingress or scale rules", self.invoke,
+                                       "stop-offline-worker")
+        self.cli.assert_not_called()
+        self.submit.assert_not_called()
+
     def test_stop_after_detached_observer_wake_does_not_reenable_approval(self):
         self.detached()
         self.count = 0
