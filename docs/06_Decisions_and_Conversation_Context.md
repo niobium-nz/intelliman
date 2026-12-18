@@ -68,11 +68,11 @@ If the chosen Edge authentication flow requires a small application-owned SQLite
 
 This is a narrow clarification of authentication persistence. It does not reverse the decision to avoid local post/outbox/media storage.
 
-### Azure Dispatcher: existing PoC candidate remains unchanged
+### Tested Azure Dispatcher session layout
 
-The sender must resume a valid independent session after ACA scales from zero. Current source-backed design proposes separate WAHA namespaces: local ephemeral main metadata, persisted NOWEB credentials/configuration, and sender persistent history Store disabled. Only the NOWEB authentication namespace is proposed for Azure Files. This remains a **candidate requiring proof**, not an accepted production filesystem recipe. [Implementation design](02_Implementation_Design.md)
+The sender must resume its own valid session after Azure Container Apps scales from zero. The [TEST sender](evidence/core-poc.md#controlled-delivery-and-credential-update) kept SQLite metadata local, persisted NOWEB credentials on Azure Files and disabled the history store. The [ownership checks](evidence/core-poc.md#runtime-ownership-during-replacement) cover the tested replacement scenarios. Production still requires its own deployment and verification.
 
-A full `.sessions` directory bind mount on a local Podman filesystem does not establish that the same layout is suitable for an Azure Files share. WAHA's main local SQLite uses WAL, and SQLite documents the network-filesystem constraint. Preserve the Azure storage gate and assess a supported alternative explicitly if the candidate fails. [SQLite WAL](https://www.sqlite.org/wal.html)
+A full `.sessions` directory bind mount on a local Podman filesystem does not establish that the same layout is suitable for an Azure Files share. WAHA's main local SQLite uses WAL, and SQLite documents the network-filesystem constraint. Keep SQLite local and revalidate recovery if the storage layout changes. [SQLite WAL](https://www.sqlite.org/wal.html)
 
 ACA nominal `maxReplicas=1` and Single revision mode do not establish exclusive session ownership during replacements or maintenance. The minimal ownership guard must cover the whole WAHA runtime/session lifetime, including a C# crash while its WAHA sidecar survives. This is necessary hosting correctness, not a requirement to build full high availability into MVP. HTTP readiness and the protected QR endpoint must remain available independently of WhatsApp being authenticated or a sender lease being held.
 
@@ -86,13 +86,13 @@ The preferred runtime direction avoids a personal Facebook login session. The se
 
 | Candidate | Current decision and condition |
 | --- | --- |
-| `ScrapeCreatorsPublic` | Evaluate the observed public-data API first. The host supplies a service API key; no personal Facebook session or target-Page administrator token is supplied. Public visibility, pagination, field/image coverage and provider continuity are explicit limits. |
+| `ScrapeCreatorsPublic` | Selected for MVP after [F07](evidence/core-poc.md#live-page-and-local-publication). The host supplies a service API key. Verify access, Page identity, the first-read boundary and routing for each enabled source. |
 | `MetaGraph` | Conditional official alternative. Public third-party content requires approved PPCA access and business verification. Test an app/system-user token against the actual posts/images endpoints; approval and end-to-end access are not established by documentation. |
 | Direct anonymous HTML collector | No selected implementation. Do not add a custom collector or personal browser-login automation to MVP. |
 
 **Implement one backend for MVP.** Recording the second candidate and a configuration selection does not require both provider integrations. Unselected backend credentials and placeholders are not mandatory. PPCA approval gates MetaGraph, not the separate third-party API integration. [Public provider endpoint](https://docs.scrapecreators.com/v1/facebook/profile/posts/) [Meta PPCA](https://developers.facebook.com/documentation/development/features-reference/page-public-content-access)
 
-The one observed provider response contained three posts, author metadata, image references and a continuation cursor. It used one provider request credit. No image-byte download, pagination run, author-filter implementation, queue publication or WhatsApp dispatch was established by that observation. [Sanitized bounded-read evidence](evidence/facebook-public-read.md)
+The [initial discovery read](evidence/facebook-public-read.md) established only the response shape. F07 subsequently verified author IDs, pagination, a repeat read, photo bytes and local queue publication. The [pilot](https://github.com/niobium-nz/intelliman/issues/18) still needs to demonstrate the complete Facebook route to WhatsApp.
 
 For Graph, use the documented Page-owned `posts` edge rather than assuming the broader `feed` is Page-authored only. For either backend, preserve supported photo collections and keep ordinary repeated-poll progress in Table. The user did not accept a guarantee that all historical/deleted/unavailable content can later be recovered. [Meta Page reference](https://developers.facebook.com/docs/graph-api/reference/page/)
 
@@ -153,7 +153,7 @@ The documented Niobium development, in-scope test coverage, independent review a
 
 The approved region and prefix are `westus2` and `intelliman`. See the [input inventory](development/deployment-inputs.md) for the TEST account choices and outstanding grants. Keep TEST and PROD credentials separate and outside the repository.
 
-The main unresolved technical gate is the Azure sender's persistence and ownership lifecycle. Local reader authentication and the two [source checks](evidence/core-poc.md) do not establish Azure sender readiness.
+All [eight bounded checks](evidence/core-poc.md) passed. The [IM-104 decision](evidence/core-poc.md#release-owner-decision) authorizes functional MVP development and its scoped package releases. Any production pilot requires separate authorization.
 
 Record evidence as PASS, FAIL or NOT EXECUTED with the tested version/configuration. Approval of this architecture authorizes its documented development scope; it is not evidence that the mandatory PoC or production acceptance has already succeeded.
 
@@ -169,4 +169,10 @@ The owner initially deferred operator identity and WhatsApp account and group se
 
 The owner designated the first linked account **Sender A** for the Azure Dispatcher. The second account remains **Reader B** for Edge. Reader B completed the [read-only F08 trial](evidence/core-poc.md#live-group-capture-and-verification). Keep both local sessions paused between tests.
 
-Retire the original local reader on A. Pair Sender A independently through the protected Azure endpoint and ask the operator to select the TEST destination before the controlled send. The F08 source is never an implicit destination. Keep the allowlist empty until that selection. No PROD account or route was assigned.
+The original local reader on A stays stopped. The operator [linked Sender A independently in Azure and selected the TEST destination](evidence/core-poc.md#linked-azure-sender-and-test-destination). Keep that selection private and preserve both logins. Do not pair again or treat the F08 source as a destination. No PROD account or route was assigned.
+
+## 13. TEST closeout on 18 December 2026 UTC
+
+The operator confirmed [one text and one captioned photo](evidence/core-poc.md#controlled-delivery-and-credential-update), then [one queued text](evidence/core-poc.md#f05-live-queue-delivery) in a separate trial. All three were received once. Do not replay any attempt or reuse an approval. Any further delivery needs fresh authorization.
+
+The operator Mac removed the temporary dispatch grant and verified its absence. The final management check found the read-only observer at zero replicas. Both F06 apps were stopped. Leave Reader B paused and the operator page closed.

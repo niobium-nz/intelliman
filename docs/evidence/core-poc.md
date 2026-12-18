@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**All eight bounded checks passed. The MVP gate remains closed.** On 18 December 2026 UTC the [live F05 trial](#f05-live-queue-delivery) connected one Basic queue publication to a cold Dispatcher, a successful callback, broker completion and one exact copy on a receiving phone. The owner must record a decision in [IM-104](https://github.com/niobium-nz/intelliman/issues/10) before implementation starts.
+**All eight bounded checks passed.** On 18 December 2026 UTC the [live F05 trial](#f05-live-queue-delivery) connected one Basic queue publication to a cold Dispatcher, a successful callback, broker completion and one exact copy on a receiving phone. The [release owner approved the functional Direct MVP](#release-owner-decision).
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -772,10 +772,11 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Release owner decision
 
-**Recommendation for [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)**
+**Go for the functional Direct MVP · 18 December 2026 UTC · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)**
 
-Proceed with the [eight functional MVP items](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) once the release owner approves that scope. The current decision remains No-Go until the owner records Go or accepts a narrower scope. The proof does not authorize production deployment, another TEST post or a membership change.
+The release owner approved the [eight functional MVP items](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) and their scoped Niobium package releases. F01 through F08 passed at the scopes above. No required check failed or remained unexecuted. Production rollout, new live messages and membership changes each need separate authorization.
 
+- Release the shared adapters through the Niobium review and publication process. Verify the published versions before pinning them in Intelliman. Keep TEST and PROD isolated.
 - Keep WAHA Core NOWEB in the Azure Dispatcher. Persist the [selected authentication files](#controlled-delivery-and-credential-update) on its dedicated Azure Files share. Keep SQLite metadata local. Preserve both logins, the original destination and the single-use reservations. Reader B stays paused.
 - Keep the Facebook-only Edge independent of WhatsApp. Use ScrapeCreatorsPublic for configured, approved Pages. Each activation needs verified access, a Page mapping, the first-read boundary and destination selection. Verify Blob access for stored media separately from the inline image trial.
 - IM-105 and IM-106 cover the shared Dapr and WAHA adapters. IM-107 supplies contracts, storage and composition. IM-108 through IM-110 cover the optional reader, Facebook capture and original-content dispatch. IM-111 and IM-112 cover deployment and pilot verification. A production pilot still requires its own approval.
