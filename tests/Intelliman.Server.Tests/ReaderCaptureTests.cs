@@ -98,13 +98,17 @@ public sealed class ReaderCaptureTests
     }
 
     private static WebApplicationFactory<Program> Start(ScaffoldServerFactory factory, LocalReader reader,
-        DirectHostTests.TableTransport table, MemoryFiles files, Sink sink, bool local = true)
+        DirectHostTests.TableTransport table, MemoryFiles files, Sink? sink, bool local = true)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddHttpClient(typeof(IWahaReader).FullName!).AddHttpMessageHandler(() => reader);
             services.AddSingleton<IAzureTableClientFactory>(table);
             services.AddSingleton<IFileService>(files);
-            services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            if (sink is not null)
+            {
+                services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            }
+
             services.AddSingleton<IStartupFilter>(new PeerAddress(local ? IPAddress.Loopback : IPAddress.Parse("192.0.2.7")));
         }));
 
@@ -137,6 +141,28 @@ public sealed class ReaderCaptureTests
         request.Headers.Add("X-Webhook-Hmac", signature ?? Convert.ToHexStringLower(
             HMACSHA512.HashData(Encoding.ASCII.GetBytes(Hook), bytes)));
         return request;
+    }
+
+    // Leave the real queue publisher installed. Only the test sidecar listens on this port.
+    internal static async Task PublishForRelayAsync(MemoryFiles files, string port)
+    {
+        var settings = Settings();
+        settings["DAPR_HTTP_PORT"] = port;
+        settings["Intelliman:Dapr:PubSubName"] = "intelliman-edge-queues";
+        using DirectHostTests.TableTransport tables = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        using LocalReader reader = new();
+        await using var app = Start(factory, reader, tables, files, sink: null);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaSender>());
+        foreach (bool photo in new[] { false, true, true })
+        {
+            using var message = Event(photo);
+            using var response = await client.SendAsync(message);
+            Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        Assert.AreEqual(2, tables.Count);
     }
 
     [TestMethod]

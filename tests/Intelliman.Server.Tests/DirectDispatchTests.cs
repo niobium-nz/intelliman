@@ -3,9 +3,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.File;
 using Niobium.Messaging.Dapr;
@@ -133,6 +136,97 @@ public sealed class DirectDispatchTests
         });
         Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
         return (await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task PublishedEdgePayloadReachesASeparateColdDispatcher(bool pages, bool staleConfiguration)
+    {
+        // IM-112 (#18). Only the queue and external service boundaries are simulated.
+        MemoryFiles files = new();
+        var published = new System.Collections.Concurrent.ConcurrentQueue<JsonElement>();
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using (WebApplication sidecar = builder.Build())
+        {
+            sidecar.MapPost("/v1.0/publish/intelliman-edge-queues/dispatchpostcommand", (JsonElement body) =>
+            {
+                published.Enqueue(body.Clone());
+                return Results.NoContent();
+            });
+            await sidecar.StartAsync();
+            string port = new Uri(sidecar.Urls.Single()).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (pages)
+            {
+                await PagePollingTests.PublishForRelayAsync(files, port);
+            }
+            else
+            {
+                await ReaderCaptureTests.PublishForRelayAsync(files, port);
+            }
+        }
+
+        // No Edge host survives the handoff. Keep only the captured wire payloads and simulated Blob storage.
+        Assert.AreEqual(pages ? 1 : 2, published.Count);
+        Assert.AreEqual(pages ? 2 : 1, files.Count);
+        var settings = Settings();
+        settings.Remove("Intelliman:Destinations:north:GroupId");
+        settings.Remove("Intelliman:Destinations:south:GroupId");
+        settings["Intelliman:Destinations:no-send:GroupId"] = "222@g.us";
+        settings["Intelliman:ConfigurationVersion"] = staleConfiguration ? "v2" : "v1";
+        settings["Intelliman:Dapr:PubSubName"] = "intelliman-sender-test-bus";
+        settings["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test";
+        settings["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues";
+        using Supervisor guard = new();
+        guard.States.Enqueue("offline");
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard, files);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaReader>());
+        var subscriptions = await client.GetFromJsonAsync<JsonElement>("/dapr/subscribe");
+        Assert.AreEqual(1, subscriptions.GetArrayLength());
+        var subscription = subscriptions[0];
+        Assert.AreEqual("intelliman-sender-test-bus", subscription.GetProperty("pubsubname").GetString());
+        Assert.AreEqual("dispatchpostcommand", subscription.GetProperty("topic").GetString());
+        foreach (JsonElement data in published)
+        {
+            Assert.DoesNotContain("@g.us", data.GetRawText());
+            using var result = await client.PostAsJsonAsync(subscription.GetProperty("route").GetString(), new
+            {
+                specversion = "1.0", type = "com.dapr.event.sent", id = Guid.NewGuid().ToString("D"),
+                source = "intelliman-edge-test", pubsubname = "intelliman-edge-queues",
+                topic = "dispatchpostcommand", datacontenttype = "application/json", data
+            });
+            Assert.AreEqual(HttpStatusCode.OK, result.StatusCode);
+            string? status = (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
+            Assert.AreEqual(staleConfiguration ? "RETRY" : "SUCCESS", status);
+        }
+
+        if (staleConfiguration)
+        {
+            Assert.AreEqual(0, guard.Reads);
+            Assert.HasCount(0, guard.Sends);
+            return;
+        }
+
+        Assert.HasCount(2, guard.Sends);
+        Assert.IsTrue(guard.Sends.All(s => s.GetProperty("chatId").GetString() == "222@g.us"));
+        if (!pages)
+        {
+            Assert.AreEqual("text 🌿", guard.Sends[0].GetProperty("text").GetString());
+        }
+
+        byte[] suffixes = pages ? [1, 2] : [10];
+        for (int i = 0; i < suffixes.Length; i++)
+        {
+            var image = guard.Sends[pages ? i : 1];
+            Assert.AreEqual(i == 0 ? "caption 🌿" : "", image.GetProperty("caption").GetString());
+            CollectionAssert.AreEqual(new byte[] { 255, 216, 255, suffixes[i] },
+                image.GetProperty("file").GetProperty("data").GetBytesFromBase64());
+        }
     }
 
     [TestMethod]
