@@ -71,6 +71,11 @@ public sealed class AppHostModelTests
             StringAssert.Contains(script, "'/api/intelliman/destinations'");
             CollectionAssert.AreEquivalent(new[] { "/api/default/groups", "/api/default/groups/count" },
                 Regex.Matches(script, "'([^']*/groups[^']*)'").Select(match => match.Groups[1].Value).ToArray());
+            string adapter = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-adapter.cjs"));
+            StringAssert.Contains(adapter, "const queueAccess = adapterTrial;");
+            StringAssert.Contains(adapter, "adapter-reserve");
+            StringAssert.Contains(adapter, "im106-client-v1");
+            Assert.IsFalse(adapter.Contains("f02-v1") || adapter.Contains("INTELLIMAN_QUEUE_RUN"));
             string trial = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-trial.cjs"));
             StringAssert.Contains(trial, "const senderTrial =");
             StringAssert.Contains(trial, "'/api/sendText'");

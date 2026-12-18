@@ -48,6 +48,11 @@ internal static class AzureModelExporter
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender.cjs"), common + supervisor);
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-trial.cjs"),
                 common + await trial.ReadToEndAsync() + supervisor);
+            // The existing restricted supervisor accepts one access module at a time.
+            // This export has no queue commands or deployment binding.
+            using StreamReader adapter = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-adapter.cjs")!);
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-adapter.cjs"),
+                common + await adapter.ReadToEndAsync() + "\nconst queueAccess = adapterTrial;\n" + supervisor);
             await SenderQueueExport.WriteAsync(options.ExportDirectory!, common, supervisor);
         }
 
