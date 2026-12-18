@@ -51,6 +51,7 @@ def check_identities(pod):
             or parent.stat().st_uid != os.getuid() or stat.S_IMODE(parent.stat().st_mode) != 0o700):
         raise ValueError("Expected a private environment identity directory.")
     tokens = []
+    identities = set()
     for directory in paths:
         meta = directory.lstat()
         token = directory / "token"
@@ -61,9 +62,13 @@ def check_identities(pod):
         if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or not item.st_size:
             raise ValueError("Missing or unsafe workload token file.")
         tokens.append(str(token))
-    if paths[0].samefile(paths[1]) or podman("unshare", "stat", "-c", "%u:%a", *tokens).splitlines() != [
-            "1654:400", "1654:400"]:
-        raise ValueError("Expected separate read-only files owned by the mapped application UID.")
+        identities.add((item.st_dev, item.st_ino))
+    # Separate directories can still expose the same file through bind mounts.
+    if paths[0].samefile(paths[1]) or len(identities) != len(paths):
+        raise ValueError("Each workload needs a separate token file.")
+    owners = podman("unshare", "stat", "-c", "%u:%a", *tokens).splitlines()
+    if owners != ["1654:400", "1654:400"]:
+        raise ValueError("Expected read-only files owned by the mapped application UID.")
 
 
 def stage(environment, profile, image, daprd, *, offline=False):

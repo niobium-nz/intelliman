@@ -170,6 +170,19 @@ class EdgeStagingTests(unittest.TestCase):
         directory.symlink_to(parent / "storage")
         refused()
 
+    def test_bind_mount_alias_with_single_link_stops_before_staging(self):
+        parent = self.root / "intelliman-edge-test"
+        source = (parent / "storage" / "token").lstat()
+        self.assertEqual(source.st_nlink, 1)
+        original = Path.lstat
+
+        def alias(path):
+            return source if path == parent / "bus" / "token" else original(path)
+
+        with patch.object(Path, "lstat", alias), self.assertRaisesRegex(ValueError, "separate token file"):
+            self.stage()
+        self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
     def test_bad_mapped_owner_or_permissions_prevent_staging(self):
         for output in ("0:400", "1654:444", "1654:600"):
             def wrong(command, **kwargs):
