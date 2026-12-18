@@ -88,6 +88,8 @@ internal static class DirectComposition
         {
             services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
                 builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
+            services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
+                sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
             services.AddSingleton(TimeProvider.System);
         }
 

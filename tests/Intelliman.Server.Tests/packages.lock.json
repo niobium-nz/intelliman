@@ -1036,7 +1036,8 @@
         "dependencies": {
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.Facebook.ScrapeCreators": "[5.0.102, )",
-          "Niobium.File": "[5.0.0, )"
+          "Niobium.File": "[5.0.0, )",
+          "Niobium.WhatsApp.Waha": "[5.0.98, )"
         }
       },
       "intelliman.server": {

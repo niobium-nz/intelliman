@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
@@ -66,6 +65,7 @@ internal sealed class ReaderCapture
             builder.Configuration["WHATSAPP_READER_WEBHOOK_KEY"] ?? "",
             builder.Configuration["WHATSAPP_READER_OPERATOR_KEY"] ?? "");
         builder.Services.AddSingleton(settings);
+        builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
         builder.Services.AddWahaReader(apiKey, watcher.GetValue("Waha:Port", 3000));
     }
@@ -93,7 +93,8 @@ internal sealed class ReaderCapture
 
     private async Task<IResult> ObserveAsync(HttpContext context, IWahaReader reader, string operation, CancellationToken token)
     {
-        if (!PrivatePeer(context) || !CryptographicOperations.FixedTimeEquals(authorization,
+        bool local = PrivatePeer(context);
+        if (!local || !CryptographicOperations.FixedTimeEquals(authorization,
             Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString())))
         {
             return Results.NotFound();
@@ -117,12 +118,12 @@ internal sealed class ReaderCapture
         }
     }
 
-    private async Task<IResult> AcceptAsync(HttpContext context, IWahaReader reader, EdgeRoutes routes,
-        ImageWriter images, SourceTracking tracking, IDaprQueuePublisher<DispatchPostCommand> publisher,
-        TimeProvider clock, ILogger<ReaderCapture> logger, CancellationToken token)
+    private async Task<IResult> AcceptAsync(HttpContext context, ReaderFlow flow,
+        ILogger<ReaderCapture> logger, CancellationToken token)
     {
         HttpRequest request = context.Request;
-        if (!PrivatePeer(context) || !request.HasJsonContentType()
+        bool local = PrivatePeer(context);
+        if (!local || !request.HasJsonContentType()
             || request.ContentLength is not (>= 1 and <= MaxEnvelope)
             || request.Headers["X-Webhook-Hmac-Algorithm"].ToString() != "sha512")
         {
@@ -143,50 +144,16 @@ internal sealed class ReaderCapture
             return Results.NotFound();
         }
 
-        string stage = "payload";
         try
         {
-            foreach ((string group, SourceIdentity source) in sources)
-            {
-                WahaMessage? message = reader.ReadMessage(envelope, group);
-                if (message == null)
-                {
-                    continue;
-                }
-
-                stage = "lookup";
-                if (await tracking.WasObservedAsync(source, message.MessageId, token))
-                {
-                    return Results.NoContent();
-                }
-
-                stage = "runtime";
-                await reader.VerifyRuntimeAsync(token);
-                List<MediaReference> media = [];
-                if (message.ImageContentType != null)
-                {
-                    stage = "image";
-                    WahaImage image = await reader.DownloadImageAsync(message, token);
-                    media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
-                }
-
-                stage = "route";
-                RelayPost post = new(source, message.MessageId, message.Timestamp, clock.GetUtcNow(), message.Text, media);
-                DispatchPostCommand command = routes.Route(post);
-                stage = "publication";
-                await publisher.PublishAsync(command, token);
-                stage = "observation";
-                await tracking.RecordAsync(post, token);
-                break;
-            }
-
+            await flow.CaptureAsync(envelope, sources, token);
             return Results.NoContent();
         }
         catch (Exception)
         {
             // A failed acknowledgement is ambiguous. WAHA webhook retries must be disabled.
-            logger.LogError("Reader failed at {Stage}. Inspect manually. Do not replay.", stage);
-            return Results.StatusCode(stage == "payload" ? StatusCodes.Status422UnprocessableEntity
+            logger.LogError("Reader failed at {Stage}. Inspect manually. Do not replay.", flow.Stage);
+            return Results.StatusCode(flow.Stage == CaptureStage.Payload ? StatusCodes.Status422UnprocessableEntity
                 : StatusCodes.Status503ServiceUnavailable);
         }
     }
@@ -200,7 +167,8 @@ internal sealed class ReaderReadiness(IWahaReader reader) : IHealthCheck
         try
         {
             await reader.VerifyRuntimeAsync(cancellationToken);
-            return await reader.GetStatusAsync(cancellationToken) == WahaSessionState.Working
+            WahaSessionState state = await reader.GetStatusAsync(cancellationToken);
+            return state == WahaSessionState.Working
                 ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy();
         }
         catch (WahaException)

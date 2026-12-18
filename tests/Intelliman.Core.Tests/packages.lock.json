@@ -410,6 +410,15 @@
           "Niobium.Abstractions": "5.0.0"
         }
       },
+      "Niobium.WhatsApp.Waha": {
+        "type": "Transitive",
+        "resolved": "5.0.98",
+        "contentHash": "z5E7F6vIby25nK9jY9YC0XBvK4uvaJbO8kblJt92kE83R31iCUvRzBAARJv6zcX4nqkkVYrKmLduS/5Ym9PJPw==",
+        "dependencies": {
+          "Microsoft.Extensions.Http.Resilience": "10.9.0",
+          "Niobium.Helper": "5.0.0"
+        }
+      },
       "Polly.Core": {
         "type": "Transitive",
         "resolved": "8.4.2",
@@ -455,7 +464,8 @@
         "dependencies": {
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.Facebook.ScrapeCreators": "[5.0.102, )",
-          "Niobium.File": "[5.0.0, )"
+          "Niobium.File": "[5.0.0, )",
+          "Niobium.WhatsApp.Waha": "[5.0.98, )"
         }
       }
     }

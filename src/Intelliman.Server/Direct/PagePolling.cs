@@ -3,7 +3,6 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Niobium.Facebook.ScrapeCreators;
-using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Direct;
 
@@ -49,8 +48,6 @@ internal static class PagePolling
         services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(interval),
             TimeSpan.FromSeconds(timeout)));
         services.AddScrapeCreatorsFacebook(builder.Configuration["SCRAPECREATORS_API_KEY"] ?? "");
-        services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
-            sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
         services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }
