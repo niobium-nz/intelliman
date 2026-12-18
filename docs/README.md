@@ -19,6 +19,7 @@ The [eight bounded checks](evidence/core-poc.md) include [queue delivery from ze
 - [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
 - [Verification](development/verification.md): test/coverage results and execution limits.
 - [Deployment inputs](development/deployment-inputs.md) records the verified TEST login, confirmed choices and outstanding runtime access.
+- [Edge deployment](development/edge-pod.md) explains how to stage a stopped Podman pod for Pages, the reader or both.
 - [IM-101 scope](development/im-101-scope.md): acceptance boundary and ownership of later work.
 
 ## Design and implementation documents

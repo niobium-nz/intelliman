@@ -1,0 +1,126 @@
+"""IM-111 (#17). Stage a stopped rootless Edge pod. Never start or remove it here."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+DAPR_SHA256 = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
+WAHA = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-only",
+          "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+
+
+def podman(*args):
+    result = subprocess.run(["podman", "--remote=false", *args], check=True,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+    return result.stdout.strip()
+
+
+def checked_binary(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing standalone daprd binary.")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != DAPR_SHA256 or path.stat().st_mode & 0o005 != 0o005:
+        raise ValueError("Expected executable Linux amd64 daprd 1.19.3 stablecomponents.")
+    return path.resolve()
+
+
+def stage(environment, profile, image, daprd):
+    if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "both"):
+        raise ValueError("Choose one environment and watcher profile.")
+    if not re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", image):
+        raise ValueError("Expected the approved Server repository and an immutable digest.")
+    suffix = environment.lower()
+    pod = "intelliman-edge-" + suffix
+    binary = checked_binary(daprd)
+    component = Path(__file__).resolve().parent / suffix / "queues.yaml"
+    if not component.is_file() or component.is_symlink() or any(":" in str(p) for p in (binary, component)):
+        raise ValueError("Invalid local component or mount path.")
+    if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
+        raise ValueError("Use a local rootless Linux amd64 Podman engine.")
+    pages = profile in ("pages", "both")
+    reader = profile in ("reader", "both")
+    volume = pod + "-reader-auth"
+    names = ["settings", "storage-tenant", "storage-client", "storage-key",
+             "bus-tenant", "bus-client", "bus-key"]
+    if pages:
+        names.append("pages-key")
+    if reader:
+        names.extend(["reader-key", "reader-key-hash", "reader-hook", "reader-operator"])
+        podman("volume", "exists", volume)
+        podman("image", "exists", WAHA)
+    podman("image", "exists", image)
+    for name in names:
+        podman("secret", "exists", pod + "-" + name)
+
+    def secret(name, target):
+        return "--secret=" + pod + "-" + name + ",type=env,target=" + target
+
+    # Do not replace a pod or clean up after an uncertain write. The operator can
+    # inspect the stopped pod and reconcile it without losing reader credentials.
+    podman("pod", "create", "--name", pod, "--share=net", "--network=pasta:-t,none,-u,none,-T,none,-U,none")
+    create = ["create", "--pod", pod, *COMMON]
+    podman(*create, "--name", pod + "-dapr", "--user=1654:1654",
+           "--volume", f"{binary}:/opt/daprd:ro",
+           "--volume", f"{component}:/opt/components/queues.yaml:ro",
+           secret("bus-tenant", "EDGE_TENANT"), secret("bus-client", "EDGE_CLIENT"),
+           secret("bus-key", "EDGE_CREDENTIAL"), "--entrypoint=/opt/daprd", image,
+           "--app-id", pod, "--dapr-listen-addresses", "127.0.0.1",
+           "--resources-path", "/opt/components", "--enable-metrics=false")
+
+    watcher = []
+    if pages:
+        watcher.append(secret("pages-key", "SCRAPECREATORS_API_KEY"))
+    if reader:
+        watcher.extend([secret("reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
+                        secret("reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
+                        secret("reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
+        podman(*create, "--name", pod + "-reader",
+               "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
+               secret("reader-key-hash", "WAHA_API_KEY"), secret("reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
+               "-e", "WHATSAPP_DEFAULT_ENGINE=NOWEB", "-e", "WAHA_LOCAL_STORE_BASE_DIR=/app/.sessions",
+               "-e", "WAHA_NAMESPACE=metadata", "-e", "WAHA_PRINT_QR=False",
+               "-e", "WAHA_WORKER_RESTART_SESSIONS=False", "-e", "WHATSAPP_RESTART_ALL_SESSIONS=False",
+               "-e", "WAHA_DASHBOARD_ENABLED=False", "-e", "WHATSAPP_SWAGGER_ENABLED=False",
+               "-e", "WHATSAPP_HOOK_URL=http://127.0.0.1:8080/events/whatsapp/reader",
+               "-e", "WHATSAPP_HOOK_EVENTS=message", "-e", "WHATSAPP_HOOK_RETRIES_ATTEMPTS=0",
+               "--entrypoint=/usr/bin/tini", WAHA, "--", "flock", "--no-fork", "--nonblock",
+               "--conflict-exit-code", "73", "/app/.sessions/.owner", "/entrypoint.sh")
+
+    storage = "https://intellimanstd" + suffix
+    podman(*create, "--name", pod + "-server", "--user=1654:1654",
+           f"--secret={pod}-settings,type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
+           secret("storage-tenant", "AZURE_TENANT_ID"), secret("storage-client", "AZURE_CLIENT_ID"),
+           secret("storage-key", "AZURE_CLIENT_SECRET"), *watcher,
+           "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
+           "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
+           "-e", "Intelliman__PipelineMode=Direct", "-e", "Intelliman__Direct__Enabled=true",
+           "-e", "Intelliman__Dapr__PubSubName=intelliman-edge-queues", "-e", "DAPR_HTTP_PORT=3500",
+           "-e", f"Intelliman__Storage__ApplicationState={storage}.table.core.windows.net",
+           "-e", f"Intelliman__Storage__Media={storage}.blob.core.windows.net",
+           "-e", f"Intelliman__Watchers__FacebookPage__Enabled={str(pages).lower()}",
+           "-e", f"Intelliman__Watchers__FacebookPage__Polling__Enabled={str(pages).lower()}",
+           "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
+           "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
+           "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("environment", choices=("TEST", "PROD"))
+    parser.add_argument("profile", choices=("pages", "reader", "both"))
+    parser.add_argument("image")
+    parser.add_argument("daprd", type=Path)
+    args = parser.parse_args()
+    try:
+        stage(args.environment, args.profile, args.image, args.daprd)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        sys.exit("Edge staging incomplete. Check prerequisites and inspect local pod state before any further action.")
+    print("Edge pod staged. No container started.")

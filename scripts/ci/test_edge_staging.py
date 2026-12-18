@@ -1,0 +1,139 @@
+"""IM-111 (#17). Exercise staging with no Podman engine or access to secrets."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+EDGE = Path(__file__).resolve().parents[1] / "direct" / "edge"
+spec = importlib.util.spec_from_file_location("stage_edge", EDGE / "stage_edge.py")
+edge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(edge)
+IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "1" * 64
+
+
+class EdgeStagingTests(unittest.TestCase):
+    def setUp(self):
+        self.binary = Path(self.enterContext(tempfile.TemporaryDirectory())) / "daprd"
+        self.binary.write_bytes(b"fixture")
+        self.binary.chmod(0o755)
+        self.enterContext(patch.object(edge, "DAPR_SHA256", hashlib.sha256(b"fixture").hexdigest()))
+        self.run = self.enterContext(patch.object(subprocess, "run"))
+        self.run.return_value.stdout = "true linux amd64\n"
+
+    def stage(self, environment="TEST", profile="pages"):
+        edge.stage(environment, profile, IMAGE, self.binary)
+        commands = [c.args[0] for c in self.run.call_args_list]
+        for command in commands:
+            self.assertEqual(command[:2], ["podman", "--remote=false"])
+            self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create"])
+            if command[2] in ("secret", "image", "volume"):
+                self.assertEqual(command[3], "exists")
+            self.assertFalse(any(arg.startswith(("--publish", "--replace", "--privileged")) for arg in command))
+        pod, = [c for c in commands if c[2] == "pod"]
+        self.assertEqual(pod[3], "create")
+        self.assertIn("--network=pasta:-t,none,-u,none,-T,none,-U,none", pod)
+        created = [c for c in commands if c[2] == "create"]
+        for command in created:
+            self.assertIn("--read-only", command)
+            self.assertIn("--pull=never", command)
+            self.assertIn("--log-driver=none", command)
+            self.assertIn("--cap-drop=ALL", command)
+            self.assertIn("--security-opt=no-new-privileges", command)
+            self.assertIn("--http-proxy=false", command)
+        return [" ".join(c) for c in created]
+
+    def test_pages_only_has_no_reader_dependency(self):
+        sidecar, server = self.stage()
+        self.assertIn("intelliman-edge-test-bus-key,type=env,target=EDGE_CREDENTIAL", sidecar)
+        self.assertNotIn("storage-key", sidecar)
+        self.assertNotIn("bus-key", server)
+        self.assertIn("intelliman-edge-test-storage-key,type=env,target=AZURE_CLIENT_SECRET", server)
+        self.assertIn("target=SCRAPECREATORS_API_KEY", server)
+        self.assertIn("WhatsApp__Capture__Enabled=false", server)
+        self.assertIn("http://127.0.0.1:8080", server)
+        for call in self.run.call_args_list:
+            self.assertNotIn("reader-", str(call))
+            self.assertNotIn(edge.WAHA, str(call))
+            self.assertNotIn("volume", call.args[0][2:3])
+
+    def test_reader_is_exclusive_and_separates_credentials(self):
+        sidecar, reader, server = self.stage("TEST", "reader")
+        self.assertNotIn("reader-", sidecar)
+        self.assertIn("intelliman-edge-test-reader-auth:/app/.sessions:nocreate,nocopy", reader)
+        self.assertIn("flock --no-fork --nonblock --conflict-exit-code 73 /app/.sessions/.owner", reader)
+        self.assertIn("reader-key-hash,type=env,target=WAHA_API_KEY", reader)
+        self.assertIn("WHATSAPP_HOOK_RETRIES_ATTEMPTS=0", reader)
+        self.assertIn("WAHA_PRINT_QR=False", reader)
+        self.assertIn("reader-operator", server)
+        self.assertNotIn("reader-operator", reader)
+        self.assertNotIn("reader-auth", server)
+        self.assertNotIn("pages-key", server)
+        self.assertNotIn("storage-key", reader)
+        self.assertNotIn("bus-key", reader)
+
+    def test_combined_pod_separates_environments(self):
+        for env in ("TEST", "PROD"):
+            self.run.reset_mock()
+            suffix = env.lower()
+            sidecar, reader, server = self.stage(env, "both")
+            self.assertIn(f"/{suffix}/queues.yaml:/opt/components/queues.yaml:ro", sidecar)
+            self.assertIn(f"intelliman-edge-{suffix}-reader-auth", reader)
+            self.assertIn("FacebookPage__Polling__Enabled=true", server)
+            self.assertIn("WhatsApp__Capture__Enabled=true", server)
+            self.assertIn(f"Intelliman__Environment={env}", server)
+            for service in ("blob", "table"):
+                self.assertIn(f"https://intellimanstd{suffix}.{service}.core.windows.net", server)
+            for call in self.run.call_args_list:
+                self.assertNotIn("edge-" + ("prod" if env == "TEST" else "test"), str(call))
+            component = (EDGE / suffix / "queues.yaml").read_text()
+            self.assertIn(f"intelliman-sb-{suffix}.servicebus.windows.net", component)
+            self.assertIn(f"scopes:\n  - intelliman-edge-{suffix}\n", component)
+            self.assertIn("pubsub.azure.servicebus.queues", component)
+            self.assertIn('disableEntityManagement\n      value: "true"', component)
+            self.assertIn("allowedTopics\n      value: dispatchpostcommand", component)
+            self.assertEqual(component.count("envRef:"), 3)
+            for key in ("EDGE_TENANT", "EDGE_CLIENT", "EDGE_CREDENTIAL"):
+                self.assertIn("envRef: " + key, component)
+                self.assertIn("target=" + key, sidecar)
+
+    def test_invalid_inputs_stop_before_podman(self):
+        for env, mode, image in [("LOCAL", "reader", IMAGE), ("PROD", "sender", IMAGE),
+                                 ("TEST", "both", "intelliman:latest"), ("TEST", "both", IMAGE + ":latest")]:
+            with self.assertRaises(ValueError):
+                edge.stage(env, mode, image, self.binary)
+        self.binary.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.stage()
+        self.run.assert_not_called()
+
+    def test_preflight_rejects_wrong_engine_and_absent_inputs(self):
+        self.run.return_value.stdout = "false linux amd64"
+        with self.assertRaises(ValueError):
+            self.stage()
+        for missing in ("volume", "image", "secret"):
+            def call(command, **kwargs):
+                if command[2] == missing:
+                    raise subprocess.CalledProcessError(1, command)
+                return subprocess.CompletedProcess(command, 0, stdout="true linux amd64")
+
+            self.run.reset_mock()
+            self.run.side_effect = call
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.stage(profile="both")
+            self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+    def test_timeout_never_retries_or_deletes(self):
+        def interrupted(command, **kwargs):
+            if command[2] == "create":
+                raise subprocess.TimeoutExpired(command, 90)
+            return subprocess.CompletedProcess(command, 0, stdout="true linux amd64")
+
+        self.run.side_effect = interrupted
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.stage(profile="both")
+        writes = [c.args[0][2] for c in self.run.call_args_list if c.args[0][2] not in ("info", "image", "volume", "secret")]
+        self.assertEqual(writes, ["pod", "create"])

@@ -1,0 +1,57 @@
+# Stage the Direct Edge pod
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) covers this on-premises deployment. The [staging command](../../scripts/direct/edge/stage_edge.py) creates a stopped pod. Only the Server watches sources. Dapr publishes to the Basic queue. The optional reader owns its local authentication volume. There is no cloud sender account on Edge.
+
+## Before staging
+
+Use a dedicated rootless Linux amd64 Podman user per environment. Keep the user, [secrets](https://docs.podman.io/en/latest/markdown/podman-run.1.html), volumes and networking separate. Use a current Podman with pasta, secret existence checks, absolute secret mount targets and the `nocreate` named volume option. No ports are published. Restrict access to the Podman socket, pod network, process environments and secret store to the privileged operator. Local administration of this pod grants access to its credentials.
+
+1. Check out the reviewed release in an owner-controlled directory. Install the [pinned Linux daprd](build-and-run.md#isolated-dapr-transport-probe) in its own trusted location with mode 0755. Allow container reads of this binary and the selected component file under the host security policy. Preserve their paths while the pod exists.
+2. Preload the approved `docker.io/niobiumnz/intelliman@sha256:...` release into the local image store. Use the tested digest, including for Dapr's base filesystem. For reader profiles also preload the exact NOWEB 2026.11.1 digest in the staging command. Verify the pod infrastructure image is installed.
+3. Verify the environment's two [application tables and media container](direct-storage.md) and the existing `dispatchpostcommand` queue. Give the Edge storage identity scoped data access for Table reads and writes and media uploads. Give a separate Dapr identity Data Sender on that queue only. Do not reuse a deployment, dispatcher or PoC identity.
+4. Check the selected [TEST](../../scripts/direct/edge/test/queues.yaml) or [PROD](../../scripts/direct/edge/prod/queues.yaml) component. These [Service Bus settings](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/) scope the publisher to the matching app ID and queue. Entity management is disabled. The component uses environment references supplied to Dapr alone.
+5. For a reader, verify the existing, dedicated, local named volume and account. Its name is `intelliman-edge-test-reader-auth` or `intelliman-edge-prod-reader-auth`. It must support local file locking. Confirm there is no other owner. Do not attach an experimental volume, automatically create a missing volume or copy a session between environments.
+
+## Private inputs
+
+Provision Podman secrets privately under the exact prefix `intelliman-edge-test-` or `intelliman-edge-prod-`. Use a protected source on stdin, without shell tracing, command-line values or trailing newlines. Verify each binding and its contents privately before starting. Staging checks existence only.
+
+| Suffix | Required by | Contents |
+| --- | --- | --- |
+| `settings` | Server | Private JSON with an `Intelliman` section for the selected watchers, routes and configuration version |
+| `storage-tenant`, `storage-client`, `storage-key` | Server | Azure tenant ID, client ID and client secret for storage |
+| `bus-tenant`, `bus-client`, `bus-key` | Dapr | Azure tenant ID, client ID and client secret for publishing |
+| `pages-key` | Pages | ScrapeCreators API key |
+| `reader-key`, `reader-key-hash` | Reader | Private API key for Server and its matching `sha512:` prefixed hex digest for WAHA |
+| `reader-hook`, `reader-operator` | Reader | Shared webhook HMAC key and a separate Server-only operator credential |
+
+Build the private JSON from the [Page](page-polling.md) and [reader](reader-capture.md) examples, with one top-level `Intelliman` section. Supply only approved sources, distinct route names and destination aliases and the exact `ConfigurationVersion` accepted by the dispatcher. Keep account IDs, group addresses and routes out of shell history. Store no sender settings or sign-in files here. Use one webhook path, with session-specific hooks and the NOWEB message store disabled.
+
+The Server reads this file at `/app/appsettings.Production.json` in both environments. That name selects the non-development .NET host. The staging command sets the actual Intelliman environment, endpoints, profile switches, role and loopback listener separately.
+
+## Stage and check
+
+The following example is for TEST. Supply the already verified digest reference in `SERVER_IMAGE` and the absolute binary path in `DAPRD`. Select exactly one profile. Use `pages` for Facebook only, `reader` for WhatsApp only or `both`.
+
+```sh
+python3 -I -B scripts/direct/edge/stage_edge.py TEST pages "$SERVER_IMAGE" "$DAPRD"
+podman pod ps --filter name=intelliman-edge-test
+podman ps --all --pod --filter pod=intelliman-edge-test
+```
+
+Confirm that the containers are stopped. A timeout or error can leave partial state. Inspect names, images, mounts and state privately before any further action. Do not repeat staging blindly or remove the authentication volume. There is no automatic replacement or restart.
+
+## Activation and recovery
+
+Keep the pod stopped until the release scope, source list, destination membership, live delivery permission and receiving dispatcher are verified. Starting Server can immediately publish real posts. Never use a previous authorization for a new run.
+
+For an approved window, use the matching environment and follow this order.
+
+1. Start only the `-dapr` container. From the pod network check the outbound health endpoint on loopback port 3500 and the queue component in Dapr metadata. Component initialization alone cannot verify Azure access. Check scoped permissions and the deployed TEST handoff separately.
+2. For a reader profile, start the `-reader` container with the WhatsApp session stopped. It takes a nonblocking exclusive lock on the volume before starting WAHA. Exit 73 means stop and reconcile ownership. Automatic session restart is disabled. Verify privately that the session is still stopped. Keep it stopped until Server can receive events.
+3. Start `-server`. Both `pages` and `both` begin Page polling immediately, even if the reader is unavailable. Verify loopback `/alive` on port 8080 inside the pod. For a reader, check the [authenticated status endpoint](reader-capture.md) and confirm that GET on `/events/whatsapp/reader` returns 405 with POST allowed. An unsigned local JSON POST with an empty object must return 404. A 404 alone cannot establish that the listener is present. An unlinked reader should keep `/health` unavailable.
+4. Only after the listener is ready, use the private operator procedure for a separately authorized WhatsApp session start. The webhook has zero retries. Verify working status and `/health`, then check the first approved observation, media, queue and receiving outcome. No readiness endpoint proves that a Page poll succeeded. Keep the reader API and operator endpoint private.
+
+For shutdown, quiesce the reader session first and confirm that outstanding webhook requests have finished. Stop the reader container while Server is still available. For Page polling, choose a quiet interval after a completed poll. Stop Server gracefully with Dapr running until Server exits. Stop Dapr last. Preserve the reader volume. Check the queue, Table observations, media and receiving outcome before restarting after any ambiguous handoff. Never automatically replay a source. For a release or secret change, stop and reconcile the old pod before creating its replacement. Keep the previous image digest and configuration version together for rollback.
+
+Run `python3 -B -m unittest discover -s scripts/ci -p test_edge_staging.py` to check command construction and failure paths without contacting a provider. These tests do not start Podman or prove a deployed delivery.
