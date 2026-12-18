@@ -255,6 +255,83 @@ class WorkerTests(unittest.TestCase):
 
         self.cli.side_effect = command
 
+    def wake_on_detach(self):
+        def wake(*args):
+            self.apply(*args)
+            self.detached()
+        self.submit.side_effect = wake
+
+    def test_detach_only_stops_the_newly_awake_approval_and_waits_for_replica_list(self):
+        self.wake_on_detach()
+        reads = []
+
+        def draining(path):
+            if path.endswith("/replicas") and self.props["runningStatus"] == "Stopped":
+                reads.append(path)
+                if len(reads) < 3:
+                    return [{"name": "draining"}]
+            return self.listing(path)
+
+        with patch.object(host, "get_list", side_effect=draining):
+            self.invoke("detach-approval-worker")
+        self.assertEqual(len(reads), 4)  # Two draining reads, empty, then full snapshot.
+        self.assertEqual(self.power_calls, ["stop"])
+        self.assertEqual(self.changes, [{"configuration": {"ingress": None}}])
+        self.assertEqual(self.grant.call_count, 2)
+        self.assertEqual(self.component.call_count, 2)
+        self.assertEqual(self.isolation.call_count, 2)
+        self.invoke("inspect-paired-worker")
+        self.assertIn("offline approval. Replica count — 0", self.output.getvalue())
+        self.assertRaises(RuntimeError, self.invoke, "detach-approval-worker")
+        self.assertEqual(len(self.changes), 1)
+
+    def test_detach_without_a_wake_leaves_the_offline_approval_running_at_zero(self):
+        self.invoke("detach-approval-worker")
+        self.assertEqual(self.changes, [{"configuration": {"ingress": None}}])
+        self.assertEqual(self.props["runningStatus"], "Running")
+        self.assertIn("No stop requested", self.output.getvalue())
+        self.cli.assert_not_called()
+
+    def test_detach_refuses_wrong_run_warm_page_and_lost_permission(self):
+        with patch.dict(os.environ, QUEUE_RUN=str(uuid4())):
+            self.assertRaises(RuntimeError, self.invoke, "detach-approval-worker")
+        self.count = 1
+        self.assertRaises(RuntimeError, self.invoke, "detach-approval-worker")
+        self.submit.assert_not_called()
+        self.count = 0
+        self.wake_on_detach()
+        self.grant.side_effect = [True, False]
+        self.assertRaisesRegex(RuntimeError, "publisher permission", self.invoke, "detach-approval-worker")
+        self.assertEqual(self.changes, [{"configuration": {"ingress": None}}])
+        self.cli.assert_not_called()
+
+    def test_stop_never_replays_or_accepts_a_persistent_replica(self):
+        self.detached()
+
+        def stale(path):
+            if path.endswith("/replicas") and self.props["runningStatus"] == "Stopped":
+                return [{"name": "draining"}]
+            return self.listing(path)
+
+        with patch.object(host, "get_list", side_effect=stale):
+            self.assertRaisesRegex(RuntimeError, "unconfirmed", self.invoke, "stop-offline-worker")
+        self.assertEqual(self.power_calls, ["stop"])
+        self.submit.assert_not_called()
+
+    def test_stop_checks_for_revision_drift_while_waiting_for_drain(self):
+        self.detached()
+        command = self.cli.side_effect
+
+        def drift(*args, **kwargs):
+            result = command(*args, **kwargs)
+            self.props["latestReadyRevisionName"] = sender.APP + "--another"
+            return result
+
+        self.cli.side_effect = drift
+        self.assertRaisesRegex(RuntimeError, "changed during power", self.invoke, "stop-offline-worker")
+        self.assertEqual(self.power_calls, ["stop"])
+        self.submit.assert_not_called()
+
     def test_stop_only_offline_approval_then_cancel_without_publisher_grant(self):
         self.detached()
         self.grant.return_value = False

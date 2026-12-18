@@ -116,12 +116,16 @@ def is_stopped(scope):
     return state == "Stopped"
 
 
-def power(scope, domain, identity, run_id, *, start):
+def power(scope, domain, identity, run_id, *, start, after_detach=False):
     # Stop only a detached, unsubscribed intermediate. Start only a verified final target.
     # No power operation is available on the approval page or the running queue worker.
     mode = (WORKER if run_id else OBSERVER) if start else (SEALED if run_id else IDLE)
-    guard(scope, identity, mode == WORKER)
+    require(not after_detach or mode == SEALED, "Expected the detached approval for this run.")
+    guard(scope, identity, mode == WORKER or after_detach)
     before, count = snapshot(scope, domain, identity, mode, run_id, stopped=start)
+    if after_detach and count == 0:
+        print("TEST offline approval at zero. No stop requested.")
+        return
     if not start:
         require(count == 1, "Expected one detached replica. Inspect before proceeding.")
     action = "start" if start else "stop"
@@ -139,8 +143,15 @@ def power(scope, domain, identity, run_id, *, start):
         props = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)["properties"]
         if props.get("runningStatus") != target:
             continue
+        keys = ("latestReadyRevisionName", "template")
+        require(all(before["properties"][k] == props[k] for k in keys),
+                "Sender changed during power operation. Inspect without replay.")
+        # ARM can report Stopped before the old replica disappears. Only poll reads.
+        if not start and host.get_list(scope + sender.RESOURCE + "/revisions/" +
+                                       props["latestReadyRevisionName"] + "/replicas"):
+            continue
         after, count = snapshot(scope, domain, identity, mode, run_id, stopped=not start)
-        require(all(before["properties"][k] == after["properties"][k] for k in ("latestReadyRevisionName", "template")),
+        require(all(before["properties"][k] == after["properties"][k] for k in keys),
                 "Sender changed during power operation. Inspect without replay.")
         print(f"TEST {mode} power — {target}. Replica count — {count}. No cold activation claim.")
         return
@@ -200,7 +211,8 @@ def run(operation, directory):
                   "cancel-offline-worker": (SEALED, IDLE, OBSERVER),
                   "restore-offline-worker": (IDLE, OBSERVER)}
     power_ops = ("stop-offline-worker", "start-verified-worker")
-    require(operation in (*operations, "inspect-paired-worker", *power_ops) and os.environ["ATTEMPT"] == "1",
+    require(operation in (*operations, "inspect-paired-worker", "detach-approval-worker", *power_ops)
+            and os.environ["ATTEMPT"] == "1",
             "Expected one fresh TEST worker operation.")
     run_id = os.getenv("QUEUE_RUN", "")
     if operation == "restore-offline-worker":
@@ -212,6 +224,11 @@ def run(operation, directory):
     domain, identity = sender.context(scope)
     if operation == "inspect-paired-worker":
         return inspect(scope, domain, identity, run_id)
+    if operation == "detach-approval-worker":
+        change(scope, domain, identity, variables, run_id, APPROVAL, SEALED)
+        power(scope, domain, identity, run_id, start=False, after_detach=True)
+        print("Inspect offline approval again. No worker installed or command published.")
+        return
     if operation in power_ops:
         return power(scope, domain, identity, run_id, start=operation == "start-verified-worker")
     path = operations[operation]

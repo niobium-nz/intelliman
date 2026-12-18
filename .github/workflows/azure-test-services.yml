@@ -29,6 +29,7 @@ on:
           - inspect-paired-bus
           - stage-paired-bus
           - activate-paired-worker
+          - detach-approval-worker
           - resume-offline-worker
           - stop-offline-worker
           - start-verified-worker
