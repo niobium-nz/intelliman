@@ -2,6 +2,7 @@
   <ItemGroup>
     <PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.102" />
     <PackageReference Include="Niobium.File" Version="5.0.0" />
+    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.98" />
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,67 @@
+# Optional WhatsApp reader
+
+[IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) extends the [Direct Edge profile](direct-storage.md) with live, inbound group capture. Keep the reader and cloud sender on separate accounts, API keys, session stores and networks. No sender client is registered on Edge. The ordinary profile and [Page-only watcher](page-polling.md) require no reader credentials.
+
+## Edge settings
+
+This illustrative fragment goes under `Intelliman` in a Direct Edge host with its own application state, media and configuration version. Replace synthetic values privately. Enable capture only with approved sources, routes, destinations and an authorized live window. Leave the whole WhatsApp watcher absent for Page-only installations.
+
+```json
+{
+  "Dapr": { "PubSubName": "example-publisher" },
+  "Watchers": {
+    "WhatsApp": {
+      "Enabled": true,
+      "Capture": { "Enabled": true },
+      "AccountAlias": "reader",
+      "Waha": { "Port": 3000 },
+      "Sources": {
+        "inbox": { "GroupId": "111@g.us" }
+      }
+    }
+  },
+  "Routes": {
+    "WhatsApp": {
+      "source-group": { "SourceId": "inbox", "Destinations": ["north"] }
+    }
+  }
+}
+```
+
+Give each source one distinct group address and one stable source alias. Keep the account alias and route IDs non-identifying. Both watchers share the local Dapr publisher for `dispatchpostcommand`. Route keys must be unique across providers. The Dapr component and storage credentials belong to this environment only.
+
+Inject three independent private credentials into the Edge server. Keep them outside configuration examples and source control. Use at least 32 random printable ASCII characters without spaces for each, up to 128.
+
+| Edge secret | Use |
+| --- | --- |
+| `WHATSAPP_READER_WAHA_API_KEY` | Clear client key for the loopback reader API. Configure WAHA with the corresponding key hash. |
+| `WHATSAPP_READER_WEBHOOK_KEY` | Raw shared signing key for the [WAHA webhook](https://waha.devlike.pro/docs/how-to/events/). |
+| `WHATSAPP_READER_OPERATOR_KEY` | Bearer credential for local QR and status reads. Never give it to WAHA. |
+
+## Reader runtime
+
+Use a private Podman pod network with WAHA NOWEB 2026.11.1 and the Edge server. Keep ports unpublished, disable proxy forwarding and bind the server to loopback on port 8080 in this example. Exclude sensitive HTTP bodies, authentication headers, message IDs and QR bytes from logs and traces. Configure the following WAHA settings and inject the corresponding `WHATSAPP_HOOK_HMAC_KEY` and `WAHA_API_KEY` privately. Remove any per-session webhooks so there is one event path.
+
+```dotenv
+WHATSAPP_DEFAULT_ENGINE=NOWEB
+WAHA_LOCAL_STORE_BASE_DIR=/app/.sessions
+WAHA_NAMESPACE=metadata
+WAHA_PRINT_QR=False
+WAHA_DASHBOARD_ENABLED=False
+WHATSAPP_SWAGGER_ENABLED=False
+WHATSAPP_HOOK_URL=http://127.0.0.1:8080/events/whatsapp/reader
+WHATSAPP_HOOK_EVENTS=message
+WHATSAPP_HOOK_RETRIES_ATTEMPTS=0
+```
+
+Mount a dedicated, owner-only local Podman volume at `/app/.sessions` for the reader. Keep the NOWEB store disabled on the default session. Keep downloaded media ephemeral. Only one WAHA process may own the volume. Stop it before recreating the pod with the same volume. Never attach a sender volume or delete credentials to recover a failed health check. Session creation, start and pairing remain private operator actions outside the capture handler.
+
+The server checks the runtime and session for readiness at `/health`. A stopped or unlinked reader fails readiness while `/alive` stays independent. From inside the pod use an authenticated GET on `/operator/whatsapp/reader/status` or `/operator/whatsapp/reader/qr`, substituting the configured account alias. Supply the operator credential in the Authorization header only. QR reads return a no-store PNG only when the reader requests a scan. Neither endpoint starts or changes a session.
+
+## Verification and recovery
+
+The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. An existing source observation skips the event before download. Concurrent events and ambiguous writes can still produce duplicates. The shared client validates the local runtime, media URL, type and caption. Edge writes the original supported image to private Blob storage, publishes the normalized post once through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.
+
+Keep webhook retries at zero. Investigate a rejected payload (422), failed operation (503) or missing response privately. At publication the queue write can be uncertain. At observation the publisher already acknowledged the command. Inspect the queue, Blob and Table before deciding how to recover. Do not replay the event. There is no outbox, history import or local media spool.
+
+The automated tests use synthetic events, an isolated HTTP transport and in-memory storage and queue substitutes. Live member-only capture, real queue and Blob verification and recreation with a still-linked account need separate controlled TEST evidence. Do not start a paused reader for the automated checks.
