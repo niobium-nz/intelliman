@@ -1,4 +1,6 @@
 """Exercise the native Edge inspection with only synthetic records."""
+import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +34,60 @@ class NativeEdgeTests(unittest.TestCase):
         self.reader["Mounts"] = [{"Destination": "/app/.sessions", "Name": probe.VOLUME}]
         self.rows[probe.POD] = dict(Id=self.pod, Containers=list(self.rows), InfraContainerID=probe.POD + "-infra")
         self.enterContext(patch.object(probe, "inspect", side_effect=lambda kind, name: self.rows[name]))
+
+    def offline_network(self):
+        for index, role in enumerate(("infra", "dapr", "reader", "server")):
+            row = self.rows[probe.POD + "-" + role]
+            row["Id"] = str(index + 1) * 64
+            row["HostConfig"]["NetworkMode"] = "container:" + "1" * 64 if index else "none"
+        self.rows["1" * 64] = self.rows[probe.POD + "-infra"]
+        self.rows[probe.POD]["InfraContainerID"] = "1" * 64
+        self.rows[probe.VOLUME] = {"CreatedAt": "before"}
+
+    def test_offline_pod_members_are_bound_by_id(self):
+        self.offline_network()
+        self.assertEqual(probe.isolated_containers(self.pod, "both"),
+                         {"dapr": "2" * 64, "reader": "3" * 64, "server": "4" * 64})
+
+    def test_refuse_network_and_volume_changes_before_start(self):
+        self.offline_network()
+        with patch.object(probe.edge, "stage"), patch.object(probe, "podman") as cli:
+            for role, mode in (("infra", "pasta"), ("server", "host"), ("reader", "container:" + "a" * 64),
+                               ("dapr", "bridge")):
+                host = self.rows[probe.POD + "-" + role]["HostConfig"]
+                with self.subTest(role=role), patch.dict(host, NetworkMode=mode), self.assertRaises(RuntimeError):
+                    probe.exercise(None, "both", "before", "synthetic", "marker")
+            with self.assertRaisesRegex(RuntimeError, "volume replacement"):
+                probe.exercise(None, "both", "missing", "synthetic", "marker")
+            cli.assert_not_called()
+
+    def test_unconfirmed_start_is_not_repeated(self):
+        self.offline_network()
+        with patch.object(probe.edge, "stage") as stage, patch.object(probe, "podman",
+                side_effect=subprocess.TimeoutExpired("start", 1)) as cli:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                probe.exercise(None, "both", "before", "synthetic", "marker")
+            stage.assert_called_once_with("TEST", "both", probe.IMAGE, None, offline=True)
+            cli.assert_called_once_with("start", "2" * 64)
+
+    def test_wrong_component_or_pod_is_not_ready(self):
+        metadata = {"id": probe.POD, "components": [
+            {"name": "intelliman-edge-queues", "type": "pubsub.azure.servicebus.queues"}]}
+        with patch.object(probe, "get", side_effect=[(200, json.dumps(metadata)), (204, "")]):
+            self.assertTrue(probe.check_dapr("fixture"))
+        for change in (dict(id="other"), dict(components=[]),
+                       dict(components=[{"name": "intelliman-edge-queues", "type": "pubsub.redis"}])):
+            with patch.dict(metadata, change), patch.object(probe, "get", return_value=(200, json.dumps(metadata))):
+                self.assertFalse(probe.check_dapr("fixture"))
+
+    def test_reader_requires_empty_session_list_and_key_passed_on_stdin(self):
+        with patch.object(probe, "podman", return_value="unexpected") as cli:
+            with self.assertRaisesRegex(RuntimeError, "Unexpected reader"):
+                probe.check_reader("fixture", "disposable-value")
+            self.assertEqual(cli.call_args.kwargs, {"data": "disposable-value"})
+            self.assertNotIn("disposable-value", str(cli.call_args.args))
+            cli.return_value = "empty"
+            self.assertTrue(probe.check_reader("fixture", "disposable-value"))
 
     def test_confirmed_stopped_pod(self):
         self.assertEqual(probe.check_profile("both"), self.pod)
