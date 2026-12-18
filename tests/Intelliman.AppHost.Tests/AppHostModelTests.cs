@@ -502,6 +502,67 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task EdgeExportIsOnlyTwoIndependentIdentitiesAsync(string stage)
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-identities-");
+        try
+        {
+            string[] args = ["--export-azure-model", folder.FullName, "--environment", stage, "--prefix",
+                "intelliman", "--location", "westus2", "--include-edge-identities"];
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            const string template = "intelliman-edge-identities.bicep";
+            CollectionAssert.AreEquivalent(new[] { template, "model.json" }, folder.GetFiles().Select(f => f.Name).ToArray());
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            Assert.AreEqual(stage, model.RootElement.GetProperty("environment").GetString());
+            CollectionAssert.AreEqual(new[] { template }, model.RootElement.GetProperty("templates").Deserialize<string[]>());
+            string bicep = await File.ReadAllTextAsync(Path.Combine(folder.FullName, template));
+            Assert.AreEqual(2, Regex.Matches(bicep, "(?m)^resource ").Count);
+            Assert.AreEqual(2, Regex.Matches(bicep, "userAssignedIdentities@2024-11-30").Count);
+            Assert.AreEqual(2, Regex.Matches(bicep, "location: 'westus2'").Count);
+            Assert.IsFalse(Regex.IsMatch(bicep, "(?m)^(param|output|module) |__STAGE__|roleAssignments|federatedIdentityCredentials"));
+            foreach (string purpose in new[] { "storage", "publisher" })
+            {
+                string name = $"intelliman-edge-{purpose}-{stage.ToLowerInvariant()}";
+                StringAssert.Contains(bicep, $"name: '{name}-identity'");
+                StringAssert.Contains(bicep, $"purpose: '{name}'");
+            }
+
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void EdgeIdentitiesRequireDedicatedExport()
+    {
+        string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2", "--include-edge-identities"];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-edge-identities"]));
+        foreach (string option in new[] { "--include-direct-state", "--include-direct-worker", "--include-preprocessor",
+            "--include-test-files", "--include-test-hosting", "--include-test-sender" })
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, option]));
+        }
+
+        foreach ((int index, string value) in new[] { (3, "LOCAL"), (5, "other"), (7, "eastus") })
+        {
+            string[] changed = [.. args];
+            changed[index] = value;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+        }
+    }
+
+    [TestMethod]
     [DataRow("TEST", "intellimanstdtest")]
     [DataRow("PROD", "intellimanstdprod")]
     public async Task DirectStateTargetsOnlyApplicationTablesOnExistingStorageAsync(string environment, string account)

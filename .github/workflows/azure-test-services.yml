@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Manage TEST services, Direct tables, F06 hosting, synthetic Files or the isolated Sender A host
+        description: Manage TEST services, Direct tables, Edge identities, F06 hosting, synthetic Files or Sender A
         required: true
         type: choice
         options:
           - validate
           - provision
+          - check-identities
+          - validate-identities
+          - provision-identities
           - check-state
           - validate-direct
           - inspect-release
@@ -106,6 +109,9 @@ jobs:
           if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
             options=(--include-direct-worker)
             templates=(direct)
+          elif [[ "$OPERATION" == *-identities ]]; then
+            options=(--include-edge-identities)
+            templates=(edge-identities)
           elif [[ "$OPERATION" == *-state ]]; then
             options=(--include-direct-state)
             templates=(state)
@@ -242,6 +248,8 @@ jobs:
           set -euo pipefail
           if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
             python3 -B -E -s -u scripts/ci/azure_direct_preview.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == *-identities ]]; then
+            python3 -B -E -s -u scripts/ci/azure_edge_identities.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-state ]]; then
             python3 -B -E -s -u scripts/ci/azure_state.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-worker ]]; then

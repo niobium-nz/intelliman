@@ -51,6 +51,14 @@ internal static class AppHostComposition
     {
         string environmentSuffix = options.Environment.ToLowerInvariant();
 
+        if (options.IncludeEdgeIdentities)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("EdgeIdentities.bicep")!);
+            builder.AddBicepTemplateString("intelliman-edge-identities", template.ReadToEnd()
+                .Replace("__STAGE__", environmentSuffix, StringComparison.Ordinal));
+            return;
+        }
+
         IResourceBuilder<AzureServiceBusResource> serviceBus = builder.AddAzureServiceBus("intelliman-servicebus");
         serviceBus.ConfigureInfrastructure(infrastructure =>
         {

@@ -29,6 +29,25 @@ Build the private JSON from the [Page](page-polling.md) and [reader](reader-capt
 
 The Server reads this file at `/app/appsettings.Production.json` in both environments. That name selects the non-development .NET host. The staging command sets the actual Intelliman environment, endpoints, profile switches, role and loopback listener separately.
 
+## Prepare the Edge identities
+
+The [AppHost template](../../src/Intelliman.AppHost/EdgeIdentities.bicep) separates storage from publishing in each environment. To review the TEST definition locally, export into a new empty directory.
+
+```sh
+dotnet run --project src/Intelliman.AppHost -- --export-azure-model "$PWD/artifacts/edge-identities-test" \
+  --environment TEST --prefix intelliman --location westus2 --include-edge-identities
+```
+
+This export contains only the identity template and its model description. It creates no Azure resources. A separate PROD export uses different names. There is no PROD operation in the [TEST services workflow](../../.github/workflows/azure-test-services.yml).
+
+Run the workflow on protected main and leave the queue run blank. The environment is fixed to TEST. The [bootstrap](../../scripts/ci/azure_edge_identities.py) pins the Linux Bicep output and verifies the subscription, group and region.
+
+1. Run `validate-identities`. For a new pair, require a successful provider validation and a preview of exactly two creates. An existing matching pair is a read-only result. A partial pair, unexpected purpose or existing federation stops this bootstrap.
+2. Only for the two expected creates, run `provision-identities` once. It repeats validation, checks for a prior deployment and inventories again before submitting one incremental deployment. It verifies distinct client and principal identifiers in the expected tenant and checks both federation lists. No identifiers are printed.
+3. If a response is lost or the result is unclear, use only `check-identities` and inspect deployment history. Never retry a write to resolve uncertainty. Check permissions separately in Azure before configuring access.
+
+The template defines no role assignment, client secret or federated credential. Its scope ends before trust is established. After trust is configured, use the issuer and access checks below. The bootstrap intentionally rejects already federated identities. Never remove a trust relationship to make this check pass.
+
 ## Project the two Azure identities
 
 Use an approved host issuer that can supply and refresh two short-lived workload assertions. Each identity needs its own [federation binding](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations) with the intended issuer, exact workload subject and Azure token exchange audience. Use distinct subjects per role and environment. Keep GitHub deployment credentials out of both containers. The issuer, trust configuration and role assignments are external prerequisites. No live issuer or data access has been verified by the staging checks.

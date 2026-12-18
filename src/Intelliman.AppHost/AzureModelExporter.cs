@@ -37,6 +37,21 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
+        if (options.IncludeEdgeIdentities)
+        {
+            var identities = new
+            {
+                Scope = "Edge storage and publisher identities only. No issuer trust or data permissions.",
+                options.Environment,
+                options.Prefix,
+                AzureLocation = options.Location,
+                Templates = templates.Select(template => template.FileName).ToArray()
+            };
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "model.json"),
+                JsonSerializer.Serialize(identities, SerializerOptions));
+            return;
+        }
+
         if (options.IncludeDirectWorker)
         {
             // The pinned sidecar accepts one Node command. Bind the reviewed version selector
