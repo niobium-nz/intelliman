@@ -29,6 +29,7 @@ on:
           - inspect-paired-bus
           - stage-paired-bus
           - activate-paired-worker
+          - resume-offline-worker
           - inspect-paired-worker
           - retire-paired-worker
           - cancel-offline-worker

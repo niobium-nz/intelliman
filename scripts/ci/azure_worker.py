@@ -151,6 +151,7 @@ def inspect(scope, domain, identity, run_id):
 
 def run(operation, directory):
     operations = {"activate-paired-worker": (APPROVAL, SEALED, WORKER),
+                  "resume-offline-worker": (SEALED, WORKER),
                   "retire-paired-worker": (WORKER, IDLE, OBSERVER),
                   "cancel-offline-worker": (SEALED, IDLE, OBSERVER),
                   "restore-offline-worker": (IDLE, OBSERVER)}

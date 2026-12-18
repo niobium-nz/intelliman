@@ -188,6 +188,40 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(self.config.get("dapr"))
         self.assertNotIn(self.run_id, str(self.template))
 
+    def test_detachment_wake_requires_a_fresh_guarded_transition_from_zero(self):
+        resume = "resume-offline-worker"
+        self.assertRaises(RuntimeError, self.invoke, resume)
+        self.submit.assert_not_called()
+
+        def wake(*args):
+            self.apply(*args)
+            self.count = 1
+
+        self.submit.side_effect = wake
+        self.assertRaisesRegex(RuntimeError, "active sender", self.invoke)
+        self.invoke("inspect-paired-worker")
+        self.assertIn("offline approval. Replica count — 1", self.output.getvalue())
+        self.assertRaisesRegex(RuntimeError, "active sender", self.invoke, resume)
+        self.count = 0
+        with patch.dict(os.environ, QUEUE_RUN=str(uuid4())):
+            self.assertRaises(RuntimeError, self.invoke, resume)
+        for check in (self.grant, self.component):
+            check.return_value = False
+            self.assertRaises(RuntimeError, self.invoke, resume)
+            check.return_value = True
+        self.isolation.side_effect = RuntimeError("queue changed")
+        self.assertRaisesRegex(RuntimeError, "queue changed", self.invoke, resume)
+        self.isolation.side_effect = None
+        self.assertEqual(self.changes, [{"configuration": {"ingress": None}}])
+
+        self.invoke(resume)
+        self.assertIsNone(self.config["ingress"])
+        self.assertTrue(self.config["dapr"]["enabled"])
+        self.assertIn(self.run_id, str(self.template))
+        self.count = 0
+        self.assertRaises(RuntimeError, self.invoke, resume)
+        self.assertEqual(len(self.changes), 2)
+
     def test_failed_retirement_only_restores_the_offline_observer(self):
         self.invoke()
         self.isolation.side_effect = [None, RuntimeError("interrupted")]
