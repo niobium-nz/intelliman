@@ -46,8 +46,12 @@ jobs:
           go version
           go build -mod=vendor -tags 'containers_image_openpgp exclude_graphdriver_btrfs seccomp apparmor' \
             -o "$tools/podman" ./cmd/podman
-          "$tools/podman" --version
-          echo "$tools" >> "$GITHUB_PATH"
+          # Use the packaged path covered by Ubuntu's Podman user namespace profile.
+          # Replace the binary only in this disposable VM. All engine commands run unprivileged.
+          test "$(command -v podman)" = /usr/bin/podman
+          sudo install -o root -g root -m 0755 "$tools/podman" /usr/bin/podman
+          cmp "$tools/podman" /usr/bin/podman
+          podman --version
       - name: Verify Dapr and stage the public candidate without starting any service
         env:
           EDGE_RUNNER: ${{ runner.environment }}
