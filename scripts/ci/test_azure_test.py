@@ -172,6 +172,17 @@ class AzureTestServices(unittest.TestCase):
             self.assertTrue(all(op == "get" for op, _ in self.events))
             self.assertEqual({name for _, name in self.events[-7:]}, set(self.host_resources))
 
+    def test_only_print_valid_managed_dapr_versions(self):
+        self.present = self.hosting_responses()
+        props = self.host_resources[target.ENVIRONMENT]["properties"]
+        for version in ("1.15.4", "v1.16.3-msft.7", None, "private\n::warning::", {"key": "private"}):
+            props["daprConfiguration"] = {"version": version}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                target.check_hosting(self.root)
+            valid = version in ("1.15.4", "v1.16.3-msft.7")
+            self.assertIn(f"reports Dapr {version}." if valid else "Dapr version unconfirmed.", out.getvalue())
+            self.assertNotIn("private", out.getvalue())
+
     def test_hosting_drift_does_not_redeploy(self):
         for label in ("image", "ingress", "scale", "identity", "bus", "probe"):
             self.present = self.hosting_responses()

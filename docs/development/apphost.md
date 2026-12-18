@@ -326,6 +326,21 @@ An activated worker may initially have a replica because a new revision was depl
 4. Preserve the run link, cold observations, publisher response, reported delivery and initial lock time, readiness wait, handoff and callback decision. First observation times are upper bounds. Verify managed runtime versions, broker settlement and exactly one matching recipient copy separately. An empty queue alone cannot prove settlement. If processing approaches the initial expiry, check renewal independently. A configured renewal interval cannot prove it occurred.
 5. Never rerun a publish job or dispatch the same UUID again, even after cancellation, missing logs, a CLI timeout or a failed check. Inspect and reconcile privately before considering a fresh approval. The workflow refuses ambiguous retained Actions history or another publish run with the same title. Deleted history and broker retries prevent any exactly-once guarantee from this check. Keep the worker isolated until work is accounted for. Remove the temporary publisher grant, verify its absence and use the [retirement procedure](#switch-the-approved-run-to-the-private-worker) only after settlement and scale-down.
 
+### Check broker completion independently
+
+[IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Read-only check](../../scripts/ci/azure_broker.py) · [Service Bus counters](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/supported-metrics/microsoft-servicebus-namespaces-metrics)
+
+Keep the original publication job and its UTC timestamps. Use the [activation workflow](../../.github/workflows/azure-test-activation.yml) on protected main with `operation=inspect-broker`, a blank trial and `window_start` set to the UTC minute before submission. Wait until the entire ten-minute interval has elapsed. This example covers the earlier F06 handoff on 15 December 2026.
+
+```sh
+gh workflow run azure-test-activation.yml --repo niobium-nz/intelliman --ref main \
+  -f operation=inspect-broker -f window_start=2026-12-15T13:37Z
+```
+
+The check reads management resources and one-minute Azure Monitor totals for `dispatchpostcommand`. It never contacts a running app or the queue data plane. The hosting checks also report the current managed environment's Dapr version when Azure supplies it. Capture that version during the cold baseline and the callback checks. A later reading cannot establish an earlier runtime version.
+
+Correlate a single incoming, outgoing and completed message with the isolated publication, first-delivery receipt, time bounds, empty queues and independent phone confirmation. Check for abandonments and other traffic. These totals have no message identifiers. A dash means the sample was unavailable. Allow for telemetry delay and repeat only this read for the same window. Leave settlement unresolved if the evidence is missing or inconsistent. Never publish again to obtain metrics.
+
 ### Check Sender A replicas without waking the app
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F03 · [Deployment evidence](../evidence/core-poc.md#first-azure-test-sender-deployment) · [Management reads](../../scripts/ci/azure_activation.py)
