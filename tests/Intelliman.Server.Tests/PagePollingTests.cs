@@ -23,7 +23,7 @@ public sealed class PagePollingTests
     private const string Watch = "Intelliman:Watchers:FacebookPage:";
     private static readonly PageSelection Selection = new("page", "125", Page, DateTimeOffset.Parse("2025-01-01T00:00:00Z"));
 
-    private static Dictionary<string, string?> Settings() => new()
+    internal static Dictionary<string, string?> Settings() => new()
     {
         ["Intelliman:Role"] = "Edge",
         ["Intelliman:Environment"] = "TEST",

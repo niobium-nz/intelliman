@@ -1,0 +1,311 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Direct;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Niobium.Facebook;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Database.StorageTable;
+using Niobium.File;
+using Niobium.Messaging.Dapr;
+using Niobium.WhatsApp.Waha;
+
+namespace Intelliman.Server.Tests;
+
+[TestClass]
+public sealed class ReaderCaptureTests
+{
+    private const string Watch = "Intelliman:Watchers:WhatsApp:";
+    private const string Events = "/events/whatsapp/reader";
+    private const string Control = "/operator/whatsapp/reader/";
+    private static readonly string Hook = new('h', 40);
+    private static readonly string Operator = new('o', 40);
+    private static readonly byte[] Image = [255, 216, 255, 10];
+
+    private static Dictionary<string, string?> Settings() => new()
+    {
+        ["Intelliman:Role"] = "Edge",
+        ["Intelliman:Environment"] = "TEST",
+        ["Intelliman:Direct:Enabled"] = "true",
+        ["Intelliman:Storage:Media"] = "https://exampletest.blob.core.windows.net",
+        ["Intelliman:Storage:ApplicationState"] = "https://exampletest.table.core.windows.net",
+        ["Intelliman:Dapr:PubSubName"] = "sample",
+        ["Intelliman:ConfigurationVersion"] = "v1",
+        ["Intelliman:Routes:WhatsApp:groups:SourceId"] = "group",
+        ["Intelliman:Routes:WhatsApp:groups:Destinations:0"] = "no-send",
+        [Watch + "Enabled"] = "true",
+        [Watch + "AccountAlias"] = "reader",
+        [Watch + "Capture:Enabled"] = "true",
+        [Watch + "Sources:group:GroupId"] = "111@g.us",
+        ["WHATSAPP_READER_WAHA_API_KEY"] = "synthetic",
+        ["WHATSAPP_READER_WEBHOOK_KEY"] = Hook,
+        ["WHATSAPP_READER_OPERATOR_KEY"] = Operator
+    };
+
+    private sealed class Sink : IDaprQueuePublisher<DispatchPostCommand>
+    {
+        public bool Uncertain { get; init; }
+        public List<DispatchPostCommand> Messages { get; } = [];
+
+        public Task PublishAsync(DispatchPostCommand message, CancellationToken cancellationToken)
+        {
+            Messages.Add(message);
+            if (Uncertain)
+            {
+                throw new IOException("synthetic");
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class LocalReader : DelegatingHandler
+    {
+        public int Calls { get; private set; }
+        public bool Linked { get; set; } = true;
+        public string Version { get; set; } = "2026.11.1";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("synthetic", request.Headers.GetValues("X-Api-Key").Single());
+            Assert.AreEqual("http://127.0.0.1:3000", request.RequestUri!.GetLeftPart(UriPartial.Authority));
+            Calls++;
+            HttpContent data = request.RequestUri.AbsolutePath switch
+            {
+                "/api/server/version" => JsonContent.Create(new { version = Version, engine = "NOWEB" }),
+                "/api/sessions/default" => JsonContent.Create(new { name = "default", status = Linked ? "WORKING" : "SCAN_QR_CODE" }),
+                "/api/default/auth/qr" => Binary("image/png", [137, 80, 78, 71, 13, 10, 26, 10, 1]),
+                "/api/files/default/synthetic.jpg" => Binary("image/jpeg", Image),
+                _ => throw new AssertFailedException("Unexpected reader operation.")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = data });
+        }
+
+        private static ByteArrayContent Binary(string type, byte[] data)
+        {
+            ByteArrayContent result = new(data);
+            result.Headers.ContentType = new(type);
+            return result;
+        }
+    }
+
+    private static WebApplicationFactory<Program> Start(ScaffoldServerFactory factory, LocalReader reader,
+        DirectHostTests.TableTransport table, MemoryFiles files, Sink sink, bool local = true)
+        => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddHttpClient(typeof(IWahaReader).FullName!).AddHttpMessageHandler(() => reader);
+            services.AddSingleton<IAzureTableClientFactory>(table);
+            services.AddSingleton<IFileService>(files);
+            services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            services.AddSingleton<IStartupFilter>(new PeerAddress(local ? IPAddress.Loopback : IPAddress.Parse("192.0.2.7")));
+        }));
+
+    private static HttpRequestMessage Event(bool photo = false, string group = "111@g.us",
+        string? signature = null, bool self = false, int timestamp = 1760000000)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            @event = "message",
+            session = "default",
+            payload = new
+            {
+                id = photo ? "opaque-photo" : "opaque-text",
+                from = group,
+                fromMe = self,
+                body = photo ? "caption 🌿" : "text 🌿",
+                timestamp,
+                hasMedia = photo,
+                media = photo ? new { mimetype = "image/jpeg", url = "http://127.0.0.1:3000/api/files/default/synthetic.jpg" } : null,
+                _data = photo ? new
+                {
+                    key = new { remoteJid = group, id = "synthetic", fromMe = false },
+                    message = new { imageMessage = new { mimetype = "image/jpeg", caption = "caption 🌿" } }
+                } : null
+            }
+        });
+        HttpRequestMessage request = new(HttpMethod.Post, Events) { Content = new ByteArrayContent(bytes) };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Headers.Add("X-Webhook-Hmac-Algorithm", "sha512");
+        request.Headers.Add("X-Webhook-Hmac", signature ?? Convert.ToHexStringLower(
+            HMACSHA512.HashData(Encoding.ASCII.GetBytes(Hook), bytes)));
+        return request;
+    }
+
+    [TestMethod]
+    public async Task SignedEventsFromTheApprovedGroupUseTheLocalReaderOnly()
+    {
+        using LocalReader reader = new();
+        using DirectHostTests.TableTransport table = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Start(factory, reader, table, files, sink);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaSender>());
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event(group: "222@g.us"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event(self: true))).StatusCode);
+        Assert.HasCount(0, sink.Messages);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event())).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event(photo: true))).StatusCode);
+        Assert.HasCount(2, sink.Messages);
+        Assert.AreEqual("text 🌿", sink.Messages[0].Post.Text);
+        Assert.HasCount(0, sink.Messages[0].Post.Media);
+        Assert.AreEqual("caption 🌿", sink.Messages[1].Post.Text);
+        Assert.AreEqual("no-send", sink.Messages[1].Destinations.Single().DestinationId);
+        Assert.AreEqual(new SourceIdentity(SourceKind.WhatsApp, "group"), sink.Messages[1].Post.Source);
+        Assert.AreEqual(3, reader.Calls);
+        Assert.AreEqual(2, table.Count);
+        CollectionAssert.AreEqual(Image, await new ImageReader(files).ReadAsync(sink.Messages[1].Post.Media.Single(), default));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SignedBodyAndSeparateOperatorCredentialAreLocalOnly(bool local)
+    {
+        using LocalReader reader = new();
+        using DirectHostTests.TableTransport table = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Start(factory, reader, table, new MemoryFiles(), sink, local);
+        using HttpClient client = app.CreateClient();
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event(true, signature: "invalid"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event(true, signature: new string('0', 128)))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "status")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Hook);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "qr")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Operator);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "qr?extra=x")).StatusCode);
+        Assert.AreEqual(0, reader.Calls);
+        HttpResponseMessage status = await client.GetAsync(Control + "status");
+        Assert.IsTrue(status.Headers.CacheControl!.NoStore);
+        if (local)
+        {
+            Assert.AreEqual(HttpStatusCode.OK, status.StatusCode);
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync(Control + "qr")).StatusCode);
+            reader.Linked = false;
+            HttpResponseMessage qr = await client.GetAsync(Control + "qr");
+            Assert.AreEqual("image/png", qr.Content.Headers.ContentType!.MediaType);
+            Assert.IsTrue(qr.Headers.CacheControl!.NoStore);
+        }
+        else
+        {
+            Assert.AreEqual(HttpStatusCode.NotFound, status.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event(true))).StatusCode);
+            Assert.AreEqual(0, reader.Calls);
+        }
+
+        Assert.HasCount(0, sink.Messages);
+    }
+
+    [TestMethod]
+    [DataRow("AccountAlias", "..")]
+    [DataRow("Sources:group:GroupId", "111@c.us")]
+    [DataRow("Sources:unknown:GroupId", "222@g.us")]
+    public async Task ReaderRejectsMissingOrUnroutedSources(string key, string value)
+    {
+        var settings = Settings();
+        settings[Watch + key] = value;
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    public async Task WebhookCannotReuseOperatorAuthority()
+    {
+        var settings = Settings();
+        settings["WHATSAPP_READER_WEBHOOK_KEY"] = Operator;
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    public async Task ReaderCanStayDisabledWithoutCredentialsOrHandlers()
+    {
+        var settings = Settings();
+        settings[Watch + "Capture:Enabled"] = "false";
+        settings.Remove("WHATSAPP_READER_OPERATOR_KEY");
+        settings.Remove("WHATSAPP_READER_WEBHOOK_KEY");
+        settings.Remove("WHATSAPP_READER_WAHA_API_KEY");
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        using HttpClient client = factory.CreateClient();
+        Assert.IsNull(factory.Services.GetService<IWahaReader>());
+        Assert.IsNull(factory.Services.GetService<IDaprQueuePublisher<DispatchPostCommand>>());
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event())).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task InvalidEventOrRuntimeCannotPublishAndUncertainHandoffIsNeverRetried()
+    {
+        using LocalReader reader = new();
+        using DirectHostTests.TableTransport table = new();
+        Sink sink = new() { Uncertain = true };
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Start(factory, reader, table, new MemoryFiles(), sink);
+        using HttpClient client = app.CreateClient();
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, (await client.SendAsync(Event(timestamp: 0))).StatusCode);
+        Assert.AreEqual(0, reader.Calls);
+        reader.Version = "unsupported";
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(Event())).StatusCode);
+        Assert.HasCount(0, sink.Messages);
+        reader.Version = "2026.11.1";
+        HttpResponseMessage failed = await client.SendAsync(Event());
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        Assert.AreEqual("", await failed.Content.ReadAsStringAsync());
+        Assert.HasCount(1, sink.Messages);
+        Assert.AreEqual(0, table.Count);
+    }
+
+    [TestMethod]
+    public async Task ReaderReadinessNeedsAnExistingWorkingSessionWhileLivenessIsIndependent()
+    {
+        using LocalReader reader = new() { Linked = false };
+        using DirectHostTests.TableTransport table = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Start(factory, reader, table, new MemoryFiles(), new Sink());
+        using HttpClient client = app.CreateClient();
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/alive")).StatusCode);
+        Assert.AreEqual(0, reader.Calls);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health")).StatusCode);
+        reader.Linked = true;
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+        reader.Version = "unsupported";
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/alive")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task BothWatchersShareOnePublisherAndExposeTheirOwnClients()
+    {
+        var settings = PagePollingTests.Settings();
+        foreach (var entry in Settings())
+        {
+            settings[entry.Key] = entry.Value;
+        }
+
+        await using ScaffoldServerFactory factory = new("Development", settings);
+        await using var app = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.Remove(services.Single(d => d.ServiceType == typeof(IHostedService)
+                && d.ImplementationType?.Name == "PageWatcher"));
+        }));
+        using HttpClient client = app.CreateClient();
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        Assert.HasCount(1, services.GetServices<IDaprQueuePublisher<DispatchPostCommand>>().ToList());
+        Assert.IsNotNull(services.GetRequiredService<IWahaReader>());
+        Assert.IsNotNull(services.GetRequiredService<IFacebookPageReader>());
+        Assert.IsNull(services.GetService<IWahaSender>());
+        var profile = await client.GetFromJsonAsync<JsonElement>("/scaffold");
+        CollectionAssert.AreEquivalent(new[] { "FacebookPage", "WhatsApp" },
+            profile.GetProperty("activeIntegrations").EnumerateArray().Select(e => e.GetString()).ToArray());
+    }
+}

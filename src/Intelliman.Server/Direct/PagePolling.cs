@@ -14,11 +14,6 @@ internal static class PagePolling
         IConfigurationSection root = builder.Configuration.GetSection("Intelliman");
         IConfigurationSection watcher = root.GetSection("Watchers:FacebookPage");
         IConfigurationSection poll = watcher.GetSection("Polling");
-        if (!poll.GetValue<bool>("Enabled"))
-        {
-            return;
-        }
-
         int interval = poll.GetValue<int>("IntervalSeconds");
         int limit = poll.GetValue<int>("BatchLimit");
         int timeout = poll.GetValue<int>("TimeoutSeconds");
@@ -54,11 +49,8 @@ internal static class PagePolling
         services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(interval),
             TimeSpan.FromSeconds(timeout)));
         services.AddScrapeCreatorsFacebook(builder.Configuration["SCRAPECREATORS_API_KEY"] ?? "");
-        services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
-            builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
         services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
             sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
-        services.AddSingleton(TimeProvider.System);
         services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }

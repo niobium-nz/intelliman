@@ -77,7 +77,18 @@ if (!direct)
     }
 }
 
-bool polling = app.Services.GetService<PageSchedule>() is not null;
+List<string> integrations = [];
+if (app.Services.GetService<ReaderCapture>() is { } reader)
+{
+    reader.Map(app);
+    integrations.Add("WhatsApp");
+}
+
+if (app.Services.GetService<PageSchedule>() is not null)
+{
+    integrations.Add("FacebookPage");
+}
+
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/scaffold", () => new
@@ -92,12 +103,12 @@ if (app.Environment.IsDevelopment())
             WhatsApp = profile.WhatsAppWatcherConfigured,
             FacebookPage = profile.FacebookPageWatcherConfigured
         },
-        ActiveIntegrations = polling ? ["FacebookPage"] : Array.Empty<string>()
+        ActiveIntegrations = integrations
     });
 }
 
 app.Logger.LogInformation(
-    polling ? "intelliman Page watcher starting for {Role} in {Environment}."
+    integrations.Count > 0 ? "intelliman source capture starting for {Role} in {Environment}."
     : direct ? "intelliman Direct storage and routing configured for {Role} in {Environment}. Provider workers remain inactive."
     : "intelliman scaffold started for {Role} in {Environment}. External integrations are not implemented or active in this scaffold.",
     profile.Role,

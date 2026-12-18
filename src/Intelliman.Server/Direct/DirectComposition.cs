@@ -6,6 +6,7 @@ using Intelliman.Core.Hosting;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File.Blob;
+using Niobium.Messaging.Dapr;
 using Niobium.Platform;
 
 namespace Intelliman.Server.Direct;
@@ -80,10 +81,26 @@ internal static class DirectComposition
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
         services.AddDomain<PollDomain, FacebookPollProgress>();
         services.AddTransient<SourceTracking>();
-        if (profile.FacebookPageWatcherConfigured)
+
+        bool capture = profile.WhatsAppWatcherConfigured && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled");
+        bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
+        if (capture || poll)
+        {
+            services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
+                builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
+            services.AddSingleton(TimeProvider.System);
+        }
+
+        if (capture)
+        {
+            ReaderCapture.Register(builder, routes);
+        }
+
+        if (poll)
         {
             builder.AddPagePolling(routes);
         }
+
         return true;
     }
 
