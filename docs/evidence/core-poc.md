@@ -2,17 +2,17 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Four of eight checks pass at their defined scope. F01 covers the scaffold, F06 covers [queue activation with Edge stopped](#azure-queue-activation-with-edge-stopped), F07 covers [the configured public Page](#live-page-and-local-publication) and F08 covers [live WhatsApp capture through local publication](#live-group-capture-and-verification). Sender A is linked in Azure. F02–F05 still need evidence of delivery, recovery and exclusive ownership. The release owner has not accepted a narrower scope.
+**No-Go for MVP implementation or release.** Seven of eight checks pass at their defined scope. The operator [verified both posts](#controlled-delivery-and-credential-update) from the Azure sender after a revision change. The remaining check is F05. A fresh, operator-approved command must wake the paired Dispatcher from zero through Service Bus Basic and reach the TEST group without an HTTP wake or manual replay.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
 | Check and issue | Required check | Evidence and remaining work |
 | --- | --- | --- |
 | F01 · [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) | **PASS** at scaffold scope | Release build, disabled-provider isolation, Facebook-only role selection and separate TEST/PROD Basic declarations passed. The [deployment inventory](../development/deployment-inputs.md) records the TEST resources, operator and [completed account inventory](#linked-azure-sender-and-test-destination). IM-101 is complete at this scope. |
-| F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **OPEN** | The operator [linked Sender A and saved the destination](#linked-azure-sender-and-test-destination). Verify controlled text and an image with caption in that TEST group with both local sessions stopped. |
-| F03 · IM-102 | **OPEN** | [The operator confirmed login reuse after zero](#sender-a-recovery-after-automatic-scale-to-zero) and the sender scaled down again. [Synthetic file updates](#synthetic-noweb-on-azure-files) survived fresh jobs. Verify live credential updates and delivery without another scan. |
-| F04 · IM-102 | **NOT EXECUTED** | [Local exclusion](#protected-session-observation-in-the-local-lab) and [two Azure jobs](#dispatcher-failure-with-an-unpaired-waha-process) retained ownership through C# failure. The [first Azure file-lock test failed](#synthetic-noweb-on-azure-files). Verify exclusive ownership with a linked session during replacement and loss of storage or ownership. Confirm protected human access to status and QR during handoff. |
-| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** | The [local Direct rehearsal](#local-direct-dispatch-rehearsal) reached a simulated socket after the [startup wait](#local-dispatcher-startup-wait). Verify actual Basic activation, credential reuse, the callback and lock behavior, and controlled delivery from zero in the joint trial. |
+| F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **PASS** for the approved TEST group | The operator [linked Sender A](#linked-azure-sender-and-test-destination) and [verified one matching text and one correct captioned image](#controlled-delivery-and-credential-update) on a receiving phone. Both local sessions stayed stopped. |
+| F03 · IM-102 | **PASS** for valid NOWEB credentials | [Login reuse after zero](#sender-a-recovery-after-automatic-scale-to-zero), delivery on a replacement revision and the [credential file update](#controlled-delivery-and-credential-update) confirm the selective mount worked for this trial. |
+| F04 · IM-102 | **PASS** for the bounded ownership check | [Linked replacement and supervised handoff](#runtime-ownership-during-replacement) plus [Dispatcher failure on a disposable Azure share](#dispatcher-failure-with-an-unpaired-waha-process) demonstrate single ownership. No live account was deliberately crashed. |
+| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** in Azure with Sender A | The [publisher rehearsal](#direct-publisher-rehearsal) exercised one simulated submission. A separate approved trial still needs an actual broker wake, lock and callback observations, settlement and phone confirmation. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **PASS** for the local reader | [Reader B](#live-group-capture-and-verification) resumed from its own authentication volume, received an ordinary group's text and captioned photo, verified the stored bytes and published two matching Direct commands in the isolated lab. |
@@ -273,7 +273,7 @@ After the operator's report, management reads found [one replica at 10:49:09 UTC
 
 On 17 December 2026 UTC the selected operator signed in again after the zero reading. They reported Sender A reconnected without another QR and the approved TEST group was visible in the fresh inventory. All four management checks on [`d15bd6a`](https://github.com/niobium-nz/intelliman/commit/d15bd6ab98fa2aa1f3b0d221e56409c688db0f90) identified the same pairing supervisor from #74, app enabled and one active revision. None called the application or opened any session files. Both local accounts remained paused.
 
-**Login reuse passed at this restart.** The operator woke the service over HTTP. The sampled replica counts cannot measure exact startup time or establish queue-only activation. F03 still needs credential-update and delivery evidence. A controlled [operator preview](../development/build-and-run.md#operator-controlled-delivery-preview) was tested separately with an offline identity provider and a simulated supervisor. No post resulted from this recovery check.
+**Login reuse passed at this restart.** The operator woke the service over HTTP. The sampled replica counts cannot measure exact startup time or establish queue-only activation. The [later operator trial](#controlled-delivery-and-credential-update) supplied the credential update and delivery evidence for F03. A controlled [operator preview](../development/build-and-run.md#operator-controlled-delivery-preview) was tested separately with an offline identity provider and a simulated supervisor. No post resulted from this recovery check.
 
 The first in-process test sent a streamed preview without a content length and received HTTP 400. Using the browser's fixed-size JSON body passed with the original request limit intact. Six additional browser simulations at widths of 390 and 1,140 pixels exercised acceptance, lost response, stale group, expired preview, invalid file and QR request. Instant double clicks produced a single delivery request in the simulations. True exclusion through replacement still requires the private sender behind the page.
 
@@ -285,13 +285,47 @@ On 17 December 2026 UTC the workflow built all three Server roles from `fe2d1ddc
 
 A local network-isolated container ran the compiled trial script on loopback with the pinned WAHA 2026.11.1 controllers and NOWEB engine methods. The lab substituted the mount report, session startup, inventory source and socket. It used a temporary credential fixture. Four group snapshots covered the original selection, preview and both requests. The synthetic socket received the exact two payloads. Repeating the request returned a prior reservation. Separate tests covered competing attempts, invalid payloads, stale membership, ownership loss, cancellation, a lost response and an unrelated receipt. The observer also passed both local ownership and read-only fault scenarios using the extracted pinned runtime on a minimal base.
 
-These tests establish the request shape, checks and reservation behavior locally. They used no signed-in account or real delivery. Keep F02–F05 open pending the live evidence. A successful preview or workflow cannot count as a recipient observation.
+These tests establish the request shape, checks and reservation behavior locally. They used no signed-in account or real delivery. A successful preview or workflow cannot count as a recipient observation.
 
 ### TEST delivery mode deployed
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Private supervisor #79](https://github.com/niobium-nz/intelliman/pull/79) · [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/50052258675) · [Management check](https://github.com/niobium-nz/intelliman/actions/runs/50052479184/job/154302193091) · [TEST deployment](https://github.com/niobium-nz/intelliman/actions/runs/50052591821/job/154302968500)
 
 On 17 December 2026 at 12:26:33 UTC the management check on `99e4dd095f6312bf8ccaff4d9cff9c804674306a` identified the pairing revision with one active revision and zero replicas. The workflow rechecked zero, updated the two containers in place and verified a new ready revision at 12:28:38 UTC. It checked the dedicated share, pinned container pair, C# ingress, health, empty uncached anonymous denials and tenant-specific PKCE challenge. It did not follow the sign-in redirect or submit a message. These checks woke the HTTPS host. F05 requires a separate zero observation.
+
+### Controlled delivery and credential update
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Deployed trial](#test-delivery-mode-deployed) · [Trial checks at the deployed commit](https://github.com/niobium-nz/intelliman/blob/99e4dd095f6312bf8ccaff4d9cff9c804674306a/scripts/poc/sender-trial.cjs) · [Runbook](../development/apphost.md#controlled-sender-a-trial)
+
+**F02 passed.** On 18 December 2026 UTC the selected operator reported “Both requests accepted” and independently confirmed one correct text and one correct image with its exact caption on a receiving phone in the approved TEST group. No duplicate appeared. The trial sent a fixed inline PNG. It exercised neither Blob retrieval nor a standing route. Reader B and the earlier local account stayed paused. Only the observation on that one phone is recorded.
+
+**F03 passed for still-valid credentials.** The [zero and recovery sequence](#sender-a-recovery-after-automatic-scale-to-zero) established login reuse without another QR. The delivery revision then replaced the pairing revision at zero. It requires a pre-existing configuration and credential file and exposes no pairing route. Both requests succeeded on the linked account. The operator saw `updated`. The supervisor compares the nonempty credential file's size and modification time before WAHA startup and at the outcome. At least one changed. This gives evidence of a write without disclosing credential bytes or attributing it to a particular post.
+
+WAHA Core 2026.11.1 NOWEB uses `/mnt/sender/noweb/default` on the dedicated 1 GiB Azure Files SMB share. The session configuration and vendor key files persist. The supervisor links only `noweb` into a fresh local runtime directory. SQLite metadata stays local and optional message history is disabled. The [synthetic share tests](#synthetic-noweb-on-azure-files) cover cross-process updates and the earlier failed file-lock approach. No credential, group name or message identifier belongs in this record.
+
+After the receipt, the [00:46:56 UTC sample](https://github.com/niobium-nz/intelliman/actions/runs/50195385671/job/154802939732) showed one delivery replica. [00:51:52](https://github.com/niobium-nz/intelliman/actions/runs/50196112330/job/154805454392) caught conflicting replica and revision counts. The [next workflow](https://github.com/niobium-nz/intelliman/actions/runs/50196273295/job/154805995723) failed during Azure sign-in. Neither establishes zero. At [00:53:43](https://github.com/niobium-nz/intelliman/actions/runs/50196384204/job/154806376599) management reads confirmed the delivery app still enabled with one active revision and zero replicas. These reads sent no application requests.
+
+[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50196470708/job/154807776300) rechecked zero and confirmed a new read-only revision at 00:57:15 UTC. Storage stayed bound to the supervisor. HTTPS health, anonymous denials and the sign-in challenge passed at 00:57:22. The operation preserved the trial reservation. The HTTPS checks woke the host. F05 requires a new zero observation on the separate private worker.
+
+### Runtime ownership during replacement
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) F04 · [Deployed supervisor](https://github.com/niobium-nz/intelliman/blob/99e4dd095f6312bf8ccaff4d9cff9c804674306a/scripts/poc/sender.cjs) · [Current supervisor](../../scripts/poc/sender.cjs)
+
+**F04 passed for a controlled idle replacement and independent process failure.** The following checks cover separate parts of the ownership requirement.
+
+| Scenario | Evidence and boundary |
+| --- | --- |
+| Linked sender in TEST | The [operator accessed the protected QR and status](#linked-azure-sender-and-test-destination). The [revision switch](#test-delivery-mode-deployed) verified zero old replicas and the new ready revision. The replacement could only start WAHA after creating the exclusive owner directory, checking its witness and verifying writes. [Successful delivery](#controlled-delivery-and-credential-update) confirms it acquired the existing session. This was a planned replacement at zero. |
+| Contention and crash on Azure Files | The [exclusive directory test](#synthetic-noweb-on-azure-files) refused a second owner. In the [two-job failure test](#dispatcher-failure-with-an-unpaired-waha-process), C# exited with code 137 while real unpaired WAHA stayed alive. A competitor could not take the claim. The disposable jobs also covered path and witness loss. |
+| Overlapping supervisor processes locally | Two isolated Docker tests on 18 December 2026 UTC loaded the original delivery script from #79 against the observer and then against the approval script from #82. Each used its own real .NET 10.0.16 Dispatcher process and Node 24.22.3 supervisor. The lab substituted the mount report, a local directory with disposable files and a loopback child simulating WAHA. |
+
+For each local test the successor served health, denied anonymous status and QR access and returned STARTING to an authorized status read. The first Dispatcher exited with code 137 and its HTTP port refused connections. The supervised child process survived. The first Dispatcher restarted against the same ownership record. The successor still had no child. After normal supervisor shutdown and child exit the successor acquired a different claim and reported WORKING. Moving the witness directory aside in one run and denying session writes in the other stopped the successor with exit code 1. Neither test accessed a linked account.
+
+These results address the minimum [runtime ownership requirement](../03_Delivery_Plan.md). The live account was never deliberately crashed or started twice. They establish no fencing guarantee under network partition or forced removal of a live claim. Loss of storage or uncertain exit can require manual intervention. Never clear an abandoned claim until the previous runtime is confirmed gone.
+
+### F05 queue isolation in TEST
+
+On 18 December 2026 UTC the [first inspection](https://github.com/niobium-nz/intelliman/actions/runs/50195477876/job/154803272807) saw empty queues and two enabled F06 apps with zero replicas. The [first pause](https://github.com/niobium-nz/intelliman/actions/runs/50195625436/job/154803783470) failed on a management read. A [fresh inspection](https://github.com/niobium-nz/intelliman/actions/runs/50195755694/job/154804248134) confirmed empty queues and both apps still running at zero. The [verified pause](https://github.com/niobium-nz/intelliman/actions/runs/50195892447/job/154804716406) then reported the synthetic Dispatcher stopped at 00:50:58 and the Preprocessor stopped at 00:51:11. No message was published. Leave both stopped during the paired experiment.
 
 ### Private destination resolution in the offline lab
 
@@ -378,7 +412,7 @@ On 17 December 2026 UTC an isolated control-plane simulation used the compiled A
 
 The published C# Server ran with the resulting synthetic operator settings on isolated loopback. Anonymous page, status, QR, preview and authorization requests returned 403. The inventory and immediate delivery routes returned 404. All seven responses were empty and marked `no-store`. The Dapr subscription route was absent. The lab used synthetic identities and no live issuer, session or Azure resource.
 
-**F02–F05 remain open.** The deployed delivery page is still required for the two-post observation. The approval workflow has not been run against Azure. The private operator, storage handoff, sole subscriber, broker and recipient observations are separate live requirements.
+This local check preceded the [two-post result](#controlled-delivery-and-credential-update). F05 still requires a separate single text approval, idle worker, independent broker observations and a recipient check.
 
 ### Paired component isolation
 
@@ -388,7 +422,7 @@ On 17 December 2026 UTC, a local simulation loaded the signed-off Linux Bicep 0.
 
 Offline tests also rejected active or draining F06 apps, an unexpected app or component, an active sender, delayed or dead-lettered messages, changed queue limits, a second direct receiver assignment and a component appearing during validation. F06 resume and publication refused the paired queue window. A missing publisher permission was reported separately. The tests did not grant it.
 
-The deployed sender, F06 hosts and access assignments were unchanged. The live trial still needs separate management, publisher, broker, callback and recipient evidence. F05 remains open.
+This simulation left the deployed sender, F06 hosts and access assignments unchanged. The live trial still needs separate management, publisher, broker, callback and recipient evidence. F05 remains open.
 
 ### Paired worker handoff
 
@@ -398,7 +432,7 @@ On 17 December 2026 UTC the handoff lab used the reviewed AppHost template, synt
 
 Timeouts at the worker update and at HTTPS restoration halted the operation. After inspection the two recovery paths restored the observer. Offline tests covered a lost response after a worker update, a wrong active revision, a stale UUID, active replicas, missing privileges, lost isolation, the wrong scaler and unexpected ingress. The workflow reads the control plane. It cannot attest to private consent or recipient observations.
 
-The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. F03–F05 remain open.
+The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. The live queue check remains open.
 
 ### Direct publisher rehearsal
 
@@ -476,7 +510,7 @@ On 16 December 2026 (New Zealand) the [storage test](../../scripts/poc/waha-auth
 | Loss of write access | Credential and key writes both rejected a read-only mount. A key removal returned without error while readback still found the key. The writable update later removed it. |
 | Diagnostic exposure | During recovery of a malformed synthetic fixture, the vendor error stream included its marker. The test intercepted the output in memory and recorded only the finding. |
 
-**F03 and F04 remain open.** A successful key-store call alone cannot confirm durable removal. Suppress raw vendor diagnostics at source, test failure and ownership loss on the actual share, and verify that valid credentials survive a full Azure restart. Do not link the sender until these storage and diagnostic risks have been addressed. The live reader has separate storage and disabled container logging.
+This early test left the storage and ownership questions open. The [Azure share tests](#synthetic-noweb-on-azure-files), [live update](#controlled-delivery-and-credential-update) and [runtime ownership checks](#runtime-ownership-during-replacement) document the subsequent findings. A successful key-store call alone cannot establish durable removal.
 
 ### Synthetic NOWEB on Azure Files
 
@@ -523,7 +557,7 @@ While the first Dispatcher was down, the second job still could not take the cla
 
 On 16 December 2026 (New Zealand), both manual Container Apps jobs passed trial `d21e595e-7738-46cb-b81b-c4a394f9b255`. The runner observed completion after 59.8 and 59.1 seconds respectively. These timings cover entire jobs. The first supervisor confirmed C# exit 137 and a refused HTTP connection. The same unpaired WAHA process survived. The competing job was refused twice, including while C# was down. After restart the Dispatcher observed `STOPPED`. Health checks passed during WAHA handoff. Anonymous QR requests were denied and no QR was issued.
 
-The first WAHA exited on loss of its disposable path and the successor exited on loss of its ownership record. Both jobs refused the abandoned claim. Azure Files remained online. The test killed a process inside a job. It did not evict a replica or roll out a revision. Keep F03 and F04 open for protected human access, actual credential writes, ownership through authenticated replacement and recovery from zero.
+The first WAHA exited on loss of its disposable path and the successor exited on loss of its ownership record. Both jobs refused the abandoned claim. Azure Files remained online. The test killed a process inside a job. It did not evict a replica or roll out a revision. The [linked replacement](#runtime-ownership-during-replacement) was checked separately.
 
 ### Local storage loss and runtime exit
 
@@ -540,7 +574,7 @@ The supervisor held an exclusive local file lock through child exit. It checked 
 
 Times run from fault injection through confirmed process exit. Both runtimes in each run refused a competing owner and had stdout and stderr connected to `/dev/null`. This keeps the vendor diagnostic from reaching either stream in the test. The supervisor used `SIGKILL`. No credential was being updated at termination.
 
-**F04 remains open.** These timings depend on the polling phase. Renaming a lock can allow a different inode to be opened before the old process exits. This test detects path loss and does not prove mutual exclusion across that interval, on Azure Files or during a network partition. Validate actual ownership loss, storage failure, recovery and protected operator access before linking the Azure sender. The lab has no deployment effect.
+**Earlier file-lock experiment.** These timings depend on the polling phase. Renaming a lock can allow a different inode to be opened before the old process exits. This test detects path loss and does not prove mutual exclusion across that interval, on Azure Files or during a network partition. See the [later directory claim tests](#runtime-ownership-during-replacement). The lab has no deployment effect.
 
 ### Protected session observation in the local lab
 
@@ -558,7 +592,7 @@ A separate network-isolated TEST Dispatcher experiment used ASP.NET 10.0.16, the
 
 [PR #50](https://github.com/niobium-nz/intelliman/pull/50) merged the [local incoming group check](../development/build-and-run.md#local-whatsapp-reader-check) as [`9e28986`](https://github.com/niobium-nz/intelliman/commit/9e289860baeab0934cbe09e145fbfd79668b9c2a). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49540322354) passed 27 policy and 125 application tests with 446/450 authored lines covered (99.11%). An offline server simulated WAHA HTTP and WebSocket events. The reader ignored messages from another group and its own account. Run `0c55aba8-a54b-46d5-b416-f3a2a3dda78b` produced two direct no-send events on local Dapr and Redis. The independent Azurite read matched the simulated photo.
 
-The simulated pair exercised the local pipeline without an authenticated group. The separate Azure sender, its storage and delivery remain open under F02–F05.
+The simulated pair exercised the local pipeline without an authenticated group. See the [later live sender trial](#controlled-delivery-and-credential-update) for the separate Azure account.
 
 ### Live TEST reader and local volume reuse
 
@@ -654,7 +688,7 @@ Azure data access, continuous polling, other Pages and WhatsApp delivery are out
 
 ## Remaining TEST run and decision
 
-1. Keep Reader B paused and retain the saved TEST selection. After [verified recovery](#sender-a-recovery-after-automatic-scale-to-zero), check the protected trial deployment and recheck group membership, posting permissions and owner-controlled administrators before any controlled post. Verify the outstanding runtime permissions for media and direct delivery separately.
-2. Complete F02–F04. For the joint F03/F05 run, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
+1. Keep Reader B paused. Preserve the current credentials, destination file and completed delivery reservation. Never replay the two posts. Verify the [scoped component and app isolation](../development/apphost.md#stage-the-paired-dapr-component) and temporary queue grant before the live F05 window. The controlled image used inline bytes. Verify Blob access separately before routing stored media.
+2. For F05 with the persisted sender, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
 3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
 4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.
