@@ -14,10 +14,18 @@ public sealed class SourceObservation
 
     public DateTimeOffset ObservedAt { get; init; }
 
+    public bool SkippedUnsupported { get; init; }
+
     public static (string Source, string Post) Identity(SourceIdentity source, string providerPostId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerPostId);
         return (source.SourceKey, SourceIdentity.Digest(providerPostId));
+    }
+
+    public static SourceObservation Skipped(SourceIdentity source, string providerPostId, DateTimeOffset observedAt)
+    {
+        (string key, string id) = Identity(source, providerPostId);
+        return new() { Source = key, Post = id, ObservedAt = observedAt.ToUniversalTime(), SkippedUnsupported = true };
     }
 
     public static SourceObservation For(RelayPost post)

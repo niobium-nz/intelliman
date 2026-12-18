@@ -80,6 +80,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
 
                 if (empty)
                 {
+                    await tracking.SkipUnsupportedAsync(page.Source, entry.Id, clock.GetUtcNow(), token);
                     continue;
                 }
 

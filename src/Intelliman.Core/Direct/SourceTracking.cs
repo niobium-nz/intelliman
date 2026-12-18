@@ -18,9 +18,14 @@ public sealed class SourceTracking(
         return await domain.TryGetEntityAsync(token) is not null;
     }
 
-    public async Task RecordAsync(RelayPost post, CancellationToken token)
+    public Task RecordAsync(RelayPost post, CancellationToken token)
+        => SaveAsync(SourceObservation.For(post), token);
+
+    public Task SkipUnsupportedAsync(SourceIdentity source, string providerPostId, DateTimeOffset now, CancellationToken token)
+        => SaveAsync(SourceObservation.Skipped(source, providerPostId, now), token);
+
+    private async Task SaveAsync(SourceObservation record, CancellationToken token)
     {
-        SourceObservation record = SourceObservation.For(post);
         ObservationDomain domain = await observations.GetAsync(record.Source, record.Post, cancellationToken: token);
         await domain.RecordAsync(record, token);
     }

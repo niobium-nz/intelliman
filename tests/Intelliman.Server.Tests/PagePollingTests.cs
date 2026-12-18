@@ -123,10 +123,10 @@ public sealed class PagePollingTests
         Assert.AreEqual(new PagePollResult(2, 1, 0, 2, 1), first);
         PagePoller next = app.Services.GetRequiredService<PagePoller>();
         PagePollResult second = await next.PollAsync(Selection, 2, default);
-        Assert.AreEqual(new PagePollResult(2, 0, 1, 1, 1), second);
+        Assert.AreEqual(new PagePollResult(2, 0, 2, 0, 1), second);
         Assert.AreEqual(2, source.Photos);
         Assert.AreEqual(2, files.Count);
-        Assert.AreEqual(2, tables.Count);
+        Assert.AreEqual(3, tables.Count);
         DispatchPostCommand command = sink.Messages.Single();
         Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
         Assert.AreEqual("caption 🌿", command.Post.Text);
@@ -161,7 +161,7 @@ public sealed class PagePollingTests
         else
         {
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(8));
-            while (tables.Count < 2)
+            while (tables.Count < 3)
             {
                 await Task.Delay(20, deadline.Token);
             }
@@ -349,5 +349,37 @@ public sealed class PagePollingTests
 
         public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
             => reader.DownloadAsync(photo, cancellationToken);
+    }
+
+    [TestMethod]
+    public async Task VideoOnlyObservationBecomesAKnownBoundaryOnTheNextPoll()
+    {
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink);
+        FacebookPublication video = new("video", Selection.StartUtc, Page, "", [], true);
+        FacebookPublication old = new("old", Selection.StartUtc.AddSeconds(-1), Page, "past", [], false);
+        FacebookPublication current = new("new", Selection.StartUtc.AddHours(1), Page, "current", [], false);
+        PagePoller Poller(params FacebookPublication[] posts)
+            => new(new Timeline(posts), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+                app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
+        PagePollResult first = await Poller(video, old).PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 0, 0, 1, 0), first);
+        PagePollResult next = await Poller(current, video, old).PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 1, 1, 0, 0), next);
+        Assert.AreEqual("new", sink.Messages.Single().Post.ProviderPostId);
+        Assert.AreEqual(3, tables.Count);
+    }
+
+    private sealed class Timeline(FacebookPublication[] posts) : IFacebookPageReader
+    {
+        public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+            => posts.Select(p => new FacebookPostBatch(Selection.PageId, [p], true)).ToAsyncEnumerable();
+
+        public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
+            => throw new AssertFailedException("Unexpected media read.");
     }
 }
