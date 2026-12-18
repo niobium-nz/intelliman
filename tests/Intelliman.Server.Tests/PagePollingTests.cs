@@ -17,7 +17,7 @@ using Niobium.Messaging.Dapr;
 namespace Intelliman.Server.Tests;
 
 [TestClass]
-public sealed class PagePollingTests
+public sealed partial class PagePollingTests
 {
     private const string Page = "https://www.facebook.com/Example/";
     private const string Watch = "Intelliman:Watchers:FacebookPage:";
