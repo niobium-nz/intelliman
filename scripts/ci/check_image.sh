@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # IM-103 and IM-107. Check one local image without exposing ports or contacting providers.
 set -euo pipefail
-image=${1:?Pass the local Server image reference}
-docker image inspect "$image" | jq -e '
-  .[0] | .Os == "linux" and .Architecture == "amd64"
-  and (.Config.User | test("^[1-9][0-9]*$"))
-' >/dev/null
+# Pin local tag inputs once too. Use this immutable ID for every profile.
+image=$(docker image inspect "${1:?Pass the local Server image reference}" | jq -er '
+  select(length == 1) | .[0]
+  | select(.Os == "linux" and .Architecture == "amd64"
+           and (.Config.User | test("^[1-9][0-9]*$")))
+  | .Id | select(test("^sha256:[0-9a-f]{64}$"))
+') || {
+    echo "Expected one non-root Linux AMD64 image with a local image ID." >&2
+    exit 1
+}
 
 container=
 stop_role() {
