@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   stage:
-    name: Stage stopped TEST profiles on native Linux
+    name: Verify TEST staging and offline startup on native Linux
     if: github.repository == 'niobium-nz/intelliman'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -56,7 +56,7 @@ jobs:
           sudo install -o root -g root -m 0755 "$tools/podman" /usr/bin/podman
           cmp "$tools/podman" /usr/bin/podman
           podman --version
-      - name: Verify Dapr and stage the public candidate without starting any service
+      - name: Verify stopped staging and rehearse startup only in separate network-disabled pods
         env:
           EDGE_RUNNER: ${{ runner.environment }}
         run: |

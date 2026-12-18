@@ -1,4 +1,5 @@
 """IM-111 (#17). Stage the published TEST package on an empty GitHub-hosted runner."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -8,6 +9,8 @@ import re
 import secrets
 import subprocess
 import sys
+import time
+import uuid
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "direct" / "edge" / "stage_edge.py"
@@ -83,9 +86,147 @@ def check_profile(profile):
     return owner
 
 
-def install_secrets(names):
+def private_settings():
+    return json.dumps({"Intelliman": {
+        "ConfigurationVersion": "isolated-v1",
+        "Watchers": {
+            "WhatsApp": {"AccountAlias": "reader", "Sources": {"inbox": {"GroupId": "111@g.us"}}},
+            "FacebookPage": {"Backend": "ScrapeCreatorsPublic",
+                             "Polling": {"IntervalSeconds": 600, "BatchLimit": 1, "TimeoutSeconds": 2},
+                             "Sources": {"example": {"PageId": "125", "StartUtc": "2026-01-01T00:00:00Z"}}}
+        },
+        "Routes": {"WhatsApp": {"group": {"SourceId": "inbox", "Destinations": ["north"]}},
+                   "FacebookPage": {"pages": {"SourceId": "example", "Destinations": ["north"]}}}
+    }})
+
+
+def isolated_containers(owner, profile):
+    pod = inspect("pod", POD)
+    require(pod["Id"] == owner, "Pod changed during inspection.")
+    infra = pod["InfraContainerID"]
+    parent = inspect("container", infra)
+    check_stopped(parent, owner)
+    require(parent["HostConfig"]["NetworkMode"] == "none",
+            "Refusing to start a fixture with network access.")
+    roles = ["dapr", "server"] if profile == "pages" else ["dapr", "reader", "server"]
+    ids = {}
+    for role in roles:
+        row = inspect("container", POD + "-" + role)
+        check_stopped(row, owner)
+        require(row["HostConfig"]["NetworkMode"] == "container:" + infra
+                and re.fullmatch("[a-f0-9]{64}", row["Id"]), "Expected shared offline networking.")
+        ids[role] = row["Id"]
+    return ids
+
+
+def get(container, port, path):
+    # Run requests on loopback inside the pod. Never print replies or process environments.
+    response = podman("exec", container, "timeout", "6", "bash", "-ec", r"""
+        exec 3<>/dev/tcp/127.0.0.1/"$1"
+        printf 'GET /%s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$2" >&3
+        cat <&3
+    """, "probe", str(port), path)
+    headers, _, body = response.partition("\n\n")
+    return int(headers.split()[1]), body
+
+
+def wait_ready(container, label, probe):
+    for _ in range(30):
+        require(inspect("container", container)["State"]["Running"], f"{label} exited before readiness.")
+        try:
+            if probe():
+                return
+        except subprocess.CalledProcessError:
+            pass  # Only retry an observation, never a start or configuration change.
+        time.sleep(1)
+    raise RuntimeError(f"{label} did not report the expected state.")
+
+
+def check_dapr(container):
+    status, body = get(container, 3500, "v1.0/metadata")
+    if status != 200:
+        return False
+    metadata = json.loads(body)
+    return (metadata["id"] == POD
+            and any(c["name"] == "intelliman-edge-queues" and c["type"] == "pubsub.azure.servicebus.queues"
+                    for c in metadata["components"])
+            and get(container, 3500, "v1.0/healthz/outbound")[0] == 204)
+
+
+def check_reader(container, key):
+    # No session creation, sign-in, QR or send API. Supply the disposable key on stdin.
+    result = podman("exec", "-i", container, "node", "-e", """
+        const key = require('node:fs').readFileSync(0, 'utf8');
+        async function get(path) {
+            const response = await fetch('http://127.0.0.1:3000/api/' + path,
+                {headers: {'X-Api-Key':key}, signal:AbortSignal.timeout(3000), redirect:'error'});
+            if (!response.ok) throw Error();
+            return response.json();
+        }
+        (async () => {
+            const info = await get('server/version');
+            const sessions = await get('sessions?all=true');
+            console.log(info.engine === 'NOWEB' && info.version === '2026.11.1'
+                        && Array.isArray(sessions) && sessions.length === 0 ? 'empty' : 'unexpected');
+        })().catch(() => process.exit(1));
+    """, data=key)
+    require(result == "empty", "Unexpected reader runtime or session.")
+    return True
+
+
+def check_volume(container, marker, first):
+    # A second lock attempt must lose to the reader process. The marker is not a credential.
+    podman("exec", container, "sh", "-ec", """
+        cd /app/.sessions
+        rc=0
+        flock --nonblock --conflict-exit-code 73 .owner true || rc=$?
+        test "$rc" = 73
+        if [ "$2" = first ]; then
+            set -C
+            printf %s "$1" > .im111
+        fi
+        test "$(cat .im111)" = "$1"
+    """, "volume", marker, "first" if first else "again")
+
+
+def exercise(binary, profile, created, key, marker):
+    print(f"Checking offline TEST {profile} startup.", flush=True)
+    edge.stage("TEST", profile, IMAGE, binary, offline=True)
+    owner = check_profile(profile)
+    ids = isolated_containers(owner, profile)
+    require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected volume replacement.")
+    for role, container in ids.items():
+        print(f"Starting isolated {role}.", flush=True)
+        podman("start", container)
+        if role == "dapr":
+            wait_ready(container, role, lambda: check_dapr(container))
+        elif role == "reader":
+            wait_ready(container, role, lambda: check_reader(container, key))
+            check_volume(container, marker, profile == "reader")
+        else:
+            wait_ready(container, role, lambda: get(container, 8080, "alive")[0] == 200)
+    server = ids["server"]
+    reader = "reader" in ids
+    require(get(server, 8080, "health")[0] == (503 if reader else 200)
+            and get(server, 8080, "events/whatsapp/reader")[0] == (405 if reader else 404)
+            and check_dapr(server), "Unexpected Edge or Dapr state.")
+    if reader:
+        check_reader(ids["reader"], key)
+    for role in ("reader", "server", "dapr"):
+        if role in ids:
+            podman("stop", "--time", "15", ids[role])
+            require(not inspect("container", ids[role])["State"]["Running"], "Failed to stop fixture.")
+    podman("pod", "stop", owner)
+    podman("pod", "rm", owner)
+    print(f"PASS - offline {profile} pod, queue component, reader policy and shutdown.", flush=True)
+
+
+def install_secrets(names, **fixed):
     for name in names:
-        podman("secret", "create", POD + "-" + name, "-", data=secrets.token_hex(32))
+        value = str(uuid.uuid4()) if name.endswith(("-tenant", "-client")) else secrets.token_hex(32)
+        podman("secret", "create", POD + "-" + name, "-", data=value)
+    for name, value in fixed.items():
+        podman("secret", "create", POD + "-" + name, "-", data=value)
 
 
 def run(binary):
@@ -101,8 +242,8 @@ def run(binary):
     edge.checked_binary(binary)
     print("Preparing the Server image and synthetic settings.", flush=True)
     podman("pull", IMAGE)
-    install_secrets(["settings", "storage-tenant", "storage-client", "storage-key",
-                     "bus-tenant", "bus-client", "bus-key", "pages-key"])
+    install_secrets(["storage-tenant", "storage-client", "storage-key",
+                     "bus-tenant", "bus-client", "bus-key", "pages-key"], settings=private_settings())
     edge.stage("TEST", "pages", IMAGE, binary)
     first = check_profile("pages")
     require(not podman("volume", "ls", "--quiet"), "Pages unexpectedly created a volume.")
@@ -110,7 +251,9 @@ def run(binary):
     podman("pod", "rm", first)
     print("Preparing the pinned reader image and an empty synthetic volume.", flush=True)
     podman("pull", edge.WAHA)
-    install_secrets(["reader-key", "reader-key-hash", "reader-hook", "reader-operator"])
+    key = secrets.token_hex(32)
+    install_secrets(["reader-hook", "reader-operator"],
+                    **{"reader-key": key, "reader-key-hash": "sha512:" + hashlib.sha512(key.encode()).hexdigest()})
     podman("volume", "create", VOLUME)
     created = inspect("volume", VOLUME)["CreatedAt"]
     for profile in ("reader", "both"):
@@ -119,9 +262,12 @@ def run(binary):
         require(current != first and inspect("volume", VOLUME)["CreatedAt"] == created,
                 "Reader volume changed during staging.")
         print(f"PASS - stopped {profile} pod, isolated original synthetic reader volume.", flush=True)
-        if profile == "reader":
-            podman("pod", "rm", current)
-    print("PASS - no service started. The runner owns all disposable fixtures.")
+        podman("pod", "rm", current)
+    print("PASS - no service started in any staged networked pod.", flush=True)
+    marker = secrets.token_hex(16)
+    for profile in ("pages", "reader", "both"):
+        exercise(binary, profile, created, key, marker)
+    print("PASS - isolated volume reuse and exclusive ownership. No account or external connection.")
 
 
 if __name__ == "__main__":
@@ -139,7 +285,7 @@ if __name__ == "__main__":
         if error.cmd[2] == "create":
             print("Container creation failed at", next((name for name in ("server", "dapr", "reader")
                                                     if POD + "-" + name in error.cmd), "unknown role"))
-        sys.exit("Stopped during native staging. No activation or retry requested.")
+        sys.exit("Stopped during native checks. No further fixture requested.")
     except RuntimeError as error:
         sys.exit(str(error))
     except Exception as error:

@@ -32,7 +32,9 @@ def checked_binary(path):
     return path.resolve()
 
 
-def stage(environment, profile, image, daprd):
+def stage(environment, profile, image, daprd, *, offline=False):
+    if offline and environment != "TEST":
+        raise ValueError("Offline rehearsal requires TEST.")
     if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "both"):
         raise ValueError("Choose one environment and watcher profile.")
     if not re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", image):
@@ -65,7 +67,8 @@ def stage(environment, profile, image, daprd):
 
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
-    podman("pod", "create", "--name", pod, "--share=net", "--network=pasta:-t,none,-u,none,-T,none,-U,none")
+    network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
+    podman("pod", "create", "--name", pod, "--share=net", "--network=" + network)
     create = ["create", "--pod", pod, *COMMON]
     podman(*create, "--name", pod + "-dapr", "--user=1654:1654",
            "--volume", f"{binary}:/opt/daprd:ro",
