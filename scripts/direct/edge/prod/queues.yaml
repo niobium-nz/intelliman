@@ -8,12 +8,8 @@ spec:
   metadata:
     - name: namespaceName
       value: "intelliman-sb-prod.servicebus.windows.net"
-    - name: azureTenantId
-      envRef: EDGE_TENANT
-    - name: azureClientId
-      envRef: EDGE_CLIENT
-    - name: azureClientSecret
-      envRef: EDGE_CREDENTIAL
+    - name: azureAuthMethods
+      value: "workloadidentity"
     - name: disableEntityManagement
       value: "true"
     - name: allowedTopics
