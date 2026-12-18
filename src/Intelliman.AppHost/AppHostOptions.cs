@@ -11,6 +11,7 @@ internal sealed record AppHostOptions(
     bool IncludeTestSender = false,
     bool IncludeDirectState = false,
     bool IncludeDirectWorker = false,
+    bool IncludeEdgeIdentities = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -27,6 +28,7 @@ internal sealed record AppHostOptions(
         bool includeTestSender = false;
         bool includeDirectState = false;
         bool includeDirectWorker = false;
+        bool includeEdgeIdentities = false;
 
         if (arguments is ["--help"])
         {
@@ -72,12 +74,22 @@ internal sealed record AppHostOptions(
                 case "--include-test-sender":
                     includeTestSender = true;
                     break;
+                case "--include-edge-identities":
+                    includeEdgeIdentities = true;
+                    break;
                 case "--include-direct-worker":
                     includeDirectWorker = true;
                     break;
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
+        }
+
+        if (includeEdgeIdentities && (exportDirectory is null || includeDirectState || includeDirectWorker
+            || includePreprocessor || includeTestHosting || includeTestFiles || includeTestSender
+            || prefix != "intelliman" || location != "westus2"))
+        {
+            throw new ArgumentException("Use --include-edge-identities alone for a dedicated intelliman export in westus2.");
         }
 
         if (includeDirectWorker && (exportDirectory is null || includeDirectState || includePreprocessor || includeTestHosting
@@ -138,7 +150,7 @@ internal sealed record AppHostOptions(
         }
 
         string destination = Path.GetFullPath(exportDirectory);
-        if (includeDirectWorker || includeDirectState)
+        if (includeDirectWorker || includeDirectState || includeEdgeIdentities)
         {
             if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
             {
@@ -146,7 +158,8 @@ internal sealed record AppHostOptions(
             }
         }
         else if (new[] { "intelliman-direct.bicep", "intelliman-direct.json", "direct-guard.cjs",
-            "intelliman-state.bicep", "intelliman-state.json" }.Any(name => File.Exists(Path.Combine(destination, name))))
+            "intelliman-state.bicep", "intelliman-state.json", "intelliman-edge-identities.bicep",
+            "intelliman-edge-identities.json" }.Any(name => File.Exists(Path.Combine(destination, name))))
         {
             throw new ArgumentException("Keep existing Direct export artifacts isolated.");
         }
@@ -176,7 +189,7 @@ internal sealed record AppHostOptions(
         }
 
         return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting,
-            includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker);
+            includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker, includeEdgeIdentities);
     }
 
     private static string ReadValue(string[] arguments, ref int index)
