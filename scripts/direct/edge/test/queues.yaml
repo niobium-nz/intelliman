@@ -1,0 +1,22 @@
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: intelliman-edge-queues
+spec:
+  type: pubsub.azure.servicebus.queues
+  version: v1
+  metadata:
+    - name: namespaceName
+      value: "intelliman-sb-test.servicebus.windows.net"
+    - name: azureTenantId
+      envRef: EDGE_TENANT
+    - name: azureClientId
+      envRef: EDGE_CLIENT
+    - name: azureClientSecret
+      envRef: EDGE_CREDENTIAL
+    - name: disableEntityManagement
+      value: "true"
+    - name: allowedTopics
+      value: dispatchpostcommand
+scopes:
+  - intelliman-edge-test
