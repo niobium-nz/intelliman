@@ -1,0 +1,385 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Direct;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Database.StorageTable;
+using Niobium.Facebook;
+using Niobium.Facebook.ScrapeCreators;
+using Niobium.File;
+using Niobium.Messaging.Dapr;
+
+namespace Intelliman.Server.Tests;
+
+[TestClass]
+public sealed class PagePollingTests
+{
+    private const string Page = "https://www.facebook.com/Example/";
+    private const string Watch = "Intelliman:Watchers:FacebookPage:";
+    private static readonly PageSelection Selection = new("page", "125", Page, DateTimeOffset.Parse("2025-01-01T00:00:00Z"));
+
+    private static Dictionary<string, string?> Settings() => new()
+    {
+        ["Intelliman:Role"] = "Edge",
+        ["Intelliman:Environment"] = "TEST",
+        ["Intelliman:Direct:Enabled"] = "true",
+        ["Intelliman:Storage:Media"] = "https://exampletest.blob.core.windows.net",
+        ["Intelliman:Storage:ApplicationState"] = "https://exampletest.table.core.windows.net",
+        ["Intelliman:Dapr:PubSubName"] = "local-only",
+        ["Intelliman:ConfigurationVersion"] = "v1",
+        ["Intelliman:Routes:FacebookPage:pages:SourceId"] = "page",
+        ["Intelliman:Routes:FacebookPage:pages:Destinations:0"] = "no-send",
+        [Watch + "Enabled"] = "true",
+        [Watch + "Backend"] = "ScrapeCreatorsPublic",
+        [Watch + "Polling:Enabled"] = "true",
+        [Watch + "Polling:IntervalSeconds"] = "300",
+        [Watch + "Polling:TimeoutSeconds"] = "15",
+        [Watch + "Polling:BatchLimit"] = "3",
+        [Watch + "Sources:page:PageId"] = "125",
+        [Watch + "Sources:page:Url"] = Page,
+        [Watch + "Sources:page:StartUtc"] = "2025-01-01T00:00:00Z",
+        ["SCRAPECREATORS_API_KEY"] = "synthetic"
+    };
+
+    private sealed class Sink(bool fail = false) : IDaprQueuePublisher<DispatchPostCommand>
+    {
+        public List<DispatchPostCommand> Messages { get; } = [];
+        public TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task PublishAsync(DispatchPostCommand message, CancellationToken cancellationToken)
+        {
+            Messages.Add(message);
+            Submitted.TrySetResult();
+            return fail ? Task.FromException(new IOException("synthetic")) : Task.CompletedTask;
+        }
+    }
+
+    private sealed class Provider(bool badPhoto = false) : DelegatingHandler
+    {
+        public int Photos { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Uri uri = request.RequestUri!;
+            if (uri.Host == "photos.fbcdn.net")
+            {
+                Photos++;
+                byte last = uri.AbsolutePath == "/a" ? (byte)1 : (byte)2;
+                ByteArrayContent image = new([255, 216, 255, last]);
+                image.Headers.ContentType = new(badPhoto && last == 2 ? "text/html" : "image/jpeg");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
+            }
+
+            Assert.AreEqual("api.scrapecreators.com", uri.Host);
+            var author = new { id = "125" };
+            const string time = "2025-01-01T00:00:00Z";
+            object payload = uri.AbsolutePath.EndsWith("/profile", StringComparison.Ordinal)
+                ? new { success = true, id = "125", isBusinessPageActive = true, url = Page }
+                : uri.Query.Contains("cursor=", StringComparison.Ordinal)
+                    ? new { success = true, posts = new object[] {
+                        new { author, id = "before", parent_publication_time = "2024-12-31T23:59:59Z", url = Page, text = "before" },
+                        new { author, id = "album", parent_publication_time = time, url = Page, text = "caption 🌿",
+                            images = new[] { "https://photos.fbcdn.net/a", "https://photos.fbcdn.net/b" }, videoDetails = new { sdUrl = "excluded" } },
+                        new { author, id = "unknown", url = Page, text = "unverified" },
+                        new { author, id = "preview", parent_publication_time = time, url = Page, link_attachment = new { url = Page } }
+                    } }
+                    : new { success = true, cursor = "next", posts = new object[] { new { author = new { id = "other" } } } };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(payload) });
+        }
+    }
+
+    private static WebApplicationFactory<Program> Create(ScaffoldServerFactory factory, Provider provider,
+        DirectHostTests.TableTransport tables, MemoryFiles files, Sink sink, bool background = false)
+        => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
+            services.AddSingleton<IAzureTableClientFactory>(tables);
+            services.AddSingleton<IFileService>(files);
+            services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            if (!background)
+            {
+                ServiceDescriptor worker = services.Single(d => d.ServiceType == typeof(IHostedService)
+                    && d.ImplementationType?.Name == "PageWatcher");
+                services.Remove(worker);
+            }
+        }));
+
+    [TestMethod]
+    public async Task FreshPollFollowsEmptyFilteredBatchAndSuppressesRepeatedPhotos()
+    {
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink);
+        PagePoller poller = app.Services.GetRequiredService<PagePoller>();
+        PagePollResult first = await poller.PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 1, 0, 2, 1), first);
+        PagePoller next = app.Services.GetRequiredService<PagePoller>();
+        PagePollResult second = await next.PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 0, 2, 0, 1), second);
+        Assert.AreEqual(2, source.Photos);
+        Assert.AreEqual(2, files.Count);
+        Assert.AreEqual(3, tables.Count);
+        DispatchPostCommand command = sink.Messages.Single();
+        Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
+        Assert.AreEqual("caption 🌿", command.Post.Text);
+        Assert.AreEqual(Selection.Source, command.Post.Source);
+        Assert.AreEqual(Selection.StartUtc, command.Post.CreatedAt);
+        Assert.HasCount(2, command.Post.Media);
+        Assert.DoesNotContain("fbcdn.net", JsonSerializer.Serialize(command));
+        Assert.DoesNotContain("synthetic", JsonSerializer.Serialize(command));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HostedPageWatcherHasNoWhatsAppDependency(bool fail)
+    {
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new(fail);
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink, background: true);
+        using HttpClient client = app.CreateClient();
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+        await sink.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        BackgroundService worker = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
+            .Single(service => service.GetType().Name == "PageWatcher");
+        if (fail)
+        {
+            await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.AreEqual(0, tables.Count);
+        }
+        else
+        {
+            using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(8));
+            while (tables.Count < 3)
+            {
+                await Task.Delay(20, deadline.Token);
+            }
+        }
+        Assert.HasCount(1, sink.Messages);
+    }
+
+    [TestMethod]
+    [DataRow("source")]
+    [DataRow("limit")]
+    [DataRow("album")]
+    [DataRow("publish")]
+    public async Task NoProgressAfterIncompleteOrUncertainHandoff(string failure)
+    {
+        using Provider source = new(failure == "album");
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new(failure == "publish");
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink);
+        PagePoller poller = app.Services.GetRequiredService<PagePoller>();
+        PageSelection page = failure == "source" ? new("page", "999", Page, Selection.StartUtc) : Selection;
+        Task<PagePollResult> Poll() => poller.PollAsync(page, failure == "limit" ? 1 : 2, default);
+        if (failure == "album")
+        {
+            await Assert.ThrowsAsync<FacebookReadException>(Poll);
+        }
+        else if (failure == "publish")
+        {
+            await Assert.ThrowsAsync<IOException>(Poll);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Poll);
+        }
+
+        Assert.AreEqual(0, tables.Count);
+        Assert.HasCount(failure == "publish" ? 1 : 0, sink.Messages);
+    }
+
+    [TestMethod]
+    [DataRow("Sources:page:StartUtc", "2025-01-01")]
+    [DataRow("Sources:page:Url", "https://elsewhere.example/")]
+    [DataRow("Sources:missing:PageId", "125")]
+    [DataRow("Backend", "Other")]
+    [DataRow("Polling:BatchLimit", "0")]
+    [DataRow("Polling:TimeoutSeconds", "0")]
+    public async Task InvalidPageSelectionStopsBeforeStarting(string field, string value)
+    {
+        var settings = Settings();
+        settings[Watch + field] = value;
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task EverySourceNeedsAUniqueVerifiedPage(bool duplicate)
+    {
+        var settings = Settings();
+        settings["Intelliman:Routes:FacebookPage:news:SourceId"] = "second";
+        settings["Intelliman:Routes:FacebookPage:news:Destinations:0"] = "no-send";
+        if (duplicate)
+        {
+            settings[Watch + "Sources:second:PageId"] = "125";
+            settings[Watch + "Sources:second:StartUtc"] = "2025-01-01T00:00:00Z";
+        }
+
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    public void RejectUnpinnedSourceOrMissingBoundary()
+    {
+        Assert.Throws<ArgumentException>(() => new PageSelection("page", "unknown", Page, Selection.StartUtc));
+        Assert.Throws<ArgumentException>(() => new PageSelection("page", "125", Page, default));
+        Assert.AreEqual("125", new PageSelection("page", "125", null, Selection.StartUtc).Address);
+    }
+
+    // The real reader is selected only by the protected manual TEST job. Synthetic CI
+    // exercises the same bounded input and local handoff without an API credential.
+    [TestMethod]
+    public async Task CheckPublicReaderAsync()
+    {
+        string? resultPath = Environment.GetEnvironmentVariable("INTELLIMAN_TEST_PAGE_RESULT");
+        bool live = resultPath != null;
+        if (live && (Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "niobium-nz/intelliman"
+            || Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main"
+            || Environment.GetEnvironmentVariable("GITHUB_REF_PROTECTED") != "true"
+            || Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_dispatch"))
+        {
+            throw new InvalidOperationException("Manual TEST workflow required.");
+        }
+
+        void Stage(string name)
+        {
+            if (resultPath != null)
+            {
+                File.WriteAllText(resultPath, "Stage " + name);
+            }
+        }
+
+        Stage("identity");
+        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(2));
+        CancellationToken token = timeout.Token;
+        using Provider synthetic = new();
+        ServiceCollection services = new();
+        string key = live ? Environment.GetEnvironmentVariable("SCRAPECREATORS_API_KEY") ?? "" : "synthetic";
+        services.AddScrapeCreatorsFacebook(key);
+        if (!live)
+        {
+            services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => synthetic);
+        }
+
+        await using ServiceProvider host = services.BuildServiceProvider();
+        IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+        string address = live ? "https://www.facebook.com/CheckpointNZ/" : Page;
+        await using var stream = reader.ReadAsync(address, token).GetAsyncEnumerator(token);
+        Assert.IsTrue(await stream.MoveNextAsync());
+        FacebookPostBatch first = stream.Current;
+        Stage("pagination");
+        Assert.IsTrue(first.HasMore && await stream.MoveNextAsync());
+        FacebookPostBatch next = stream.Current;
+        Assert.AreEqual(first.PageId, next.PageId);
+        Assert.IsTrue(next.Posts.Any(p => first.Posts.All(previous => previous.Id != p.Id)));
+        Stage("repeat");
+        FacebookPostBatch repeat = await reader.ReadAsync(address, token).FirstAsync(token);
+        Assert.AreEqual(first.PageId, repeat.PageId);
+        if (live)
+        {
+            Assert.IsTrue(first.Posts.Any(p => repeat.Posts.Any(candidate => candidate.Id == p.Id)));
+        }
+
+        Stage("media");
+        // Bound the TEST sample to these two public batches. Cursor ownership stays
+        // with the actual adapter. No cloud queue, storage account or WAHA client.
+        FacebookPublication[] eligible = first.Posts.Concat(next.Posts)
+            .Where(p => p.Photos.Count > 0 || !string.IsNullOrWhiteSpace(p.Text)).DistinctBy(p => p.Id).ToArray();
+        int count = eligible.Sum(p => p.Photos.Count);
+        Assert.IsTrue(count is >= 1 and <= 12);
+        using DirectHostTests.TableTransport table = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        using Provider unused = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, unused, table, files, sink);
+        IServiceProvider dependencies = app.Services;
+        PageSelection selection = new("page", first.PageId, address, eligible.Min(p => p.PublishedAt));
+        Sample sample = new(reader, first, next);
+        PagePoller poller = new(sample, dependencies.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+            dependencies.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
+        Stage("handoff");
+        PagePollResult initial = await poller.PollAsync(selection, 2, token);
+        Assert.AreEqual(eligible.Length, initial.Published);
+        PagePollResult repeated = await poller.PollAsync(selection, 2, token);
+        Assert.AreEqual(0, repeated.Published);
+        Stage("verification");
+        Assert.AreEqual(eligible.Length, sink.Messages.Count);
+        foreach (DispatchPostCommand command in sink.Messages)
+        {
+            FacebookPublication original = eligible.Single(p => p.Id == command.Post.ProviderPostId);
+            Assert.AreEqual(original.Text, command.Post.Text);
+            Assert.AreEqual(original.PublishedAt, command.Post.CreatedAt);
+            Assert.AreEqual(original.Photos.Count, command.Post.Media.Count);
+            Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
+            foreach (MediaReference media in command.Post.Media)
+            {
+                await new ImageReader(files).ReadAsync(media, token);
+            }
+        }
+
+        if (resultPath != null)
+        {
+            File.WriteAllText(resultPath, $"PASS batches=2 posts={eligible.Length} photos={count} largestAlbum={eligible.Max(p => p.Photos.Count)} unverified={initial.UnverifiedTimes}");
+        }
+    }
+
+    private sealed class Sample(IFacebookPageReader reader, FacebookPostBatch first, FacebookPostBatch next)
+        : IFacebookPageReader
+    {
+        public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+            => new[] { first, new FacebookPostBatch(next.PageId, next.Posts, false, next.UnverifiedTimes) }.ToAsyncEnumerable();
+
+        public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
+            => reader.DownloadAsync(photo, cancellationToken);
+    }
+
+    [TestMethod]
+    public async Task VideoOnlyObservationBecomesAKnownBoundaryOnTheNextPoll()
+    {
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink);
+        FacebookPublication video = new("video", Selection.StartUtc, Page, "", [], true);
+        FacebookPublication old = new("old", Selection.StartUtc.AddSeconds(-1), Page, "past", [], false);
+        FacebookPublication current = new("new", Selection.StartUtc.AddHours(1), Page, "current", [], false);
+        PagePoller Poller(params FacebookPublication[] posts)
+            => new(new Timeline(posts), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+                app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
+        PagePollResult first = await Poller(video, old).PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 0, 0, 1, 0), first);
+        PagePollResult next = await Poller(current, video, old).PollAsync(Selection, 2, default);
+        Assert.AreEqual(new PagePollResult(2, 1, 1, 0, 0), next);
+        Assert.AreEqual("new", sink.Messages.Single().Post.ProviderPostId);
+        Assert.AreEqual(3, tables.Count);
+    }
+
+    private sealed class Timeline(FacebookPublication[] posts) : IFacebookPageReader
+    {
+        public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+            => posts.Select(p => new FacebookPostBatch(Selection.PageId, [p], true)).ToAsyncEnumerable();
+
+        public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
+            => throw new AssertFailedException("Unexpected media read.");
+    }
+}

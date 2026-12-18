@@ -80,6 +80,10 @@ internal static class DirectComposition
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
         services.AddDomain<PollDomain, FacebookPollProgress>();
         services.AddTransient<SourceTracking>();
+        if (profile.FacebookPageWatcherConfigured)
+        {
+            builder.AddPagePolling(routes);
+        }
         return true;
     }
 

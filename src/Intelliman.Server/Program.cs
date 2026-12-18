@@ -7,12 +7,14 @@ using OpenTelemetry.Instrumentation.Http;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
-// WAHA file paths carry private message identifiers. Keep them out of HTTP traces.
+// Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.
 builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
 {
     Func<HttpRequestMessage, bool>? previous = options.FilterHttpRequestMessage;
     options.FilterHttpRequestMessage = request =>
-        !(request.RequestUri is { IsLoopback: true } && request.Headers.Contains("X-Api-Key"))
+        !request.Headers.Contains("X-Api-Key")
+        && request.RequestUri?.IdnHost != "api.scrapecreators.com"
+        && request.RequestUri?.IdnHost.EndsWith(".fbcdn.net", StringComparison.Ordinal) != true
         && (previous?.Invoke(request) ?? true);
 });
 static HostProfile ReadProfile(IConfiguration configuration)
@@ -75,6 +77,7 @@ if (!direct)
     }
 }
 
+bool polling = app.Services.GetService<PageSchedule>() is not null;
 if (app.Environment.IsDevelopment())
 {
     app.MapGet("/scaffold", () => new
@@ -89,12 +92,13 @@ if (app.Environment.IsDevelopment())
             WhatsApp = profile.WhatsAppWatcherConfigured,
             FacebookPage = profile.FacebookPageWatcherConfigured
         },
-        ActiveIntegrations = Array.Empty<string>()
+        ActiveIntegrations = polling ? ["FacebookPage"] : Array.Empty<string>()
     });
 }
 
 app.Logger.LogInformation(
-    direct ? "intelliman Direct storage and routing configured for {Role} in {Environment}. Provider workers remain inactive."
+    polling ? "intelliman Page watcher starting for {Role} in {Environment}."
+    : direct ? "intelliman Direct storage and routing configured for {Role} in {Environment}. Provider workers remain inactive."
     : "intelliman scaffold started for {Role} in {Environment}. External integrations are not implemented or active in this scaffold.",
     profile.Role,
     profile.Environment);

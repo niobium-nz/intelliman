@@ -1,0 +1,52 @@
+name: Direct public Page check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intelliman-facebook-observation
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Check the published public reader without a live destination
+    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    environment: test
+    timeout-minutes: 10
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Verify the isolated application path
+        run: |
+          set -euo pipefail
+          dotnet restore tests/Intelliman.Server.Tests --locked-mode
+          dotnet build tests/Intelliman.Server.Tests --configuration Release --no-restore
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests'
+      - name: Check the approved public Page, pagination, authorship and photos
+        env:
+          SCRAPECREATORS_API_KEY: ${{ secrets.SCRAPECREATOR_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SCRAPECREATORS_API_KEY"
+          work=$(mktemp -d /dev/shm/intelliman-page.XXXXXXXX)
+          trap 'rm -rf -- "$work"' EXIT
+          export INTELLIMAN_TEST_PAGE_RESULT="$work/result"
+          if ! dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+              --filter 'FullyQualifiedName~PagePollingTests.CheckPublicReaderAsync' \
+              --results-directory "$work" >"$work/test-output" 2>&1; then
+            echo "The isolated public reader check failed."
+            if [[ -s "$work/result" ]]; then grep -Ex 'Stage (identity|pagination|repeat|media|handoff|verification)' "$work/result" || true; fi
+            exit 1
+          fi
+          grep -Ex 'PASS batches=[0-9]+ posts=[0-9]+ photos=[0-9]+ largestAlbum=[0-9]+ unverified=[0-9]+' "$work/result"

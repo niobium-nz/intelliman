@@ -103,6 +103,9 @@ public sealed class DirectTests
         Assert.Throws<ArgumentException>(() => new RelayPost(Page, "x", Now, Now, "text", [null!]));
         Assert.Throws<ArgumentException>(() => new RelayPost(Page, "x", Now, Now, "text", [], "https://facebook.com.invalid/"));
         Assert.Throws<ArgumentException>(() => new RelayPost(Page, "x", Now, Now, "text", [], "https://facebook.com/?token=sensitive"));
+        const string publicLink = "https://www.facebook.com/permalink.php?story_fbid=123&id=125";
+        Assert.AreEqual(publicLink, new RelayPost(Page, "x", Now, Now, "text", [], publicLink).Permalink);
+        Assert.Throws<ArgumentException>(() => new RelayPost(Page, "x", Now, Now, "text", [], publicLink + "&token=secret"));
         Assert.Throws<ArgumentException>(() => new MediaReference("../file", "image/png"));
         Assert.Throws<ArgumentException>(() => MediaReference.Create("video/mp4", [1]));
         Assert.Throws<ArgumentException>(() => MediaReference.Create("image/png", []));

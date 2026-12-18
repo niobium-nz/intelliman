@@ -153,9 +153,9 @@ public sealed class DirectHostTests
     }
 
     // Exercise the actual domain, repository and SDK mapping. No credential chain or network.
-    private sealed class TableTransport : HttpMessageHandler, IAzureTableClientFactory
+    internal sealed class TableTransport : HttpMessageHandler, IAzureTableClientFactory
     {
-        private readonly Dictionary<string, string> rows = [];
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> rows = new();
         public int Count => rows.Count;
 
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,
