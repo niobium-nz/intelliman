@@ -26,7 +26,7 @@ The export rejects the preprocessing and PoC switches. Each environment gets its
 
 ## Check one release image
 
-Use the [local Linux image check](build-and-run.md#local-linux-image) or the protected [image workflow](../../.github/workflows/server-image.yml) with `check`. Alongside the five existing startup profiles, the script runs each Dispatcher mode with both environment names in the non-development host. It checks health, liveness and the private subscription descriptor using synthetic settings. Only worker mode may declare a subscription, and it must use its own environment's bus. The unauthenticated operator route and development scaffold must stay hidden. All probes use loopback in containers with networking disabled. They do not exercise a supervisor, external account, Dapr process or scaler.
+Use the [local Linux image check](build-and-run.md#local-linux-image) or the protected [image workflow](../../.github/workflows/server-image.yml) with `check`. Alongside the five development and three [isolated Edge profiles](build-and-run.md#isolated-startup-checks), the script runs each Dispatcher mode with both environment names in the non-development host. It checks health, liveness and the private subscription descriptor using synthetic settings. Only worker mode may declare a subscription, and it must use its own environment's bus. The unauthenticated operator route and development scaffold must stay hidden. All probes use loopback in containers with networking disabled. They do not exercise a supervisor, external account, Dapr process or scaler.
 
 ## Before deployment
 

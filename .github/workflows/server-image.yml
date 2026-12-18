@@ -41,19 +41,7 @@ jobs:
           global-json-file: global.json
       - name: Build the release archive and check the exact image
         id: check
-        run: |
-          set -euo pipefail
-          dotnet restore src/Intelliman.Server --locked-mode
-          dotnet publish src/Intelliman.Server --configuration Release --no-restore \
-            -t:PublishContainer -p:ContainerRuntimeIdentifier=linux-x64 \
-            -p:DebugSymbols=false -p:DebugType=None -p:UseAppHost=false \
-            -p:ContainerImageTag="$TAG" -p:ContainerArchiveOutputPath="$RUNNER_TEMP/server.tar"
-          docker load --input "$RUNNER_TEMP/server.tar"
-          image_id=$(docker image inspect "$IMAGE:$TAG" --format '{{.Id}}')
-          bash scripts/ci/check_image.sh "$image_id"
-          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Checked $IMAGE:$TAG ($image_id) on Linux AMD64." >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/ci/ci_image.sh
       - name: Transfer the tested archive only for a public release
         id: archive
         if: inputs.operation == 'publish'
