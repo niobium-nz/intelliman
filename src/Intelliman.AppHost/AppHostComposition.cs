@@ -110,6 +110,13 @@ internal static class AppHostComposition
                 .Replace("__PROGRESS__", FacebookPollProgress.Table, StringComparison.Ordinal));
         }
 
+        if (options.IncludeDirectWorker)
+        {
+            using StreamReader worker = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectWorker.bicep")!);
+            string template = worker.ReadToEnd().Replace("__STAGE__", options.Environment, StringComparison.Ordinal);
+            builder.AddBicepTemplateString("intelliman-direct", template);
+        }
+
         if (options.IncludeTestHosting)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestHosting.bicep")!);

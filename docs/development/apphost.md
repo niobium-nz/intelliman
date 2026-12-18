@@ -2,6 +2,8 @@
 
 This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) uses the exported definitions for TEST queues and storage. Full application deployment remains [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
 
+The [Direct worker export](direct-worker.md) models the private Dispatcher separately from the PoC fixtures.
+
 ## Toolchain
 
 The solution targets .NET 10 and pins SDK `10.0.405`. AppHost uses `Microsoft.NET.Sdk` with `Aspire.Hosting.AppHost`, `Aspire.Hosting.Dotnet`, `Aspire.Hosting.Azure.ServiceBus` and `Aspire.Hosting.Azure.Storage`, all at `17.0.1`. Tests use `MSTest.Sdk/4.5.3`.

@@ -6,6 +6,12 @@ This is a nonsecret inventory for the scaffold and the subsequent feasibility/de
 
 Read this with the [architecture](../01_Architecture.md), [implementation design](../02_Implementation_Design.md), [Niobium conventions](../04_Niobium_Reuse_and_Evidence.md) and [owner decisions](../06_Decisions_and_Conversation_Context.md). The [scope and verification checklist](im-101-scope.md) defines what IM-101 establishes.
 
+## Direct state in TEST
+
+On 18 December 2026 UTC, [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) reached the [table bootstrap](apphost.md#direct-application-tables) step on [c6a242c](https://github.com/niobium-nz/intelliman/commit/c6a242c71ced7a9a2e35405f660094a6f5a398d5). [Validation](https://github.com/niobium-nz/intelliman/actions/runs/50383339705) identified only two missing tables. [One incremental deployment](https://github.com/niobium-nz/intelliman/actions/runs/50383621784) created `SourceObservations` and `FacebookPollProgress`. An [independent check](https://github.com/niobium-nz/intelliman/actions/runs/50384371425) verified both under the existing storage account.
+
+Before enabling [Edge](edge-pod.md) or the [private worker](direct-worker.md), verify the actual identities and data access. Management reads found the Dispatcher's queue receiver assignment but no direct or inherited assignment for that identity at the private media container. The table deployment did not change role assignments. The deployed PoC sender keeps its own pinned configuration until an explicit switch.
+
 ## 1. Confirmed choices
 
 | Area | Confirmed choice | Evidence boundary |
@@ -55,7 +61,7 @@ The minimal scaffold profile uses the accepted configuration root and explicit l
 
 The independently disabled watcher flags and fixed Facebook content scope are the small compiled configuration surface for IM-101. The implementation must not make WhatsApp configuration globally mandatory. Validation/tests cover the configuration implemented by this scaffold; actual provider credential and endpoint validation arrives with the selected integration.
 
-The following established paths remain the target shape for later features. They are not a claim that queue publication, provider calls, storage access or operator authentication is wired in this scaffold. Full examples remain explicitly [illustrative](../examples/README.md).
+The table below records the original planning paths. Use the [Direct host settings](direct-storage.md), [Page polling](page-polling.md), [reader capture](reader-capture.md) and [Dispatcher](direct-dispatch.md) guides for the implemented switches. They are not a claim that queue publication, provider calls, storage access or operator authentication is wired in this scaffold. Full examples remain explicitly [illustrative](../examples/README.md).
 
 | Setting path under `Intelliman` | Kind and intended consumer | Status |
 | --- | --- | --- |
@@ -63,7 +69,7 @@ The following established paths remain the target shape for later features. They
 | `Watchers:WhatsApp:Enabled`, `Watchers:FacebookPage:Enabled` | Nonsecret independent switches used by Edge composition | Local scaffold surface; neither requires unrelated provider credentials. |
 | `Watchers:FacebookPage:AccessMode`, `Watchers:FacebookPage:ContentScope` | Fixed source/content scope | `PublicThirdPartyPage` and `PageAuthoredOnly`. |
 | `Dapr:AppId`, `Dapr:PubSubName`, `PublishQueue`, `ConsumeQueue` | Nonsecret host/component identifiers, used by the later Dapr boundary | Resolve per deployment; do not treat illustrative component names as installed components. |
-| `Storage:ApplicationState`, `Storage:Media` | Nonsecret endpoints and table/container identities; credentials belong to the selected identity/secret mechanism | TEST storage account and media container verified. Tables, runtime access and PROD resources pending. |
+| `Storage:ApplicationState`, `Storage:Media` | Nonsecret endpoints and table/container identities; credentials belong to the selected identity/secret mechanism | TEST storage account and media container verified. Both TEST tables verified. Runtime data access and PROD resources pending. |
 | `Watchers:WhatsApp:Waha`, `Watchers:WhatsApp:Sources` | Reader API/session configuration, credential reference and configured source groups | Applicable only when the reader is enabled. |
 | `Watchers:FacebookPage:Backend`, `Backends`, `Sources` | Selected backend, credential references, source identities and first-read policy | `ScrapeCreatorsPublic` passed F07. Verify runtime access and set a first-read UTC boundary before enabling a Page. |
 | `Routes` | Edge-owned source IDs to logical destination IDs | Actual pilot routing is pending; Edge does not own sender accounts or target group credentials. |
@@ -121,7 +127,7 @@ To publish publicly, explicitly choose `publish` in [Actions](https://github.com
 | New or existing resource bindings | Deployment owner / AppHost | Dedicated group, Basic queues and media storage verified | Pending | Azure PoC; [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Resource group and Container Apps environment | Deployment owner / AppHost | `rg-intelliman-test` verified. [Both apps provisioned](../evidence/core-poc.md#test-hosting-deployment) in `intelliman-aca-test`. [Both resumed with queue access](../evidence/core-poc.md#test-queue-permissions-and-resume) | Pending | Resource composition, without renaming existing resources implicitly |
 | Service Bus Basic namespace identity/endpoint | Deployment owner / Dapr component and scaler | `intelliman-sb-test` verified with both queues active. [Managed Dapr and queue activation verified for F06](../evidence/core-poc.md#azure-queue-activation-with-edge-stopped) | Export name `intelliman-sb-prod`; actual resource/endpoint pending | [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) transport PoC |
-| Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | `intellimanstdtest` and private `intelliman-media` verified. Application tables pending | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
+| Table/Blob storage account identities and actual tables/containers | Deployment owner / shared storage adapters | `intellimanstdtest` and private `intelliman-media` verified. [Both application tables verified](#direct-state-in-test) | Export account name `intellimanstdprod`; actual binding pending | Live source/media PoC and deployment |
 | Image registry/repository and deployment identities | Deployment owner / build promotion and ACA | `docker.io/niobiumnz/intelliman` public push and anonymous pull verified. Container Apps startup verified with the pinned no-send image | No promotion. Deployment identity pending | [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) |
 | Environment-scoped OIDC client/subject bindings and runtime grants | Deployment owner / GitHub workflow, ACA and Edge access | OIDC login, deployment and resource checks passed. [Queue permissions verified](../evidence/core-poc.md#test-queue-permissions-and-resume). Storage access pending | Pending | Reviewed workflow/bootstrap and live resource access |
 | Edge host/runtime and persistent auth-volume location | Edge operator / Podman reader deployment | Local PoC container. [Reader B resumed and passed F08](../evidence/core-poc.md#live-group-capture-and-verification) | Pending | Reader PoC and [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) |
