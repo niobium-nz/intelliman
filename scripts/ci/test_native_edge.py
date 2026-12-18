@@ -20,6 +20,8 @@ class NativeEdgeTests(unittest.TestCase):
         self.server = self.rows[probe.POD + "-server"]
         self.server["Config"]["Env"] = [
             "Intelliman__Environment=TEST", "Intelliman__Role=Edge", "ASPNETCORE_URLS=http://127.0.0.1:8080",
+            "Intelliman__Watchers__FacebookPage__Enabled=true",
+            "Intelliman__Watchers__WhatsApp__Enabled=true",
             "Intelliman__Watchers__FacebookPage__Polling__Enabled=true",
             "Intelliman__Watchers__WhatsApp__Capture__Enabled=true",
         ]
@@ -33,6 +35,15 @@ class NativeEdgeTests(unittest.TestCase):
 
     def test_confirmed_stopped_pod(self):
         self.assertEqual(probe.check_profile("both"), self.pod)
+
+    def test_inactive_watcher_with_active_capture_or_polling(self):
+        settings = self.server["Config"]
+        for source in ("FacebookPage", "WhatsApp"):
+            key = "Intelliman__Watchers__" + source + "__Enabled="
+            values = [key + "false" if value.startswith(key) else value for value in settings["Env"]]
+            with self.subTest(source=source), patch.dict(settings, Env=values):
+                with self.assertRaisesRegex(RuntimeError, "watcher settings"):
+                    probe.check_profile("both")
 
     def test_started_then_stopped_container_is_not_clean(self):
         self.reader["State"]["StartedAt"] = "2026-01-01T00:00:00Z"

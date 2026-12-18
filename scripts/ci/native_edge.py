@@ -71,7 +71,9 @@ def check_profile(profile):
             values = set(row["Config"]["Env"])
             require({"Intelliman__Environment=TEST", "Intelliman__Role=Edge",
                      "ASPNETCORE_URLS=http://127.0.0.1:8080",
+                     "Intelliman__Watchers__FacebookPage__Enabled=" + str(pages).lower(),
                      "Intelliman__Watchers__FacebookPage__Polling__Enabled=" + str(pages).lower(),
+                     "Intelliman__Watchers__WhatsApp__Enabled=" + str(reader).lower(),
                      "Intelliman__Watchers__WhatsApp__Capture__Enabled=" + str(reader).lower()} <= values,
                     "Incorrect watcher settings.")
         if role == "dapr":
