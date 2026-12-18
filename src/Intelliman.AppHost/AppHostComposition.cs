@@ -113,7 +113,10 @@ internal static class AppHostComposition
         if (options.IncludeDirectWorker)
         {
             using StreamReader worker = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectWorker.bicep")!);
-            string template = worker.ReadToEnd().Replace("__STAGE__", options.Environment, StringComparison.Ordinal);
+            string mount = options.Environment == "TEST" ? "im102-sender" : "direct-sender-prod";
+            string template = worker.ReadToEnd()
+                .Replace("__STAGE__", options.Environment, StringComparison.Ordinal)
+                .Replace("__SENDER_MOUNT__", mount, StringComparison.Ordinal);
             builder.AddBicepTemplateString("intelliman-direct", template);
         }
 

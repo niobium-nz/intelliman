@@ -6,14 +6,14 @@ import secrets
 import sys
 import tempfile
 
+import azure_sender as sender
 import azure_state
 import azure_test as host
 from azure_test import require
 import check_worker_parameters as bindings
 
-TEMPLATE = ("direct", "bb4bb548ba5e74854bcff9c2dfda3bc37449831fe7b3942413286bca22e3c22a")
-APP = "Microsoft.App/containerApps/intelliman-sender-test"
-MOUNT = host.ENVIRONMENT + "/storages/direct-sender-test"
+TEMPLATE = ("direct", "918f8ce4766812631b27bd89508b87d4b2764efbf1092d8c1a57ece19b888e20")
+APP = sender.RESOURCE
 COMPONENT = host.ENVIRONMENT + "/daprComponents/intelliman-sender-test-bus"
 QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
@@ -26,6 +26,11 @@ def snapshot(scope):
             and props["messageCount"] == 0
             and {"activeMessageCount", "scheduledMessageCount", "deadLetterMessageCount"} <= counts.keys()
             and all(type(v) is int and v == 0 for v in counts.values()), "Expected an empty active dispatch queue.")
+    sender.check_storage(scope)
+    current = host.read_resource(scope + APP, host.APP_VERSION)["properties"]
+    require(current["environmentId"].lower() == (scope + host.ENVIRONMENT).lower(),
+            "Unexpected sender environment.")
+    sender.check_sender_volume(current["template"])
     base = scope + APP + "/revisions"
     rows = host.get_list(base)
     require(all(type(r["properties"]["active"]) is bool and type(r["properties"]["replicas"]) is int
@@ -33,13 +38,14 @@ def snapshot(scope):
     active = [r for r in rows if r["properties"]["active"]]
     require(len(active) == 1 and active[0]["id"].lower() == (base + "/" + active[0]["name"]).lower()
             and not host.get_list(active[0]["id"] + "/replicas"), "Inconsistent TEST sender inventory.")
+    require(active[0]["name"] == current["latestRevisionName"] == current["latestReadyRevisionName"],
+            "The mounted sender revision changed or is unready.")
     return active[0]["id"]
 
 
 def inspect_changes(result, scope):
     require(result.get("status") == "Succeeded" and not result.get("error"), "Inconclusive worker preview.")
-    expected = {(scope + MOUNT).lower(): "Create", (scope + COMPONENT).lower(): "Modify",
-                (scope + APP).lower(): "Modify"}
+    expected = {(scope + COMPONENT).lower(): "Modify", (scope + APP).lower(): "Modify"}
     changes = {}
     for change in result["changes"]:
         if change["changeType"] in ("Ignore", "NoChange"):
@@ -62,11 +68,13 @@ def inspect_release(result, scope, mode, image, vendor):
         and not ingress.get("exposedPort") and not ingress.get("additionalPortMappings")
         and not ingress.get("customDomains"))), "Unexpected preview ingress or revision policy.")
     template = proposed["template"]
-    server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
+    server, supervisor = sender.check_sender_volume(template)
     require(server["name"] == "dispatcher" and server["image"] == image
             and supervisor["name"] == "supervisor" and supervisor["image"] == vendor,
             "Unexpected TEST images.")
     worker = mode == "worker"
+    guard_mode, = (e["value"] for e in supervisor["env"] if e["name"] == "INTELLIMAN_SENDER_MODE")
+    require(guard_mode == ("worker" if worker else "operator"), "Unexpected supervisor mode.")
     for name in ("Intelliman__WhatsApp__Runtime__Enabled", "Intelliman__Dispatch__Enabled"):
         flag, = (e["value"] for e in server["env"] if e["name"] == name)
         require(flag.lower() == str(worker).lower(), "Unexpected TEST runtime settings.")
@@ -140,7 +148,7 @@ def run(directory):
     require(snapshot(scope) == before, "TEST sender revision changed during validation.")
     if release:
         print("Inspection only. Before any cutover, detach and verify absent ingress on the live resource.")
-    print("PASS - preview limited to the mount, Dapr component and sender. Revision unchanged at zero.")
+    print("PASS - existing mount verified. Only Dapr component and sender would change. Revision unchanged at zero.")
 
 
 if __name__ == "__main__":

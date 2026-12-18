@@ -49,22 +49,11 @@ resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
   name: 'intellimanstd${suffix}'
 }
 
-// Reuse the dedicated share and its exact NOWEB subdirectory. No auth storage creation here.
-resource files 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
-  name: 'intellimansend${suffix}'
-}
-
-resource mount 'Microsoft.App/managedEnvironments/storages@2025-07-01' = {
+// The environment already owns the sender share binding. Resolve its name
+// without creating a second mount or fetching a storage account key.
+resource mount 'Microsoft.App/managedEnvironments/storages@2025-07-01' existing = {
   parent: environment
-  name: 'direct-sender-${suffix}'
-  properties: {
-    azureFile: {
-      accessMode: 'ReadWrite'
-      accountName: files.name
-      accountKey: files.listKeys().keys[0].value
-      shareName: 'sender'
-    }
-  }
+  name: '__SENDER_MOUNT__'
 }
 
 resource component 'Microsoft.App/managedEnvironments/daprComponents@2025-07-01' = {
