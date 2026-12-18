@@ -1,0 +1,77 @@
+name: Native Edge staging
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - .github/workflows/edge-staging.yml
+      - scripts/direct/edge/**
+      - scripts/ci/native_edge.py
+      - scripts/ci/test_native_edge.py
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    name: Stage stopped TEST profiles on native Linux
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Require a disposable GitHub-hosted runner before setup
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: test "$EDGE_RUNNER" = github-hosted
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check out Podman 6.2.1 with vendored dependencies
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: podman-container-tools/podman
+          ref: 3471162efb28760529d852706c493c29245def6d
+          path: .podman-src
+          persist-credentials: false
+      - name: Build a runner-local engine with named volume protection
+        working-directory: .podman-src
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" != 0
+          test "$(git rev-parse HEAD)" = 3471162efb28760529d852706c493c29245def6d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libseccomp-dev passt uidmap
+          tools=$(mktemp -d "$RUNNER_TEMP/edge.XXXXXXXX")
+          go version
+          go build -mod=vendor -tags 'containers_image_openpgp exclude_graphdriver_btrfs seccomp apparmor' \
+            -o "$tools/podman" ./cmd/podman
+          # Use the packaged path covered by Ubuntu's Podman user namespace profile.
+          # Replace the binary only in this disposable VM. All engine commands run unprivileged.
+          test "$(command -v podman)" = /usr/bin/podman
+          sudo install -o root -g root -m 0755 "$tools/podman" /usr/bin/podman
+          cmp "$tools/podman" /usr/bin/podman
+          podman --version
+      - name: Verify Dapr and stage the public candidate without starting any service
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          store=$(mktemp -d /tmp/intelliman.XXXXXXXX)
+          export CONTAINERS_STORAGE_CONF="$store/storage.conf"
+          printf '[storage]\ndriver = "overlay"\ngraphroot = "%s/graph"\nrunroot = "%s/run"\n' \
+            "$store" "$store" > "$CONTAINERS_STORAGE_CONF"
+          podman --remote=false info --format '{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}'
+          test "$(podman --remote=false info --format '{{.Store.GraphRoot}}')" = "$store/graph"
+          test "$(podman --remote=false info --format '{{.Store.RunRoot}}')" = "$store/run"
+          tool=$(mktemp -d "$RUNNER_TEMP/dapr.XXXXXXXX")
+          curl -fsSL --retry 3 -o "$tool/daprd.tar.gz" \
+            https://github.com/dapr/dapr/releases/download/v1.19.3/daprd_linux_amd64-stablecomponents.tar.gz
+          echo "9ed36fcfae7af236d8a1a2903f53008cf88f50781669d72877882478e1feceb6  $tool/daprd.tar.gz" | sha256sum --check
+          tar -xzf "$tool/daprd.tar.gz" -C "$tool" daprd
+          chmod 755 "$tool/daprd"
+          python3 -I -B scripts/ci/native_edge.py "$tool/daprd"
