@@ -47,7 +47,18 @@ The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises 
 
 The first step requires a GitHub-hosted runner before checkout or installation. The runner builds [Podman 6.2.1](https://github.com/podman-container-tools/podman/tree/3471162efb28760529d852706c493c29245def6d) using the upstream vendored dependencies. It installs the binary at the packaged Podman path on the disposable VM, leaves the host security policy in force and runs all Podman commands as the unprivileged runner. Keep the `nocreate` protection on the reader volume. A missing volume must stop staging before any attempt to use new authentication storage.
 
-The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. It removes only inspected stopped fixture pods by ID between profiles. The runner is discarded at the end. It does not start any staged container or use real account settings. The checks cover native staging, image identity, mounting, watcher switches and port isolation. Live authentication persistence and delivery still require separate operator evidence.
+The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. The first phase checks the normal network configuration. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. All three remain stopped. The runner removes the inspected fixtures by ID between profiles.
+
+### Offline pod rehearsal
+
+The second phase builds separate TEST pods with Podman networking set to `none`. The CLI for deployment has no start operation. Before any start, the rehearsal checks the infrastructure container's network mode and each application's attachment to its network namespace. It uses the inspected container IDs. A missing or inconsistent binding stops the check.
+
+1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
+2. For reader profiles, require the pinned NOWEB version and an empty session list. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
+3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable because the empty runtime has no session.
+4. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
+
+The rehearsal has no login, session creation, external network, provider access or message operation. The marker verifies the volume path across recreation. Real login persistence, data access and delivery require separate evidence.
 
 ## Activation and recovery
 

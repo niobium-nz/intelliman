@@ -46,6 +46,17 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertIn("--http-proxy=false", command)
         return [" ".join(c) for c in created]
 
+    def test_offline_mode_is_for_isolated_test_pods_only(self):
+        with self.assertRaises(ValueError):
+            edge.stage("PROD", "both", IMAGE, self.binary, offline=True)
+        self.run.assert_not_called()
+        edge.stage("TEST", "both", IMAGE, self.binary, offline=True)
+        commands = [c.args[0][2:] for c in self.run.call_args_list]
+        pod, = [c for c in commands if c[0] == "pod"]
+        self.assertEqual(pod, ["pod", "create", "--name", "intelliman-edge-test",
+                               "--share=net", "--network=none"])
+        self.assertFalse(any(c[0] in ("run", "start") for c in commands))
+
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()
         self.assertIn("intelliman-edge-test-bus-key,type=env,target=EDGE_CREDENTIAL", sidecar)
