@@ -2,9 +2,18 @@ using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Hosting;
 using Intelliman.Server.Poc;
 using Niobium.Platform;
+using OpenTelemetry.Instrumentation.Http;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
+// WAHA file paths carry private message identifiers. Keep them out of HTTP traces.
+builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
+{
+    Func<HttpRequestMessage, bool>? previous = options.FilterHttpRequestMessage;
+    options.FilterHttpRequestMessage = request =>
+        !(request.RequestUri is { IsLoopback: true } && request.Headers.Contains("X-Api-Key"))
+        && (previous?.Invoke(request) ?? true);
+});
 builder.Services.AddProbeClient();
 builder.Services.AddOperatorClient();
 builder.AddSenderSignIn();

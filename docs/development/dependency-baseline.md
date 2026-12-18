@@ -51,3 +51,18 @@ On 18 December 2026 UTC, Server restored [Niobium.Messaging.Dapr 5.0.96](https:/
 The [consumer test](../../tests/Intelliman.Server.Tests/DaprAdapterTests.cs) exercises the existing synthetic dispatch contract, default queue name, separate publishing and subscribing components, and callback through loopback fixtures. It uses the container HTTP defaults. Run it with the [normal locked verification](build-and-run.md).
 
 A separate local check used the restored package and a Dapr 1.19.3 sidecar with the in-memory component. Dapr discovered `dispatchpostcommand`, accepted one fresh synthetic command and delivered one matching callback. The receiver compared the complete decoded command with the original, including its job ID and the `no-send` destination. No provider was connected. The Azure Basic queue acceptance check requires separate evidence. The [earlier F05 trial](../evidence/core-poc.md#f05-live-queue-delivery) used the PoC implementation and must never be replayed.
+
+## WAHA session and group clients
+
+[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) · [Niobium PR #13](https://github.com/niobium-nz/Niobium/pull/13) · [Publish run](https://github.com/niobium-nz/Niobium/actions/runs/50296659072)
+
+On 18 December 2026 UTC, Server restored [Niobium.WhatsApp.Waha 5.0.98](https://www.nuget.org/packages/Niobium.WhatsApp.Waha/5.0.98). The NuGet repository signature verified. The package identifies [the reviewed merge](https://github.com/niobium-nz/Niobium/commit/5f036929471d377b2f7a0fa70736405e69d5ea3d). It resolves alongside Niobium.Messaging.Dapr 5.0.96, Niobium.Platform 5.0.94, Niobium.Helper 5.0.0 and Microsoft.Extensions.Http.Resilience 10.9.0.
+
+### Local verification
+
+- Both roles used the released DLL against the [pinned WAHA image](../evidence/core-poc.md#f05-live-queue-delivery) (`devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf`). A self-contained Linux x64 .NET 10 probe ran beside the vendor process in Apple Container with Rosetta. Each role used a separate disposable container, fresh API key and empty temporary directory. Only loopback was available. No authentication volume was attached.
+- Each client verified NOWEB 2026.11.1 and the absence of a default session, created a stopped session with history disabled and read back `STOPPED`. Neither started a WhatsApp session or requested a QR.
+- The [consumer tests](../../tests/Intelliman.Server.Tests/WahaPrivacyTests.cs) inject the reader and sender into separate test hosts. Local fixtures exercise a captioned image download, original text and image submission and rejection of a mismatched receipt. No provider receives the fixture posts.
+- Default HTTP tracing captured a synthetic message ID in a file URL. The [host filter](../../src/Intelliman.Server/Program.cs) excludes loopback requests carrying an API key. The regression test failed without the filter and passed with it while an unrelated HTTP control remained visible.
+
+The ordinary host still leaves the clients inactive. Live account checks require fresh operator scope. Preserve the existing logins and private destination, keep Reader B paused and never repeat the completed PoC posts.

@@ -828,6 +828,15 @@
           "OpenTelemetry.Instrumentation.Runtime": "1.18.0"
         }
       },
+      "Niobium.WhatsApp.Waha": {
+        "type": "Transitive",
+        "resolved": "5.0.98",
+        "contentHash": "z5E7F6vIby25nK9jY9YC0XBvK4uvaJbO8kblJt92kE83R31iCUvRzBAARJv6zcX4nqkkVYrKmLduS/5Ym9PJPw==",
+        "dependencies": {
+          "Microsoft.Extensions.Http.Resilience": "10.9.0",
+          "Niobium.Helper": "5.0.0"
+        }
+      },
       "OpenTelemetry": {
         "type": "Transitive",
         "resolved": "1.18.0",
@@ -996,7 +1005,8 @@
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.16, )",
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Niobium.Messaging.Dapr": "[5.0.96, )",
-          "Niobium.Platform": "[5.0.94, )"
+          "Niobium.Platform": "[5.0.94, )",
+          "Niobium.WhatsApp.Waha": "[5.0.98, )"
         }
       }
     }
