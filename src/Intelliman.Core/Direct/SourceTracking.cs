@@ -1,0 +1,64 @@
+using Intelliman.Contracts.Direct;
+using Niobium;
+
+namespace Intelliman.Core.Direct;
+
+// Resolve within a single observation/poll scope. A new domain alone proves nothing was stored.
+public sealed class SourceTracking(
+    IDomainRepository<ObservationDomain, SourceObservation> observations,
+    IDomainRepository<PollDomain, FacebookPollProgress> polls)
+{
+    public async Task<bool> WasObservedAsync(RelayPost post, CancellationToken token)
+    {
+        SourceObservation key = SourceObservation.For(post);
+        ObservationDomain domain = await observations.GetAsync(key.Source, key.Post, cancellationToken: token);
+        return await domain.TryGetEntityAsync(token) is not null;
+    }
+
+    public async Task RecordAsync(RelayPost post, CancellationToken token)
+    {
+        SourceObservation record = SourceObservation.For(post);
+        ObservationDomain domain = await observations.GetAsync(record.Source, record.Post, cancellationToken: token);
+        await domain.RecordAsync(record, token);
+    }
+
+    public async Task<DateTimeOffset?> LastCompletedAsync(SourceIdentity source, CancellationToken token)
+    {
+        PollDomain domain = await LoadPollAsync(FacebookPollProgress.For(source), token);
+        return (await domain.TryGetEntityAsync(token))?.CompletedAt;
+    }
+
+    public async Task CompleteAsync(SourceIdentity source, DateTimeOffset completedAt, CancellationToken token)
+    {
+        FacebookPollProgress progress = FacebookPollProgress.For(source);
+        PollDomain domain = await LoadPollAsync(progress, token);
+        await domain.CompleteAsync(progress, completedAt, token);
+    }
+
+    private Task<PollDomain> LoadPollAsync(FacebookPollProgress progress, CancellationToken token)
+        => polls.GetAsync(progress.Page, progress.Checkpoint, cancellationToken: token);
+}
+
+public sealed class ObservationDomain(Lazy<IRepository<SourceObservation>> repository,
+    IEnumerable<IDomainEventHandler<IDomain<SourceObservation>>> handlers)
+    : GenericDomain<SourceObservation>(repository, handlers)
+{
+    internal Task RecordAsync(SourceObservation observation, CancellationToken token)
+        => SaveAsync([observation], force: true, cancellationToken: token);
+}
+
+public sealed class PollDomain(Lazy<IRepository<FacebookPollProgress>> repository,
+    IEnumerable<IDomainEventHandler<IDomain<FacebookPollProgress>>> handlers)
+    : GenericDomain<FacebookPollProgress>(repository, handlers)
+{
+    internal async Task CompleteAsync(FacebookPollProgress progress, DateTimeOffset completedAt, CancellationToken token)
+    {
+        if (completedAt == default || (await TryGetEntityAsync(token))?.CompletedAt >= completedAt)
+        {
+            throw new ArgumentOutOfRangeException(nameof(completedAt));
+        }
+
+        progress.CompletedAt = completedAt.ToUniversalTime();
+        await SaveAsync([progress], force: true, cancellationToken: token);
+    }
+}

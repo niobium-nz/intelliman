@@ -2,6 +2,8 @@
 
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. An [opt-in synthetic Dapr test](#isolated-dapr-transport-probe) exercises the two cloud roles locally. A [Facebook-only Edge probe](#isolated-facebook-media-probe) checks synthetic media and direct publication. Provider jobs, persisted posts, account pairing and deployment remain in the [scope record](im-101-scope.md).
 
+See [Direct routing and storage](direct-storage.md) for the opt-in IM-107 profiles.
+
 ## Prerequisites and restore
 
 Use the .NET 10 SDK baseline in `global.json` (`10.0.405`) and Aspire CLI `17.0.1` on `PATH`. The verified build path uses an explicitly installed CLI. Install it with `dotnet tool install --global Aspire.Cli --version 17.0.1` and ensure the .NET global-tool directory is on `PATH`; if it is already installed, check its version before changing it. A private `--tool-path` installation is also supported. The repository tool manifest pins the same CLI version for local tool commands.

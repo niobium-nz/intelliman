@@ -1,5 +1,6 @@
 using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Hosting;
+using Intelliman.Server.Direct;
 using Intelliman.Server.Poc;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
@@ -14,13 +15,8 @@ builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options
         !(request.RequestUri is { IsLoopback: true } && request.Headers.Contains("X-Api-Key"))
         && (previous?.Invoke(request) ?? true);
 });
-builder.Services.AddProbeClient();
-builder.Services.AddOperatorClient();
-builder.AddSenderSignIn();
-
-builder.Services.AddSingleton(serviceProvider =>
+static HostProfile ReadProfile(IConfiguration configuration)
 {
-    IConfiguration configuration = serviceProvider.GetRequiredService<IConfiguration>();
     IConfigurationSection section = configuration.GetSection(IntellimanOptions.SectionName);
     IntellimanOptions settings = new()
     {
@@ -47,24 +43,36 @@ builder.Services.AddSingleton(serviceProvider =>
     }
 
     return HostProfile.Create(settings);
-});
+}
+
+HostProfile profile = ReadProfile(builder.Configuration);
+builder.Services.AddSingleton(profile);
+bool direct = builder.AddDirect(profile);
+if (!direct)
+{
+    builder.Services.AddProbeClient();
+    builder.Services.AddOperatorClient();
+    builder.AddSenderSignIn();
+}
 
 WebApplication app = builder.Build();
-HostProfile profile = app.Services.GetRequiredService<HostProfile>();
 
 app.MapContainerHealthEndpoints();
 
-if (app.MapSenderSignIn(profile))
+if (!direct)
 {
-    app.Run();
-    return;
-}
+    if (app.MapSenderSignIn(profile))
+    {
+        app.Run();
+        return;
+    }
 
-bool observer = app.MapOperatorProbe(profile);
-if (app.MapTransportProbe(profile, observer) || observer)
-{
-    app.Run();
-    return;
+    bool observer = app.MapOperatorProbe(profile);
+    if (app.MapTransportProbe(profile, observer) || observer)
+    {
+        app.Run();
+        return;
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -72,7 +80,7 @@ if (app.Environment.IsDevelopment())
     app.MapGet("/scaffold", () => new
     {
         Service = "intelliman",
-        Stage = "Scaffold",
+        Stage = direct ? "Direct" : "Scaffold",
         Environment = profile.Environment.ToString().ToUpperInvariant(),
         Role = profile.Role.ToString(),
         PipelineMode = profile.PipelineMode.ToString(),
@@ -86,7 +94,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.Logger.LogInformation(
-    "intelliman scaffold started for {Role} in {Environment}. External integrations are not implemented or active in this scaffold.",
+    direct ? "intelliman Direct storage and routing configured for {Role} in {Environment}. Provider workers remain inactive."
+    : "intelliman scaffold started for {Role} in {Environment}. External integrations are not implemented or active in this scaffold.",
     profile.Role,
     profile.Environment);
 
