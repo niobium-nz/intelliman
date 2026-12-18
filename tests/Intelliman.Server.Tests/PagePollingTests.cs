@@ -94,13 +94,17 @@ public sealed class PagePollingTests
     }
 
     private static WebApplicationFactory<Program> Create(ScaffoldServerFactory factory, Provider provider,
-        DirectHostTests.TableTransport tables, MemoryFiles files, Sink sink, bool background = false)
+        DirectHostTests.TableTransport tables, MemoryFiles files, Sink? sink, bool background = false)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
             services.AddSingleton<IAzureTableClientFactory>(tables);
             services.AddSingleton<IFileService>(files);
-            services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            if (sink is not null)
+            {
+                services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+            }
+
             if (!background)
             {
                 ServiceDescriptor worker = services.Single(d => d.ServiceType == typeof(IHostedService)
@@ -108,6 +112,27 @@ public sealed class PagePollingTests
                 services.Remove(worker);
             }
         }));
+
+    // Leave the real queue publisher installed. Only the test sidecar listens on this port.
+    internal static async Task PublishForRelayAsync(MemoryFiles files, string port)
+    {
+        var settings = Settings();
+        settings["DAPR_HTTP_PORT"] = port;
+        settings["Intelliman:Dapr:PubSubName"] = "intelliman-edge-queues";
+        using DirectHostTests.TableTransport tables = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        using Provider provider = new();
+        await using var app = Create(factory, provider, tables, files, sink: null);
+        Assert.IsNull(app.Services.GetService<Niobium.WhatsApp.Waha.IWahaReader>());
+        for (int i = 0; i < 2; i++)
+        {
+            var poller = app.Services.GetRequiredService<PagePoller>();
+            await poller.PollAsync(Selection, 2, default);
+        }
+
+        Assert.AreEqual(2, provider.Photos);
+        Assert.AreEqual(3, tables.Count);
+    }
 
     [TestMethod]
     public async Task FreshPollFollowsEmptyFilteredBatchAndSuppressesRepeatedPhotos()

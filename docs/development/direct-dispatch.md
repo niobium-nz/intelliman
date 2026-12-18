@@ -51,3 +51,19 @@ Before sending, the dispatcher validates the configuration version and resolves 
 The handler returns success only after all required provider receipts match. Failures or uncertainty return the Dapr failure result where possible. A timeout or partial fanout can leave messages accepted at some destinations. The platform can redeliver the job. There is no application retry, transaction, outbox, per-target ledger or delivery guarantee. Inspect the queue and receiving phones privately before recovery. Do not replay any PoC approval or uncertain attempt.
 
 The offline checks use synthetic CloudEvents and media, a simulated WAHA transport and disposable ownership fixtures. [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) owns packaging, access, queue scaling and deployed verification. A local pass does not demonstrate real login persistence, callback timing for a particular album, group delivery or production release.
+
+## Offline relay rehearsal
+
+After the [Release build](build-and-run.md#tests-and-coverage), run the three [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) scenarios from the repository root.
+
+```sh
+dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PublishedEdgePayloadReachesASeparateColdDispatcher'
+```
+
+The [relay test](../../tests/Intelliman.Server.Tests/DirectDispatchTests.cs) captures the published JSON on loopback, closes Edge, then starts a separate Dispatcher host. It wraps each captured payload in a synthetic CloudEvent using the TEST publisher component and sends it to the route discovered from the worker's subscription.
+
+- Signed reader events produce a text and a captioned photo. The duplicate event produces no second photo.
+- A Facebook-only Edge polls twice. A two-image album reaches the synthetic sender once, in order, with the caption on the first image.
+- A different worker configuration version returns `RETRY` before any sender access. The rehearsal never resubmits that command.
+
+The tests use the published Niobium clients and adapters. HTTP handlers stand in for the providers and the sender supervisor. Table and Blob state stay in memory. No credentials, account, broker or Azure deployment are needed. Real queue settlement, workload access, restart behavior and receipt on a phone still need deployment evidence.
