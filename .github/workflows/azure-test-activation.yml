@@ -7,10 +7,14 @@ on:
         description: Inspect TEST apps, sender inputs or sender replicas, pause or resume, or submit the F06 no-send fixture
         required: true
         type: choice
-        options: [inspect, inspect-sender, inspect-sender-replicas, pause, resume, publish]
+        options: [inspect, inspect-broker, inspect-sender, inspect-sender-replicas, pause, resume, publish]
         default: inspect
       trial:
         description: Leave blank for inspections. All other operations require the deployed F06 run UUID.
+        required: false
+        type: string
+      window_start:
+        description: For inspect-broker only. Start of ten completed minutes in UTC (YYYY-MM-DDTHH:MMZ).
         required: false
         type: string
 
@@ -72,6 +76,7 @@ jobs:
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
           TRIAL: ${{ inputs.trial }}
+          WINDOW_START: ${{ inputs.window_start }}
           # Pass only a presence flag. No identifier is needed to inspect the TEST baseline.
           OPERATOR_SETTING_AVAILABLE: ${{ inputs.operation == 'inspect-sender' && secrets.AZURE_OPERATOR_OBJECT_ID != '' }}
         run: |

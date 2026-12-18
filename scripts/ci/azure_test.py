@@ -170,6 +170,13 @@ def check_hosting(scope):
     require(env["location"].lower().replace(" ", "") == REGION and props["provisioningState"] == "Succeeded"
             and any(p["workloadProfileType"] == "Consumption" for p in props["workloadProfiles"]),
             "Expected the TEST Consumption environment.")
+    # Record the control-plane version alongside the cold checks. Never emit arbitrary resource text.
+    dapr = props.get("daprConfiguration")
+    version = dapr.get("version") if isinstance(dapr, dict) else None
+    if isinstance(version, str) and re.fullmatch(r"v?[0-9]{1,3}(?:\.[0-9]{1,4}){1,3}(?:-msft\.[0-9]{1,6})?", version):
+        print(f"TEST managed environment reports Dapr {version}.")
+    else:
+        print("TEST managed Dapr version unconfirmed.")
     principals = set()
     for role, queue in ROLES.items():
         app, resource, identity = hosting_ids(role)

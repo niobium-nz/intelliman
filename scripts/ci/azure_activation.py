@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+import azure_broker
 import azure_sender as sender
 import azure_test as host
 from azure_test import require
@@ -357,6 +358,11 @@ def observe(scope, versions, start):
 
 
 def run(operation, trial, binary):
+    window = os.getenv("WINDOW_START", "")
+    if operation == "inspect-broker":
+        require(not trial, "Leave the trial blank for broker inspection.")
+        return azure_broker.inspect(window)
+    require(not window, "Supply a time window only for broker inspection.")
     require((operation in ("inspect", "inspect-sender", "inspect-sender-replicas") and not trial)
             or (operation in ("pause", "resume", "publish") and trial == host.PROBE),
             "Expected inspect or one explicit matching TEST trial.")
@@ -389,6 +395,8 @@ if __name__ == "__main__":
     except RuntimeError as problem:
         sys.exit(str(problem))
     except Exception as problem:
+        if os.getenv("OPERATION") == "inspect-broker":
+            sys.exit(f"Broker inspection incomplete ({type(problem).__name__}).")
         if os.getenv("OPERATION") == "inspect-sender-replicas":
             sys.exit(f"Sender replica inspection incomplete ({type(problem).__name__}).")
         sys.exit(f"F06 incomplete ({type(problem).__name__}). Do not replay a possible publication.")
