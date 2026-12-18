@@ -60,7 +60,7 @@ The server checks the runtime and session for readiness at `/health`. A stopped 
 
 ## Verification and recovery
 
-The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. The shared client validates the local runtime, media URL, type and caption. Edge writes the original supported image to private Blob storage, publishes the normalized post once through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.
+The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. An existing source observation skips the event before download. Concurrent events and ambiguous writes can still produce duplicates. The shared client validates the local runtime, media URL, type and caption. Edge writes the original supported image to private Blob storage, publishes the normalized post once through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.
 
 Keep webhook retries at zero. Investigate a rejected payload (422), failed operation (503) or missing response privately. At publication the queue write can be uncertain. At observation the publisher already acknowledged the command. Inspect the queue, Blob and Table before deciding how to recover. Do not replay the event. There is no outbox, history import or local media spool.
 

@@ -22,7 +22,7 @@ internal sealed class ReaderCapture
         string hookKey, string operatorKey)
     {
         alias = SourceIdentity.RequireAlias(watcher["AccountAlias"] ?? "");
-        if (alias is "." or ".." || !IsSecret(hookKey) || !IsSecret(operatorKey)
+        if (alias is "." or ".." || !IsSecret(apiKey) || !IsSecret(hookKey) || !IsSecret(operatorKey)
             || hookKey == operatorKey || hookKey == apiKey || operatorKey == apiKey)
         {
             throw new InvalidOperationException("Expected separate reader credentials.");
@@ -152,6 +152,12 @@ internal sealed class ReaderCapture
                 if (message == null)
                 {
                     continue;
+                }
+
+                stage = "lookup";
+                if (await tracking.WasObservedAsync(source, message.MessageId, token))
+                {
+                    return Results.NoContent();
                 }
 
                 stage = "runtime";

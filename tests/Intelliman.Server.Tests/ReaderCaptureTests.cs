@@ -24,6 +24,7 @@ public sealed class ReaderCaptureTests
     private const string Watch = "Intelliman:Watchers:WhatsApp:";
     private const string Events = "/events/whatsapp/reader";
     private const string Control = "/operator/whatsapp/reader/";
+    private static readonly string Api = new('a', 40);
     private static readonly string Hook = new('h', 40);
     private static readonly string Operator = new('o', 40);
     private static readonly byte[] Image = [255, 216, 255, 10];
@@ -43,7 +44,7 @@ public sealed class ReaderCaptureTests
         [Watch + "AccountAlias"] = "reader",
         [Watch + "Capture:Enabled"] = "true",
         [Watch + "Sources:group:GroupId"] = "111@g.us",
-        ["WHATSAPP_READER_WAHA_API_KEY"] = "synthetic",
+        ["WHATSAPP_READER_WAHA_API_KEY"] = Api,
         ["WHATSAPP_READER_WEBHOOK_KEY"] = Hook,
         ["WHATSAPP_READER_OPERATOR_KEY"] = Operator
     };
@@ -74,7 +75,7 @@ public sealed class ReaderCaptureTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Assert.AreEqual(HttpMethod.Get, request.Method);
-            Assert.AreEqual("synthetic", request.Headers.GetValues("X-Api-Key").Single());
+            Assert.AreEqual(Api, request.Headers.GetValues("X-Api-Key").Single());
             Assert.AreEqual("http://127.0.0.1:3000", request.RequestUri!.GetLeftPart(UriPartial.Authority));
             Calls++;
             HttpContent data = request.RequestUri.AbsolutePath switch
@@ -154,6 +155,8 @@ public sealed class ReaderCaptureTests
         Assert.HasCount(0, sink.Messages);
         Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event())).StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event(photo: true))).StatusCode);
+        // A previously observed event must not download the photo or publish a second time.
+        Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(Event(photo: true))).StatusCode);
         Assert.HasCount(2, sink.Messages);
         Assert.AreEqual("text 🌿", sink.Messages[0].Post.Text);
         Assert.HasCount(0, sink.Messages[0].Post.Media);
@@ -213,6 +216,18 @@ public sealed class ReaderCaptureTests
     {
         var settings = Settings();
         settings[Watch + key] = value;
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
+    [DataRow("WHATSAPP_READER_WAHA_API_KEY", "short")]
+    [DataRow("WHATSAPP_READER_WEBHOOK_KEY", " ")]
+    [DataRow("WHATSAPP_READER_OPERATOR_KEY", "")]
+    public async Task EveryCredentialMustMeetTheReaderPolicy(string key, string value)
+    {
+        var settings = Settings();
+        settings[key] = value;
         await using ScaffoldServerFactory factory = new("Staging", settings);
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
