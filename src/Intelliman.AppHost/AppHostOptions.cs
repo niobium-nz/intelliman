@@ -9,6 +9,7 @@ internal sealed record AppHostOptions(
     bool IncludeTestHosting = false,
     bool IncludeTestFiles = false,
     bool IncludeTestSender = false,
+    bool IncludeDirectState = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -23,6 +24,7 @@ internal sealed record AppHostOptions(
         bool includeTestHosting = false;
         bool includeTestFiles = false;
         bool includeTestSender = false;
+        bool includeDirectState = false;
 
         if (arguments is ["--help"])
         {
@@ -62,6 +64,9 @@ internal sealed record AppHostOptions(
                 case "--include-test-files":
                     includeTestFiles = true;
                     break;
+                case "--include-direct-state":
+                    includeDirectState = true;
+                    break;
                 case "--include-test-sender":
                     includeTestSender = true;
                     break;
@@ -86,6 +91,12 @@ internal sealed record AppHostOptions(
             || includePreprocessor || prefix != "intelliman" || location != "westus2"))
         {
             throw new ArgumentException("--include-test-sender requires a separate intelliman TEST export in westus2.");
+        }
+
+        if (includeDirectState && (exportDirectory is null || prefix != "intelliman" || location != "westus2"
+            || includePreprocessor || includeTestHosting || includeTestFiles || includeTestSender))
+        {
+            throw new ArgumentException("--include-direct-state requires a separate intelliman TEST or PROD export in westus2.");
         }
 
         if (exportDirectory is null)
@@ -116,6 +127,13 @@ internal sealed record AppHostOptions(
         }
 
         string destination = Path.GetFullPath(exportDirectory);
+        if ((includeDirectState && Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
+            || File.Exists(Path.Combine(destination, "intelliman-state.bicep"))
+            || File.Exists(Path.Combine(destination, "intelliman-state.json")))
+        {
+            throw new ArgumentException("Export Direct tables to a separate empty directory.");
+        }
+
         if (!includeTestHosting && (File.Exists(Path.Combine(destination, "intelliman-hosting.bicep"))
             || File.Exists(Path.Combine(destination, "intelliman-hosting.json"))))
         {
@@ -140,7 +158,7 @@ internal sealed record AppHostOptions(
             throw new ArgumentException("This directory contains a TEST sender template. Export to a separate directory.");
         }
 
-        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting, includeTestFiles, includeTestSender);
+        return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting, includeTestFiles, includeTestSender, includeDirectState);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

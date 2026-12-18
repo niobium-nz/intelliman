@@ -16,6 +16,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
+    <EmbeddedResource Include="DirectState.bicep" LogicalName="DirectState.bicep" />
     <EmbeddedResource Include="TestHosting.bicep" LogicalName="TestHosting.bicep" />
     <EmbeddedResource Include="TestSender.bicep" LogicalName="TestSender.bicep" />
     <EmbeddedResource Include="TestSenderBus.bicep" LogicalName="TestSenderBus.bicep" />

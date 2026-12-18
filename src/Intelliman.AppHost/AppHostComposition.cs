@@ -5,6 +5,7 @@ using Azure.Core;
 using Azure.Provisioning;
 using Azure.Provisioning.ServiceBus;
 using Azure.Provisioning.Storage;
+using Intelliman.Contracts.Direct;
 
 namespace Intelliman.AppHost;
 
@@ -99,6 +100,15 @@ internal static class AppHostComposition
         storage.AddBlobs("intelliman-blobs");
         storage.AddTables("intelliman-tables");
         storage.AddBlobContainer(MediaContainer, blobContainerName: MediaContainer);
+
+        if (options.IncludeDirectState)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectState.bicep")!);
+            builder.AddBicepTemplateString("intelliman-state", template.ReadToEnd()
+                .Replace("__ACCOUNT__", $"{options.Prefix}std{environmentSuffix}", StringComparison.Ordinal)
+                .Replace("__OBSERVATIONS__", SourceObservation.Table, StringComparison.Ordinal)
+                .Replace("__PROGRESS__", FacebookPollProgress.Table, StringComparison.Ordinal));
+        }
 
         if (options.IncludeTestHosting)
         {

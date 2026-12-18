@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.Azure;
+using Intelliman.Contracts.Direct;
 
 namespace Intelliman.AppHost;
 
@@ -78,8 +79,10 @@ internal static class AzureModelExporter
                 : [AppHostComposition.DispatchQueue],
             StorageAccount = $"{options.Prefix}std{options.Environment.ToLowerInvariant()}",
             MediaContainer = AppHostComposition.MediaContainer,
-            ApplicationTableNames = new[] { "SourceObservations", "FacebookPollProgress" },
-            TableCreation = "Table service is modeled. Individual application tables are reserved names, not created by this scaffold.",
+            ApplicationTableNames = new[] { SourceObservation.Table, FacebookPollProgress.Table },
+            TableCreation = options.IncludeDirectState
+                ? "The separate intelliman-state template defines the two tables under the existing storage account."
+                : "Table service is modeled. Individual application tables are reserved names, not created by this scaffold.",
             IndependentRoles = options.IncludePreprocessor
                 ? new[] { "Edge", "Dispatcher", "Preprocessor" }
                 : ["Edge", "Dispatcher"],
