@@ -1130,6 +1130,14 @@
         "resolved": "13.0.4",
         "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
       },
+      "Niobium.Abstractions": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "alChUZxhMu2LgCSbvVGNRRkMYZcpWZTZeBqFrgd9sHa+lNdIzRsfhvl/kWFVqJn8+n+Nf1GdMjshLwI7oCHNkg==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
+        }
+      },
       "OpenTelemetry": {
         "type": "Transitive",
         "resolved": "1.18.0",
@@ -1282,6 +1290,12 @@
         "type": "Transitive",
         "resolved": "18.1.0",
         "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
+      },
+      "intelliman.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Niobium.Abstractions": "[5.0.0, )"
+        }
       }
     }
   }

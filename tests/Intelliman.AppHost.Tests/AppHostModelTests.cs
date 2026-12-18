@@ -5,6 +5,7 @@ using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Dotnet;
 using Intelliman.AppHost;
+using Intelliman.Contracts.Direct;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Intelliman.AppHost.Tests;
@@ -429,6 +430,64 @@ public sealed class AppHostModelTests
         // Never mix a TEST hosting template into a subsequent PROD export.
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(
             ["--export-azure-model", directory, "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2"]));
+    }
+
+    [TestMethod]
+    [DataRow("TEST", "intellimanstdtest")]
+    [DataRow("PROD", "intellimanstdprod")]
+    public async Task DirectStateTargetsOnlyApplicationTablesOnExistingStorageAsync(string environment, string account)
+    {
+        string directory = Directory.CreateTempSubdirectory("direct-state-").FullName;
+        try
+        {
+            string[] arguments = ["--export-azure-model", directory, "--environment", environment, "--prefix",
+                "intelliman", "--location", "westus2", "--include-direct-state"];
+            AppHostOptions options = AppHostOptions.Parse(arguments);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            string state = await File.ReadAllTextAsync(Path.Combine(directory, "intelliman-state.bicep"));
+            StringAssert.Contains(state, $"name: '{account}'");
+            Assert.AreEqual(2, Regex.Matches(state, " existing = ").Count);
+            Assert.AreEqual(2, Regex.Matches(state, "tableServices/tables@").Count);
+            Assert.AreEqual(4, Regex.Matches(state, "(?m)^resource ").Count);
+            Assert.IsFalse(Regex.IsMatch(state, "(?m)^(param|output|module) |__[A-Z]+__|listKeys|roleAssignments"));
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
+            string[] tables = [SourceObservation.Table, FacebookPollProgress.Table];
+            CollectionAssert.AreEqual(tables, model.RootElement.GetProperty("applicationTableNames").Deserialize<string[]>());
+            foreach (string table in tables)
+            {
+                StringAssert.Contains(state, $"name: '{table}'");
+            }
+
+            StringAssert.Contains(model.RootElement.GetProperty("tableCreation").GetString(), "intelliman-state");
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(arguments));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(arguments[..^1]));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public void DirectStateRejectsMixedOrUnapprovedTargets()
+    {
+        string[] arguments = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2", "--include-direct-state"];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-direct-state"]));
+        foreach (string option in new[] { "--include-test-sender", "--include-test-files", "--include-preprocessor" })
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. arguments, option]));
+        }
+
+        foreach ((int index, string value) in new[] { (3, "LOCAL"), (5, "other"), (7, "eastus") })
+        {
+            string[] changed = [.. arguments];
+            changed[index] = value;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+        }
     }
 
     [TestMethod]
