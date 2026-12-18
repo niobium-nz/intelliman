@@ -119,7 +119,7 @@ class SenderTests(unittest.TestCase):
             self.assertIn(path, ["/operator/whatsapp/sender/preview", "/operator/whatsapp/sender/deliver",
                                  "/operator/whatsapp/sender/authorize"])
             return self.post_denial
-        if path.endswith("/groups") and image in (sender.TRIAL_SERVER, sender.QUEUE_SERVER):
+        if path.endswith("/groups") and image in (sender.TRIAL_SERVER, sender.ADAPTER_SERVER, sender.QUEUE_SERVER):
             return 404, {"Cache-Control": "private, no-store"}, b""
         if path == "/health":
             return 200, {}, b""
@@ -158,12 +158,14 @@ class SenderTests(unittest.TestCase):
 
     def setup_refresh(self, count=0):
         template = json.dumps({"variables": {"script": "script", "trialScript": "trial",
+                                             "adapterScript": "adapter", "adapterServer": sender.ADAPTER_SERVER,
                                              "consentScript": "consent", "queueServer": sender.QUEUE_SERVER,
                                              "trialServer": sender.TRIAL_SERVER, "server": sender.SERVER}}).encode()
         (self.directory/"intelliman-sender.json").write_bytes(template)
         self.enterContext(patch.object(sender, "TEMPLATE", ("sender", hashlib.sha256(template).hexdigest())))
         self.enterContext(patch.object(sender, "PREVIOUS_SCRIPT", hashlib.sha256(b"old").hexdigest()))
         self.enterContext(patch.object(sender, "TRIAL_SCRIPT", hashlib.sha256(b"trial").hexdigest()))
+        self.enterContext(patch.object(sender, "ADAPTER_SCRIPT", hashlib.sha256(b"adapter").hexdigest()))
         self.enterContext(patch.object(sender, "CONSENT_SCRIPT", hashlib.sha256(b"consent").hexdigest()))
         self.enterContext(patch.object(sender.time, "sleep"))
         props = self.data["properties"]
@@ -289,6 +291,101 @@ class SenderTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "anonymous"):
                 sender.check_https(DOMAIN, TENANT, CLIENT, trial=True)
             self.assertTrue(self.requests[-1].endswith("/preview"))
+
+    @staticmethod
+    def use_adapter(item):
+        server, supervisor = item["properties"]["template"]["containers"]
+        server["image"] = sender.ADAPTER_SERVER
+        mode, = [e for e in server["env"] if e["name"].endswith("__ChooseDestination")]
+        mode["name"] = "Intelliman__SenderSignIn__AdapterTrial"
+        supervisor["args"][1] = "adapter"
+
+    def adapter_transition(self, retiring):
+        self.setup_refresh()
+        expected = app()
+        self.data["properties"]["template"]["containers"][1]["args"][1] = "script"
+        self.use_adapter(self.data if retiring else expected)
+
+        def submit(args, **options):
+            data = json.loads(Path(args[args.index("--body")+1][1:]).read_text())
+            self.assertEqual(data, {"properties": {"template": {
+                "containers": expected["properties"]["template"]["containers"]}}})
+            self.data = expected
+            return subprocess.CompletedProcess(args, 0)
+
+        self.submit.side_effect = submit
+        sender.run("retire-adapter-sender" if retiring else "prepare-adapter-sender", self.directory)
+        self.submit.assert_called_once()
+        self.assertFalse(self.commands)
+        self.assertEqual(self.requests[-1], "/operator/login")
+        self.assertNotIn("/operator/whatsapp/sender/authorize", self.requests)
+        for action in ("preview", "deliver"):
+            self.assertEqual("/operator/whatsapp/sender/"+action in self.requests, not retiring)
+
+    def test_provision_requires_resolver_even_if_the_adapter_is_valid_for_inspection(self):
+        self.use_adapter(self.data)
+        with patch.object(sender, "ADAPTER_SCRIPT", hashlib.sha256(b"adapter").hexdigest()):
+            with patch.dict(os.environ):
+                self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "provision-sender", self.directory)
+            self.assertEqual(self.commands, ["validate", "create"])
+            self.assertFalse(self.requests)
+            sender.run("check-sender", self.directory)
+        self.assertEqual(self.commands, ["validate", "create"])
+        self.assertIn("/operator/whatsapp/sender/preview", self.requests)
+
+    def test_adapter_from_idle_resolver_only_patches_containers(self):
+        self.adapter_transition(False)
+
+    def test_adapter_retirement_restores_original_resolver(self):
+        self.adapter_transition(True)
+
+    def test_adapter_inspection_is_management_only(self):
+        self.setup_refresh()
+        self.use_adapter(self.data)
+        with redirect_stdout(StringIO()) as output:
+            activation.run("inspect-sender-replicas", "", None)
+        self.assertIn("typed client trial", output.getvalue())
+        self.assertFalse(self.requests or self.commands)
+        self.submit.assert_not_called()
+
+    def test_adapter_refuses_busy_resolver(self):
+        self.setup_refresh(count=1)
+        self.data["properties"]["template"]["containers"][1]["args"][1] = "script"
+        self.assertRaisesRegex(RuntimeError, "Sender is active", sender.run, "prepare-adapter-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_adapter_refuses_retirement_while_busy(self):
+        self.setup_refresh(count=1)
+        self.use_adapter(self.data)
+        self.assertRaisesRegex(RuntimeError, "Sender is active", sender.run, "retire-adapter-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_adapter_rejects_wrong_pins_queue_input_and_pairing_or_trial_sources(self):
+        self.setup_refresh()
+        with patch.dict(os.environ):
+            self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "prepare-adapter-sender", self.directory)
+        self.use_trial(self.data)
+        with patch.dict(os.environ):
+            self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "prepare-adapter-sender", self.directory)
+        self.data = app()
+        with patch.dict(os.environ, QUEUE_RUN=str(uuid4())):
+            self.assertRaisesRegex(RuntimeError, "queue run blank", sender.run, "prepare-adapter-sender", self.directory)
+        for setting in ("ADAPTER_SCRIPT", "ADAPTER_SERVER"):
+            with patch.dict(os.environ), patch.object(sender, setting, "wrong"):
+                self.assertRaises(RuntimeError, sender.run, "prepare-adapter-sender", self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
+
+    def test_adapter_rejects_repeat_and_cross_mode_transitions(self):
+        self.setup_refresh()
+        self.use_adapter(self.data)
+        for operation in ("prepare-adapter-sender", "retire-trial-sender", "prepare-queue-sender"):
+            with patch.dict(os.environ):
+                self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, operation, self.directory)
+        self.submit.assert_not_called()
+        self.assertFalse(self.commands or self.requests)
 
     def use_consent(self, item, run):
         server, supervisor = item["properties"]["template"]["containers"]

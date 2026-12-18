@@ -22,6 +22,8 @@ on:
           - refresh-sender
           - trial-sender
           - retire-trial-sender
+          - prepare-adapter-sender
+          - retire-adapter-sender
           - check-sender
           - prepare-queue-sender
           - check-queue-sender

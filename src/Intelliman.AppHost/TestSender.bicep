@@ -6,11 +6,15 @@ param clientId string
 @secure()
 param wahaKey string
 
-@allowed(['observer', 'delivery', 'consent', 'direct'])
+@allowed(['observer', 'delivery', 'adapter', 'consent', 'direct'])
 param mode string = 'observer'
 param queueRun string = ''
 
 var deliveryTrial = mode == 'delivery'
+// IM-106 #12. Protected main c313316, verified anonymous Docker Hub pull in 50351185017.
+var adapter = mode == 'adapter'
+var adapterScript = loadTextContent('sender-adapter.cjs')
+var adapterServer = 'docker.io/niobiumnz/intelliman@sha256:900a96bb836aed94e1d2f897c35fd9e2db15027f796f3fb5c9cdde0cf1cb5307'
 var consent = mode == 'consent'
 var direct = mode == 'direct'
 var queue = consent || direct
@@ -167,7 +171,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
       containers: [
         {
           name: 'dispatcher'
-          image: queue ? queueServer : (deliveryTrial ? trialServer : server)
+          image: queue ? queueServer : (adapter ? adapterServer : (deliveryTrial ? trialServer : server))
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -207,7 +211,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
               value: 'true'
             }
             {
-              name: consent ? 'Intelliman__SenderSignIn__QueueTrialRunId' : (deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination')
+              name: consent ? 'Intelliman__SenderSignIn__QueueTrialRunId' : (adapter ? 'Intelliman__SenderSignIn__AdapterTrial' : (deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'))
               value: consent ? queueRun : 'true'
             }
             {
@@ -242,7 +246,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
           command: ['/usr/local/bin/node']
           args: [
             '--eval'
-            direct ? directScript : (consent ? consentScript : (deliveryTrial ? trialScript : script))
+            direct ? directScript : (consent ? consentScript : (adapter ? adapterScript : (deliveryTrial ? trialScript : script)))
           ]
           env: [
             {

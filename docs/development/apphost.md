@@ -236,9 +236,19 @@ For any revision change, close the operator page and keep it closed through depl
 
 AppHost combines the [inventory module](../../scripts/poc/sender-destinations.cjs) with the Web version check and supervisor in one exported script. A single inventory operation at a time can make six fixed reads with a shared 17-second deadline. A read before startup or while another inventory is active fails without returning any rows. No request path from a browser is forwarded to WAHA. The local container check substitutes synthetic group responses only after real unpaired startup and denial checks.
 
-The guard checks that the owner marker is intact and independently writes, syncs, reads and removes a temporary file in the active NOWEB session directory. The share holds NOWEB data, the owner claim and a single trial reservation. SQLite metadata stays local. A normal shutdown waits for WAHA exit and checks ownership before releasing the claim. A storage fault or uncertain exit can leave a claim. Never reclaim it automatically. Confirm all prior owners have exited and inspect privately before recovery.
+The guard checks that the owner marker is intact and independently writes, syncs, reads and removes a temporary file in the active NOWEB session directory. The share holds NOWEB data, the owner claim and separate trial reservations. SQLite metadata stays local. A normal shutdown waits for WAHA exit and checks ownership before releasing the claim. A storage fault or uncertain exit can leave a claim. Never reclaim it automatically. Confirm all prior owners have exited and inspect privately before recovery.
 
 The operator used the original Sender A phone independently of Reader B. Keep QR codes and session data private. Any future delivery needs fresh authorization and private checks of the group, members, administrators and posting rights.
+
+### Verify the published WAHA client with Sender A
+
+[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses the [published image from protected main c313316](https://github.com/niobium-nz/intelliman/actions/runs/50351185017) and its [separate supervisor](../../scripts/poc/sender-adapter.cjs). The image passed an anonymous pull by digest. The [AppHost template](../../src/Intelliman.AppHost/TestSender.bicep) still defaults to the observer.
+
+1. Keep Reader B paused and the operator page closed. [Inspect replicas](#check-sender-a-replicas-without-waking-the-app). Require the destination resolver at zero. Keep the queue run blank for every operation below.
+2. Run `prepare-adapter-sender` once in [Azure TEST services](../../.github/workflows/azure-test-services.yml) on protected main. It rechecks the source, storage and idle revision before patching the containers. It uses the pinned image and script, checks anonymous denials and verifies the sign-in challenge. It neither submits a post nor enables a queue subscriber.
+3. Use the existing operator sign-in and saved private file only on **Sender A client check · IM-106**. Stop on a QR request, a different page or an error. Compare the [two proposed posts](dependency-baseline.md#controlled-client-check) and group details within the two-minute preview. On the phone verify every current member, posting rights and at least two administrators under the owner's control. Only a fresh decision for both posts permits one click on **Send both IM-106 posts**.
+4. Close the page after the result. A missing response, expired preview, existing reservation or uncertain outcome requires investigation. Never retry or delete the reservation. Verify the number and content of each post on a receiving phone. Keep the file, session and group details private.
+5. After the attempt is accounted for or the check is cancelled, observe the typed client trial at zero. Use `retire-adapter-sender` once and verify the destination resolver returns to zero. Both transitions preserve the original login and selection. An uncertain deployment requires management-only inspection before any further write.
 
 ### Controlled Sender A trial
 

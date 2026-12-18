@@ -16,8 +16,10 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "92db41f5d83462d80e2971e149706b1ebc471c35b6cd3247c91cb16dbd16a70f")
+TEMPLATE = ("sender", "2f90918510762a6b2c315922e0ef7c336463554dc171ce417d7a7d9b5bd8105a")
 SCRIPT = "794267d16749574578a8d2f7a4fe8ff5647a7e423682ed2e681ddc14a4ddaf51"
+ADAPTER_SCRIPT = "a6a6829d28350ac9f54df80fdd4659d9239ab7bb37ec14cf13ace9947b6cd5f4"
+ADAPTER_SERVER = "docker.io/niobiumnz/intelliman@sha256:900a96bb836aed94e1d2f897c35fd9e2db15027f796f3fb5c9cdde0cf1cb5307"
 TRIAL_SCRIPT = "bae618f4b240ebc4f9c848f9d1a75d74eaa7d261fd8b91d30b96781f55cee922"
 # Accept the deployed #79 pair only for observation and retirement.
 LEGACY_TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
@@ -151,6 +153,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
             and supervisor["args"][0] == "--eval", "Unexpected WAHA supervisor.")
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
+    adapter = revision == ADAPTER_SCRIPT
     trial = revision in (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
     direct = revision == DIRECT_SCRIPT
     consent = revision == CONSENT_SCRIPT
@@ -168,6 +171,8 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
               prefix+"TenantId": os.environ["EXPECTED_TENANT"], prefix+"ManagedIdentityClientId": identity}
     if consent:
         values[prefix+"QueueTrialRunId"] = run_id
+    elif adapter:
+        values[prefix+"AdapterTrial"] = "true"
     else:
         values[prefix+("DeliveryTrial" if trial else "ChooseDestination")] = "true"
     refs = {prefix+"ClientId": "client", prefix+"OperatorId": "operator", prefix+"WahaKey": "observer"}
@@ -175,19 +180,20 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
         values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
                   "Intelliman__DirectProbe__RunId": run_id}
         refs = {"Intelliman__DirectProbe__Key": "observer"}
-    image = QUEUE_SERVER if consent or direct else TRIAL_SERVER if trial else SERVER
+    image = (QUEUE_SERVER if consent or direct else
+             ADAPTER_SERVER if adapter else TRIAL_SERVER if trial else SERVER)
     require(server["name"] == "dispatcher" and server["image"] == image
             and not server.get("command")
             and not server.get("args") and len(server["env"]) == len(values)+len(refs)
             and {e["name"]: e.get("value") for e in server["env"] if not e.get("secretRef")} == values
             and {e["name"]: e["secretRef"] for e in server["env"] if e.get("secretRef") and not e.get("value")} == refs,
             "Unexpected Dispatcher image or settings.")
-    return trial
+    return trial or adapter
 
 
 def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False, stopped=False):
     # Read-only inspection can identify any reviewed revision, including after an uncertain update.
-    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, CONSENT_SCRIPT)
+    allowed = allowed_scripts or (SCRIPT, PREVIOUS_SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, ADAPTER_SCRIPT, CONSENT_SCRIPT)
     app_path = scope + RESOURCE
     revisions = app_path + "/revisions"
 
@@ -320,11 +326,14 @@ def transitions():
     # Allowed source hashes, source setting, and the pinned AppHost target tuple.
     observer = (SCRIPT, "script", "server", "ChooseDestination")
     delivery = (TRIAL_SCRIPT, "trialScript", "trialServer", "DeliveryTrial")
+    adapter = (ADAPTER_SCRIPT, "adapterScript", "adapterServer", "AdapterTrial")
     approval = (CONSENT_SCRIPT, "consentScript", "queueServer", "QueueTrialRunId")
     return {
         "refresh-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", observer),
         "trial-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", delivery),
         "retire-trial-sender": ((TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT), "DeliveryTrial", observer),
+        "prepare-adapter-sender": ((SCRIPT,), "ChooseDestination", adapter),
+        "retire-adapter-sender": ((ADAPTER_SCRIPT,), "AdapterTrial", observer),
         "prepare-queue-sender": ((SCRIPT,), "ChooseDestination", approval),
         "retire-queue-sender": ((CONSENT_SCRIPT,), "QueueTrialRunId", observer),
     }
@@ -403,8 +412,14 @@ def run(operation, directory):
         check_storage(scope)
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
         consent = operation in ("prepare-queue-sender", "check-queue-sender")
-        target = CONSENT_SCRIPT if consent else TRIAL_SCRIPT if operation == "trial-sender" else SCRIPT
-        allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT) if operation == "check-sender" else (target,)
+        if operation in updates:
+            allowed = (updates[operation][2][0],)
+        elif operation == "check-queue-sender":
+            allowed = (CONSENT_SCRIPT,)
+        elif operation == "check-sender":
+            allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, ADAPTER_SCRIPT)
+        else:
+            allowed = (SCRIPT,)
         trial = check_app(item, scope, domain, identity, allowed_scripts=allowed, expected_run=run_id)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
         if consent:

@@ -45,7 +45,7 @@ def inspect_sender_replicas(scope):
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     labels = {sender.SCRIPT: "destination resolver", sender.PREVIOUS_SCRIPT: "pairing revision",
               sender.TRIAL_SCRIPT: "delivery trial", sender.LEGACY_TRIAL_SCRIPT: "delivery trial",
-              sender.CONSENT_SCRIPT: "queue approval"}
+              sender.ADAPTER_SCRIPT: "typed client trial", sender.CONSENT_SCRIPT: "queue approval"}
     print("TEST supervisor — " + labels[revision] + ".")
     if revision == sender.CONSENT_SCRIPT:
         print("Public TEST queue run — " + sender.consent_run(supervisor) + ".")
