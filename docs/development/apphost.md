@@ -298,6 +298,10 @@ The F06 workflow checks the paired app before resuming either role and before pu
 
 #### Check the TEST group on the phone
 
+Before granting temporary send access, check that the operator browser can render a local page and that the operator can see the details needed for comparison. If the operator is remote, test the private viewing method with synthetic data. Keep the sender endpoint closed during this check.
+
+If the browser fails before a preview, close the failed tab and cancel the window. Remove the temporary grant promptly and verify its absence with that window's receipt. Use [management reads](#check-sender-a-replicas-without-waking-the-app) until the matching approval revision reaches zero, then retire it as described above. If confirmation might already have been submitted, reconcile the outcome before any new attempt.
+
 Before the two-minute preview starts, have the selected operator open the intended group in WhatsApp and tap its name. Keep a receiving phone available. No test post, membership change or new pairing is needed.
 
 1. Review the entire participant list. Everyone must be an intended recipient. Check that at least two accounts the owner controls are marked as administrators. A badge shows the role. Only the owner can confirm control.

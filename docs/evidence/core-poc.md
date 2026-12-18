@@ -466,6 +466,14 @@ Sender A reconnected without pairing. The saved destination produced a preview w
 
 At 10:02:06 UTC the [management check](https://github.com/niobium-nz/intelliman/actions/runs/50271862537/job/155055991600) confirmed the same approval run at zero. [Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50271981896/job/155056750146) rechecked zero before the revision change and verified the read-only observer, dedicated storage, HTTPS access controls and Microsoft challenge by 10:04:10. Neither expired window can supply a permit for a future run.
 
+#### Third F05 window before preview
+
+On 18 December 2026 UTC, [preparation](https://github.com/niobium-nz/intelliman/actions/runs/50273690402/job/155062460220) on protected [main at 1d3e1aa](https://github.com/niobium-nz/intelliman/commit/1d3e1aae111c35ef7e089a6957e30a63c2da5c46) created a fresh approval run after the [observer reached zero](https://github.com/niobium-nz/intelliman/actions/runs/50273579770). The [permission check](https://github.com/niobium-nz/intelliman/actions/runs/50275126293/job/155066986479) confirmed dispatch send access at 10:21:48 and empty queues at 10:21:50.
+
+The browser stopped responding before operator sign-in completed. The tab was closed before preview. No approval was requested, no worker was installed and no queue command was published. The operator Mac removed the third temporary grant and verified all three assignments absent using their separate receipts.
+
+The [management check](https://github.com/niobium-nz/intelliman/actions/runs/50276567207/job/155071915347) observed the matching approval revision at zero at 10:30:48. [Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50276691211/job/155072717600) rechecked zero and restored the read-only observer with its access controls by 10:33:06. A local page with synthetic data also stalled before a normal browser restart and rendered successfully afterwards. That check established browser readiness only. F05 still requires a fresh run and evidence of queue activation, settlement and receipt.
+
 ### Direct publisher rehearsal
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Run procedure](../development/apphost.md#observe-a-single-direct-publication) · [Offline checks](../../scripts/ci/test_azure_publish.py)
