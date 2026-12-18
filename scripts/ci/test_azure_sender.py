@@ -322,6 +322,17 @@ class SenderTests(unittest.TestCase):
         for action in ("preview", "deliver"):
             self.assertEqual("/operator/whatsapp/sender/"+action in self.requests, not retiring)
 
+    def test_provision_requires_resolver_even_if_the_adapter_is_valid_for_inspection(self):
+        self.use_adapter(self.data)
+        with patch.object(sender, "ADAPTER_SCRIPT", hashlib.sha256(b"adapter").hexdigest()):
+            with patch.dict(os.environ):
+                self.assertRaisesRegex(RuntimeError, "Unexpected WAHA", sender.run, "provision-sender", self.directory)
+            self.assertEqual(self.commands, ["validate", "create"])
+            self.assertFalse(self.requests)
+            sender.run("check-sender", self.directory)
+        self.assertEqual(self.commands, ["validate", "create"])
+        self.assertIn("/operator/whatsapp/sender/preview", self.requests)
+
     def test_adapter_from_idle_resolver_only_patches_containers(self):
         self.adapter_transition(False)
 

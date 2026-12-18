@@ -416,8 +416,10 @@ def run(operation, directory):
             allowed = (updates[operation][2][0],)
         elif operation == "check-queue-sender":
             allowed = (CONSENT_SCRIPT,)
-        else:
+        elif operation == "check-sender":
             allowed = (PREVIOUS_SCRIPT, SCRIPT, TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT, ADAPTER_SCRIPT)
+        else:
+            allowed = (SCRIPT,)
         trial = check_app(item, scope, domain, identity, allowed_scripts=allowed, expected_run=run_id)
         print("PASS — dedicated sender storage, digest-pinned TEST containers and C# ingress only.")
         if consent:
