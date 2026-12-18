@@ -71,6 +71,7 @@ For the [verification workflow](../../.github/workflows/verify.yml), use Python 
 python3 -B -m unittest discover -s scripts/ci
 node --test scripts/direct/test-guard.cjs scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
 bash scripts/ci/verify.sh
+node --test scripts/ci/test-telemetry.cjs
 ```
 
 The solution uses MSTest with Microsoft.Testing.Platform, selected in `global.json`. On a normal development host:
@@ -88,6 +89,10 @@ dotnet tests/Intelliman.AppHost.Tests/bin/Release/net10.0/Intelliman.AppHost.Tes
 ```
 
 The [verification record](verification.md) reports the actual commands, scope and results for this scaffold. The accepted gate is at least 90% combined authored-line coverage and 80% for each application module. Tests and third-party assemblies are outside that denominator; generated `obj` sources are excluded. Authored top-level entry points remain included.
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds a [loopback telemetry check](../../scripts/ci/test-telemetry.cjs) after the Release build. Use Node 22 or later. The check starts the built Server as Direct Edge and Dispatcher with TEST settings, the development diagnostics route and all provider workers disabled. Each child gets a clean environment and its own temporary working directory, service name, synthetic data and local OTLP HTTP receiver.
+
+The receiver checks uncompressed protobuf payloads for a startup log, a request duration metric and a control trace for the role. It rejects health and liveness traces. The test also checks console output and the three telemetry streams for the literal synthetic bearer value, API key and group address. These are targeted regression checks. They do not decode arbitrary telemetry, attest to all possible secret formats or verify an Azure exporter. The receiver retains no payloads after the test.
 
 GitHub also runs the [Linux image checks](#local-linux-image) on each feature push, pull request into main and main push. The [shared build step](../../scripts/ci/ci_image.sh) uses the same locked restore and publish settings in verification and in the manual image workflow. Verification loads a temporary local archive and records its configuration ID in the job summary. It cannot publish a release or deploy to Azure.
 
