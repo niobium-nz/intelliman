@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Inspect TEST apps, sender inputs or sender replicas, pause or resume, or submit the F06 no-send fixture
+        description: Inspect TEST apps, Direct access, sender inputs or replicas, pause or resume, or submit the F06 no-send fixture
         required: true
         type: choice
-        options: [inspect, inspect-broker, inspect-sender, inspect-sender-replicas, pause, resume, publish]
+        options: [inspect, inspect-direct-access, inspect-broker, inspect-sender, inspect-sender-replicas, pause, resume, publish]
         default: inspect
       trial:
         description: Leave blank for inspections. All other operations require the deployed F06 run UUID.
@@ -36,6 +36,8 @@ jobs:
     environment: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      direct-access: ${{ steps.access.outputs.inventory }}
     permissions:
       contents: read
       id-token: write
@@ -45,6 +47,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
+            scripts/direct/edge
             scripts/poc/activation
       - name: Check local dependencies and verification policy
         run: |
@@ -68,7 +71,23 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
+      - name: Inspect Direct access without activating a workload
+        id: access
+        if: inputs.operation == 'inspect-direct-access'
+        env:
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OPERATION: ${{ inputs.operation }}
+          TRIAL: ${{ inputs.trial }}
+          WINDOW_START: ${{ inputs.window_start }}
+          EDGE_FEDERATION: ${{ secrets.EDGE_FEDERATION }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_direct_access.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify TEST state and perform the selected check
+        if: inputs.operation != 'inspect-direct-access'
         env:
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

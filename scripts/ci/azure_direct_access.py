@@ -1,0 +1,154 @@
+"""IM-111 (#17). Inspect the first Direct cutover's TEST prerequisites using ARM reads only."""
+import json
+import os
+import sys
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import azure_activation as activation
+import azure_direct_preview as preview
+import azure_edge_identities as edge
+import azure_sender as sender
+import azure_state as state
+import azure_test as host
+from azure_test import require
+from check_worker_parameters import unique
+
+TABLE_WRITER = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
+BLOB_WRITER = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
+BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
+AUDIENCE = "api://AzureADTokenExchange"
+PURPOSES = ("storage", "publisher")
+
+
+def expected_trust(raw):
+    if not raw:
+        return {}
+    settings = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(settings, dict) and set(settings) == set(PURPOSES), "Unexpected federation settings.")
+    for value in settings.values():
+        require(isinstance(value, dict) and set(value) == {"issuer", "subject"}
+                and all(isinstance(v, str) and v and v.isprintable() and v == v.strip() for v in value.values()),
+                "Invalid issuer or subject.")
+        url = urlsplit(value["issuer"])
+        require(url.scheme == "https" and url.hostname and not url.query and not url.fragment
+                and url.username is None and url.password is None, "Invalid issuer.")
+    require(settings["storage"] != settings["publisher"], "Edge trust must be distinct.")
+    return settings
+
+
+def identities(scope, expected):
+    owners, trust, seen = {}, {}, set()
+    targets = dict(zip(PURPOSES, edge.NAMES, strict=True))
+    targets["dispatcher"] = host.hosting_ids("Dispatcher")[2].split("/")[-1]
+    for purpose, name in targets.items():
+        path = f"{scope}{edge.TYPE}/{name}"
+        item = host.read_resource(path, edge.VERSION)
+        props = item["properties"]
+        require(item["type"].lower() == edge.TYPE.lower() and item["name"] == name
+                and item["location"].lower().replace(" ", "") == host.REGION
+                and props["tenantId"].lower() == os.environ["EXPECTED_TENANT"].lower(),
+                "Unexpected TEST identity.")
+        for field in ("clientId", "principalId"):
+            identifier = UUID(props[field])
+            require(identifier.int and identifier not in seen, "Invalid or shared identity.")
+            seen.add(identifier)
+        owners[purpose] = str(UUID(props["principalId"]))
+        rows = host.get_list(path + "/federatedIdentityCredentials", edge.VERSION)
+        if purpose == "dispatcher":
+            trust["Dispatcher has no external federation"] = not rows
+            continue
+        require(item["tags"] == {"purpose": name.removesuffix("-identity")}, "Unexpected Edge purpose.")
+        trust[f"Edge {purpose} federation"] = (
+            purpose in expected and len(rows) == 1
+            and rows[0]["properties"].get("audiences") == [AUDIENCE]
+            and all(rows[0]["properties"].get(k) == v for k, v in expected[purpose].items())
+            and not rows[0]["properties"].get("claimsMatchingExpression"))
+    return owners, trust
+
+
+def assignments(scope, owners):
+    # Inspect this resource group and its descendants. Countercheck assignments inherited
+    # at the group separately. Neither read requires Graph, names or data-plane tokens.
+    group = scope.removesuffix("/providers/")
+    prefix = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}/providers/Microsoft.Authorization/roleDefinitions/"
+    media = (scope + host.STORAGE + "/blobServices/default/containers/intelliman-media").lower()
+    queue = (scope + preview.QUEUE).lower()
+    required = {
+        (owners["publisher"], queue, activation.SENDER): "Edge publish on dispatch queue",
+        (owners["dispatcher"], queue, activation.RECEIVER): "Dispatcher receive on dispatch queue",
+        (owners["dispatcher"], media, activation.BLOB_READER): "Dispatcher read on private media",
+        (owners["storage"], media, BLOB_WRITER): "Edge write on private media",
+    }
+    for table in state.TABLES:
+        path = (scope + host.STORAGE + "/tableServices/default/tables/" + table).lower()
+        required[owners["storage"], path, TABLE_WRITER] = f"Edge access on {table}"
+
+    inherited = host.az("role", "assignment", "list", "--scope", group, "--include-inherited",
+                        "--fill-principal-name", "false", "--fill-role-definition-name", "false")
+    require(isinstance(inherited, list), "Unknown inherited assignment inventory.")
+    restricted = not any(row["principalId"].lower() in owners.values() for row in inherited)
+    seen = set()
+    isolated = not any(row["principalId"].lower() not in owners.values()
+                       and row["roleDefinitionId"].split("/")[-1].lower() in BUS_DATA for row in inherited)
+    for row in host.get_list(scope + "Microsoft.Authorization/roleAssignments", "2022-04-01"):
+        props = row["properties"]
+        identity, path = props["principalId"].lower(), props["scope"].lower()
+        if identity not in owners.values():
+            # A legacy sender grant still matters when its consumer has been paused.
+            if ((path == queue or queue.startswith(path + "/"))
+                    and props["roleDefinitionId"].split("/")[-1].lower() in BUS_DATA):
+                isolated = False
+            continue
+        role = props["roleDefinitionId"].lower()
+        key = (identity, path, role.removeprefix(prefix.lower()))
+        if (not role.startswith(prefix.lower()) or key not in required or key in seen
+                or props.get("condition") or props.get("principalType") != "ServicePrincipal"):
+            restricted = False
+            continue
+        seen.add(key)
+    return {**{label: key in seen for key, label in required.items()},
+            "No other visible built-in bus data grants on dispatch queue": isolated,
+            "Named principals restricted to expected TEST assignments": restricted}
+
+
+def baseline(scope):
+    require(all(activation.running(scope, role) == "Stopped" for role in host.ROLES),
+            "Both PoC consumers must be stopped.")
+    domain, client = sender.context(scope)
+    _, count = sender.replica_state(scope, domain, client, allowed_scripts=(sender.SCRIPT,))
+    require(count == 0, "Expected the idle TEST resolver.")
+    return preview.snapshot(scope)
+
+
+def inspect():
+    require(os.environ.get("OPERATION") == "inspect-direct-access" and not os.getenv("TRIAL")
+            and not os.getenv("WINDOW_START"), "Use inspection with blank trial and window.")
+    expected = expected_trust(os.environ.pop("EDGE_FEDERATION", ""))
+    if not expected:
+        print("No expected federation configured. Both Edge trust checks will remain blocked.")
+    scope = host.checked_scope()
+    host.verify(scope + host.BUS, host.BUS)
+    require(state.inventory()[1], "Missing application tables.")
+    before = baseline(scope)
+    owners, trust = identities(scope, expected)
+    checks = {**trust, **assignments(scope, owners)}
+    require(before == baseline(scope), "The observed sender revision changed.")
+    print("PASS - both PoC consumers stopped, dispatch queue empty and resolver unchanged at zero.")
+    for name, match in checks.items():
+        print(("MATCH - " if match else "BLOCKED - ") + name)
+    print("Management metadata only. No workload signed in, sent a message or changed resources.")
+    return all(checks.values())
+
+
+if __name__ == "__main__":
+    try:
+        matched = inspect()
+    except Exception:
+        sys.exit("STOP - Direct access inspection inconclusive. Check TEST privately.")
+    result = "MATCHED" if matched else "BLOCKED"
+    print("Direct access inventory " + result)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("inventory=" + result, file=output)
