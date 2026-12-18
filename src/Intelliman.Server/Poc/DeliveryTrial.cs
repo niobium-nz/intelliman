@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Intelliman.Core.Poc;
 using Microsoft.AspNetCore.Mvc;
@@ -12,6 +14,8 @@ internal static class DeliveryTrial
     internal const string Text = "Intelliman TEST · IM-106\nKia ora from Sender A 🌿";
     internal const string Caption = "Intelliman TEST · IM-106 · Blue, green and gold";
     internal const string Png = "iVBORw0KGgoAAAANSUhEUgAAAPAAAACQCAMAAAABfxb6AAAACVBMVEUVTHkMlXb0tkFDD5jLAAAAgElEQVR42u3PAQEAAAgCIOv/6H4kPCABAAAAAAAAAAAAAHhqyggLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwv3hLeMsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwcI0DSYOHAZ8R/I4AAAAASUVORK5CYII=";
+    internal static readonly string Digest = Convert.ToHexStringLower(
+        SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', Text, Caption, Png))));
     private const string Prefix = "test-sender-v1.";
 
     public static void AddTrialClient(this IServiceCollection services)
@@ -43,6 +47,7 @@ internal static class DeliveryTrial
                 if (!authorized(context) || !OperatorProbe.IsKey(grant)
                     || request.Headers.Origin.ToString() != "https://" + host
                     || request.Headers["X-Intelliman-Queue-Run"].ToString() != (queueRun?.ToString("D") ?? "")
+                    || request.Headers["X-Intelliman-Fixture"].ToString() != (queueRun.HasValue ? "" : Digest)
                     || request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);

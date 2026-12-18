@@ -248,3 +248,15 @@ test('typed sender calls cannot change the recipient, session or approved conten
         assert.equal(s.calls.length,0);
     }
 });
+
+test('adapter rejects a repeated image receipt and never releases the reservation', async t => {
+    const s = await clientLab(t);
+    assert.equal((await s.reserve()).stage, 'prepared');
+    s.action = () => ({key:{remoteJid:s.group.id,fromMe:true,id:'same-key'}});
+    assert.equal((await s.text()).key.id, 'same-key');
+    assert.equal((await s.image()).key, undefined);
+    assert.equal((await s.image()).stage, 'reserved');
+    s.run = s.start();
+    assert.equal((await s.open()).stage, 'reserved');
+    assert.equal(s.calls.length, 2);
+});

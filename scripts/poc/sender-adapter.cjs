@@ -90,7 +90,8 @@ const adapterTrial = (() => {
                 const receipt = result?.key;
                 if (receipt?.remoteJid !== prior.group || receipt.fromMe !== true ||
                     typeof receipt.id !== 'string' || !receipt.id.trim()) throw Error();
-                if (text) pending = {...prior, next:'sendImage'};
+                if (text) pending = {...prior, next:'sendImage', textId:receipt.id};
+                else if (receipt.id === prior.textId) throw Error();
                 return {key:{remoteJid:prior.group, fromMe:true, id:receipt.id}};
             } catch {
                 // The client treats a response without a valid key as an uncertain operation.

@@ -74,6 +74,7 @@ internal static class TrialPage
               'use strict';
               const queue = {{(queue ? "true" : "false")}};
               const displayedRun = '{{queueRun?.ToString("D")}}';
+              const displayedFixture = '{{(queue ? "" : DeliveryTrial.Digest)}}';
               const el = id => document.getElementById(id);
               const status = text => { el('status').textContent = text; };
               const input = el('file'), confirm = el('confirm'), send = el('{{action}}'), preview = el('preview');
@@ -98,7 +99,8 @@ internal static class TrialPage
                 const reply = await fetch(location.pathname + '/' + op, {
                   method:data ? 'POST' : 'GET', credentials:'same-origin', redirect:'error', cache:'no-store',
                   headers:{'Content-Type':'application/json','X-Intelliman-Operation':op,
-                    ...(queue && data ? {'X-Intelliman-Queue-Run':displayedRun} : {})},
+                    ...(queue && data ? {'X-Intelliman-Queue-Run':displayedRun} : {}),
+                    ...(!queue && data ? {'X-Intelliman-Fixture':displayedFixture} : {})},
                   body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(op === 'status' ? 8000 : op === 'preview' ? 25000 : 90000)
                 });
                 if (closed || !reply.ok) throw Error();
