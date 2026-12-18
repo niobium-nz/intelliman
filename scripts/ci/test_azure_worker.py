@@ -38,7 +38,7 @@ class WorkerTests(unittest.TestCase):
         for mode, label in (("SCRIPT", "observer"), ("CONSENT_SCRIPT", "approval"), ("DIRECT_SCRIPT", "direct")):
             enter(patch.object(sender, mode, hashlib.sha256(label.encode()).hexdigest()))
         enter(patch.dict(os.environ, EXPECTED_TENANT=fixture.TENANT, QUEUE_RUN=self.run_id, ATTEMPT="1"))
-        enter(patch.object(subprocess, "run", side_effect=AssertionError("No subprocess")))
+        self.cli = enter(patch.object(subprocess, "run", side_effect=AssertionError("No subprocess")))
         enter(patch.object(sender, "get", side_effect=AssertionError("No HTTPS wake")))
         self.scope = enter(patch.object(host, "checked_scope", return_value=fixture.SCOPE))
         enter(patch.object(sender, "context", return_value=(fixture.DOMAIN, fixture.IDENTITY)))
@@ -234,6 +234,118 @@ class WorkerTests(unittest.TestCase):
             self.invoke("restore-offline-worker")
             self.assertRaises(RuntimeError, self.invoke, "restore-offline-worker")
         self.assertTrue(self.config["ingress"]["external"])
+
+    def detached(self):
+        self.config["ingress"] = None
+        self.count = 1
+        self.power_calls = []
+
+        def command(argv, **kwargs):
+            self.assertTrue(kwargs["capture_output"])
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(argv[:5], ["az", "rest", "--method", "post", "--url"])
+            self.assertEqual(argv[6:], ["--only-show-errors", "--output", "none"])
+            action = "stop" if self.props["runningStatus"] == "Running" else "start"
+            self.assertEqual(argv[5], "https://management.azure.com" + fixture.SCOPE + sender.RESOURCE
+                             + "/" + action + "?api-version=" + host.APP_VERSION)
+            self.props["runningStatus"] = "Stopped" if action == "stop" else "Running"
+            self.count = 0 if action == "stop" else 1
+            self.power_calls.append(action)
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.cli.side_effect = command
+
+    def test_stop_only_offline_approval_then_cancel_without_publisher_grant(self):
+        self.detached()
+        self.grant.return_value = False
+        self.invoke("stop-offline-worker")
+        self.assertEqual(self.power_calls, ["stop"])
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.assertRaises(RuntimeError, self.invoke, "start-verified-worker")
+        self.assertRaises(RuntimeError, self.invoke, "resume-offline-worker")
+        self.invoke("inspect-paired-worker")
+        self.assertIn("manually stopped", self.output.getvalue())
+        self.submit.assert_not_called()
+        self.invoke("cancel-offline-worker")
+        self.assertEqual(self.power_calls, ["stop", "start"])
+        self.assertEqual(len(self.changes), 2)
+        self.assertNotIn(self.run_id, str(self.template))
+        self.assertFalse(self.config.get("dapr"))
+        self.assertTrue(self.config["ingress"]["external"])
+
+    def test_resume_from_stopped_approval_still_requires_running_worker_for_baseline(self):
+        self.detached()
+        self.invoke("stop-offline-worker")
+        self.invoke("resume-offline-worker")
+        self.assertEqual(self.power_calls, ["stop", "start"])
+        self.assertTrue(self.config["dapr"]["enabled"])
+        self.assertIsNone(self.config["ingress"])
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.props["runningStatus"] = "Stopped"
+        self.count = 0
+        self.assertRaises(RuntimeError, worker.snapshot, fixture.SCOPE, fixture.DOMAIN, fixture.IDENTITY,
+                          worker.WORKER, self.run_id)
+        self.grant.return_value = False
+        self.assertRaises(RuntimeError, self.invoke, "start-verified-worker")
+        self.grant.return_value = True
+        self.invoke("start-verified-worker")
+        self.assertEqual(self.power_calls, ["stop", "start", "start"])
+        self.assertRaises(RuntimeError, self.invoke, "start-verified-worker")
+
+    def test_stop_rejects_web_or_idle_sender_drift_wrong_run_and_lost_isolation(self):
+        self.count = 1
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.detached()
+        for value in ("", str(uuid4())):
+            with patch.dict(os.environ, QUEUE_RUN=value):
+                self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        with patch.dict(self.template["scale"], rules=[{"http": {}}]):
+            self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.count = 0
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.count = 1
+        self.isolation.side_effect = RuntimeError("work present")
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.cli.assert_not_called()
+
+    def test_stopped_sender_with_residual_replica_or_wrong_revision_blocks_update(self):
+        self.detached()
+        self.props["runningStatus"] = "Stopped"
+        self.assertRaises(RuntimeError, self.invoke, "cancel-offline-worker")
+        self.count = 0
+        with patch.object(host, "get_list", side_effect=lambda path: self.listing(path) if not
+                          path.endswith("/replicas") else [{"name": "unexpected"}]):
+            self.assertRaises(RuntimeError, self.invoke, "cancel-offline-worker")
+        self.revision = deepcopy(self.template)
+        self.revision["containers"][0]["image"] = "unexpected"
+        self.assertRaises(RuntimeError, self.invoke, "cancel-offline-worker")
+        self.submit.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_stop_after_detached_observer_wake_does_not_reenable_approval(self):
+        self.detached()
+        self.count = 0
+        def wake(*args):
+            self.apply(*args)
+            self.count = 1
+        self.submit.side_effect = wake
+        self.assertRaisesRegex(RuntimeError, "active sender", self.invoke, "cancel-offline-worker")
+        self.assertRaises(RuntimeError, self.invoke, "stop-offline-worker")
+        self.submit.side_effect = self.apply
+        with patch.dict(os.environ, QUEUE_RUN=""):
+            self.invoke("stop-offline-worker")
+            self.invoke("restore-offline-worker")
+        self.assertEqual(self.power_calls, ["stop", "start"])
+        self.assertTrue(self.config["ingress"]["external"])
+        self.assertNotIn(self.run_id, str(self.template))
+
+    def test_lost_stop_response_is_never_replayed(self):
+        self.detached()
+        self.cli.side_effect = subprocess.TimeoutExpired("private", 90)
+        self.assertRaisesRegex(RuntimeError, "Inspect without replay", self.invoke, "stop-offline-worker")
+        self.cli.assert_called_once()
+        self.submit.assert_not_called()
+        self.assertNotIn("private", self.output.getvalue())
 
     def test_unknown_network_change_never_advances_to_worker(self):
         self.submit.side_effect = None

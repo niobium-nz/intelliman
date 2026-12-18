@@ -30,13 +30,15 @@ on:
           - stage-paired-bus
           - activate-paired-worker
           - resume-offline-worker
+          - stop-offline-worker
+          - start-verified-worker
           - inspect-paired-worker
           - retire-paired-worker
           - cancel-offline-worker
           - restore-offline-worker
         default: validate
       queue_run:
-        description: Public UUID for approval checks, retirement and paired worker operations. Leave blank for preparation or restoring an offline observer.
+        description: Public UUID for approval checks, retirement and worker operations. Leave blank for preparation or observer-only stop, restoration or start.
         required: false
         type: string
 

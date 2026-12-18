@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -89,9 +90,9 @@ def guard(scope, identity, activating):
         require(direct.access(scope), "Confirm the temporary queue publisher permission first.")
 
 
-def snapshot(scope, domain, identity, mode, run_id):
+def snapshot(scope, domain, identity, mode, run_id, *, stopped=False):
     expected = policy(mode, run_id)
-    item, count = sender.replica_state(scope, domain, identity, **expected)
+    item, count = sender.replica_state(scope, domain, identity, stopped=stopped, **expected)
     props = item["properties"]
     secrets = props["configuration"]["secrets"]
     require(not props["configuration"].get("registries") and len(secrets) == 3
@@ -100,7 +101,8 @@ def snapshot(scope, domain, identity, mode, run_id):
     # Check what is running independently of the app's desired template.
     path = scope+sender.RESOURCE+"/revisions/"+props["latestReadyRevisionName"]
     revision = host.read_resource(path, host.APP_VERSION)["properties"]
-    require(revision["active"] is True and type(revision["replicas"]) is int and revision["replicas"] == count,
+    require(type(revision["active"]) is bool and (stopped or revision["active"])
+            and type(revision["replicas"]) is int and revision["replicas"] == count,
             "Paired revision changed during inspection.")
     actual = deepcopy(item)
     actual["properties"]["template"] = revision["template"]
@@ -108,9 +110,48 @@ def snapshot(scope, domain, identity, mode, run_id):
     return item, count
 
 
+def is_stopped(scope):
+    state = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)["properties"]["runningStatus"]
+    require(state in ("Stopped", "Running"), "Sender power is in transition. Inspect again.")
+    return state == "Stopped"
+
+
+def power(scope, domain, identity, run_id, *, start):
+    # Stop only a detached, unsubscribed intermediate. Start only a verified final target.
+    # No power operation is available on the approval page or the running queue worker.
+    mode = (WORKER if run_id else OBSERVER) if start else (SEALED if run_id else IDLE)
+    guard(scope, identity, mode == WORKER)
+    before, count = snapshot(scope, domain, identity, mode, run_id, stopped=start)
+    if not start:
+        require(count == 1 and not before["properties"]["template"]["scale"].get("rules"),
+                "Expected one detached replica without scale rules. Inspect before proceeding.")
+    action = "start" if start else "stop"
+    url = f"https://management.azure.com{scope}{sender.RESOURCE}/{action}?api-version={host.APP_VERSION}"
+    try:
+        result = subprocess.run(["az", "rest", "--method", "post", "--url", url,
+                                 "--only-show-errors", "--output", "none"], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=90)
+    except (subprocess.TimeoutExpired, OSError):
+        raise RuntimeError("Uncertain TEST power request. Inspect without replay.") from None
+    require(result.returncode == 0, "TEST power request unconfirmed. Inspect without replay.")
+    target = "Running" if start else "Stopped"
+    for _ in range(36):
+        time.sleep(5)
+        props = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)["properties"]
+        if props.get("runningStatus") != target:
+            continue
+        after, count = snapshot(scope, domain, identity, mode, run_id, stopped=not start)
+        require(all(before["properties"][k] == after["properties"][k] for k in ("latestReadyRevisionName", "template")),
+                "Sender changed during power operation. Inspect without replay.")
+        print(f"TEST {mode} power — {target}. Replica count — {count}. No cold activation claim.")
+        return
+    raise RuntimeError("Sender power change unconfirmed. Inspect without replay.")
+
+
 def change(scope, domain, identity, variables, run_id, before, after):
     guard(scope, identity, after in (SEALED, WORKER))
-    item, count = snapshot(scope, domain, identity, before, run_id)
+    stopped = before in (SEALED, IDLE) and is_stopped(scope)
+    item, count = snapshot(scope, domain, identity, before, run_id, stopped=stopped)
     require(count == 0, "An active sender prevents this change. Wait for automatic scale-down.")
     old = item["properties"]["latestReadyRevisionName"]
     patch = patch_for(after, item, variables, scope, domain, identity, run_id)
@@ -128,8 +169,9 @@ def change(scope, domain, identity, variables, run_id, before, after):
         if (props["configuration"].get("ingress") is None) != (after != OBSERVER):
             continue
         sender.check_app(current, scope, domain, identity, **policy(after, run_id))
-        print(f"PASS — observed zero before change and confirmed {after} configuration.")
-        return
+        how = "confirmed manual stop at zero" if stopped else "observed zero"
+        print(f"PASS — {how} before change and confirmed {after} configuration.")
+        return stopped
     raise RuntimeError("Unconfirmed TEST update. Inspect the app before any further change.")
 
 
@@ -144,7 +186,10 @@ def inspect(scope, domain, identity, run_id):
              sender.SCRIPT: IDLE if detached else OBSERVER, sender.DIRECT_SCRIPT: WORKER}
     require(script in modes, "Unrecognized paired handoff state. No change requested.")
     mode = modes[script]
-    _, count = snapshot(scope, domain, identity, mode, run_id)
+    stopped = is_stopped(scope)
+    _, count = snapshot(scope, domain, identity, mode, run_id, stopped=stopped)
+    if stopped:
+        print("TEST app manually stopped. This cannot establish a cold baseline.")
     print(f"TEST sender state — {mode}. Replica count — {count}. No HTTP wake or publication.")
     print("State observation only. Verify broker, component and permissions separately before publication.")
 
@@ -155,21 +200,26 @@ def run(operation, directory):
                   "retire-paired-worker": (WORKER, IDLE, OBSERVER),
                   "cancel-offline-worker": (SEALED, IDLE, OBSERVER),
                   "restore-offline-worker": (IDLE, OBSERVER)}
-    require(operation in (*operations, "inspect-paired-worker") and os.environ["ATTEMPT"] == "1",
+    power_ops = ("stop-offline-worker", "start-verified-worker")
+    require(operation in (*operations, "inspect-paired-worker", *power_ops) and os.environ["ATTEMPT"] == "1",
             "Expected one fresh TEST worker operation.")
     run_id = os.getenv("QUEUE_RUN", "")
     if operation == "restore-offline-worker":
         require(not run_id, "Restoring a detached read-only observer takes no queue run.")
-    else:
+    elif run_id or operation not in power_ops:
         sender.queue_id(run_id)
     variables = json.loads(Path(host.template(directory, sender.TEMPLATE)).read_bytes())["variables"]
     scope = host.checked_scope()
     domain, identity = sender.context(scope)
     if operation == "inspect-paired-worker":
         return inspect(scope, domain, identity, run_id)
+    if operation in power_ops:
+        return power(scope, domain, identity, run_id, start=operation == "start-verified-worker")
     path = operations[operation]
     for before, after in zip(path, path[1:]):
-        change(scope, domain, identity, variables, run_id, before, after)
+        was_stopped = change(scope, domain, identity, variables, run_id, before, after)
+    if was_stopped and is_stopped(scope):
+        power(scope, domain, identity, run_id if path[-1] == WORKER else "", start=True)
     print("Control-plane operations only. No authenticated calls or message publication. Recheck after scale-down.")
 
 
