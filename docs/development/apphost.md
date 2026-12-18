@@ -293,8 +293,19 @@ The F06 workflow checks the paired app before resuming either role and before pu
 2. [Stage the paired Dapr component](#stage-the-paired-dapr-component) and prepare the rest of the live experiment before asking the operator to approve anything. The 30-minute window starts on private confirmation. Allow time for scale-down, replacement, a new zero observation and activation. The publisher must never receive the selection, approval record or sender key.
 3. At [observed zero](#check-sender-a-replicas-without-waking-the-app), dispatch `prepare-queue-sender` on protected main with `queue_run` blank. The workflow generates a new UUID and checks it on both containers. It retains the secret references and storage binding. Anonymous checks require empty uncached denials and the absence of the immediate delivery route. A successful operation leaves the page ready for private sign-in.
 4. Only the public UUID belongs in the workflow summary. After an interrupted operation, recover the run ID with `inspect-sender-replicas` without waking the host. Before a cold baseline, `check-queue-sender` with that UUID can verify the web configuration. Never use an HTTP check between the cold baseline and queue publication.
-5. During the authorized window the operator checks the UUID, full text and group privately. Stop for any discrepancy or expired preview. A confirmation is permission for one queued text. It cannot prove publication, activation or receipt.
+5. During the authorized window follow the [private phone checks](#check-the-test-group-on-the-phone). Stop for any discrepancy or expired preview. A confirmation is permission for one queued text. It cannot prove publication, activation or receipt.
 6. To cancel during the approval stage, close the page, wait for zero and use `retire-queue-sender` with the same public UUID. This removes the run settings from the active web deployment. It leaves any previously written permit on the share until it expires. Never reactivate that run or reuse the UUID.
+
+#### Check the TEST group on the phone
+
+Before the two-minute preview starts, have the selected operator open the intended group in WhatsApp and tap its name. Keep a receiving phone available. No test post, membership change or new pairing is needed.
+
+1. Review the entire participant list. Everyone must be an intended recipient. Check that at least two accounts the owner controls are marked as administrators. A badge shows the role. Only the owner can confirm control.
+2. Check who can send messages in the group permissions. If posting is limited to administrators, confirm that Sender A is one. Leave all settings unchanged.
+3. Keep the group information visible. When the Mac shows the preview, compare the group name, member count and creation date if displayed. The preview uses a UTC date. Resolve any difference before proceeding. A matching count alone cannot establish membership.
+4. Verify both lines of text, including the newly prepared public run ID and emoji. Obtain the operator's decision for this exact message and audience. Designate one person or agent to use the confirmation control once. Wait for the saved result, record the click time in UTC and close the tab immediately.
+
+If the operator cannot see the preview, arrange a private way to compare it before starting the timer. Never put the group, member list, screenshot, destination file or approval record in a GitHub issue or workflow. If the page expires, close it and follow the cancellation procedure above. Remove and verify the temporary queue grant promptly. Never reuse the run or infer a new approval from a late reply.
 
 ### Switch the approved run to the private worker
 
