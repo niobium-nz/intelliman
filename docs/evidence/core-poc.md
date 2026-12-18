@@ -2,7 +2,7 @@
 
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
-**No-Go for MVP implementation or release.** Seven of eight checks pass at their defined scope. The operator [verified both posts](#controlled-delivery-and-credential-update) from the Azure sender after a revision change. The remaining check is F05. A fresh, operator-approved command must wake the paired Dispatcher from zero through Service Bus Basic and reach the TEST group without an HTTP wake or manual replay.
+**All eight bounded checks passed. The MVP gate remains closed.** On 18 December 2026 UTC the [live F05 trial](#f05-live-queue-delivery) connected one Basic queue publication to a cold Dispatcher, a successful callback, broker completion and one exact copy on a receiving phone. The owner must record a decision in [IM-104](https://github.com/niobium-nz/intelliman/issues/10) before implementation starts.
 
 ## Results against the [eight required checks](../05_Feature_Development_Plan.md#4-bounded-poc-and-mvp-acceptance)
 
@@ -12,7 +12,7 @@ Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/n
 | F02 · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) | **PASS** for the approved TEST group | The operator [linked Sender A](#linked-azure-sender-and-test-destination) and [verified one matching text and one correct captioned image](#controlled-delivery-and-credential-update) on a receiving phone. Both local sessions stayed stopped. |
 | F03 · IM-102 | **PASS** for valid NOWEB credentials | [Login reuse after zero](#sender-a-recovery-after-automatic-scale-to-zero), delivery on a replacement revision and the [credential file update](#controlled-delivery-and-credential-update) confirm the selective mount worked for this trial. |
 | F04 · IM-102 | **PASS** for the bounded ownership check | [Linked replacement and supervised handoff](#runtime-ownership-during-replacement) plus [Dispatcher failure on a disposable Azure share](#dispatcher-failure-with-an-unpaired-waha-process) demonstrate single ownership. No live account was deliberately crashed. |
-| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **NOT EXECUTED** for live queue delivery | The [first live handoff](#first-live-queue-handoff) stopped before publication. The [second preview](#second-f05-preview) expired before authorization. A fresh approval is required to test broker wake, lock and callback timings, settlement and phone receipt. |
+| F05 · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) | **PASS** for one approved text | [Queue activation from zero](#f05-live-queue-delivery) delivered on the first attempt without an HTTP wake, new pairing or replay. The callback finished within the initial lock. No renewal was needed or demonstrated. |
 | F06 · IM-103 | **PASS** for the isolated Azure trial | [Both cloud roles woke from zero](#azure-queue-activation-with-edge-stopped) on Basic queues and acknowledged the same synthetic command with Edge stopped. Both queues finished empty. WhatsApp delivery belongs to F05. |
 | F07 · IM-103 | **PASS** for the configured Page | [Direct keyed observation and local publication](#live-page-and-local-publication) verified author identity, paging, a repeated read, photo retrieval and one normalized CloudEvent. Selected **ScrapeCreatorsPublic**. No Edge WAHA or Facebook login. |
 | F08 · IM-103 | **PASS** for the local reader | [Reader B](#live-group-capture-and-verification) resumed from its own authentication volume, received an ordinary group's text and captioned photo, verified the stored bytes and published two matching Direct commands in the isolated lab. |
@@ -122,7 +122,7 @@ The [cold inspection](https://github.com/niobium-nz/intelliman/actions/runs/4955
 
 A [read-only follow-up](https://github.com/niobium-nz/intelliman/actions/runs/49554431734/job/152577078767) at 13:45:42 UTC on 15 December confirmed both enabled apps back at zero replicas and both queues empty without a manual stop. This was about five minutes after the final receipt. The check ran at [`fdaf1b8`](https://github.com/niobium-nz/intelliman/commit/fdaf1b871210e617ffd567b3023327e7b5c52a50) after [PR #55](https://github.com/niobium-nz/intelliman/pull/55) added the offline storage experiment and documented the resume. [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/49553335174) passed 42 policy tests and 135 application tests at 99.24% authored line coverage. The deployed image and activation workflow were unchanged.
 
-Polling and log retrieval make these upper bounds on observation time. The trial shows both independent scalers, managed Dapr callbacks and the pass-through handoff working with Service Bus Basic. It cannot establish exactly-once delivery, a measured lock renewal, sender readiness timing or a WhatsApp group result. Keep F05 open for the paired direct-delivery experiment. Retire the publisher's temporary send grant after the trial if created for this run.
+Polling and log retrieval make these upper bounds on observation time. The trial shows both independent scalers, managed Dapr callbacks and the pass-through handoff working with Service Bus Basic. It cannot establish exactly-once delivery, a measured lock renewal, sender readiness timing or a WhatsApp group result. See the [paired delivery experiment](#f05-live-queue-delivery) for the separate F05 result.
 
 ### Local Server image
 
@@ -146,7 +146,7 @@ docker pull --platform linux/amd64 "$image"
 bash scripts/ci/check_image.sh "$image"
 ```
 
-This is the scaffold image. Container Apps startup, queue activation from zero, runtime access and live delivery remain unverified. No PROD deployment or live send was performed.
+This scaffold image check did not exercise Container Apps startup, queue activation from zero, runtime access or live delivery. No PROD deployment or live send was performed.
 
 ### F06 public image
 
@@ -199,7 +199,7 @@ After the owner selected the operator, the [second protected inspection](https:/
 
 On 17 December 2026 (New Zealand), the [local browser protocol tests](../development/build-and-run.md#test-sender-sign-in) exercised the ASP.NET Core 10.0.16 OpenID Connect handler with a simulated identity provider and local signing keys. The code exchange checked PKCE and a simulated managed identity assertion. Only the selected user received a protected sender session. Wrong user, tenant, audience, issuer, version, app identity, expiry, signature, nonce, state, assertion failure and callback replay were denied. The authenticated client read a minimal status and a synthetic PNG. Other aliases, missing operation headers and anonymous requests had no access to WAHA.
 
-A separate Chromium 156 check at 360 and 1024 pixels used simulated browser responses. It requested only status before the button press, removed the image when the session became ready and offered sign-in again after denial. These tests used no live account, QR data or Azure login. F02–F05 remain open until the protected Azure trials.
+A separate Chromium 156 check at 360 and 1024 pixels used simulated browser responses. It requested only status before the button press, removed the image when the session became ready and offered sign-in again after denial. These tests used no live account, QR data or Azure login. F02 through F05 were still open at this point.
 
 ### Isolated TEST sender host
 
@@ -219,7 +219,7 @@ The offline runtime remained unlinked. This covers local ownership and configura
 
 On 17 December 2026 (New Zealand), six Node 24 tests exercised 753 synthetic groups, duplicate names, announcement restrictions, membership and administrator aliases. A count mismatch or change of sender stopped the read. The signed-in ASP.NET tests denied anonymous, cross-origin, malformed, stale and cross-login choices. Review found that zero-width characters could hide a title or distinguish otherwise identical group names. The revised inventory blocks visually blank names. It ignores default-ignorable characters when comparing labels with the same size and creation time and retains the exact original title in the keyed reference. A successful export contained only a versioned, keyed reference.
 
-Chromium 156 at 360 and 1024 pixels used simulated responses. The page waited for an explicit request, showed all 753 entries, filtered duplicate names, reset confirmation on a new selection and required a fresh list after conflict. It downloaded only after a successful second check. With selection off, it offered no inventory. No live credentials, group details, approvals to post or delivery were involved. F02–F05 remain unverified.
+Chromium 156 at 360 and 1024 pixels used simulated responses. The page waited for an explicit request, showed all 753 entries, filtered duplicate names, reset confirmation on a new selection and required a fresh list after conflict. It downloaded only after a successful second check. With selection off, it offered no inventory. No live credentials, group details, approvals to post or delivery were involved. F02 through F05 were still open at this point.
 
 ### TEST supervisor inventory integration
 
@@ -251,7 +251,7 @@ On 17 December 2026 (UTC), the operator confirmed Microsoft sign-in and QR acces
 
 The first supervisor requested WhatsApp Web `2.3000.1059190106`. Both the public Web page and its service worker reported `2.3000.1059572155` during investigation. The packaged library returned the same revision and the WAHA 2026.11.1 NOWEB configuration service accepted it. The version difference is a possible cause. The phone error alone cannot identify the cause.
 
-The revised supervisor checks the current public revision and uses the observed version as a fallback. It also uses the same two-second Node network family attempt setting as the successful Reader B trial. Two isolated container runs with the pinned vendor application and Node on a lightweight Linux base exercised startup, configuration reuse and rejection of conflicting ownership. The supervisors stopped on ownership loss or loss of write access. Those runs used synthetic group responses, disposable storage, a simulated mount report and no network. Confirm any linked state before asking for another QR. Keep F02–F05 open until the live checks pass.
+The revised supervisor checks the current public revision and uses the observed version as a fallback. It also uses the same two-second Node network family attempt setting as the successful Reader B trial. Two isolated container runs with the pinned vendor application and Node on a lightweight Linux base exercised startup, configuration reuse and rejection of conflicting ownership. The supervisors stopped on ownership loss or loss of write access. Those runs used synthetic group responses, disposable storage, a simulated mount report and no network. Confirm any linked state before asking for another QR. F02 through F05 were still open at this point.
 
 ### Linked Azure sender and TEST destination
 
@@ -261,7 +261,7 @@ On 17 December 2026 UTC, [PR #74](https://github.com/niobium-nz/intelliman/pull/
 
 The operator then confirmed linking Sender A and saving one approved TEST destination. The protected export requires two inventory reads with a working sender and confirmation of at least two owner-controlled administrators in the operator's private inventory. WhatsApp can supply roles. Only the operator can confirm ownership. Neither local session was used by Azure. No route, membership change or message resulted.
 
-A [separate queue inspection](https://github.com/niobium-nz/intelliman/actions/runs/50035696180/job/154244612432) found both queues empty and the synthetic Dispatcher at zero. It verified the three application queue assignments. The check could not confirm an explicit workflow send grant on either queue or a direct Dispatcher media reader grant. It made no grants and published nothing. The dispatch queue has a 60-second lock and a ten-delivery limit. The F06 component's 60-second callback timeout and 20-second renewal setting still need separate F05 evidence.
+A [separate queue inspection](https://github.com/niobium-nz/intelliman/actions/runs/50035696180/job/154244612432) found both queues empty and the synthetic Dispatcher at zero. It verified the three application queue assignments. The check could not confirm an explicit workflow send grant on either queue or a direct Dispatcher media reader grant. It made no grants and published nothing. The dispatch queue has a 60-second lock and a ten-delivery limit. The [paired run](#what-the-worker-processed) checked its own callback timeout and renewal settings.
 
 After the operator's report, management reads found [one replica at 10:49:09 UTC](https://github.com/niobium-nz/intelliman/actions/runs/50035274690/job/154243158443) and [one at 10:53:32](https://github.com/niobium-nz/intelliman/actions/runs/50036044014/job/154245816159). At 10:54:45 the [replica inventory and revision disagreed](https://github.com/niobium-nz/intelliman/actions/runs/50036250781/job/154246522841). That sample was inconclusive. At 10:55:29 a [fresh inspection](https://github.com/niobium-nz/intelliman/actions/runs/50036387788/job/154246995754) confirmed **zero replicas** with the refreshed supervisor and one active revision. The app remained enabled. These management reads did not wake the sender, inspect session files or publish a message.
 
@@ -291,7 +291,7 @@ These tests establish the request shape, checks and reservation behavior locally
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Private supervisor #79](https://github.com/niobium-nz/intelliman/pull/79) · [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/50052258675) · [Management check](https://github.com/niobium-nz/intelliman/actions/runs/50052479184/job/154302193091) · [TEST deployment](https://github.com/niobium-nz/intelliman/actions/runs/50052591821/job/154302968500)
 
-On 17 December 2026 at 12:26:33 UTC the management check on `99e4dd095f6312bf8ccaff4d9cff9c804674306a` identified the pairing revision with one active revision and zero replicas. The workflow rechecked zero, updated the two containers in place and verified a new ready revision at 12:28:38 UTC. It checked the dedicated share, pinned container pair, C# ingress, health, empty uncached anonymous denials and tenant-specific PKCE challenge. It did not follow the sign-in redirect or submit a message. These checks woke the HTTPS host. F05 requires a separate zero observation.
+On 17 December 2026 at 12:26:33 UTC the management check on `99e4dd095f6312bf8ccaff4d9cff9c804674306a` identified the pairing revision with one active revision and zero replicas. The workflow rechecked zero, updated the two containers in place and verified a new ready revision at 12:28:38 UTC. It checked the dedicated share, pinned container pair, C# ingress, health, empty uncached anonymous denials and tenant-specific PKCE challenge. It did not follow the sign-in redirect or submit a message. These checks woke the HTTPS host. The [later F05 check](#f05-live-queue-delivery) measured zero separately.
 
 ### Controlled delivery and credential update
 
@@ -305,7 +305,7 @@ WAHA Core 2026.11.1 NOWEB uses `/mnt/sender/noweb/default` on the dedicated 1 Gi
 
 After the receipt, the [00:46:56 UTC sample](https://github.com/niobium-nz/intelliman/actions/runs/50195385671/job/154802939732) showed one delivery replica. [00:51:52](https://github.com/niobium-nz/intelliman/actions/runs/50196112330/job/154805454392) caught conflicting replica and revision counts. The [next workflow](https://github.com/niobium-nz/intelliman/actions/runs/50196273295/job/154805995723) failed during Azure sign-in. Neither establishes zero. At [00:53:43](https://github.com/niobium-nz/intelliman/actions/runs/50196384204/job/154806376599) management reads confirmed the delivery app still enabled with one active revision and zero replicas. These reads sent no application requests.
 
-[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50196470708/job/154807776300) rechecked zero and confirmed a new read-only revision at 00:57:15 UTC. Storage stayed bound to the supervisor. HTTPS health, anonymous denials and the sign-in challenge passed at 00:57:22. The operation preserved the trial reservation. The HTTPS checks woke the host. F05 requires a new zero observation on the separate private worker.
+[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50196470708/job/154807776300) rechecked zero and confirmed a new read-only revision at 00:57:15 UTC. Storage stayed bound to the supervisor. HTTPS health, anonymous denials and the sign-in challenge passed at 00:57:22. The operation preserved the trial reservation. The HTTPS checks woke the host. The private worker required its own zero observation.
 
 ### Runtime ownership during replacement
 
@@ -348,7 +348,7 @@ On 17 December 2026 (New Zealand), three isolated Docker runs exercised WAHA Cor
 | File without data or URL | The method raised a 422 exception without invoking the socket. |
 | Socket refusal | The text and image methods each propagated the simulated error after one call. |
 
-A separate negative control substituted a different caption at the socket and the check failed as expected. These are local method results. They do not establish access to an HTTP endpoint, actual transport retries, image encoding by WhatsApp or delivery. F02 remains unexecuted against the live group.
+A separate negative control substituted a different caption at the socket and the check failed as expected. These are local method results. They do not establish access to an HTTP endpoint, actual transport retries, image encoding by WhatsApp or delivery. The [subsequent live trial](#controlled-delivery-and-credential-update) supplied the F02 result.
 
 ### Local Direct dispatch rehearsal
 
@@ -364,7 +364,7 @@ On 17 December 2026 UTC the first isolated integration run failed before the sim
 | Callback and queues | A matching receipt allowed acknowledgement. Redis showed zero pending and zero lag. The preprocessing stream stayed empty. |
 | Replays | A duplicate loopback callback returned `RETRY`. A fresh Node process reusing the temporary reservation refused a second submission. Neither control was enqueued. The final runs each recorded one socket invocation in total. |
 
-The separate [attempt tests](../../scripts/poc/test-direct-attempt.cjs) exercised concurrent callers, a stale selection, loss of ownership, cancellation and a lost response. The attempt directory is local to this experiment. It does not prove exclusive ownership or duplicate handling on Azure Files. The application tests also rejected altered commands, incomplete authentication and mismatched receipts. The deployed TEST observer has no Direct route. F05 still needs a dedicated Azure trial with the paired account and an observed group result.
+The separate [attempt tests](../../scripts/poc/test-direct-attempt.cjs) exercised concurrent callers, a stale selection, loss of ownership, cancellation and a lost response. The attempt directory is local to this experiment. It does not prove exclusive ownership or duplicate handling on Azure Files. The application tests also rejected altered commands, incomplete authentication and mismatched receipts. The deployed TEST observer has no Direct route. See the [live Azure trial](#f05-live-queue-delivery) for the paired account and receiving phone.
 
 ### Direct approval across processes
 
@@ -380,7 +380,7 @@ The approval process exited before publication. After the publisher exited, one 
 | 2 | 1,563 ms | 51 ms | 1,617 ms |
 | 3 | 1,637 ms | 16 ms | 1,656 ms |
 
-The simulated operator and receiver used the same temporary secret. The 30-minute window is a lab setting. Live consent, authenticated replacement, an exclusive Azure subscriber, Basic queue activation, observed lock behavior, settlement and group receipt still require separate evidence. The Direct lab does not change the deployed delivery page or grant queue access.
+The simulated operator and receiver used the same temporary secret. The simulated 30-minute permit supplied no authority for the [live run](#f05-live-queue-delivery). The Direct lab does not change the deployed delivery page or grant queue access.
 
 ### Queue consent and dedicated sender subscription
 
@@ -392,7 +392,7 @@ The private issuer ran separately with a simulated identity and inventory. It bo
 
 With the pinned local runtimes above, three Dapr and Redis runs used the dedicated `intelliman-sender-test` subscriber. The publisher stopped before the subscriber started. Each run reached the in-memory socket exactly once and left zero pending entries or lag. Both replay controls failed closed. The readiness waits were 1,701, 1,557 and 1,554 ms. Time to callback decision was 1,740, 1,589 and 1,569 ms respectively. These timings exclude actual Azure startup and WhatsApp delivery.
 
-**F05 remains open.** The browser, private issuer and consumer checks used synthetic boundaries. No live grant, queue publication, role assignment, hosted component change or WhatsApp delivery resulted from this lab.
+In this rehearsal the browser, private issuer and consumer checks used synthetic boundaries. No live grant, queue publication, role assignment, hosted component change or WhatsApp delivery resulted from this lab.
 
 ### Exported queue supervisors
 
@@ -402,7 +402,7 @@ On 17 December 2026 UTC the protected image workflow built commit `a80df7b9b2cf1
 
 An offline container exercised the compiled approval and consumer programs on loopback. It used pinned WAHA controllers and NOWEB engine methods on a minimal base. The lab substituted the mount report, credential file, child startup, group inventory and WhatsApp socket. An absent permit blocked startup. The issuer could not submit a message. Normal shutdown released the claim before the consumer started. A changed member list and altered text both prevented submission. Exactly one matching text reached the simulated socket. Replay failed before and after another restart. The two-post lab, owner loss and read-only storage checks also passed.
 
-The Dapr component is scoped to the paired app with entity management disabled. It configures one active message and handler, a 60-second handler timeout and a 20-second renewal interval. Those are template values. No live permit, role assignment, Azure revision, Basic queue event or WhatsApp message resulted from these checks. F02–F05 remain open.
+The Dapr component is scoped to the paired app with entity management disabled. It configures one active message and handler, a 60-second handler timeout and a 20-second renewal interval. Those are template values. No live permit, role assignment, Azure revision, Basic queue event or WhatsApp message resulted from these checks. F02 through F05 were still open at this point.
 
 ### Queue approval host checks
 
@@ -412,7 +412,7 @@ On 17 December 2026 UTC an isolated control-plane simulation used the compiled A
 
 The published C# Server ran with the resulting synthetic operator settings on isolated loopback. Anonymous page, status, QR, preview and authorization requests returned 403. The inventory and immediate delivery routes returned 404. All seven responses were empty and marked `no-store`. The Dapr subscription route was absent. The lab used synthetic identities and no live issuer, session or Azure resource.
 
-This local check preceded the [two-post result](#controlled-delivery-and-credential-update). F05 still requires a separate single text approval, idle worker, independent broker observations and a recipient check.
+This local check preceded the [two-post result](#controlled-delivery-and-credential-update). The [single-text test](#f05-live-queue-delivery) required separate approval.
 
 ### Paired component isolation
 
@@ -422,7 +422,7 @@ On 17 December 2026 UTC, a local simulation loaded the signed-off Linux Bicep 0.
 
 Offline tests also rejected active or draining F06 apps, an unexpected app or component, an active sender, delayed or dead-lettered messages, changed queue limits, a second direct receiver assignment and a component appearing during validation. F06 resume and publication refused the paired queue window. A missing publisher permission was reported separately. The tests did not grant it.
 
-This simulation left the deployed sender, F06 hosts and access assignments unchanged. The live trial still needs separate management, publisher, broker, callback and recipient evidence. F05 remains open.
+This simulation left the deployed sender, F06 hosts and access assignments unchanged. The [live trial](#f05-live-queue-delivery) records management, publisher, callback and recipient observations separately.
 
 ### Paired worker handoff
 
@@ -432,7 +432,7 @@ On 17 December 2026 UTC the handoff lab used the reviewed AppHost template, synt
 
 Timeouts at the worker update and at HTTPS restoration halted the operation. After inspection the two recovery paths restored the observer. Offline tests covered a lost response after a worker update, a wrong active revision, a stale UUID, active replicas, missing privileges, lost isolation, the wrong scaler and unexpected ingress. The workflow reads the control plane. It cannot attest to private consent or recipient observations.
 
-The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. The live queue check remains open.
+The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. See the [subsequent live trial](#f05-live-queue-delivery) for the Azure result.
 
 ### First live queue handoff
 
@@ -448,9 +448,9 @@ Inspections of the detached approval at [08:11:24](https://github.com/niobium-nz
 
 On 18 December 2026 UTC, [PR #90](https://github.com/niobium-nz/intelliman/pull/90) merged as [`bf3fea9`](https://github.com/niobium-nz/intelliman/commit/bf3fea97655c0d483beb67404b968850d347352c). [Main CI](https://github.com/niobium-nz/intelliman/actions/runs/50258497268) passed 150 Python, 33 Node and 217 application tests. The [08:39 inspection](https://github.com/niobium-nz/intelliman/actions/runs/50258667300/job/155011892593) still found one detached approval replica. The [stop job](https://github.com/niobium-nz/intelliman/actions/runs/50258887597/job/155012623220) halted when the revision count and replica list differed. A [separate inspection](https://github.com/niobium-nz/intelliman/actions/runs/50259139650/job/155013436844) confirmed a manual stop at zero at 08:42:55. No power request was repeated.
 
-The [cancellation](https://github.com/niobium-nz/intelliman/actions/runs/50259315127/job/155014060485) verified zero before replacing the approval and again before restoring HTTPS. Both F06 apps stayed stopped and both queues were empty at each check. The [08:46 inspection](https://github.com/niobium-nz/intelliman/actions/runs/50259731553/job/155015446219) verified the running observer with one replica. The [last publisher check](https://github.com/niobium-nz/intelliman/actions/runs/50257111042/job/155006378328) before recovery found the temporary permission. Verify removal separately. These observations establish recovery of the app configuration. F05 still requires an enabled queue worker at automatic zero, one approved delivery, broker evidence and receiving-phone confirmation.
+The [cancellation](https://github.com/niobium-nz/intelliman/actions/runs/50259315127/job/155014060485) verified zero before replacing the approval and again before restoring HTTPS. Both F06 apps stayed stopped and both queues were empty at each check. The [08:46 inspection](https://github.com/niobium-nz/intelliman/actions/runs/50259731553/job/155015446219) verified the running observer with one replica. The [last publisher check](https://github.com/niobium-nz/intelliman/actions/runs/50257111042/job/155006378328) before recovery found the temporary permission. The [second window](#second-f05-window-before-authorization) records the separate removal check. This recovery established only that the app configuration could be restored.
 
-Offline tests simulate a replica left after detachment, zero without a wake, delayed and persistent replica listings, permission loss and revision drift. The combined detachment and conditional stop have no live trial result yet.
+Offline tests simulate a replica left after detachment, zero without a wake, delayed and persistent replica listings, permission loss and revision drift. The [fourth window](#from-approval-to-an-idle-worker) exercised detachment and the conditional stop in TEST.
 
 #### Second F05 window before authorization
 
@@ -472,7 +472,51 @@ On 18 December 2026 UTC, [preparation](https://github.com/niobium-nz/intelliman/
 
 The browser stopped responding before operator sign-in completed. The tab was closed before preview. No approval was requested, no worker was installed and no queue command was published. The operator Mac removed the third temporary grant and verified all three assignments absent using their separate receipts.
 
-The [management check](https://github.com/niobium-nz/intelliman/actions/runs/50276567207/job/155071915347) observed the matching approval revision at zero at 10:30:48. [Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50276691211/job/155072717600) rechecked zero and restored the read-only observer with its access controls by 10:33:06. A local page with synthetic data also stalled before a normal browser restart and rendered successfully afterwards. That check established browser readiness only. F05 still requires a fresh run and evidence of queue activation, settlement and receipt.
+The [management check](https://github.com/niobium-nz/intelliman/actions/runs/50276567207/job/155071915347) observed the matching approval revision at zero at 10:30:48. [Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50276691211/job/155072717600) rechecked zero and restored the read-only observer with its access controls by 10:33:06. A local page with synthetic data also stalled before a normal browser restart and rendered successfully afterwards. That check established browser readiness only. The [next window](#f05-live-queue-delivery) used a fresh run.
+
+### F05 live queue delivery
+
+[IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Protected main](https://github.com/niobium-nz/intelliman/commit/cf80f7684ba7d801ab0560778ffc84273b547906) · [Publication](https://github.com/niobium-nz/intelliman/actions/runs/50283161193/job/155094292319)
+
+On 18 December 2026 UTC, the operator confirmed **one exact copy** on a receiving phone, including both lines, the public run ID and the emoji. The approved run was `c175711c-62d7-4d8d-826f-ea5191075e93`. Never publish it again. The three earlier windows ended without publication.
+
+#### From approval to an idle worker
+
+The [observer reached zero](https://github.com/niobium-nz/intelliman/actions/runs/50278272029/job/155077699146) before [preparation](https://github.com/niobium-nz/intelliman/actions/runs/50278391350/job/155078479302). [Management](https://github.com/niobium-nz/intelliman/actions/runs/50278810343/job/155079529043) matched the new approval run. The Mac verified all three prior grants absent before creating a separate dispatch-only grant. The [access check](https://github.com/niobium-nz/intelliman/actions/runs/50279079709/job/155080431886) found send permission and empty queues. The operator checked the current group and text privately, authorized one delivery and confirmed the result afterwards. The approval page closed immediately after it saved the permit.
+
+| UTC | Observation |
+| --- | --- |
+| 10:56:54 | [Approval revision](https://github.com/niobium-nz/intelliman/actions/runs/50280738979/job/155086111136) running at zero. |
+| 10:58:47 to 11:00:55 | [Detaching web ingress](https://github.com/niobium-nz/intelliman/actions/runs/50280853630/job/155086828847) woke a replica. The guarded stop and [separate inspection](https://github.com/niobium-nz/intelliman/actions/runs/50281206882/job/155088150516) confirmed offline approval at zero. This manual stop applied only to the intermediate revision. |
+| 11:03:19 | [Private worker](https://github.com/niobium-nz/intelliman/actions/runs/50281477886/job/155089042929) running with one replica. |
+| 11:08:42 to 11:10:58 | The Mac observed automatic scale-down to zero. [Independent inspection](https://github.com/niobium-nz/intelliman/actions/runs/50282728158/job/155093193771) confirmed the paired worker at zero at 11:09:55. [Direct inspection](https://github.com/niobium-nz/intelliman/actions/runs/50282962365/job/155093623893) confirmed zero without ingress, the sole expected direct receiver, empty queues and both F06 roles stopped without draining replicas. Reader B stayed paused. |
+
+#### What the worker processed
+
+The deployed containers matched `docker.io/niobiumnz/intelliman@sha256:46aa10ca41d6f68a214e63b65e612ddc0bd650ddd78f5e0ed373e938869f5f31` and `devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf` (WAHA Core 2026.11.1, NOWEB). The [sender supervisor](../../scripts/poc/sender.cjs) checks its Azure Files ownership witness and linked session. The [one-use handoff](../../scripts/poc/direct-attempt.cjs) requires those checks, fresh destination verification and the exclusive claim. The single worker reconnected using persisted credentials without pairing. No separate duration was measured for acquiring ownership.
+
+Azure reported managed Dapr `1.16.4-msft.18` before and after publication. The scoped component had one handler, `handlerTimeoutInSec=60` and `lockRenewalInSec=20`. The Service Bus Basic queue used a 60-second lock and a ten-delivery limit. The managed-identity scaler watched `dispatchpostcommand` with a one-message threshold and zero to one replicas.
+
+The [single publisher](../../scripts/ci/azure_publish.py) used Dapr 1.19.3 without subscriptions. Its checks observed zero before and after publisher startup at 11:12:18 and 11:12:34. It submitted one `DispatchPostCommand` as a Dapr CloudEvent at 11:12:34.852 during the original permit. No operator HTTP request, other publisher or manual replay intervened. The publisher returned HTTP 204 after 1.9 seconds. The runner first saw a replica by +9.3 seconds and verified the unchanged worker and empty queues by +80.1 seconds. These polling times are upper bounds.
+
+| Worker observation | UTC | Measured result |
+| --- | --- | --- |
+| [Callback entry](../../src/Intelliman.Server/Poc/TransportProbe.cs) | 11:13:24.656 | Delivery 1 with 59,344 ms left on the reported initial lock |
+| [Session readiness](../../src/Intelliman.Server/Poc/SenderStartup.cs) | 11:13:31.605 | `WORKING` after 6,948 ms within the 30-second startup budget |
+| Private handoff | 11:13:34.619 | Confirmed after 3,012 ms |
+| Callback decision | 11:13:34.619 | `SUCCESS` after 9,963 ms from callback entry |
+
+Times come from the matching dispatcher observations. The workflow verified the same ordered receipt twice. The callback finished within both the handler budget and the reported initial lock. It did not require an extension. The configured interval gives no evidence of an actual renewal. Callback duration excludes queue activation and settlement.
+
+The operator Mac removed the temporary sender assignment promptly after the publication checks and independently verified its absence using the fourth receipt.
+
+#### Settlement and cleanup
+
+[Azure Monitor](https://github.com/niobium-nz/intelliman/actions/runs/50284696211/job/155099537703) returned all ten one-minute samples for the dispatch queue from 11:11 inclusive to 11:21 exclusive UTC. The 11:13 sample recorded one incoming message. The 11:14 sample recorded one outgoing message and one completion. All other counts were zero, including all abandonment counts. The buckets are aggregate observations without message identifiers. The single publication, isolated consumer, matching first-delivery receipt, empty queues and phone check connect that completion to this trial.
+
+The worker automatically returned to zero at the 11:18:42 management observation. [Protected inspection](https://github.com/niobium-nz/intelliman/actions/runs/50284344610/job/155098759402) confirmed zero at 11:20:03 before retirement.
+
+[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50284806962/job/155100335744) removed Dapr and the queue rule after rechecking zero. It stopped before restoring HTTPS because the revision check could not confirm that only the ready revision was active. No publication or retirement command was repeated. [Inspection](https://github.com/niobium-nz/intelliman/actions/runs/50285272916/job/155101839548) found one isolated offline observer replica. The [guarded stop](https://github.com/niobium-nz/intelliman/actions/runs/50285493925/job/155102641454) and [separate check](https://github.com/niobium-nz/intelliman/actions/runs/50285843676/job/155103832666) confirmed zero without re-enabling the approval. [Restoration](https://github.com/niobium-nz/intelliman/actions/runs/50286067712/job/155104668877) verified the observer configuration at 11:31:31 and started the read-only revision at 11:31:53 with both F06 apps stopped and both queues empty. The Mac confirmed the active revision had web ingress, no Dapr and no queue rule. A [management-only check](https://github.com/niobium-nz/intelliman/actions/runs/50287263060/job/155108236026) at 11:37:36 verified the read-only destination resolver running with one active revision and zero replicas.
 
 ### Direct publisher rehearsal
 
@@ -482,7 +526,7 @@ On 17 December 2026 UTC, the local lab supplied the exact Python command to an i
 
 Redis had no pending event or lag and no preprocessing input. The separate loopback duplicate returned RETRY. The parser rejected the combined records and a new worker could not repeat the simulated submission. Offline checks also covered incomplete run history, a changed baseline, unconfirmed publication, a competing role, subsequent receipt changes, lock ambiguity and an unsettled queue.
 
-The lab injected the metadata and used a local Redis component. The new Azure workflow has no live publication evidence. It still needs actual Service Bus isolation and wake, verifiable broker timing and settlement, authenticated WAHA recovery and one independently observed matching delivery. F05 remains open.
+The lab injected the metadata and used a local Redis component. The [live F05 run](#f05-live-queue-delivery) used Service Bus Basic and the paired sender.
 
 ### Direct delivery metadata
 
@@ -498,7 +542,7 @@ On 17 December 2026 UTC the isolated lab above supplied synthetic metadata throu
 
 Each command reached the simulated socket once. The separate loopback duplicate reported both fields as unknown and returned `RETRY`. A fresh sender process could not repeat the submission. The application tests covered duplicate, absent, malformed and out-of-range fields, clock offsets, redaction and both callback decisions. The separate startup test returned `RETRY` for a QR request, failed session and stalled request. The stalled request was cancelled at 30,018 ms.
 
-F05 still requires an actual Azure observation. Verify the managed sidecar version and reported delivery count in the paired run. Record the initial deadline and elapsed processing separately from evidence of any renewal. These local timings exclude queue activation and settlement.
+These local timings exclude queue activation and settlement. The [paired run](#what-the-worker-processed) records the managed runtime, delivery count and measured lock budget.
 
 ### Local Dispatcher startup wait
 
@@ -516,7 +560,7 @@ The second and third runs deliberately stalled the last HTTP read and verified t
 
 Times measure the in-handler wait. Failure controls used separate loopback requests without queue delivery. The test allows 30 seconds for initialization inside one callback, leaving a nominal 30 seconds of the observed F06 timeout for the rest of the work. This is a candidate budget. While the sidecar is unavailable, starting or stopped during handoff, the handler waits 500 ms between status reads. The deadline includes the reads. Tests also verified caller cancellation and rejection of an incorrect session, publisher, run or destination.
 
-Only the status response was simulated in the callback. No live WAHA instance, authenticated owner, Azure queue, managed scale or send was exercised here. A working status alone cannot authorize a send. Before accepting F05, observe the real reconnect and delivery, callback duration, broker delivery count and any required renewal. Keep the release decision at No-Go.
+Only the status response was simulated in the callback. No live WAHA instance, authenticated owner, Azure queue, managed scale or send was exercised here. A working status alone cannot authorize a send. The [live F05 run](#f05-live-queue-delivery) measured the real reconnect and delivery.
 
 ## Local NOWEB experiment
 
@@ -726,9 +770,13 @@ Select **ScrapeCreatorsPublic** for the functional MVP. This proves the bounded 
 
 Azure data access, continuous polling, other Pages and WhatsApp delivery are outside this result. A deployment still needs its own Page mapping, first-read boundary and allowed destinations. See [IM-109 #15](https://github.com/niobium-nz/intelliman/issues/15).
 
-## Remaining TEST run and decision
+## Release owner decision
 
-1. Keep Reader B paused. Preserve the current credentials, destination file and completed delivery reservation. Never replay the two posts. Verify the [scoped component and app isolation](../development/apphost.md#stage-the-paired-dapr-component) and temporary queue grant before the live F05 window. The controlled image used inline bytes. Verify Blob access separately before routing stored media.
-2. For F05 with the persisted sender, record the actual image/configuration, engine and runtime versions, Dapr component and scaler settings, broker lock duration, delivery limit, readiness wait, `handlerTimeoutInSec` and `lockRenewalInSec`. Distinguish normal initialization from a failed or QR-required state. Observe renewal if processing outlasts a lock.
-3. Verify zero Dispatcher replicas without an HTTP wake. Publish one `DispatchPostCommand` via Dapr as a normal CloudEvent on `dispatchpostcommand` in real Basic. Record activation, ownership, reconnect, callback and send timings, delivery count and the observed TEST group result. Require no manual replay or additional scan. A successful API response alone cannot confirm group receipt.
-4. Review sanitized results with the release owner in IM-104. The eight MVP items [IM-105 through IM-112](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) stay within the functional Direct scope. Their dependencies are acyclic and do not require later recovery, AI, administration or performance work. Partial fanout can duplicate messages, and separate storage and queue writes can lose work or require manual intervention. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks recovery. Keep the gate closed until the evidence supports Go or the owner explicitly approves a revised scope.
+**Recommendation for [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)**
+
+Proceed with the [eight functional MVP items](../backlog/ISSUE_INDEX.md#m1---small-production-mvp) once the release owner approves that scope. The current decision remains No-Go until the owner records Go or accepts a narrower scope. The proof does not authorize production deployment, another TEST post or a membership change.
+
+- Keep WAHA Core NOWEB in the Azure Dispatcher. Persist the [selected authentication files](#controlled-delivery-and-credential-update) on its dedicated Azure Files share. Keep SQLite metadata local. Preserve both logins, the original destination and the single-use reservations. Reader B stays paused.
+- Keep the Facebook-only Edge independent of WhatsApp. Use ScrapeCreatorsPublic for configured, approved Pages. Each activation needs verified access, a Page mapping, the first-read boundary and destination selection. Verify Blob access for stored media separately from the inline image trial.
+- IM-105 and IM-106 cover the shared Dapr and WAHA adapters. IM-107 supplies contracts, storage and composition. IM-108 through IM-110 cover the optional reader, Facebook capture and original-content dispatch. IM-111 and IM-112 cover deployment and pilot verification. A production pilot still requires its own approval.
+- Separate writes can lose work. Partial fanout can duplicate posts and require manual intervention. A single successful trial cannot guarantee exactly-once delivery, prolonged lock renewal or recovery from arbitrary failures. [M2](https://github.com/niobium-nz/intelliman/issues/3) tracks reliability work. The later performance, AI and administration work stays outside the MVP gate.

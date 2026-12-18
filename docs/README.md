@@ -10,7 +10,7 @@ Acceptance is a design decision. The [scaffold verification](development/verific
 
 ## Core PoC
 
-The [F01–F08 results and remaining TEST run](evidence/core-poc.md) explain the current No-Go assessment, the local WAHA replacement test and the CheckpointNZ paging and image checks.
+The [eight bounded checks](evidence/core-poc.md) include [queue delivery from zero](evidence/core-poc.md#f05-live-queue-delivery), sender ownership and the CheckpointNZ source trial. [IM-104](https://github.com/niobium-nz/intelliman/issues/10) awaits the release owner's decision.
 
 ## Implemented scaffold
 
