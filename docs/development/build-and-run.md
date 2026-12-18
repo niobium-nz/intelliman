@@ -69,7 +69,7 @@ For the [verification workflow](../../.github/workflows/verify.yml), use Python 
 
 ```sh
 python3 -B -m unittest discover -s scripts/ci
-node --test scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
+node --test scripts/direct/test-guard.cjs scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
 bash scripts/ci/verify.sh
 ```
 
@@ -89,7 +89,9 @@ dotnet tests/Intelliman.AppHost.Tests/bin/Release/net10.0/Intelliman.AppHost.Tes
 
 The [verification record](verification.md) reports the actual commands, scope and results for this scaffold. The accepted gate is at least 90% combined authored-line coverage and 80% for each application module. Tests and third-party assemblies are outside that denominator; generated `obj` sources are excluded. Authored top-level entry points remain included.
 
-The repository does not yet contain the TEST/PROD deployment workflow. [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) owns its installation, environment authentication and deployment. Local terminal tests and resource-model exports do not constitute a passing GitHub check or a functional TEST deployment. Live TEST acceptance and the controlled production pilot belong to [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18).
+GitHub also runs the [Linux image checks](#local-linux-image) on each feature push, pull request into main and main push. The [shared build step](../../scripts/ci/ci_image.sh) uses the same locked restore and publish settings in verification and in the manual image workflow. Verification loads a temporary local archive and records its configuration ID in the job summary. It cannot publish a release or deploy to Azure.
+
+The TEST and PROD rollout workflow is still pending. [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) owns its installation, environment authentication and deployment. Local terminal tests and resource-model exports do not constitute a passing GitHub check or a functional TEST deployment. Live TEST acceptance and the controlled production pilot belong to [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18).
 
 ## Azure definition export and next inputs
 
@@ -128,6 +130,18 @@ bash scripts/ci/check_image.sh "$image"
 ```
 
 The command downloads the ASP.NET base image and writes a local archive. It has no registry push step. The base tag can move, so record its digest and the resulting image ID for each experiment. See the [three-role startup check](../evidence/core-poc.md#local-server-image) and [public image guidance](deployment-inputs.md#public-docker-hub-image). The local Docker image ID and the eventual Docker Hub manifest digest identify different objects.
+
+### Isolated startup checks
+
+The [image probes](../../scripts/ci/check_image.sh) run 14 configurations against the same immutable local image ID. Docker disables external networking for each container. There are five development profiles, six [Dispatcher profiles](direct-worker.md#check-one-release-image) and three non-development [Edge](edge-pod.md) profiles in TEST. For the last three, only Server runs with disposable settings. There is no WAHA, Dapr, Azure or provider connection.
+
+| Edge profile | Expected health | Reader event path |
+| --- | --- | --- |
+| Pages only | 200 without reader credentials | GET returns 404 |
+| Reader only | 503 with the reader disconnected | GET returns 405 and allows POST. An unsigned JSON POST returns 404. |
+| Both | 503 with the reader disconnected | Same checks as reader only |
+
+All three must respond to liveness, hide the development and unauthenticated operator endpoints and omit Dapr subscriptions. A healthy Pages process does not establish a successful poll. The disconnected reader check cannot prove live capture or delivery.
 
 ## Isolated Dapr transport probe
 

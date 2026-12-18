@@ -24,17 +24,18 @@ get_endpoint() {
         cat <&3
     ' check "$1" | tr -d '\r' | awk -v expected="${2:-200}" '
         NR == 1 && $2 != expected { exit 1 }
+        !body && tolower($1) == "allow:" && $2 == "POST" { post = 1 }
         body { print }
         /^$/ { body = 1 }
-        END { if (!body) exit 1 }
+        END { if (!body || (expected == 405 && !post)) exit 1 }
     '
 }
 
-wait_healthy() {
+wait_for_host() {
     for attempt in {1..30}; do
-        if get_endpoint health >/dev/null 2>&1; then break; fi
+        if get_endpoint health "${1:-200}" >/dev/null 2>&1; then break; fi
         if [[ "$attempt" == 30 ]]; then
-            echo "Container did not become healthy" >&2
+            echo "Container did not reach the expected readiness status ${1:-200}" >&2
             exit 1
         fi
         sleep 1
@@ -66,7 +67,7 @@ for profile in Scaffold:Edge Scaffold:Dispatcher Scaffold:Preprocessor Direct:Ed
         --env ASPNETCORE_ENVIRONMENT=Development --env Intelliman__Environment=TEST \
         --env "Intelliman__Role=$role" --env "Intelliman__Watchers__FacebookPage__Enabled=$facebook" \
         "${settings[@]}" "$image")
-    wait_healthy
+    wait_for_host
     get_endpoint scaffold | jq -e --arg stage "$stage" --arg role "$role" --argjson facebook "$facebook" '
         .stage == $stage and .role == $role and .environment == "TEST" and .activeIntegrations == []
         and .configuredWatchers == {whatsApp: false, facebookPage: $facebook}
@@ -101,7 +102,7 @@ for suffix in test prod; do
             --env "WHATSAPP_SENDER_GUARD_KEY=$(printf '%064d' 0)" \
             --env WHATSAPP_SENDER_OPERATOR_KEY=only-for-isolated-image-verification \
             "$image")
-        wait_healthy
+        wait_for_host
         get_endpoint scaffold 404 >/dev/null
         get_endpoint operator/whatsapp/sender/status 404 >/dev/null
         if [[ "$mode" == worker ]]; then
@@ -116,4 +117,63 @@ for suffix in test prod; do
         echo "PASS - isolated $environment Dispatcher $mode readiness and subscription policy"
         stop_role
     done
+done
+
+# IM-108, IM-109 and IM-111. Run the actual Edge host with disposable TEST settings.
+# The container can only reach its own loopback. No sidecar or reader runs here.
+for profile in pages reader both; do
+    settings=()
+    if [[ "$profile" != reader ]]; then
+        settings+=(--env Intelliman__Watchers__FacebookPage__Enabled=true
+            --env Intelliman__Watchers__FacebookPage__Backend=ScrapeCreatorsPublic
+            --env Intelliman__Watchers__FacebookPage__Polling__Enabled=true
+            --env Intelliman__Watchers__FacebookPage__Polling__IntervalSeconds=600
+            --env Intelliman__Watchers__FacebookPage__Polling__BatchLimit=1
+            --env Intelliman__Watchers__FacebookPage__Polling__TimeoutSeconds=2
+            --env Intelliman__Watchers__FacebookPage__Sources__example__PageId=125
+            --env Intelliman__Watchers__FacebookPage__Sources__example__StartUtc=2026-01-01T00:00:00Z
+            --env Intelliman__Routes__FacebookPage__pages__SourceId=example
+            --env Intelliman__Routes__FacebookPage__pages__Destinations__0=north
+            --env SCRAPECREATORS_API_KEY=synthetic-page-credential-for-image-check)
+    fi
+    readiness=200
+    if [[ "$profile" != pages ]]; then
+        readiness=503
+        settings+=(--env Intelliman__Watchers__WhatsApp__Enabled=true
+            --env Intelliman__Watchers__WhatsApp__Capture__Enabled=true
+            --env Intelliman__Watchers__WhatsApp__AccountAlias=reader
+            --env Intelliman__Watchers__WhatsApp__Sources__inbox__GroupId=111@g.us
+            --env Intelliman__Routes__WhatsApp__group__SourceId=inbox
+            --env Intelliman__Routes__WhatsApp__group__Destinations__0=north
+            --env WHATSAPP_READER_WAHA_API_KEY=synthetic-reader-api-key-for-image-check
+            --env WHATSAPP_READER_WEBHOOK_KEY=synthetic-reader-hook-key-for-image-check
+            --env WHATSAPP_READER_OPERATOR_KEY=synthetic-reader-operator-key-for-image-check)
+    fi
+    container=$(docker run --detach --rm --pull=never --network none --read-only \
+        --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \
+        --env ASPNETCORE_ENVIRONMENT=Production --env ASPNETCORE_URLS=http://127.0.0.1:8080 \
+        --env Intelliman__Environment=TEST --env Intelliman__Role=Edge \
+        --env Intelliman__Direct__Enabled=true --env Intelliman__PipelineMode=Direct \
+        --env Intelliman__Dapr__PubSubName=intelliman-edge-queues \
+        --env Intelliman__ConfigurationVersion=synthetic-v1 \
+        --env Intelliman__Storage__Media=https://exampletest.blob.core.windows.net \
+        --env Intelliman__Storage__ApplicationState=https://exampletest.table.core.windows.net \
+        "${settings[@]}" "$image")
+    wait_for_host "$readiness"
+    get_endpoint scaffold 404 >/dev/null
+    get_endpoint dapr/subscribe 404 >/dev/null
+    get_endpoint operator/whatsapp/reader/status 404 >/dev/null
+    if [[ "$profile" == pages ]]; then
+        get_endpoint events/whatsapp/reader 404 >/dev/null
+    else
+        get_endpoint events/whatsapp/reader 405 >/dev/null
+        # An unsigned JSON body must not reach capture.
+        docker exec "$container" bash -ec '
+            exec 3<>/dev/tcp/127.0.0.1/8080
+            printf "POST /events/whatsapp/reader HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}" >&3
+            cat <&3
+        ' | awk 'NR == 1 { code = $2 } END { exit code != 404 }'
+    fi
+    echo "PASS - isolated TEST Edge $profile liveness, readiness $readiness and webhook policy"
+    stop_role
 done
