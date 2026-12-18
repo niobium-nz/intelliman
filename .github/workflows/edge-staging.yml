@@ -53,7 +53,13 @@ jobs:
           EDGE_RUNNER: ${{ runner.environment }}
         run: |
           set -euo pipefail
+          store=$(mktemp -d /tmp/intelliman.XXXXXXXX)
+          export CONTAINERS_STORAGE_CONF="$store/storage.conf"
+          printf '[storage]\ndriver = "overlay"\ngraphroot = "%s/graph"\nrunroot = "%s/run"\n' \
+            "$store" "$store" > "$CONTAINERS_STORAGE_CONF"
           podman --remote=false info --format '{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}'
+          test "$(podman --remote=false info --format '{{.Store.GraphRoot}}')" = "$store/graph"
+          test "$(podman --remote=false info --format '{{.Store.RunRoot}}')" = "$store/run"
           tool=$(mktemp -d "$RUNNER_TEMP/dapr.XXXXXXXX")
           curl -fsSL --retry 3 -o "$tool/daprd.tar.gz" \
             https://github.com/dapr/dapr/releases/download/v1.19.3/daprd_linux_amd64-stablecomponents.tar.gz
