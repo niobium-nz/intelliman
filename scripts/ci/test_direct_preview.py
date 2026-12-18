@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import azure_direct_preview as preview
 import check_worker_parameters as bindings
+import test_azure_sender as sender_fixture
 
 
 IMAGE = json.loads(Path(__file__).with_name("direct-release.json").read_bytes())["image"]
@@ -86,14 +87,26 @@ class PreviewTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.model = self.root / "intelliman-direct.json"
         self.model.write_bytes(b'{"variables":{"vendor":"pinned"}}')
-        self.scope = "/test/"
+        self.scope = sender_fixture.SCOPE
         self.app = self.scope + preview.APP + "/revisions"
         self.queue = dict(properties=dict(status="Active", messageCount=0,
                                          countDetails=dict(activeMessageCount=0, deadLetterMessageCount=0,
                                                            scheduledMessageCount=0)))
         self.revision = dict(id=self.app + "/ready", name="ready", properties=dict(active=True, replicas=0))
-        self.changes = [dict(resourceId=self.scope + path, changeType=kind) for path, kind in
-                        ((preview.APP, "Modify"), (preview.COMPONENT, "Modify"), (preview.MOUNT, "Create"))]
+        self.changes = [dict(resourceId=self.scope + path, changeType="Modify")
+                        for path in (preview.APP, preview.COMPONENT)]
+        self.current = sender_fixture.app()
+        self.mount = dict(accountName=preview.sender.ACCOUNT, shareName="sender", accessMode="ReadWrite")
+        self.resources = {
+            self.scope + preview.QUEUE: self.queue,
+            self.scope + preview.APP: self.current,
+            self.scope + preview.sender.FILES: dict(location=preview.host.REGION, sku=dict(name="Standard_LRS"),
+                tags=dict(purpose=preview.sender.PURPOSE), properties=dict(provisioningState="Succeeded",
+                allowSharedKeyAccess=True, allowBlobPublicAccess=False, supportsHttpsTrafficOnly=True,
+                minimumTlsVersion="TLS1_2")),
+            self.scope + preview.sender.SHARE: dict(properties=dict(shareQuota=1, enabledProtocols="SMB")),
+            self.scope + preview.sender.MOUNT: dict(properties=dict(azureFile=self.mount)),
+        }
         self.calls = []
         self.files = []
         self.result = dict(properties=dict(provisioningState="Succeeded"))
@@ -104,7 +117,7 @@ class PreviewTests(unittest.TestCase):
                   patch.object(preview.host, "checked_scope", return_value=self.scope),
                   patch.object(preview.host, "verify"),
                   patch.object(preview.azure_state, "inventory", return_value=(set(), True)),
-                  patch.object(preview.host, "read_resource", return_value=self.queue),
+                  patch.object(preview.host, "read_resource", side_effect=lambda name, version: self.resources[name]),
                   patch.object(preview.host, "get_list", side_effect=self.inventory),
                   patch.object(preview.host, "az", side_effect=self.cli)):
             p.start()
@@ -156,13 +169,16 @@ class PreviewTests(unittest.TestCase):
         server = dict(name="dispatcher", image=IMAGE, env=[
             dict(name="Intelliman__WhatsApp__Runtime__Enabled", value=value),
             dict(name="Intelliman__Dispatch__Enabled", value=value)])
-        vendor = dict(name="supervisor", image="pinned")
+        vendor = dict(name="supervisor", image="pinned",
+                      env=[dict(name="INTELLIMAN_SENDER_MODE", value="worker" if worker else "operator")],
+                      volumeMounts=[dict(volumeName="sender", mountPath="/mnt/sender")])
         rule = dict(custom=dict(type="azure-servicebus", metadata=dict(
             namespace="intelliman-sb-test", queueName="dispatchpostcommand", messageCount="1")))
         config = dict(activeRevisionsMode="Single", ingress=dict(external=False),
                       dapr=dict(enabled=True, appId="intelliman-sender-test") if worker else None)
         scale = dict(minReplicas=0, maxReplicas=1, rules=[rule] if worker else [])
-        props = dict(configuration=config, template=dict(containers=[vendor, server], scale=scale))
+        props = dict(configuration=config, template=dict(containers=[vendor, server], scale=scale,
+                     volumes=[dict(name="sender", storageType="AzureFile", storageName="im102-sender")]))
         self.changes[0]["after"] = dict(properties=props)
         return config, scale, server, vendor
 
@@ -172,6 +188,9 @@ class PreviewTests(unittest.TestCase):
             changes = [
                 (server, "image", IMAGE + "0"),
                 (vendor, "image", "wrong"),
+                (vendor["env"][0], "value", "operator" if mode == "worker" else "worker"),
+                (vendor["volumeMounts"][0], "mountPath", "/app/.sessions"),
+                (server, "volumeMounts", vendor["volumeMounts"]),
                 (config, "ingress", {"external": True}),
                 (config, "ingress", {"external": False, "targetPort": 80}),
                 (config, "dapr", {"enabled": mode == "standby"}),
@@ -185,6 +204,26 @@ class PreviewTests(unittest.TestCase):
                         preview.inspect_release(self.preview, self.scope, mode, IMAGE, "pinned")
         _, scale, _, _ = self.proposed("worker")
         scale["rules"][0]["custom"]["metadata"]["namespace"] = "foreign"
+        with self.assertRaises(RuntimeError):
+            preview.inspect_release(self.preview, self.scope, "worker", IMAGE, "pinned")
+
+    def test_live_share_and_active_revision_must_match_before_preview(self):
+        props = self.current["properties"]
+        volume, = props["template"]["volumes"]
+        for target, key, value in ((self.mount, "accountName", "another"), (self.mount, "shareName", "wrong"),
+                                   (self.mount, "accessMode", "ReadOnly"), (props, "environmentId", "foreign"),
+                                   (props, "latestReadyRevisionName", "previous"), (volume, "storageName", "other")):
+            with self.subTest(field=key), patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
+                preview.run(self.root)
+        self.assertEqual(self.calls, [])
+
+    def test_cannot_change_or_create_mount(self):
+        for kind in ("Modify", "Create", "Delete"):
+            change = dict(resourceId=self.scope + preview.sender.MOUNT, changeType=kind)
+            with self.assertRaises(RuntimeError):
+                preview.inspect_changes(dict(self.preview, changes=self.changes + [change]), self.scope)
+        self.proposed("worker")
+        self.changes[0]["after"]["properties"]["template"]["volumes"][0]["storageName"] = "other"
         with self.assertRaises(RuntimeError):
             preview.inspect_release(self.preview, self.scope, "worker", IMAGE, "pinned")
 

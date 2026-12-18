@@ -42,7 +42,9 @@ public sealed class AppHostModelTests
             {
                 $"var stage = '{stage}'", "param mode string = 'standby'", "var consuming = mode == 'worker'",
                 "var queue = 'dispatchpostcommand'", "name: 'intelliman-aca-${suffix}'",
-                "name: 'intelliman-dispatcher-${suffix}-identity'", "name: 'intellimansend${suffix}'",
+                "name: 'intelliman-dispatcher-${suffix}-identity'", "storageName: mount.name",
+                "resource mount 'Microsoft.App/managedEnvironments/storages@2025-07-01' existing",
+                stage == "TEST" ? "name: 'im102-sender'" : "name: 'direct-sender-prod'",
                 "intellimanstd${suffix}",
                 "componentType: 'pubsub.azure.servicebus.queues'", "scopes: [senderName]",
                 "name: 'disableEntityManagement', value: 'true'", "activeRevisionsMode: 'Single'",
@@ -58,7 +60,8 @@ public sealed class AppHostModelTests
 
             Assert.AreEqual(3, Regex.Matches(worker, @"@secure\(\)").Count);
             Assert.AreEqual(1, Regex.Matches(worker, "volumeMounts:").Count);
-            Assert.IsFalse(Regex.IsMatch(worker, "__STAGE__|external: true|preprocesspostcommand|/app/.sessions|WHATSAPP_READER|DirectProbe|tableServices|roleAssignments"));
+            Assert.IsFalse(Regex.IsMatch(worker, "__STAGE__|__SENDER_MOUNT__|listKeys|accountKey|external: true|preprocesspostcommand|/app/.sessions|WHATSAPP_READER|DirectProbe|tableServices|roleAssignments"));
+            Assert.IsFalse(worker.Contains(stage == "TEST" ? "direct-sender-prod" : "im102-sender", StringComparison.Ordinal));
             string guard = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "direct-guard.cjs"));
             StringAssert.Contains(guard, "function senderWebVersion(");
             StringAssert.Contains(guard, "resolve.main = entry;");

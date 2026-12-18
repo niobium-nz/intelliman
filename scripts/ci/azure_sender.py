@@ -131,6 +131,18 @@ def check_network(config, scale, scope, domain, *, direct, detached):
             and ingress["traffic"][0]["weight"] == 100, "Unexpected sender ingress or Dapr.")
 
 
+def check_sender_volume(template):
+    require(not template.get("initContainers") and len(template["containers"]) == 2, "Unexpected scaling or containers.")
+    server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
+    volume, = template["volumes"]
+    mounted, = supervisor["volumeMounts"]
+    require(server["name"] == "dispatcher" and supervisor["name"] == "supervisor"
+            and volume["name"] == mounted["volumeName"] == "sender" and volume["storageType"] == "AzureFile"
+            and volume["storageName"] == "im102-sender" and mounted["mountPath"] == "/mnt/sender"
+            and not mounted.get("subPath") and not server.get("volumeMounts"), "Unexpected sender volume.")
+    return server, supervisor
+
+
 def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_run=None, detached=False):
     props = item["properties"]
     require(item["location"].lower().replace(" ", "") == host.REGION and item["tags"]["purpose"] == PURPOSE
@@ -141,13 +153,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
             and props["latestRevisionName"] and props["latestRevisionName"] == props["latestReadyRevisionName"],
             "Unexpected sender deployment, identity or revision readiness.")
     template = props["template"]
-    require(not template.get("initContainers") and len(template["containers"]) == 2, "Unexpected scaling or containers.")
-    server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
-    volume, = template["volumes"]
-    mounted, = supervisor["volumeMounts"]
-    require(volume["name"] == mounted["volumeName"] == "sender" and volume["storageType"] == "AzureFile"
-            and volume["storageName"] == "im102-sender" and mounted["mountPath"] == "/mnt/sender"
-            and not mounted.get("subPath") and not server.get("volumeMounts"), "Unexpected sender volume.")
+    server, supervisor = check_sender_volume(template)
     require(supervisor["name"] == "supervisor" and supervisor["image"] == VENDOR
             and supervisor["command"] == ["/usr/local/bin/node"] and len(supervisor["args"]) == 2
             and supervisor["args"][0] == "--eval", "Unexpected WAHA supervisor.")

@@ -30,7 +30,6 @@ def check(root, stage):
     resources = worker["resources"]
     writes = {key: item["type"] for key, item in resources.items() if item.get("existing") is not True}
     require(writes == {
-        "mount": "Microsoft.App/managedEnvironments/storages",
         "component": "Microsoft.App/managedEnvironments/daprComponents",
         "sender": "Microsoft.App/containerApps",
     }, "worker resource boundaries")
@@ -43,6 +42,12 @@ def check(root, stage):
     app = resources["sender"]["properties"]
     config = app["configuration"]
     template = app["template"]
+    mount = resources["mount"]
+    name = "im102-sender" if stage == "TEST" else "direct-sender-prod"
+    require(mount["type"] == "Microsoft.App/managedEnvironments/storages" and mount["existing"] is True
+            and "listkeys(" not in json.dumps(worker).lower()
+            and template["volumes"] == [{"name": "sender", "storageType": "AzureFile", "storageName": name}],
+            "existing sender storage")
     scale = template["scale"]
     require(config["ingress"] is None and config["activeRevisionsMode"] == "Single"
             and config["dapr"].startswith("[if(variables('consuming'),")
