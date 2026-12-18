@@ -41,6 +41,14 @@ podman ps --all --pod --filter pod=intelliman-edge-test
 
 Confirm that the containers are stopped. A timeout or error can leave partial state. Inspect names, images, mounts and state privately before any further action. Do not repeat staging blindly or remove the authentication volume. There is no automatic replacement or restart.
 
+## Native staging verification
+
+The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises the shipping staging command on a disposable Linux amd64 GitHub runner. It runs on changes to the staging code, tests or workflow on feature branches and main. A manual run checks the pinned [TEST candidate](https://github.com/niobium-nz/intelliman/actions/runs/50388339594) again. The [inspection script](../../scripts/ci/native_edge.py) records the release digest and configuration IDs. Update those pins together after verifying the next public image.
+
+The runner builds [Podman 6.2.1](https://github.com/podman-container-tools/podman/tree/3471162efb28760529d852706c493c29245def6d) using the upstream vendored dependencies. Keep the `nocreate` protection on the reader volume. A missing volume must stop staging before any attempt to use new authentication storage.
+
+The check starts with an empty rootless store and creates synthetic secrets only. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. It removes only inspected stopped fixture pods by ID between profiles. The runner is discarded at the end. It does not start any staged container or use real account settings. The checks cover native staging, image identity, mounting, watcher switches and port isolation. Live authentication persistence and delivery still require separate operator evidence.
+
 ## Activation and recovery
 
 Keep the pod stopped until the release scope, source list, destination membership, live delivery permission and receiving dispatcher are verified. Starting Server can immediately publish real posts. Never use a previous authorization for a new run.
