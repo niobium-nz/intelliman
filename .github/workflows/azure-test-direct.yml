@@ -43,6 +43,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
+            scripts/direct/edge
             scripts/poc/activation
       - name: Check local dependencies and verification policy
         run: |

@@ -12,6 +12,26 @@ On 18 December 2026 UTC, [IM-111 (#17)](https://github.com/niobium-nz/intelliman
 
 Before enabling [Edge](edge-pod.md) or the [private worker](direct-worker.md), verify the actual identities and data access. Management reads found the Dispatcher's queue receiver assignment but no direct or inherited assignment for that identity at the private media container. The table deployment did not change role assignments. The deployed PoC sender keeps its own pinned configuration until an explicit switch.
 
+### Inspect access before the first Direct cutover
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) uses `inspect-direct-access` in the [TEST activation workflow](../../.github/workflows/azure-test-activation.yml). Select protected main and leave both the trial and window blank. The [inspection](../../scripts/ci/azure_direct_access.py) uses management reads. It cannot create a grant, sign into WhatsApp, start a consumer or submit a message.
+
+The workflow checks the same idle destination resolver revision, zero replicas, an empty dispatch queue and both paused PoC consumers before and after inspecting access. Those are prerequisites for the first cutover. Keep the resolver in place until the remaining [sender trial](apphost.md) is complete.
+
+| TEST principal | Expected [built-in role](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles) | Exact resource scope |
+| --- | --- | --- |
+| Edge storage | Storage Table Data Contributor | One assignment per application table, `SourceObservations` and `FacebookPollProgress` |
+| Edge storage | Storage Blob Data Contributor | Private `intelliman-media` container |
+| Edge publisher | Azure Service Bus Data Sender | `dispatchpostcommand` queue |
+| Dispatcher | Azure Service Bus Data Receiver | `dispatchpostcommand` queue |
+| Dispatcher | Storage Blob Data Reader | Private `intelliman-media` container |
+
+Review [Edge identity preparation](edge-pod.md#prepare-the-edge-identities) and the [federation requirements](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity) separately. Store the independently approved issuer and exact subject per Edge workload in the TEST environment secret `EDGE_FEDERATION`. Use a JSON object with exactly two fields, `storage` and `publisher`. Each contains only `issuer` and `subject` strings. Use distinct subjects even when the issuers differ. Never put the assertions themselves in that setting. Each Edge identity must have one matching binding for `api://AzureADTokenExchange`. The Dispatcher uses its Container Apps identity without external trust.
+
+A successful inspection reports either `MATCHED` or `BLOCKED` in the summary and the `direct-access` job output. Only `MATCHED` satisfies this inventory check. Missing expected trust, conditional or broader grants for the named identities, and other visible built-in Service Bus data roles on the dispatch queue block it. A stopped PoC publisher can retain a grant. Review that assignment separately with the role administrator. A failed or incomplete inspection gives no clearance.
+
+This comparison covers named principals and the [visible role assignments](https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-resource-group?view=rest-authorization-2022-04-01) in and above the TEST group. It does not calculate effective access through group membership, custom roles or deny assignments. Verify actual workload sign-in, refresh, scoped data operations and delivery separately. No inspection authorizes a cutover or a live post.
+
 ## 1. Confirmed choices
 
 | Area | Confirmed choice | Evidence boundary |
