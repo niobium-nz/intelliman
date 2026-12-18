@@ -36,7 +36,7 @@ Choose exactly one `INTELLIMAN_SENDER_MODE` in the supervisor environment.
 | `operator` | Requires the existing session configuration | Denied |
 | `worker` | Requires the existing configuration and nonempty credentials | Allowed only after ownership and working status |
 
-Use the [proven storage layout](../evidence/core-poc.md) with one dedicated Azure Files CIFS mount at `/mnt/sender`. Only the NOWEB directory links into the temporary WAHA root. Metadata stays local to the replica. Use a single active revision and zero to one replicas. An exclusive owner directory and checked witness protect against overlap during replacement. The supervisor checks writable storage and ownership during runtime and before each submit. On loss it stops the child and leaves the claim for private investigation. Normal shutdown waits for the child to exit before releasing the claim. Never take over an unknown claim, wipe the session or start a second owner to recover.
+Use the [proven storage layout](../evidence/core-poc.md) with one dedicated Azure Files CIFS mount at `/mnt/sender`. Only the NOWEB directory links into the temporary WAHA root. Metadata stays local to the replica. Use a single active revision and zero to one replicas. An exclusive owner directory and checked witness protect against overlap during replacement. The supervisor checks writable storage and ownership during runtime and before each submit. In worker mode every ownership check also requires a regular nonempty credential file. On loss it stops the child and leaves the claim for private investigation. Normal shutdown waits for the child to exit before releasing the claim. Never take over an unknown claim, wipe the session or start a second owner to recover.
 
 ## Operator access
 

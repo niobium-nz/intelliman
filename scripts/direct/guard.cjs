@@ -25,7 +25,7 @@ async function exclusive(path, token) {
     assert.equal(await fs.readFile(path, 'utf8'), token);
 }
 
-function ownership(root, mounts) {
+function ownership(root, mounts, worker = false) {
     const directory = root + '/noweb';
     const owner = root + '/owner';
     const witness = owner + '/' + randomUUID();
@@ -41,6 +41,10 @@ function ownership(root, mounts) {
         if (configured) {
             assert.ok((await fs.lstat(session)).isDirectory());
             assert.ok((await fs.lstat(session + '/.waha.session.config.json')).isFile());
+        }
+        if (worker) {
+            const credentials = await fs.lstat(session + '/creds.json');
+            assert.ok(credentials.isFile() && credentials.size > 0);
         }
         const probe = (configured ? session : directory) + '/.check-' + randomUUID();
         await exclusive(probe, token);
@@ -232,7 +236,7 @@ function main() {
     const secret = process.env.WHATSAPP_SENDER_GUARD_KEY;
     const mode = process.env.INTELLIMAN_SENDER_MODE;
     if (!/^[0-9a-f]{64}$/.test(secret || '') || !['worker', 'operator', 'bootstrap'].includes(mode)) process.exit(1);
-    const claim = ownership('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'));
+    const claim = ownership('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), mode === 'worker');
     const key = randomBytes(32).toString('hex');
     let phase = 'idle';
     let child;
@@ -276,10 +280,6 @@ function main() {
 
     async function run() {
         await claim.acquire(mode === 'bootstrap', active);
-        if (mode === 'worker') {
-            const credentials = await fs.lstat(claim.directory + '/default/creds.json');
-            assert.ok(credentials.isFile() && credentials.size > 0);
-        }
         const version = await senderWebVersion();
         const root = await fs.mkdtemp('/tmp/dispatch-');
         await fs.symlink(claim.directory, root + '/noweb');

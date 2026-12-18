@@ -12,7 +12,7 @@ async function fixture(t) {
     const root = await fs.mkdtemp(join(tmpdir(), 'guard-test-'));
     t.after(() => fs.rm(root, {recursive: true, force: true}));
     const mounts = async () => '1 2 3 / ' + root + ' rw - cifs synthetic rw\n';
-    return {root, fresh: () => ownership(root, mounts)};
+    return {root, fresh: (worker = false) => ownership(root, mounts, worker)};
 }
 
 test('requires a mounted share and an existing session unless bootstrapping', async t => {
@@ -36,6 +36,25 @@ test('excludes a concurrent owner and retains the claim on lost ownership', asyn
     await assert.rejects(first.verify());
     await assert.rejects(first.release());
     assert.deepEqual(await fs.readdir(path), [file]);
+});
+
+test('every worker verification requires the same regular nonempty credential file to remain available', async t => {
+    const {root, fresh} = await fixture(t);
+    const folder = join(root, 'noweb', 'default');
+    await fs.mkdir(folder, {recursive: true});
+    await fs.writeFile(join(folder, '.waha.session.config.json'), '{}');
+    const file = join(folder, 'creds.json');
+    await fs.writeFile(file, 'synthetic');
+    const worker = fresh(true);
+    await worker.acquire(false, () => true);
+    await worker.verify();
+    await fs.truncate(file);
+    await assert.rejects(worker.verify());
+    await fs.unlink(file);
+    await assert.rejects(worker.verify());
+    await fs.symlink(join(folder, '.waha.session.config.json'), file);
+    await assert.rejects(worker.release());
+    assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
 });
 
 test('creates only on empty explicit bootstrap and restores the same stopped session', async t => {
