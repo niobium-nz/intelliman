@@ -18,9 +18,9 @@ SPEC = importlib.util.spec_from_file_location("stage_edge", SOURCE)
 edge = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(edge)
 
-# Published by protected run 50388339594. Check the config ID as well as the manifest.
-IMAGE = "docker.io/niobiumnz/intelliman@sha256:7c1b119d3ec1b87e63c27013262eb69a2b4cd944aaa6662f31cc24ae49638521"
-SERVER_ID = "f5ab96eb297a32202dc1c903f4dadf9c2cf9320d16015abb5a6fd3dd02080905"
+RELEASE = json.loads(Path(__file__).with_name("direct-release.json").read_bytes())
+IMAGE = RELEASE["image"]
+SERVER_ID = RELEASE["image_id"].removeprefix("sha256:")
 READER_ID = "1cc6e7c1937ff11eb3358d9eccfdabe25eacad4952117f16937bb21536a700a1"
 POD = "intelliman-edge-test"
 VOLUME = POD + "-reader-auth"

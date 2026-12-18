@@ -15,6 +15,9 @@ import azure_direct_preview as preview
 import check_worker_parameters as bindings
 
 
+IMAGE = json.loads(Path(__file__).with_name("direct-release.json").read_bytes())["image"]
+
+
 def fixture():
     return dict(mode="worker", configurationVersion="config.v1", serverDigest="a" * 64,
                 destinationAliases=["north", "south-2"],
@@ -82,7 +85,7 @@ class PreviewTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.model = self.root / "intelliman-direct.json"
-        self.model.write_bytes(b"synthetic template")
+        self.model.write_bytes(b'{"variables":{"vendor":"pinned"}}')
         self.scope = "/test/"
         self.app = self.scope + preview.APP + "/revisions"
         self.queue = dict(properties=dict(status="Active", messageCount=0,
@@ -96,7 +99,7 @@ class PreviewTests(unittest.TestCase):
         self.result = dict(properties=dict(provisioningState="Succeeded"))
         self.preview = dict(status="Succeeded", changes=self.changes)
         digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
-        for p in (patch.dict(os.environ, OPERATION="validate-direct", QUEUE_RUN=""),
+        for p in (patch.dict(os.environ, OPERATION="validate-direct", QUEUE_RUN="", CHECKED_IMAGE=""),
                   patch.object(preview, "TEMPLATE", ("direct", digest)),
                   patch.object(preview.host, "checked_scope", return_value=self.scope),
                   patch.object(preview.host, "verify"),
@@ -122,10 +125,68 @@ class PreviewTests(unittest.TestCase):
         self.files.append(private)
         with private.open("rb") as f:
             values = bindings.read(f)
-        self.assertEqual(values["serverDigest"], "0" * 64)
+        if os.environ["OPERATION"] == "inspect-release":
+            self.assertEqual(values["serverDigest"], IMAGE.split(":")[-1])
+            if args[2] == "what-if":
+                self.proposed(values["mode"])
+        else:
+            self.assertEqual(values["serverDigest"], "0" * 64)
         self.assertNotIn(values["guardKey"], str(args))
         self.calls.append((args[2], values["mode"]))
         return self.result if args[2] == "validate" else self.preview
+
+    def test_inspection_requires_exact_checked_image_and_no_queue_input(self):
+        for operation, image, run in (("inspect-release", "", ""), ("inspect-release", IMAGE + "f", ""),
+                                      ("inspect-release", IMAGE, "trial"), ("validate-direct", IMAGE, "")):
+            with patch.dict(os.environ, OPERATION=operation, CHECKED_IMAGE=image, QUEUE_RUN=run):
+                with self.assertRaises(RuntimeError):
+                    preview.run(self.root)
+        preview.host.checked_scope.assert_not_called()
+
+    def test_publication_supplies_digest_for_all_modes_and_both_previews(self):
+        with patch.dict(os.environ, OPERATION="inspect-release", CHECKED_IMAGE=IMAGE):
+            preview.run(self.root)
+        self.assertEqual(self.calls, [("validate", "standby"), ("what-if", "standby"),
+                                      ("validate", "operator"), ("validate", "worker"), ("what-if", "worker")])
+        self.assertTrue(all(not f.exists() for f in self.files))
+
+    def proposed(self, mode):
+        worker = mode == "worker"
+        value = str(worker)
+        server = dict(name="dispatcher", image=IMAGE, env=[
+            dict(name="Intelliman__WhatsApp__Runtime__Enabled", value=value),
+            dict(name="Intelliman__Dispatch__Enabled", value=value)])
+        vendor = dict(name="supervisor", image="pinned")
+        rule = dict(custom=dict(type="azure-servicebus", metadata=dict(
+            namespace="intelliman-sb-test", queueName="dispatchpostcommand", messageCount="1")))
+        config = dict(activeRevisionsMode="Single", ingress=dict(external=False),
+                      dapr=dict(enabled=True, appId="intelliman-sender-test") if worker else None)
+        scale = dict(minReplicas=0, maxReplicas=1, rules=[rule] if worker else [])
+        props = dict(configuration=config, template=dict(containers=[vendor, server], scale=scale))
+        self.changes[0]["after"] = dict(properties=props)
+        return config, scale, server, vendor
+
+    def test_reject_unexpected_images_ingress_and_activation(self):
+        for mode in ("worker", "standby"):
+            config, scale, server, vendor = self.proposed(mode)
+            changes = [
+                (server, "image", IMAGE + "0"),
+                (vendor, "image", "wrong"),
+                (config, "ingress", {"external": True}),
+                (config, "ingress", {"external": False, "targetPort": 80}),
+                (config, "dapr", {"enabled": mode == "standby"}),
+                (scale, "minReplicas", 1),
+                (server["env"][0], "value", str(mode == "standby")),
+                (scale, "rules", [] if mode == "worker" else [{}]),
+            ]
+            for target, key, value in changes:
+                with self.subTest(mode=mode, field=key), patch.dict(target, {key: value}):
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        preview.inspect_release(self.preview, self.scope, mode, IMAGE, "pinned")
+        _, scale, _, _ = self.proposed("worker")
+        scale["rules"][0]["custom"]["metadata"]["namespace"] = "foreign"
+        with self.assertRaises(RuntimeError):
+            preview.inspect_release(self.preview, self.scope, "worker", IMAGE, "pinned")
 
     def test_only_three_validations_and_one_worker_preview(self):
         preview.run(self.root)

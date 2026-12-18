@@ -50,9 +50,61 @@ def inspect_changes(result, scope):
     require(changes == expected, "Worker preview differs from the reviewed first deployment.")
 
 
+def inspect_release(result, scope, mode, image, vendor):
+    """Check the resolved TEST plan, including the difference between zero and queue activation."""
+    app, = (c for c in result["changes"] if c["resourceId"].lower() == (scope + APP).lower())
+    proposed = app["after"]["properties"]
+    config = proposed["configuration"]
+    # ARM can expand null ingress to defaults. A preview cannot establish detachment.
+    ingress = config.get("ingress")
+    require(config["activeRevisionsMode"] == "Single" and (ingress is None or (
+        ingress.get("external") is False and not ingress.get("targetPort") and not ingress.get("fqdn")
+        and not ingress.get("exposedPort") and not ingress.get("additionalPortMappings")
+        and not ingress.get("customDomains"))), "Unexpected preview ingress or revision policy.")
+    template = proposed["template"]
+    server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
+    require(server["name"] == "dispatcher" and server["image"] == image
+            and supervisor["name"] == "supervisor" and supervisor["image"] == vendor,
+            "Unexpected TEST images.")
+    worker = mode == "worker"
+    for name in ("Intelliman__WhatsApp__Runtime__Enabled", "Intelliman__Dispatch__Enabled"):
+        flag, = (e["value"] for e in server["env"] if e["name"] == name)
+        require(flag.lower() == str(worker).lower(), "Unexpected TEST runtime settings.")
+    scale = template["scale"]
+    require(scale["minReplicas"] == 0 and scale["maxReplicas"] == 1, "Unexpected TEST scale bounds.")
+    dapr = config.get("dapr") or {}
+    if worker:
+        rule, = scale["rules"]
+        custom = rule["custom"]
+        require(dapr["enabled"] is True and dapr["appId"] == "intelliman-sender-test"
+                and custom["type"] == "azure-servicebus"
+                and custom["metadata"] == dict(namespace="intelliman-sb-test",
+                                              queueName="dispatchpostcommand", messageCount="1"),
+                "Unexpected TEST queue activation.")
+    else:
+        require(mode == "standby" and not dapr.get("enabled") and scale.get("rules") in (None, []),
+                "Unexpected standby activation.")
+    print(f"PASS - {mode} preview matched the reviewed images and activation settings.")
+
+
+def candidate():
+    output = os.environ.get("CHECKED_IMAGE")
+    if os.environ["OPERATION"] == "validate-direct":
+        require(not output, "Unexpected release for model validation.")
+        return "docker.io/niobiumnz/intelliman@sha256:" + "0" * 64
+    record = json.loads(Path(__file__).with_name("direct-release.json").read_bytes(),
+                        object_pairs_hook=bindings.unique)
+    require(output == record["image"] and bindings.matches(
+        r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", output), "Expected the verified release.")
+    return output
+
+
 def run(directory):
-    require(os.environ.get("OPERATION") == "validate-direct" and not os.environ.get("QUEUE_RUN"),
+    operation = os.environ.get("OPERATION")
+    require(operation in ("validate-direct", "inspect-release") and not os.environ.get("QUEUE_RUN"),
             "Expected Direct validation with no queue run.")
+    image = candidate()
+    release = operation == "inspect-release"
     path = host.template(directory, TEMPLATE)
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
@@ -60,8 +112,7 @@ def run(directory):
     before = snapshot(scope)
 
     # This operation deliberately accepts no deployment values or private destination.
-    # Use a non-deployable digest. Registry checks belong to the separate image workflow.
-    args = dict(serverDigest="0" * 64, configurationVersion=VERSION, destinationAliases=["dryrun"],
+    args = dict(serverDigest=image.split(":")[-1], configurationVersion=VERSION, destinationAliases=["dryrun"],
                 destinationGroups={"dryrun": "100@g.us"}, guardKey=secrets.token_hex(32),
                 operatorKey=secrets.token_hex(32))
     with tempfile.TemporaryDirectory() as folder:
@@ -73,17 +124,22 @@ def run(directory):
             values = dict(args, mode=mode)
             params.write_text(json.dumps({k: {"value": v} for k, v in values.items()}), encoding="utf-8")
             with params.open("rb") as stream:
-                bindings.check(bindings.read(stream), mode=mode, version=VERSION,
-                               image="docker.io/niobiumnz/intelliman@sha256:" + "0" * 64)
+                bindings.check(bindings.read(stream), mode=mode, version=VERSION, image=image)
             validation = host.az("deployment", "group", "validate", *options)
             require(not validation.get("error") and not validation["properties"].get("error")
                     and validation["properties"].get("provisioningState") in (None, "Succeeded"),
                     "Provider rejected Direct configuration.")
             print(f"PASS - TEST validated the synthetic {mode} model.")
-        result = host.az("deployment", "group", "what-if", *options, "--no-pretty-print",
-                         "--no-prompt", "--result-format", "FullResourcePayloads")
-        inspect_changes(result, scope)
+            if mode == "worker" or (release and mode == "standby"):
+                result = host.az("deployment", "group", "what-if", *options, "--no-pretty-print",
+                                 "--no-prompt", "--result-format", "FullResourcePayloads")
+                inspect_changes(result, scope)
+                if release:
+                    vendor = json.loads(Path(path).read_bytes())["variables"]["vendor"]
+                    inspect_release(result, scope, mode, image, vendor)
     require(snapshot(scope) == before, "TEST sender revision changed during validation.")
+    if release:
+        print("Inspection only. Before any cutover, detach and verify absent ingress on the live resource.")
     print("PASS - preview limited to the mount, Dapr component and sender. Revision unchanged at zero.")
 
 

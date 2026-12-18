@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/edge-staging.yml
       - scripts/direct/edge/**
+      - scripts/ci/direct-release.json
       - scripts/ci/native_edge.py
       - scripts/ci/test_native_edge.py
 
