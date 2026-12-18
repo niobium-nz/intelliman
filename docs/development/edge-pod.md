@@ -51,7 +51,7 @@ The check verifies that both Podman storage paths point into a private temporary
 
 ### Offline pod rehearsal
 
-The second phase builds separate TEST pods with Podman networking set to `none`. The CLI for deployment has no start operation. Before any start, the rehearsal checks the infrastructure container's network mode and each application's attachment to its network namespace. It uses the inspected container IDs. A missing or inconsistent binding stops the check.
+The second phase builds separate TEST pods with Podman networking set to `none`. Only these offline fixtures set `DAPR_HOST_IP=127.0.0.1` because there is no outbound address to discover. The CLI for deployment has no start operation. Before any start, the rehearsal checks the infrastructure container's network mode and each application's attachment to its network namespace. It uses the inspected container IDs. A missing or inconsistent binding stops the check.
 
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version and an empty session list. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.

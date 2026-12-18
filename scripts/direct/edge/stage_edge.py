@@ -70,7 +70,9 @@ def stage(environment, profile, image, daprd, *, offline=False):
     network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
     podman("pod", "create", "--name", pod, "--share=net", "--network=" + network)
     create = ["create", "--pod", pod, *COMMON]
-    podman(*create, "--name", pod + "-dapr", "--user=1654:1654",
+    # With no external interface, Dapr cannot select an outbound host address.
+    host = ["-e", "DAPR_HOST_IP=127.0.0.1"] if offline else []
+    podman(*create, "--name", pod + "-dapr", "--user=1654:1654", *host,
            "--volume", f"{binary}:/opt/daprd:ro",
            "--volume", f"{component}:/opt/components/queues.yaml:ro",
            secret("bus-tenant", "EDGE_TENANT"), secret("bus-client", "EDGE_CLIENT"),

@@ -55,10 +55,13 @@ class EdgeStagingTests(unittest.TestCase):
         pod, = [c for c in commands if c[0] == "pod"]
         self.assertEqual(pod, ["pod", "create", "--name", "intelliman-edge-test",
                                "--share=net", "--network=none"])
+        override, = [c for c in commands if "DAPR_HOST_IP=127.0.0.1" in c]
+        self.assertIn("intelliman-edge-test-dapr", override)
         self.assertFalse(any(c[0] in ("run", "start") for c in commands))
 
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()
+        self.assertNotIn("DAPR_HOST_IP", sidecar)
         self.assertIn("intelliman-edge-test-bus-key,type=env,target=EDGE_CREDENTIAL", sidecar)
         self.assertNotIn("storage-key", sidecar)
         self.assertNotIn("bus-key", server)
