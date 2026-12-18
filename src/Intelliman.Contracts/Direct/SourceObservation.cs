@@ -14,10 +14,15 @@ public sealed class SourceObservation
 
     public DateTimeOffset ObservedAt { get; init; }
 
-    public static SourceObservation For(RelayPost post) => new()
+    public static (string Source, string Post) Identity(SourceIdentity source, string providerPostId)
     {
-        Source = post.Source.SourceKey,
-        Post = post.PostKey,
-        ObservedAt = post.ObservedAt.ToUniversalTime()
-    };
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerPostId);
+        return (source.SourceKey, SourceIdentity.Digest(providerPostId));
+    }
+
+    public static SourceObservation For(RelayPost post)
+    {
+        (string source, string id) = Identity(post.Source, post.ProviderPostId);
+        return new() { Source = source, Post = id, ObservedAt = post.ObservedAt.ToUniversalTime() };
+    }
 }

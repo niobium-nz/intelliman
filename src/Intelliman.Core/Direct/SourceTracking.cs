@@ -8,9 +8,12 @@ public sealed class SourceTracking(
     IDomainRepository<ObservationDomain, SourceObservation> observations,
     IDomainRepository<PollDomain, FacebookPollProgress> polls)
 {
-    public async Task<bool> WasObservedAsync(RelayPost post, CancellationToken token)
+    public Task<bool> WasObservedAsync(RelayPost post, CancellationToken token)
+        => WasObservedAsync(post.Source, post.ProviderPostId, token);
+
+    public async Task<bool> WasObservedAsync(SourceIdentity source, string providerPostId, CancellationToken token)
     {
-        SourceObservation key = SourceObservation.For(post);
+        var key = SourceObservation.Identity(source, providerPostId);
         ObservationDomain domain = await observations.GetAsync(key.Source, key.Post, cancellationToken: token);
         return await domain.TryGetEntityAsync(token) is not null;
     }

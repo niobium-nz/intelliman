@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 
 namespace Intelliman.Contracts.Direct;
@@ -20,7 +21,9 @@ public sealed class RelayPost
         if (permalink is not null && (source.Provider != SourceKind.FacebookPage
             || !Uri.TryCreate(permalink, UriKind.Absolute, out Uri? link) || link.Scheme != Uri.UriSchemeHttps
             || !(link.IdnHost == "facebook.com" || link.IdnHost.EndsWith(".facebook.com", StringComparison.Ordinal))
-            || !string.IsNullOrEmpty(link.UserInfo) || !string.IsNullOrEmpty(link.Query)
+            || !link.IsDefaultPort || !string.IsNullOrEmpty(link.UserInfo)
+            || (link.Query.Length > 0 && !Regex.IsMatch(link.PathAndQuery,
+                @"\A/(?:(?:permalink|story)\.php\?(?:story_fbid=[a-zA-Z0-9]+&id=[0-9]+|id=[0-9]+&story_fbid=[a-zA-Z0-9]+)|photo(?:\.php|/?)\?fbid=[0-9]+)\z"))
             || !string.IsNullOrEmpty(link.Fragment)))
         {
             throw new ArgumentException("Expected a public Page permalink without credentials.", nameof(permalink));
@@ -50,5 +53,5 @@ public sealed class RelayPost
     public string? Permalink { get; }
 
     [JsonIgnore]
-    public string PostKey => SourceIdentity.Digest(ProviderPostId);
+    public string PostKey => SourceObservation.Identity(Source, ProviderPostId).Post;
 }
