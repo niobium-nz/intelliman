@@ -30,6 +30,11 @@ class NativeEdgeTests(unittest.TestCase):
         self.sidecar = self.rows[probe.POD + "-dapr"]
         self.sidecar["Mounts"] = [{"Destination": f, "RW": False}
                                   for f in ("/opt/daprd", "/opt/components/queues.yaml")]
+        for row, purpose in ((self.server, "storage"), (self.sidecar, "bus")):
+            row["Mounts"].append({"Source": str(probe.edge.identity_dir(probe.POD, purpose)),
+                                  "Destination": probe.edge.TOKEN_DIR, "RW": False})
+            row["Config"]["Env"].append("AZURE_FEDERATED_TOKEN_FILE=" + probe.edge.TOKEN_PATH)
+        self.server["Config"]["Env"].append("AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential")
         self.reader = self.rows[probe.POD + "-reader"]
         self.reader["Mounts"] = [{"Destination": "/app/.sessions", "Name": probe.VOLUME}]
         self.rows[probe.POD] = dict(Id=self.pod, Containers=list(self.rows), InfraContainerID=probe.POD + "-infra")
@@ -69,6 +74,17 @@ class NativeEdgeTests(unittest.TestCase):
                 probe.exercise(None, "both", "before", "synthetic", "marker")
             stage.assert_called_once_with("TEST", "both", probe.IMAGE, None, offline=True)
             cli.assert_called_once_with("start", "2" * 64)
+
+    def test_reject_shared_or_writable_identity_and_fallback(self):
+        changed = [(self.server["Mounts"][0], "RW", True),
+                   (self.sidecar["Mounts"][-1], "Source", self.server["Mounts"][0]["Source"]),
+                   (self.reader, "Mounts", self.reader["Mounts"] + self.server["Mounts"]),
+                   (self.reader["Config"], "Env", ["AZURE_CLIENT_ID=synthetic"]),
+                   (self.server["Config"], "Env", self.server["Config"]["Env"][:-1]),
+                   (self.sidecar["Config"], "Env", self.sidecar["Config"]["Env"] + ["AZURE_CLIENT_SECRET=x"])]
+        for target, key, value in changed:
+            with self.subTest(key=key), patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
+                probe.check_profile("both")
 
     def test_wrong_component_or_pod_is_not_ready(self):
         metadata = {"id": probe.POD, "components": [

@@ -1,6 +1,7 @@
 """IM-111 (#17). Exercise staging with no Podman engine or access to secrets."""
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,14 +23,29 @@ class EdgeStagingTests(unittest.TestCase):
         self.binary.chmod(0o755)
         self.enterContext(patch.object(edge, "DAPR_SHA256", hashlib.sha256(b"fixture").hexdigest()))
         self.run = self.enterContext(patch.object(subprocess, "run"))
-        self.run.return_value.stdout = "true linux amd64\n"
+        self.run.side_effect = self.response
+        self.root = self.binary.resolve().parent
+        self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root)))
+        for stage in ("test", "prod"):
+            parent = self.root / ("intelliman-edge-" + stage)
+            parent.mkdir(mode=0o700)
+            for purpose in ("bus", "storage"):
+                directory = parent / purpose
+                directory.mkdir()
+                directory.chmod(0o711)
+                (directory / "token").write_text("synthetic-" + purpose)
+
+    @staticmethod
+    def response(command, **kwargs):
+        output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
+        return subprocess.CompletedProcess(command, 0, stdout=output)
 
     def stage(self, environment="TEST", profile="pages"):
         edge.stage(environment, profile, IMAGE, self.binary)
         commands = [c.args[0] for c in self.run.call_args_list]
         for command in commands:
             self.assertEqual(command[:2], ["podman", "--remote=false"])
-            self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create"])
+            self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create", "unshare"])
             if command[2] in ("secret", "image", "volume"):
                 self.assertEqual(command[3], "exists")
             self.assertFalse(any(arg.startswith(("--publish", "--replace", "--privileged")) for arg in command))
@@ -62,10 +78,10 @@ class EdgeStagingTests(unittest.TestCase):
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()
         self.assertNotIn("DAPR_HOST_IP", sidecar)
-        self.assertIn("intelliman-edge-test-bus-key,type=env,target=EDGE_CREDENTIAL", sidecar)
+        self.assertIn("intelliman-edge-test-bus-client,type=env,target=AZURE_CLIENT_ID", sidecar)
         self.assertNotIn("storage-key", sidecar)
         self.assertNotIn("bus-key", server)
-        self.assertIn("intelliman-edge-test-storage-key,type=env,target=AZURE_CLIENT_SECRET", server)
+        self.assertIn("intelliman-edge-test-storage-client,type=env,target=AZURE_CLIENT_ID", server)
         self.assertIn("target=SCRAPECREATORS_API_KEY", server)
         self.assertIn("WhatsApp__Capture__Enabled=false", server)
         self.assertIn("http://127.0.0.1:8080", server)
@@ -109,10 +125,75 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertIn("pubsub.azure.servicebus.queues", component)
             self.assertIn('disableEntityManagement\n      value: "true"', component)
             self.assertIn("allowedTopics\n      value: dispatchpostcommand", component)
-            self.assertEqual(component.count("envRef:"), 3)
-            for key in ("EDGE_TENANT", "EDGE_CLIENT", "EDGE_CREDENTIAL"):
-                self.assertIn("envRef: " + key, component)
-                self.assertIn("target=" + key, sidecar)
+            self.assertIn('azureAuthMethods\n      value: "workloadidentity"', component)
+            self.assertNotIn("azureClientSecret", component)
+            self.assertNotIn("envRef:", component)
+            self.assertNotIn("AZURE_", reader)
+            self.assertNotIn(edge.TOKEN_DIR, reader)
+            self.assertIn("AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", server)
+            for cmd, own, other in ((server, "storage", "bus"), (sidecar, "bus", "storage")):
+                self.assertIn(f"/intelliman-edge-{suffix}/{own}:{edge.TOKEN_DIR}:ro", cmd)
+                self.assertIn(f"-{own}-tenant,type=env,target=AZURE_TENANT_ID", cmd)
+                self.assertIn(f"-{own}-client,type=env,target=AZURE_CLIENT_ID", cmd)
+                self.assertIn("AZURE_FEDERATED_TOKEN_FILE=" + edge.TOKEN_PATH, cmd)
+                self.assertNotIn(f"/{other}:", cmd)
+                self.assertNotIn(f"-{other}-client", cmd)
+            for marker in ("synthetic-", "AZURE_CLIENT_SECRET", "storage-key", "bus-key", "EDGE_CREDENTIAL"):
+                self.assertNotIn(marker, str(self.run.call_args_list))
+
+    def test_unsafe_projection_stops_before_creating_any_pod(self):
+        parent = self.root / "intelliman-edge-test"
+        directory = parent / "bus"
+        token = directory / "token"
+        def refused():
+            with self.assertRaises((ValueError, OSError)):
+                self.stage()
+            self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+        parent.chmod(0o755)
+        refused()
+        parent.chmod(0o700)
+        directory.chmod(0o777)
+        refused()
+        directory.chmod(0o711)
+        token.write_bytes(b"")
+        refused()
+        token.unlink()
+        refused()
+        token.symlink_to(parent / "storage" / "token")
+        refused()
+        token.unlink()
+        os.link(parent / "storage" / "token", token)
+        refused()
+        token.unlink()
+        directory.rmdir()
+        directory.symlink_to(parent / "storage")
+        refused()
+
+    def test_bind_mount_alias_with_single_link_stops_before_staging(self):
+        parent = self.root / "intelliman-edge-test"
+        source = (parent / "storage" / "token").lstat()
+        self.assertEqual(source.st_nlink, 1)
+        original = Path.lstat
+
+        def alias(path):
+            return source if path == parent / "bus" / "token" else original(path)
+
+        with patch.object(Path, "lstat", alias), self.assertRaisesRegex(ValueError, "separate token file"):
+            self.stage()
+        self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+    def test_bad_mapped_owner_or_permissions_prevent_staging(self):
+        for output in ("0:400", "1654:444", "1654:600"):
+            def wrong(command, **kwargs):
+                response = self.response(command)
+                if command[2] == "unshare":
+                    response.stdout = "1654:400\n" + output
+                return response
+            self.run.side_effect = wrong
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                self.stage()
+        self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
 
     def test_invalid_inputs_stop_before_podman(self):
         for env, mode, image in [("LOCAL", "reader", IMAGE), ("PROD", "sender", IMAGE),
@@ -125,6 +206,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_preflight_rejects_wrong_engine_and_absent_inputs(self):
+        self.run.side_effect = None
         self.run.return_value.stdout = "false linux amd64"
         with self.assertRaises(ValueError):
             self.stage()
@@ -132,7 +214,7 @@ class EdgeStagingTests(unittest.TestCase):
             def call(command, **kwargs):
                 if command[2] == missing:
                     raise subprocess.CalledProcessError(1, command)
-                return subprocess.CompletedProcess(command, 0, stdout="true linux amd64")
+                return self.response(command)
 
             self.run.reset_mock()
             self.run.side_effect = call
@@ -144,10 +226,10 @@ class EdgeStagingTests(unittest.TestCase):
         def interrupted(command, **kwargs):
             if command[2] == "create":
                 raise subprocess.TimeoutExpired(command, 90)
-            return subprocess.CompletedProcess(command, 0, stdout="true linux amd64")
+            return self.response(command)
 
         self.run.side_effect = interrupted
         with self.assertRaises(subprocess.TimeoutExpired):
             self.stage(profile="both")
-        writes = [c.args[0][2] for c in self.run.call_args_list if c.args[0][2] not in ("info", "image", "volume", "secret")]
+        writes = [c.args[0][2] for c in self.run.call_args_list if c.args[0][2] not in ("info", "image", "volume", "secret", "unshare")]
         self.assertEqual(writes, ["pod", "create"])

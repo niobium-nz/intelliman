@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -50,6 +51,25 @@ def check_stopped(row, owner):
             and not row["HostConfig"]["PortBindings"], "A container was started, published or in another pod.")
 
 
+def check_identity_mount(row, role):
+    expected = {"server": "storage", "dapr": "bus"}
+    sources = {name: str(edge.identity_dir(POD, name)) for name in expected.values()}
+    bound = [(m.get("Source"), m["Destination"], m["RW"]) for m in row.get("Mounts") or []
+             if m.get("Source") in sources.values() or m["Destination"] == edge.TOKEN_DIR]
+    settings = row["Config"]["Env"]
+    require(not any(v.startswith(("AZURE_CLIENT_SECRET=", "EDGE_CREDENTIAL=")) for v in settings),
+            "Unexpected Azure credential in environment.")
+    if role == "reader":
+        require(not bound and not any(v.startswith("AZURE_") for v in settings), "Reader received Azure inputs.")
+        return
+    require(bound == [(sources[expected[role]], edge.TOKEN_DIR, False)]
+            and "AZURE_FEDERATED_TOKEN_FILE=" + edge.TOKEN_PATH in settings,
+            "Incorrect workload identity mount.")
+    if role == "server":
+        require("AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential" in settings,
+                "Server must use workload identity.")
+
+
 def check_profile(profile):
     pod = inspect("pod", POD)
     owner = pod["Id"]
@@ -65,6 +85,7 @@ def check_profile(profile):
         require(row["HostConfig"]["ReadonlyRootfs"] is True, "Writable root filesystem.")
         expected = READER_ID if role == "reader" else SERVER_ID
         require(row["Image"].removeprefix("sha256:") == expected, "Incorrect deployed image.")
+        check_identity_mount(row, role)
         mounts = row.get("Mounts") or []
         attached = [(m.get("Name"), m["Destination"]) for m in mounts
                     if m.get("Name") == VOLUME or m["Destination"] == "/app/.sessions"]
@@ -189,6 +210,31 @@ def check_volume(container, marker, first):
     """, "volume", marker, "first" if first else "again")
 
 
+def project_marker(purpose):
+    # Only called in the disposable hosted runner's private fixture directory.
+    folder = edge.identity_dir(POD, purpose)
+    value = "synthetic-" + purpose + "-" + secrets.token_hex(16)
+    temporary = folder / ".next"
+    with temporary.open("x", encoding="ascii") as stream:
+        stream.write(value)
+    temporary.chmod(0o400)
+    podman("unshare", "chown", "1654:1654", str(temporary))
+    temporary.replace(folder / "token")
+    return value
+
+
+def check_rotation(ids):
+    for role, purpose in (("dapr", "bus"), ("server", "storage")):
+        for _ in range(2):
+            marker = project_marker(purpose)
+            podman("exec", "-i", ids[role], "bash", "-ec", """
+                IFS= read -r expected
+                test ! -w "$AZURE_FEDERATED_TOKEN_FILE"
+                test "$(<"$AZURE_FEDERATED_TOKEN_FILE")" = "$expected"
+            """, data=marker + "\n")
+    print("PASS - isolated identity files rotated in place for Dapr and Server.", flush=True)
+
+
 def exercise(binary, profile, created, key, marker):
     print(f"Checking offline TEST {profile} startup.", flush=True)
     edge.stage("TEST", profile, IMAGE, binary, offline=True)
@@ -205,6 +251,7 @@ def exercise(binary, profile, created, key, marker):
             check_volume(container, marker, profile == "reader")
         else:
             wait_ready(container, role, lambda: get(container, 8080, "alive")[0] == 200)
+    check_rotation(ids)
     server = ids["server"]
     reader = "reader" in ids
     require(get(server, 8080, "health")[0] == (503 if reader else 200)
@@ -240,10 +287,23 @@ def run(binary):
         options = ["--all"] if kind == "container" else []
         require(not podman(kind, "ls", *options, "--quiet"), "Runner store must be empty.")
     edge.checked_binary(binary)
+    with tempfile.TemporaryDirectory() as root:
+        os.environ["INTELLIMAN_EDGE_IDENTITY_ROOT"] = str(Path(root).resolve())
+        fixtures(binary)
+
+
+def fixtures(binary):
+    parent = edge.identity_dir(POD, "bus").parent
+    parent.mkdir(mode=0o700)
+    for purpose in ("storage", "bus"):
+        folder = edge.identity_dir(POD, purpose)
+        folder.mkdir()
+        folder.chmod(0o711)
+        project_marker(purpose)
     print("Preparing the Server image and synthetic settings.", flush=True)
     podman("pull", IMAGE)
-    install_secrets(["storage-tenant", "storage-client", "storage-key",
-                     "bus-tenant", "bus-client", "bus-key", "pages-key"], settings=private_settings())
+    install_secrets(["storage-tenant", "storage-client", "bus-tenant", "bus-client", "pages-key"],
+                    settings=private_settings())
     edge.stage("TEST", "pages", IMAGE, binary)
     first = check_profile("pages")
     require(not podman("volume", "ls", "--quiet"), "Pages unexpectedly created a volume.")

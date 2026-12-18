@@ -9,7 +9,7 @@ Use a dedicated rootless Linux amd64 Podman user per environment. Keep the user,
 1. Check out the reviewed release in an owner-controlled directory. Install the [pinned Linux daprd](build-and-run.md#isolated-dapr-transport-probe) in its own trusted location with mode 0755. Allow container reads of this binary and the selected component file under the host security policy. Preserve their paths while the pod exists.
 2. Preload the approved `docker.io/niobiumnz/intelliman@sha256:...` release into the local image store. Use the tested digest, including for Dapr's base filesystem. For reader profiles also preload the exact NOWEB 2026.11.1 digest in the staging command. Verify the pod infrastructure image is installed.
 3. Verify the environment's two [application tables and media container](direct-storage.md) and the existing `dispatchpostcommand` queue. Give the Edge storage identity scoped data access for Table reads and writes and media uploads. Give a separate Dapr identity Data Sender on that queue only. Do not reuse a deployment, dispatcher or PoC identity.
-4. Check the selected [TEST](../../scripts/direct/edge/test/queues.yaml) or [PROD](../../scripts/direct/edge/prod/queues.yaml) component. These [Service Bus settings](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/) scope the publisher to the matching app ID and queue. Entity management is disabled. The component uses environment references supplied to Dapr alone.
+4. Check the selected [TEST](../../scripts/direct/edge/test/queues.yaml) or [PROD](../../scripts/direct/edge/prod/queues.yaml) component. These [Service Bus settings](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/) scope the publisher to the matching app ID and queue. Entity management is disabled. The component explicitly selects the [workload identity provider](https://github.com/dapr/components-contrib/blob/v1.19.3/common/authentication/azure/auth.go).
 5. For a reader, verify the existing, dedicated, local named volume and account. Its name is `intelliman-edge-test-reader-auth` or `intelliman-edge-prod-reader-auth`. It must support local file locking. Confirm there is no other owner. Do not attach an experimental volume, automatically create a missing volume or copy a session between environments.
 
 ## Private inputs
@@ -19,8 +19,8 @@ Provision Podman secrets privately under the exact prefix `intelliman-edge-test-
 | Suffix | Required by | Contents |
 | --- | --- | --- |
 | `settings` | Server | Private JSON with an `Intelliman` section for the selected watchers, routes and configuration version |
-| `storage-tenant`, `storage-client`, `storage-key` | Server | Azure tenant ID, client ID and client secret for storage |
-| `bus-tenant`, `bus-client`, `bus-key` | Dapr | Azure tenant ID, client ID and client secret for publishing |
+| `storage-tenant`, `storage-client` | Server | Storage workload tenant ID and client ID |
+| `bus-tenant`, `bus-client` | Dapr | Publisher workload tenant ID and client ID |
 | `pages-key` | Pages | ScrapeCreators API key |
 | `reader-key`, `reader-key-hash` | Reader | Private API key for Server and its matching `sha512:` prefixed hex digest for WAHA |
 | `reader-hook`, `reader-operator` | Reader | Shared webhook HMAC key and a separate Server-only operator credential |
@@ -28,6 +28,22 @@ Provision Podman secrets privately under the exact prefix `intelliman-edge-test-
 Build the private JSON from the [Page](page-polling.md) and [reader](reader-capture.md) examples, with one top-level `Intelliman` section. Supply only approved sources, distinct route names and destination aliases and the exact `ConfigurationVersion` accepted by the dispatcher. Keep account IDs, group addresses and routes out of shell history. Store no sender settings or sign-in files here. Use one webhook path, with session-specific hooks and the NOWEB message store disabled.
 
 The Server reads this file at `/app/appsettings.Production.json` in both environments. That name selects the non-development .NET host. The staging command sets the actual Intelliman environment, endpoints, profile switches, role and loopback listener separately.
+
+## Project the two Azure identities
+
+Use an approved host issuer that can supply and refresh two short-lived workload assertions. Each identity needs its own [federation binding](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations) with the intended issuer, exact workload subject and Azure token exchange audience. Use distinct subjects per role and environment. Keep GitHub deployment credentials out of both containers. The issuer, trust configuration and role assignments are external prerequisites. No live issuer or data access has been verified by the staging checks.
+
+Set `INTELLIMAN_EDGE_IDENTITY_ROOT` to a trusted, absolute, canonical path on a private runtime filesystem. If unset, staging uses `XDG_RUNTIME_DIR`. The root must survive for the life of the pod. Use a private directory named for the pod beneath it, owned by the rootless Podman user with mode `0700`. For TEST the paths relative to the root are listed below. For PROD use `intelliman-edge-prod` on its separate host account.
+
+| Path | Only consumer | Azure permission scope |
+| --- | --- | --- |
+| `intelliman-edge-test/storage/token` | Server | The two application tables and private media container |
+| `intelliman-edge-test/bus/token` | Dapr | Publish only to `dispatchpostcommand` |
+
+1. Have the same host user create the two leaf directories with mode `0711` or `0755`. Keep only the corresponding `token` file in each at staging. The private parent prevents access by other host users. Neither directory is mounted into the reader.
+2. Configure the issuer to install each assertion as a regular file with mode `0400`, owned by UID 1654 **inside** the [rootless user namespace](https://docs.podman.io/en/latest/markdown/podman-unshare.1.html). Use the same Podman user and UID mapping that will run the pod. Check ownership and permissions with `podman --remote=false unshare stat -c '%u:%a' "$file"`. Expect `1654:400`. Never print the assertion or pass it in an argument.
+3. Refresh before expiry by atomically renaming a prepared replacement file onto `token` on the same filesystem. Preserve the directories, UID and mode. Each process sees just its own directory mounted read-only at `/run/intelliman-identity`. The SDK can reopen the path on refresh. Replacing a whole directory would leave the existing bind mount pointing at the old directory.
+4. Each container gets its own `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE`. The Server constrains [Azure.Identity](https://learn.microsoft.com/en-us/dotnet/azure/sdk/authentication/credential-chains) to `WorkloadIdentityCredential`. The Dapr component selects only `workloadidentity`. Staging no longer consumes `bus-key` or `storage-key`. It checks file metadata without reading the assertions. Verify actual token exchange, renewal and scoped access separately before activating an approved source.
 
 ## Stage and check
 
@@ -56,7 +72,8 @@ The second phase builds separate TEST pods with Podman networking set to `none`.
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version and an empty session list. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
 3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable because the empty runtime has no session.
-4. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
+4. Replace the two synthetic files independently. Confirm both processes can read each new marker and neither can write its file. This verifies file visibility during rotation. It does not test token exchange or SDK cache refresh.
+5. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
 
 The rehearsal has no login, session creation, external network, provider access or message operation. The marker verifies the volume path across recreation. Real login persistence, data access and delivery require separate evidence.
 

@@ -2,8 +2,10 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -32,6 +34,43 @@ def checked_binary(path):
     return path.resolve()
 
 
+TOKEN_DIR = "/run/intelliman-identity"
+TOKEN_PATH = TOKEN_DIR + "/token"
+
+
+def identity_dir(pod, purpose):
+    # Bind a directory, not a single inode. The issuer can rotate its file by rename.
+    root = Path(os.environ.get("INTELLIMAN_EDGE_IDENTITY_ROOT", os.environ.get("XDG_RUNTIME_DIR", "")))
+    return root / pod / purpose
+
+
+def check_identities(pod):
+    paths = [identity_dir(pod, purpose) for purpose in ("storage", "bus")]
+    parent = paths[0].parent
+    if (not parent.is_absolute() or ":" in str(parent) or parent.resolve(strict=True) != parent
+            or parent.stat().st_uid != os.getuid() or stat.S_IMODE(parent.stat().st_mode) != 0o700):
+        raise ValueError("Expected a private environment identity directory.")
+    tokens = []
+    identities = set()
+    for directory in paths:
+        meta = directory.lstat()
+        token = directory / "token"
+        if (not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid()
+                or stat.S_IMODE(meta.st_mode) not in (0o711, 0o755) or list(directory.iterdir()) != [token]):
+            raise ValueError("Expected one dedicated identity directory per workload.")
+        item = token.lstat()
+        if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or not item.st_size:
+            raise ValueError("Missing or unsafe workload token file.")
+        tokens.append(str(token))
+        identities.add((item.st_dev, item.st_ino))
+    # Separate directories can still expose the same file through bind mounts.
+    if paths[0].samefile(paths[1]) or len(identities) != len(paths):
+        raise ValueError("Each workload needs a separate token file.")
+    owners = podman("unshare", "stat", "-c", "%u:%a", *tokens).splitlines()
+    if owners != ["1654:400", "1654:400"]:
+        raise ValueError("Expected read-only files owned by the mapped application UID.")
+
+
 def stage(environment, profile, image, daprd, *, offline=False):
     if offline and environment != "TEST":
         raise ValueError("Offline rehearsal requires TEST.")
@@ -50,8 +89,8 @@ def stage(environment, profile, image, daprd, *, offline=False):
     pages = profile in ("pages", "both")
     reader = profile in ("reader", "both")
     volume = pod + "-reader-auth"
-    names = ["settings", "storage-tenant", "storage-client", "storage-key",
-             "bus-tenant", "bus-client", "bus-key"]
+    check_identities(pod)
+    names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
     if pages:
         names.append("pages-key")
     if reader:
@@ -65,6 +104,13 @@ def stage(environment, profile, image, daprd, *, offline=False):
     def secret(name, target):
         return "--secret=" + pod + "-" + name + ",type=env,target=" + target
 
+    def azure(purpose):
+        return [secret(purpose + "-tenant", "AZURE_TENANT_ID"),
+                secret(purpose + "-client", "AZURE_CLIENT_ID"),
+                "--volume", f"{identity_dir(pod, purpose)}:{TOKEN_DIR}:ro",
+                "-e", "AZURE_AUTHORITY_HOST=https://login.microsoftonline.com/",
+                "-e", "AZURE_FEDERATED_TOKEN_FILE=" + TOKEN_PATH]
+
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
     network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
@@ -75,8 +121,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     podman(*create, "--name", pod + "-dapr", "--user=1654:1654", *host,
            "--volume", f"{binary}:/opt/daprd:ro",
            "--volume", f"{component}:/opt/components/queues.yaml:ro",
-           secret("bus-tenant", "EDGE_TENANT"), secret("bus-client", "EDGE_CLIENT"),
-           secret("bus-key", "EDGE_CREDENTIAL"), "--entrypoint=/opt/daprd", image,
+           *azure("bus"), "--entrypoint=/opt/daprd", image,
            "--app-id", pod, "--dapr-listen-addresses", "127.0.0.1",
            "--resources-path", "/opt/components", "--enable-metrics=false")
 
@@ -102,8 +147,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     storage = "https://intellimanstd" + suffix
     podman(*create, "--name", pod + "-server", "--user=1654:1654",
            f"--secret={pod}-settings,type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
-           secret("storage-tenant", "AZURE_TENANT_ID"), secret("storage-client", "AZURE_CLIENT_ID"),
-           secret("storage-key", "AZURE_CLIENT_SECRET"), *watcher,
+           *azure("storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
            "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
            "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
            "-e", "Intelliman__PipelineMode=Direct", "-e", "Intelliman__Direct__Enabled=true",
