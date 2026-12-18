@@ -12,6 +12,7 @@ on:
           - provision
           - check-state
           - validate-direct
+          - inspect-release
           - validate-state
           - provision-state
           - validate-hosting
@@ -102,7 +103,7 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == validate-direct ]]; then
+          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
             options=(--include-direct-worker)
             templates=(direct)
           elif [[ "$OPERATION" == *-state ]]; then
@@ -132,10 +133,55 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  release:
+    name: Inspect the published TEST image without Azure access
+    if: inputs.operation == 'inspect-release' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      image: ${{ steps.checked.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Match the publication and Server inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
+        run: |
+          set -euo pipefail
+          test -z "$QUEUE_RUN"
+          bash scripts/ci/check_release.sh
+      - name: Pull the reviewed digest anonymously and exercise it without networking
+        id: checked
+        run: |
+          set -euo pipefail
+          record=scripts/ci/direct-release.json
+          image=$(jq -r .image "$record")
+          image_id=$(jq -r .image_id "$record")
+          tag=$(jq -r '"poc-\(.source)-\(.run)-\(.attempt)"' "$record")
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "docker.io/niobiumnz/intelliman:$tag" | jq -er '.digest')
+          test "$image" = "docker.io/niobiumnz/intelliman@$digest"
+          docker pull --platform linux/amd64 "$image"
+          test "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id"
+          bash scripts/ci/check_image.sh "$image_id"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Verified $image ($image_id) from $tag." >> "$GITHUB_STEP_SUMMARY"
+
   services:
     name: Validate and check TEST services
-    needs: export
-    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    needs: [export, release]
+    if: >-
+      ${{ !cancelled() && needs.export.result == 'success' &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((inputs.operation == 'inspect-release' && needs.release.result == 'success') ||
+       (inputs.operation != 'inspect-release' && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 40
@@ -185,6 +231,7 @@ jobs:
         if: ${{ !endsWith(inputs.operation, '-sender') }}
         env:
           ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
           QUEUE_RUN: ${{ inputs.queue_run }}
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -193,7 +240,7 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == validate-direct ]]; then
+          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
             python3 -B -E -s -u scripts/ci/azure_direct_preview.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-state ]]; then
             python3 -B -E -s -u scripts/ci/azure_state.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"

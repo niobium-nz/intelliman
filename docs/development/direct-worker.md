@@ -50,6 +50,14 @@ Run the [protected services workflow](../../.github/workflows/azure-test-service
 
 The first deployment preview must contain only the new dedicated mount and changes to the existing scoped Dapr component and sender app. If the baseline has changed, review the differences privately before planning any deployment. This operation has no deployment step. It cannot prove data access, image availability, ownership or delivery.
 
+## Inspect a published TEST candidate
+
+On protected main, choose `inspect-release` in the same workflow and leave the queue run blank. The [release record](../../scripts/ci/direct-release.json) is shared with [native Edge staging](edge-pod.md). Its first entry comes from [the TEST publication](https://github.com/niobium-nz/intelliman/actions/runs/50388339594). Change it by reviewed PR after each replacement publication. Record the exact source commit, workflow run and attempt, manifest reference and local image ID. A successful inspection of an earlier image does not cover a new publication.
+
+1. A runner without Azure access checks [the publication job](../../scripts/ci/check_release.sh) and matches the Server projects, lockfiles and shared build inputs against that ancestor. It checks that the publication tag still resolves to the reviewed digest, pulls anonymously by digest, compares the local image ID and runs the [profile checks](../../scripts/ci/check_image.sh) with networking disabled. No rebuild or registry write occurs.
+2. The separate TEST job uses OIDC. It matches the checked image to its own protected checkout before using the digest in the three provider validations. Only the release reference is real. The destination and keys are synthetic. Both standby and worker previews must resolve to the expected images, runtime flags and scale settings. The worker must target the TEST dispatch queue. The action does not deploy.
+3. Keep the commit, run link, digest and Edge result together. Before changing any live revision, finish the remaining account checks, detach the existing HTTPS ingress separately and verify on the live resource that ingress is absent and the sender remains at zero. ARM can expand null ingress into default fields in a preview. A successful inspection cannot establish that the endpoint was removed.
+
 ## Check real inputs offline
 
 Use the [local validator](../../scripts/ci/check_worker_parameters.py) on the private deployment host. Supply the desired mode, independently verified image reference and matching Edge configuration version. Feed a private JSON object through standard input. It must contain exactly the seven [worker template](../../src/Intelliman.AppHost/DirectWorker.bicep) parameters listed below. Use a single `value` field per entry, as in `{"mode":{"value":"standby"}}`. Supply no outer template envelope. Keep the input below 64 KiB and out of logs, command arguments, CI and source control.
