@@ -146,7 +146,7 @@ docker pull --platform linux/amd64 "$image"
 bash scripts/ci/check_image.sh "$image"
 ```
 
-This is the scaffold image. Container Apps startup, queue activation from zero, runtime access and live delivery remain unverified. No PROD deployment or live send was performed.
+This scaffold image check did not exercise Container Apps startup, queue activation from zero, runtime access or live delivery. No PROD deployment or live send was performed.
 
 ### F06 public image
 
@@ -432,7 +432,7 @@ On 17 December 2026 UTC the handoff lab used the reviewed AppHost template, synt
 
 Timeouts at the worker update and at HTTPS restoration halted the operation. After inspection the two recovery paths restored the observer. Offline tests covered a lost response after a worker update, a wrong active revision, a stale UUID, active replicas, missing privileges, lost isolation, the wrong scaler and unexpected ingress. The workflow reads the control plane. It cannot attest to private consent or recipient observations.
 
-The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. The live queue check remains open.
+The simulator cannot establish how Azure applies the patches, whether the linked session survives replacement or whether a broker event alone wakes the worker. See the [subsequent live trial](#f05-live-queue-delivery) for the Azure result.
 
 ### First live queue handoff
 
@@ -516,7 +516,7 @@ The operator Mac removed the temporary sender assignment promptly after the publ
 
 The worker automatically returned to zero at the 11:18:42 management observation. [Protected inspection](https://github.com/niobium-nz/intelliman/actions/runs/50284344610/job/155098759402) confirmed zero at 11:20:03 before retirement.
 
-[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50284806962/job/155100335744) removed Dapr and the queue rule after rechecking zero. It stopped before restoring HTTPS because the revision check could not confirm that only the ready revision was active. No publication or retirement command was repeated. [Inspection](https://github.com/niobium-nz/intelliman/actions/runs/50285272916/job/155101839548) found one isolated offline observer replica. The [guarded stop](https://github.com/niobium-nz/intelliman/actions/runs/50285493925/job/155102641454) and [separate check](https://github.com/niobium-nz/intelliman/actions/runs/50285843676/job/155103832666) confirmed zero without re-enabling the approval. [Restoration](https://github.com/niobium-nz/intelliman/actions/runs/50286067712/job/155104668877) verified the observer configuration at 11:31:31 and started the read-only revision at 11:31:53 with both F06 apps stopped and both queues empty. The Mac confirmed the active revision had web ingress, no Dapr and no queue rule.
+[Retirement](https://github.com/niobium-nz/intelliman/actions/runs/50284806962/job/155100335744) removed Dapr and the queue rule after rechecking zero. It stopped before restoring HTTPS because the revision check could not confirm that only the ready revision was active. No publication or retirement command was repeated. [Inspection](https://github.com/niobium-nz/intelliman/actions/runs/50285272916/job/155101839548) found one isolated offline observer replica. The [guarded stop](https://github.com/niobium-nz/intelliman/actions/runs/50285493925/job/155102641454) and [separate check](https://github.com/niobium-nz/intelliman/actions/runs/50285843676/job/155103832666) confirmed zero without re-enabling the approval. [Restoration](https://github.com/niobium-nz/intelliman/actions/runs/50286067712/job/155104668877) verified the observer configuration at 11:31:31 and started the read-only revision at 11:31:53 with both F06 apps stopped and both queues empty. The Mac confirmed the active revision had web ingress, no Dapr and no queue rule. A [management-only check](https://github.com/niobium-nz/intelliman/actions/runs/50287263060/job/155108236026) at 11:37:36 verified the read-only destination resolver running with one active revision and zero replicas.
 
 ### Direct publisher rehearsal
 
