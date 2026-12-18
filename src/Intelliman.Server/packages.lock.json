@@ -37,6 +37,16 @@
           "System.IO.Hashing": "11.0.1"
         }
       },
+      "Niobium.Messaging.Dapr": {
+        "type": "Direct",
+        "requested": "[5.0.96, )",
+        "resolved": "5.0.96",
+        "contentHash": "sp+fN3kfVKtrIWvlBNFSvhHTFw0d6EorYIm0vU2LbsHyKPZ/c8uQ9cO02dc5XnTOkW8Ts36HnrxfAmisgxr9BQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Http.Resilience": "10.9.0",
+          "Niobium.Helper": "5.0.0"
+        }
+      },
       "Niobium.Platform": {
         "type": "Direct",
         "requested": "[5.0.94, )",

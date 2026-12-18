@@ -41,3 +41,13 @@ The original scaffold used SHA-256 Git object IDs. The SDK-bundled SourceLink re
 - [MSTest.Sdk 4.5.3](https://www.nuget.org/packages/MSTest.Sdk/4.5.3) and [MTP direct execution guidance](https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-intro).
 - [SourceLink SHA-1/SHA-256 validation at the published package commit](https://github.com/dotnet/dotnet/blob/d203efbcc95e6e682202de9bfe890a1bfd20a3f9/src/sourcelink/src/Common/GitProvider/GetSourceLinkUrlGitTask.cs).
 - [Coverlet console 10.1.1](https://www.nuget.org/packages/coverlet.console/10.1.1), package source commit `a84a5a9ab1dda0fc0aa223542d1b4398c34559f4`.
+
+## Dapr queue adapter
+
+[IM-105 #11](https://github.com/niobium-nz/intelliman/issues/11) · [Niobium PR #12](https://github.com/niobium-nz/Niobium/pull/12) · [Publish run](https://github.com/niobium-nz/Niobium/actions/runs/50294630353)
+
+On 18 December 2026 UTC, Server restored [Niobium.Messaging.Dapr 5.0.96](https://www.nuget.org/packages/Niobium.Messaging.Dapr/5.0.96) directly. The repository signature verified and the package identifies [the reviewed merge](https://github.com/niobium-nz/Niobium/commit/d7ab2f938d15a98cb75bfb512c6e2d21d4334063). Both Server and its tests resolved Niobium.Helper 5.0.0 and Microsoft.Extensions.Http.Resilience 10.9.0 alongside Niobium.Platform 5.0.94. Neither graph includes Azure.Messaging.ServiceBus. The application keeps the broker implementation outside its business rules.
+
+The [consumer test](../../tests/Intelliman.Server.Tests/DaprAdapterTests.cs) exercises the existing synthetic dispatch contract, default queue name, separate publishing and subscribing components, and callback through loopback fixtures. It uses the container HTTP defaults. Run it with the [normal locked verification](build-and-run.md).
+
+A separate local check used the restored package and a Dapr 1.19.3 sidecar with the in-memory component. Dapr discovered `dispatchpostcommand`, accepted one fresh synthetic command and delivered one matching callback. The receiver compared the complete decoded command with the original, including its job ID and the `no-send` destination. No provider was connected. The Azure Basic queue acceptance check requires separate evidence. The [earlier F05 trial](../evidence/core-poc.md#f05-live-queue-delivery) used the PoC implementation and must never be replayed.
