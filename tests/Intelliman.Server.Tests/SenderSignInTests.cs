@@ -65,6 +65,7 @@ public sealed class SenderSignInTests
     [DataRow(Section + "ClientId", null)]
     [DataRow(Section + "ManagedIdentityClientId", "00000000-0000-0000-0000-000000000000")]
     [DataRow(Section + "WahaKey", "short")]
+    [DataRow(Section + "DeliveryTrial", "true")]
     [DataRow(Section + "QueueTrialRunId", "other")]
     [DataRow(Section + "QueueTrialRunId", "00000000-0000-0000-0000-000000000000")]
     [DataRow(Section + "QueueTrialRunId", "13BE5360-7224-476C-B308-F892EAE5F305")]
@@ -122,7 +123,7 @@ public sealed class SenderSignInTests
         OperatorProbeTests.Handler sidecar = new(Key) { Status = "SCAN_QR_CODE" };
         Dictionary<string, string?> settings = Settings();
         settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
-        settings[Section + "DeliveryTrial"] = (scenario == "delivery").ToString();
+        settings[Section + "AdapterTrial"] = (scenario == "delivery").ToString();
         Guid? queueRun = scenario == "queue" ? Guid.NewGuid() : null;
         if (queueRun.HasValue) settings[Section + "QueueTrialRunId"] = queueRun.Value.ToString("D");
         await using ScaffoldServerFactory factory = new("Production", settings);
@@ -133,6 +134,11 @@ public sealed class SenderSignInTests
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
             services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(inventory));
             services.AddKeyedSingleton("poc-trial", (_, _) => new HttpClient(delivery));
+            if (scenario == "delivery")
+            {
+                services.AddHttpClient(typeof(Niobium.WhatsApp.Waha.IWahaSender).FullName!)
+                    .AddHttpMessageHandler(() => delivery);
+            }
             services.AddKeyedSingleton<TokenCredential>("SenderEntra", new Identity(scenario));
             services.Configure<OpenIdConnectOptions>("SenderEntra", options =>
             {
@@ -238,9 +244,9 @@ public sealed class SenderSignInTests
     }
 
     [TestMethod]
-    [DataRow("ChooseDestination", "DeliveryTrial")]
+    [DataRow("ChooseDestination", "AdapterTrial")]
     [DataRow("ChooseDestination", "QueueTrialRunId")]
-    [DataRow("DeliveryTrial", "QueueTrialRunId")]
+    [DataRow("AdapterTrial", "QueueTrialRunId")]
     public async Task RejectCombiningTrialModesAsync(string first, string second)
     {
         Dictionary<string, string?> settings = Settings();

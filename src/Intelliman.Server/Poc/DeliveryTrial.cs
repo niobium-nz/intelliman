@@ -1,16 +1,21 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Intelliman.Core.Poc;
 using Microsoft.AspNetCore.Mvc;
+using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Poc;
 
-// IM-102 #8. One operator-controlled TEST trial. Both payloads are fixed in the reviewed image.
+// IM-106 #12. Fresh, fixed TEST payloads for the released client. F05 consent stays separate.
 internal static class DeliveryTrial
 {
-    internal const string Text = "Intelliman TEST · Sender A\nKia ora 🌿";
-    internal const string Caption = "Intelliman TEST · Tāmaki Makaurau 📷";
-    internal const string Png = "iVBORw0KGgoAAAANSUhEUgAAAPAAAACQCAMAAAABfxb6AAAAD1BMVEUJLjn/++8mtZH/02/ydFeC9zWlAAABL0lEQVR42u3cSw7CMBBEQfO5/5lZAwmeKAjk6XoXsEpsIO4whiRJkqTTXZoGDAwMDAwMDAwM/Evw9WS3k91PBgwMDAwMDAwMDAwMDAwMDAwMDAx8DDxiwC9nNgdvHtsXvHtwU/CH/VBH8GQy1Q48HYk1Axdmca3ApSFgI/DWWRPx0uD9Y/bFK4M/rwx2xF3Ak0FCC/B0RbIpXhdcGc1siIFXAddWUe/iBuDilKoNuDoeWxw8DoMH8Jrg+iASGBgY+G/gI9vzZ7FPGBgYGNh3aWC/hz3x8EzLY9o0cNzNQ97dUt7tYdz9cN4CIG/jkbfiydtp5S3x8raWgWvavL104CI+8Z0Hr/EAAwMDAwMDAwMDAwMDAwMDAwN/B+wfxIGBgYGBgYGBgYHrYEmSJEnlHkNr3+uPGZwVAAAAAElFTkSuQmCC";
+    internal const string Text = "Intelliman TEST · IM-106\nKia ora from Sender A 🌿";
+    internal const string Caption = "Intelliman TEST · IM-106 · Blue, green and gold";
+    internal const string Png = "iVBORw0KGgoAAAANSUhEUgAAAPAAAACQCAMAAAABfxb6AAAACVBMVEUVTHkMlXb0tkFDD5jLAAAAgElEQVR42u3PAQEAAAgCIOv/6H4kPCABAAAAAAAAAAAAAHhqyggLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwv3hLeMsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwcI0DSYOHAZ8R/I4AAAAASUVORK5CYII=";
+    internal static readonly string Digest = Convert.ToHexStringLower(
+        SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', Text, Caption, Png))));
     private const string Prefix = "test-sender-v1.";
 
     public static void AddTrialClient(this IServiceCollection services)
@@ -42,6 +47,7 @@ internal static class DeliveryTrial
                 if (!authorized(context) || !OperatorProbe.IsKey(grant)
                     || request.Headers.Origin.ToString() != "https://" + host
                     || request.Headers["X-Intelliman-Queue-Run"].ToString() != (queueRun?.ToString("D") ?? "")
+                    || request.Headers["X-Intelliman-Fixture"].ToString() != (queueRun.HasValue ? "" : Digest)
                     || request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);
@@ -56,7 +62,7 @@ internal static class DeliveryTrial
 
                 try
                 {
-                    string path = queueRun.HasValue ? "queue-" + operation : operation;
+                    string path = queueRun.HasValue ? "queue-" + operation : preview ? "adapter-preview" : "adapter-reserve";
                     using HttpRequestMessage relay = new(HttpMethod.Post, "http://127.0.0.1:3000/api/intelliman/" + path);
                     relay.Headers.Add("X-Api-Key", key);
                     relay.Content = JsonContent.Create(input);
@@ -65,6 +71,12 @@ internal static class DeliveryTrial
                     {
                         Outcome? value = JsonSerializer.Deserialize<Outcome>(await reply.Content.ReadAsByteArrayAsync(token),
                             JsonSerializerOptions.Web);
+                        if (!preview && !queueRun.HasValue && value is { Stage: "prepared", Storage: "present", Group: { Length: > 0 } group })
+                        {
+                            IWahaSender clientSender = context.RequestServices.GetRequiredService<IWahaSender>();
+                            string stage = await SubmitAsync(clientSender, group, token);
+                            return Results.Json(new { stage, storage = value.Storage });
+                        }
                         return Result(value, preview, queueRun.HasValue);
                     }
                 }
@@ -74,6 +86,28 @@ internal static class DeliveryTrial
                 }
                 return Results.StatusCode(503);
             }).WithMetadata(new RequestSizeLimitAttribute(256));
+        }
+    }
+
+    private static async Task<string> SubmitAsync(IWahaSender sender, string group, CancellationToken token)
+    {
+        // The supervisor has already consumed the preview and claimed both submissions.
+        // Keep the destination private and never infer success from an uncertain call.
+        string stage = "changed";
+        try
+        {
+            if (await sender.GetStatusAsync(token) != WahaSessionState.Working) return stage;
+            stage = "text-uncertain";
+            await sender.SendTextAsync(group, Text, token);
+            stage = "text-only";
+            if (await sender.GetStatusAsync(token) != WahaSessionState.Working) return stage;
+            stage = "image-uncertain";
+            await sender.SendImageAsync(group, new WahaImage("image/png", Convert.FromBase64String(Png)), Caption, token);
+            return "accepted";
+        }
+        catch (Exception error) when (error is WahaException or ArgumentException or OperationCanceledException)
+        {
+            return stage;
         }
     }
 
@@ -124,13 +158,12 @@ internal static class DeliveryTrial
         {
             return Results.Json(new { reply.Stage, reply.Storage, reply.Name, reply.Size, reply.Created, reply.Ticket });
         }
-        if (reply.Stage is "reserved" or "changed" || (!preview && (queue ? reply.Stage == "authorized"
-            : reply.Stage is "text-uncertain" or "text-only" or "image-uncertain" or "accepted")))
+        if (reply.Stage is "reserved" or "changed" || (!preview && queue && reply.Stage == "authorized"))
         {
             return Results.Json(new { reply.Stage, reply.Storage });
         }
         return Results.StatusCode(503);
     }
 
-    private sealed record Outcome(string? Stage, string? Storage, string? Name, int? Size, long? Created, string? Ticket);
+    private sealed record Outcome(string? Stage, string? Storage, string? Name, int? Size, long? Created, string? Ticket, string? Group);
 }

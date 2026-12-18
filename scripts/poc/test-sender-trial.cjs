@@ -1,4 +1,4 @@
-// IM-102 #8. Only disposable files and an in-memory transport.
+// IM-102 #8 and IM-106 #12. Only disposable files and an in-memory transport.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,7 +10,7 @@ const inventory = require('./sender-destinations.cjs');
 const trial = require('./sender-trial.cjs');
 const hex = () => randomBytes(32).toString('hex');
 
-async function setup(t) {
+async function environment(t) {
     const root = await fs.mkdtemp(join(tmpdir(), 'im-f02-'));
     t.after(() => fs.rm(root, {recursive:true, force:true}));
     await fs.mkdir(join(root,'noweb/default'), {recursive:true});
@@ -36,13 +36,18 @@ async function setup(t) {
             if (state.action) return state.action(path);
             return {key:{fromMe:true,remoteJid:group.id,id:path}};
         }};
+    return {state, options};
+}
+
+async function setup(t) {
+    const {state, options} = await environment(t);
     state.newHost = () => trial.create(options);
     state.run = await state.newHost();
-    const app = await fs.readFile(join(__dirname,'../../src/Intelliman.Server/Poc/DeliveryTrial.cs'), 'utf8');
-    const field = name => JSON.parse(app.split('string ' + name + ' = ')[1].split(';')[0]);
+    // Historical IM-102 fixture. Never take the retired content from the current TEST page.
+    const original = {"text": "Intelliman TEST · Sender A\nKia ora 🌿", "caption": "Intelliman TEST · Tāmaki Makaurau 📷", "png": "iVBORw0KGgoAAAANSUhEUgAAAPAAAACQCAMAAAABfxb6AAAAD1BMVEUJLjn/++8mtZH/02/ydFeC9zWlAAABL0lEQVR42u3cSw7CMBBEQfO5/5lZAwmeKAjk6XoXsEpsIO4whiRJkqTTXZoGDAwMDAwMDAwM/Evw9WS3k91PBgwMDAwMDAwMDAwMDAwMDAwMDAx8DDxiwC9nNgdvHtsXvHtwU/CH/VBH8GQy1Q48HYk1Axdmca3ApSFgI/DWWRPx0uD9Y/bFK4M/rwx2xF3Ak0FCC/B0RbIpXhdcGc1siIFXAddWUe/iBuDilKoNuDoeWxw8DoMH8Jrg+iASGBgY+G/gI9vzZ7FPGBgYGNh3aWC/hz3x8EzLY9o0cNzNQ97dUt7tYdz9cN4CIG/jkbfiydtp5S3x8raWgWvavL104CI+8Z0Hr/EAAwMDAwMDAwMDAwMDAwMDAwN/B+wfxIGBgYGBgYGBgYHrYEmSJEnlHkNr3+uPGZwVAAAAAElFTkSuQmCC"};
     state.open = async (host=state.run) => host('preview',{grant:state.grant,reference:state.reference},state.stop.signal);
     state.post = (args={},host=state.run) => host('deliver',{ticket:state.preview.ticket,grant:state.grant,
-        text:field('Text'),caption:field('Caption'),png:field('Png'), ...args},state.stop.signal);
+        ...original, ...args},state.stop.signal);
     state.preview = await state.open();
     assert.equal(state.preview.stage,'preview');
     assert.deepEqual(Object.keys(state.preview).sort(),['created','name','size','stage','storage','ticket']);
@@ -130,4 +135,128 @@ test('missing or empty credential file stops a trial before posting',async t=>{
     assert.deepEqual(await s.post(),{stage:'changed',storage:'unknown'});
     await assert.rejects(s.newHost());
     assert.equal(s.calls.length,0);
+});
+
+// IM-106 #12. Simulate the released client's two requests behind the TEST supervisor.
+async function clientLab(t) {
+    const {state:s, options} = await environment(t);
+    const adapter = require('./sender-adapter.cjs');
+    const app = await fs.readFile(join(__dirname,'../../src/Intelliman.Server/Poc/DeliveryTrial.cs'), 'utf8');
+    const value = name => JSON.parse(app.split('string ' + name + ' = ')[1].split(';')[0]);
+    s.start = () => adapter.connect(options);
+    s.run = s.start();
+    s.call = (op, body) => s.run(op, body, s.stop.signal);
+    s.open = () => s.call('adapter-preview', {grant:s.grant,reference:s.reference});
+    s.preview = await s.open();
+    assert.equal(s.preview.stage, 'preview');
+    assert.equal(s.preview.group, undefined);
+    s.consent = {grant:s.grant, ticket:s.preview.ticket, text:value('Text'), caption:value('Caption'), png:value('Png')};
+    s.reserve = (change={}) => s.call('adapter-reserve', {...s.consent,...change});
+    s.text = (change={}) => s.call('sendText', {chatId:s.group.id, session:'default', text:s.consent.text, linkPreview:false, ...change});
+    s.image = (change={}) => s.call('sendImage', {chatId:s.group.id, session:'default', caption:s.consent.caption,
+        file:{filename:'image.png',mimetype:'image/png',data:s.consent.png}, ...change});
+    return s;
+}
+
+test('adapter checks the fixed client payloads and returns only the matching receipt keys', async t => {
+    const s = await clientLab(t);
+    assert.equal((await s.reserve()).group, s.group.id);
+    assert.equal(s.calls.length, 0);
+    s.action = path => ({key:{remoteJid:s.group.id,fromMe:true,id:path,extra:'private'},body:'private'});
+    assert.deepEqual(await s.text(), {key:{remoteJid:s.group.id,fromMe:true,id:'/api/sendText'}});
+    assert.deepEqual(await s.image(), {key:{remoteJid:s.group.id,fromMe:true,id:'/api/sendImage'}});
+    assert.equal((await s.text()).stage, 'reserved');
+    s.run = s.start();
+    assert.equal((await s.open()).stage, 'reserved');
+    assert.equal((await s.reserve()).stage, 'reserved');
+    assert.equal(s.calls.length, 2);
+});
+
+test('adapter rejects missing credentials, expired previews and mismatched consents', async t => {
+    const adapter = require('./sender-adapter.cjs');
+    const s = await clientLab(t);
+    assert.ok(await adapter.permitted(s.root));
+    for (const patch of [{ticket:hex()}, {grant:hex()}, {text:'different'}, {png:'other'}, {caption:'other'}, {extra:true}]) {
+        s.consent.ticket = (await s.open()).ticket;
+        assert.equal((await s.reserve(patch)).stage, 'changed');
+        assert.equal((await s.reserve()).stage, 'changed');
+    }
+    s.consent.ticket = (await s.open()).ticket;
+    s.time += 120000;
+    assert.equal((await s.reserve()).stage,'changed');
+    s.consent.ticket = (await s.open()).ticket;
+    s.group.participants.push({id:'7@lid'});
+    assert.equal((await s.reserve()).stage, 'changed');
+    await fs.unlink(s.file);
+    assert.equal(await adapter.permitted(s.root), false);
+    assert.equal((await s.open()).stage, 'changed');
+    assert.equal(s.calls.length, 0);
+});
+
+test('adapter checks the group and reservation before each vendor call', async t => {
+    for (const change of ['audience','deadline','ownership','file','cancelled','payload','url','order']) {
+        const s = await clientLab(t);
+        assert.equal((await s.reserve()).stage, 'prepared');
+        if (change === 'order') {
+            assert.equal((await s.image()).stage,'reserved');
+            assert.equal((await s.text()).stage,'reserved');
+            assert.equal(s.calls.length,0);
+            continue;
+        }
+        assert.ok((await s.text()).key);
+        const patch = {};
+        if (change === 'audience') s.group.participants.pop();
+        if (change === 'deadline') s.time += 120000;
+        if (change === 'ownership') s.owned = false;
+        if (change === 'file') await fs.unlink(s.file);
+        if (change === 'cancelled') s.stop.abort();
+        if (change === 'payload') patch.caption = 'caller caption';
+        if (change === 'url') patch.file = {url:'https://example.invalid'};
+        assert.equal((await s.image(patch)).stage,'changed');
+        assert.equal((await s.image()).key,undefined);
+        assert.equal(s.calls.length,1);
+    }
+});
+
+test('no second submission after a lost or conflicting text receipt', async t => {
+    for (const action of [()=>{throw Error();}, ()=>({key:{remoteJid:'9@g.us',fromMe:true,id:'other'}})]) {
+        const s = await clientLab(t);
+        await s.reserve();
+        s.action = action;
+        assert.equal((await s.text()).key,undefined);
+        assert.equal((await s.text()).key,undefined);
+        assert.equal((await s.image()).key,undefined);
+        assert.equal(s.calls.length,1);
+    }
+});
+
+test('only one adapter caller can claim the preview or submit either payload', async t => {
+    const s = await clientLab(t);
+    const pair = f => Promise.all([f(),f()]);
+    assert.equal((await pair(s.reserve)).filter(row=>row.stage==='prepared').length,1);
+    assert.equal((await pair(s.text)).filter(row=>row.key).length,1);
+    assert.equal((await pair(s.image)).filter(row=>row.key).length,1);
+    assert.equal(s.calls.length,2);
+});
+
+test('typed sender calls cannot change the recipient, session or approved content', async t => {
+    for (const patch of [{chatId:'9@g.us'}, {session:'other'}, {linkPreview:true}, {text:'different'}, {mentions:['all']}]) {
+        const s = await clientLab(t);
+        assert.equal((await s.reserve()).stage,'prepared');
+        assert.equal((await s.text(patch)).key,undefined);
+        assert.equal((await s.text()).key,undefined);
+        assert.equal(s.calls.length,0);
+    }
+});
+
+test('adapter rejects a repeated image receipt and never releases the reservation', async t => {
+    const s = await clientLab(t);
+    assert.equal((await s.reserve()).stage, 'prepared');
+    s.action = () => ({key:{remoteJid:s.group.id,fromMe:true,id:'same-key'}});
+    assert.equal((await s.text()).key.id, 'same-key');
+    assert.equal((await s.image()).key, undefined);
+    assert.equal((await s.image()).stage, 'reserved');
+    s.run = s.start();
+    assert.equal((await s.open()).stage, 'reserved');
+    assert.equal(s.calls.length, 2);
 });

@@ -8,7 +8,7 @@ internal static class TrialPage
     {
         bool queue = queueRun.HasValue;
         string action = queue ? "authorize" : "deliver";
-        string heading = queue ? "Sender A queue approval" : "Sender A delivery test";
+        string heading = queue ? "Sender A queue approval" : "Sender A client check · IM-106";
         string review = queueRun is Guid run ? $$"""
                 <div class="sample"><small>ONE QUEUED TEXT</small><pre>{{System.Net.WebUtility.HtmlEncode(DeliveryTrial.QueueText(run))}}</pre></div>
                 <p>Approval lasts 30 minutes. This page cannot send the post. After Sender A goes idle, one matching queue command can deliver this text.</p>
@@ -17,11 +17,11 @@ internal static class TrialPage
                 """ : $$"""
                 <div class="sample"><small>1 &nbsp; TEXT</small><pre>{{DeliveryTrial.Text}}</pre></div>
                 <div class="sample"><small>2 &nbsp; IMAGE AND CAPTION</small>
-                  <img width="240" alt="Teal, gold and coral test pattern with a white circle" src="data:image/png;base64,{{DeliveryTrial.Png}}">
+                  <img width="240" alt="Three horizontal bands of blue, green and gold" src="data:image/png;base64,{{DeliveryTrial.Png}}">
                   <div>{{DeliveryTrial.Caption}}</div>
                 </div>
                 <label><input type="checkbox" id="confirm"> I checked the group and its current members. At least two owner-controlled administrators are present. I authorize Sender A to send these two posts to this TEST group now.</label>
-                <button type="button" id="deliver" disabled>Send both TEST posts</button>
+                <button type="button" id="deliver" disabled>Send both IM-106 posts</button>
                 """;
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
         context.Response.Headers.ContentSecurityPolicy = $"default-src 'none'; connect-src 'self'; img-src data:; " +
@@ -74,6 +74,7 @@ internal static class TrialPage
               'use strict';
               const queue = {{(queue ? "true" : "false")}};
               const displayedRun = '{{queueRun?.ToString("D")}}';
+              const displayedFixture = '{{(queue ? "" : DeliveryTrial.Digest)}}';
               const el = id => document.getElementById(id);
               const status = text => { el('status').textContent = text; };
               const input = el('file'), confirm = el('confirm'), send = el('{{action}}'), preview = el('preview');
@@ -98,7 +99,8 @@ internal static class TrialPage
                 const reply = await fetch(location.pathname + '/' + op, {
                   method:data ? 'POST' : 'GET', credentials:'same-origin', redirect:'error', cache:'no-store',
                   headers:{'Content-Type':'application/json','X-Intelliman-Operation':op,
-                    ...(queue && data ? {'X-Intelliman-Queue-Run':displayedRun} : {})},
+                    ...(queue && data ? {'X-Intelliman-Queue-Run':displayedRun} : {}),
+                    ...(!queue && data ? {'X-Intelliman-Fixture':displayedFixture} : {})},
                   body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(op === 'status' ? 8000 : op === 'preview' ? 25000 : 90000)
                 });
                 if (closed || !reply.ok) throw Error();

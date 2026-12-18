@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Poc;
 
@@ -47,7 +48,11 @@ internal static class SenderSignIn
         builder.Logging.AddFilter("Microsoft.IdentityModel", LogLevel.None);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         bool choose = settings.GetValue<bool>("ChooseDestination");
-        bool delivery = settings.GetValue<bool>("DeliveryTrial");
+        if (settings.GetValue<bool>("DeliveryTrial"))
+        {
+            throw new InvalidOperationException("The original TEST delivery trial has ended.");
+        }
+        bool delivery = settings.GetValue<bool>("AdapterTrial");
         Guid? queueRun = null;
         if (settings["QueueTrialRunId"] is string value)
         {
@@ -60,6 +65,10 @@ internal static class SenderSignIn
         if (delivery && choose)
         {
             throw new InvalidOperationException("A TEST delivery must use the previously saved destination.");
+        }
+        if (delivery)
+        {
+            builder.Services.AddWahaSender(key!);
         }
         bool trial = delivery || queueRun.HasValue;
         builder.Services.AddSingleton(new Access(host, key!, choose, trial, queueRun));

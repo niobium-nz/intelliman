@@ -66,3 +66,11 @@ On 18 December 2026 UTC, Server restored [Niobium.WhatsApp.Waha 5.0.98](https://
 - Default HTTP tracing captured a synthetic message ID in a file URL. The [host filter](../../src/Intelliman.Server/Program.cs) excludes loopback requests carrying an API key. The regression test failed without the filter and passed with it while an unrelated HTTP control remained visible.
 
 The ordinary host still leaves the clients inactive. Live account checks require fresh operator scope. Preserve the existing logins and private destination, keep Reader B paused and never repeat the completed PoC posts.
+
+### Controlled client check
+
+[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses a new, opt-in TEST path. The [operator page](../../src/Intelliman.Server/Poc/TrialPage.cs) previews a fixed IM-106 text and a blue, green and gold PNG with a caption. The historic two-post setting is rejected by this build. Keep the earlier reservations and authentication files intact.
+
+The [TEST Dispatcher](../../src/Intelliman.Server/Poc/DeliveryTrial.cs) uses the published sender for status, text and image requests. The [local supervisor module](../../scripts/poc/sender-adapter.cjs) rechecks the saved reference, member list, session ownership and two-minute deadline before submitting each payload. Both browser requests must identify the displayed content by its SHA-256 digest. The supervisor reserves the trial once on the existing session volume and requires distinct text and image receipt IDs. The private group ID stays inside the replica. A failed or missing receipt ends the check without a retry.
+
+Run the [offline tests](build-and-run.md) and `node --test scripts/poc/test-sender-trial.cjs` to check the simulated login, package requests, supervisor and failure cases. AppHost writes a separate `sender-adapter.cjs` export for the TEST sender. There is no deployment binding in this change. Any future activation requires a reviewed image and supervisor pair, a fresh operator decision and a receiving phone. A request receipt alone cannot verify delivery.

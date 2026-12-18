@@ -8,15 +8,22 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Intelliman.Server.Tests;
 
 // Only synthetic logins and receipts. This handler never opens a network connection.
-internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageHandler
+internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHandler
 {
     private const string Sender = "/operator/whatsapp/sender";
+    private const string DisplayedFixture = "X-Intelliman-Fixture";
+    private const string Digest = "621cd2ed538a3166dc017c463c98c9cacccb8dbc1471e151b514ca47a4f89f1a";
+    private const string PreviousDigest = "7f9b4696305c317e8ee9e647bf8e8c92a0f80794107814574b7d4a58b1566829";
     private const string Operation = "X-Intelliman-Operation";
     private const string DisplayedRun = "X-Intelliman-Queue-Run";
     private readonly string reference = "test-sender-v1." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private readonly string ticket = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private string? grant;
+    private string? expectedPng;
     private int requests;
+    private int statusChecks;
+    private readonly List<string> typedCalls = [];
+    private const string Group = "123456789@g.us";
     private string stage = "preview";
 
     public async Task CheckAsync(HttpClient browser, HttpClient other, string html)
@@ -27,13 +34,13 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
             StringAssert.Contains(html, $"const displayedRun = '{run:D}'");
             StringAssert.Contains(html, "'X-Intelliman-Queue-Run':displayedRun");
             StringAssert.Contains(WebUtility.HtmlDecode(html), $"Intelliman TEST · {run:D}\nKia ora 🌿");
-            Assert.IsFalse(html.Contains("Send both TEST posts") || html.Contains("data:image/") || html.Contains("confirmBothPosts"));
+            Assert.IsFalse(html.Contains("Send both IM-106 posts") || html.Contains("data:image/") || html.Contains("confirmBothPosts"));
         }
         else
         {
-            StringAssert.Contains(html, "Send both TEST posts");
-            StringAssert.Contains(html, "Kia ora 🌿");
-            StringAssert.Contains(html, "Tāmaki Makaurau 📷");
+            StringAssert.Contains(html, "Send both IM-106 posts");
+            StringAssert.Contains(html, "Kia ora from Sender A 🌿");
+            StringAssert.Contains(html, "IM-106 · Blue, green and gold");
             Assert.IsFalse(html.Contains("confirmQueuePost"));
         }
         Assert.IsFalse(html.Contains("Show pairing code") || html.Contains("innerHTML"));
@@ -48,7 +55,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
             Assert.AreEqual(expected, response.StatusCode);
             Assert.IsTrue(response.Headers.CacheControl!.NoStore);
             string body = await response.Content.ReadAsStringAsync();
-            Assert.IsFalse(body.Contains(this.reference) || body.Contains(key) || body.Contains("private-"));
+            Assert.IsFalse(body.Contains(this.reference) || body.Contains(key) || body.Contains("private-") || body.Contains(Group));
             if (status is null)
             {
                 Assert.AreEqual("", body);
@@ -97,6 +104,18 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
         {
             await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
             browser.DefaultRequestHeaders.Add(DisplayedRun, queueRun.Value.ToString("D"));
+            browser.DefaultRequestHeaders.Add(DisplayedFixture, Digest);
+            await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+            Assert.IsFalse(html.Contains(Digest));
+        }
+        else
+        {
+            await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Add(DisplayedFixture, PreviousDigest);
+            await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+            browser.DefaultRequestHeaders.Add(DisplayedFixture, Digest);
         }
         await Check(browser, action, delivery, HttpStatusCode.Forbidden);
         await Check(browser, "preview", new { reference = "invalid" }, HttpStatusCode.BadRequest);
@@ -131,30 +150,102 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
             return;
         }
         browser.DefaultRequestHeaders.Add(Operation, "deliver");
+        browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+        await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
+        browser.DefaultRequestHeaders.Add(DisplayedFixture, PreviousDigest);
+        await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
+        Assert.AreEqual(2, this.requests);
+        browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+        browser.DefaultRequestHeaders.Add(DisplayedFixture, Digest);
+        StringAssert.Contains(html, $"const displayedFixture = '{Digest}'");
+        StringAssert.Contains(html, "'X-Intelliman-Fixture':displayedFixture");
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = false }, HttpStatusCode.BadRequest);
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = true, text = "other" }, HttpStatusCode.BadRequest);
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = "true" }, HttpStatusCode.BadRequest);
         await Check(browser, "deliver", new { ticket = "other", confirmBothPosts = true }, HttpStatusCode.BadRequest);
         Assert.AreEqual(2, this.requests);
-        foreach (string outcome in new[] { "changed", "reserved", "text-only", "text-uncertain", "image-uncertain", "accepted" })
+        foreach (string outcome in new[] { "changed", "reserved" })
         {
             this.stage = outcome;
             await Check(browser, "deliver", delivery, HttpStatusCode.OK, outcome);
         }
-        foreach (string invalidStage in new[] { "preview", "disconnect", "timeout", "private-error", "bad-storage", "redirect" })
+        foreach (string invalidStage in new[] { "preview", "accepted", "disconnect", "timeout", "private-error", "bad-storage", "redirect" })
         {
             this.stage = invalidStage;
             int before = this.requests;
             await Check(browser, "deliver", delivery, HttpStatusCode.ServiceUnavailable);
             Assert.AreEqual(before + 1, this.requests);
         }
+        Assert.AreEqual(0, this.typedCalls.Count);
+        foreach ((string mode, string expected, string[] calls) in new (string, string, string[])[]
+        {
+            ("unlinked", "changed", ["status"]),
+            ("wrong-group", "text-uncertain", ["status", "sendText"]),
+            ("text-lost", "text-uncertain", ["status", "sendText"]),
+            ("stopped", "text-only", ["status", "sendText", "status"]),
+            ("photo-lost", "image-uncertain", ["status", "sendText", "status", "sendImage"]),
+            ("ready", "accepted", ["status", "sendText", "status", "sendImage"])
+        })
+        {
+            this.stage = mode;
+            this.typedCalls.Clear();
+            this.statusChecks = 0;
+            await Check(browser, "deliver", delivery, HttpStatusCode.OK, expected);
+            CollectionAssert.AreEqual(calls, this.typedCalls);
+        }
+    }
+
+    private async Task<HttpResponseMessage> TypedResponseAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (request.RequestUri!.AbsolutePath == "/api/sessions/default")
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            this.typedCalls.Add("status");
+            this.statusChecks++;
+            string state = this.stage == "unlinked" || (this.stage == "stopped" && this.statusChecks > 1)
+                ? "STOPPED" : "WORKING";
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { name = "default", status = state }) };
+        }
+        Assert.AreEqual(HttpMethod.Post, request.Method);
+        JsonElement payload = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+        Assert.AreEqual(Group, payload.GetProperty("chatId").GetString());
+        Assert.AreEqual("default", payload.GetProperty("session").GetString());
+        if (request.RequestUri.AbsolutePath == "/api/sendText")
+        {
+            this.typedCalls.Add("sendText");
+            Assert.AreEqual("Intelliman TEST · IM-106\nKia ora from Sender A 🌿", payload.GetProperty("text").GetString());
+            Assert.IsFalse(payload.GetProperty("linkPreview").GetBoolean());
+            if (this.stage == "text-lost") throw new HttpRequestException();
+        }
+        else
+        {
+            this.typedCalls.Add("sendImage");
+            Assert.AreEqual("/api/sendImage", request.RequestUri.AbsolutePath);
+            Assert.AreEqual("Intelliman TEST · IM-106 · Blue, green and gold", payload.GetProperty("caption").GetString());
+            JsonElement image = payload.GetProperty("file");
+            Assert.AreEqual("image/png", image.GetProperty("mimetype").GetString());
+            Assert.AreEqual("image.png", image.GetProperty("filename").GetString());
+            Assert.AreEqual(this.expectedPng, image.GetProperty("data").GetString());
+            if (this.stage == "photo-lost") throw new HttpRequestException();
+        }
+        string remoteJid = this.stage == "wrong-group" ? "999@g.us" : Group;
+        return new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { key = new { fromMe = true, remoteJid, id = "private-" + request.RequestUri.AbsolutePath.Split('/').Last() } })
+        };
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        Assert.AreEqual(key, request.Headers.GetValues("X-Api-Key").Single());
+        Assert.AreEqual("http://127.0.0.1:3000", request.RequestUri!.GetLeftPart(UriPartial.Authority));
+        if (!request.RequestUri.AbsolutePath.StartsWith("/api/intelliman/", StringComparison.Ordinal))
+        {
+            Assert.IsNull(queueRun);
+            return await this.TypedResponseAsync(request, cancellationToken);
+        }
         this.requests++;
         Assert.AreEqual(HttpMethod.Post, request.Method);
-        Assert.AreEqual(key, request.Headers.GetValues("X-Api-Key").Single());
         JsonElement data = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken);
         this.grant ??= data.GetProperty("grant").GetString();
         Assert.AreEqual(64, this.grant!.Length);
@@ -175,19 +266,27 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : HttpMessageH
                 Assert.AreEqual($"Intelliman TEST · {run:D}\nKia ora 🌿", data.GetProperty("text").GetString());
             }
         }
-        else if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/preview")
+        else if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/adapter-preview")
         {
             Assert.AreEqual(2, data.EnumerateObject().Count());
             Assert.AreEqual(this.reference, data.GetProperty("reference").GetString());
         }
         else
         {
-            Assert.AreEqual("http://127.0.0.1:3000/api/intelliman/deliver", request.RequestUri.AbsoluteUri);
+            Assert.AreEqual("http://127.0.0.1:3000/api/intelliman/adapter-reserve", request.RequestUri.AbsoluteUri);
             Assert.AreEqual(5, data.EnumerateObject().Count());
             Assert.AreEqual(this.ticket, data.GetProperty("ticket").GetString());
+            this.expectedPng = data.GetProperty("png").GetString();
             string material = string.Join('\0', new[] { "text", "caption", "png" }.Select(k => data.GetProperty(k).GetString()));
-            Assert.AreEqual("7f9b4696305c317e8ee9e647bf8e8c92a0f80794107814574b7d4a58b1566829",
+            Assert.AreEqual(Digest,
                 Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material))));
+        }
+        if (this.stage is "ready" or "unlinked" or "stopped" or "wrong-group" or "text-lost" or "photo-lost")
+        {
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { stage = "prepared", group = Group, storage = "present" })
+            };
         }
         if (this.stage == "timeout") throw new TaskCanceledException();
         if (this.stage == "disconnect") throw new HttpRequestException();
