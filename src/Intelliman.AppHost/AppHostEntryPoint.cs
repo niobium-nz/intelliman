@@ -14,6 +14,8 @@ internal static class AppHostEntryPoint
         Export Azure resource definitions without deploying or starting resources:
           dotnet src/Intelliman.AppHost/bin/Debug/net10.0/Intelliman.AppHost.dll --export-azure-model <directory> --environment TEST|PROD --prefix intelliman --location westus2
 
+        For IM-111, add --include-direct-state alone in an empty export directory to define
+        the two Direct tables under the existing intelliman TEST or PROD account in westus2.
         Add --include-preprocessor to model the separate future role and its queue.
         The prefix must contain 3–15 lowercase letters or digits, starting with a letter.
         Prefix, location and TEST/PROD are explicit inputs; there are no Azure export defaults.

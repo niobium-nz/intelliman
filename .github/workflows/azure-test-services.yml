@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Manage TEST services, F06 hosting, synthetic Files or the isolated Sender A host
+        description: Manage TEST services, Direct tables, F06 hosting, synthetic Files or the isolated Sender A host
         required: true
         type: choice
         options:
           - validate
           - provision
+          - check-state
+          - validate-state
+          - provision-state
           - validate-hosting
           - provision-hosting
           - check-hosting
@@ -98,7 +101,10 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == *-hosting ]]; then
+          if [[ "$OPERATION" == *-state ]]; then
+            options=(--include-direct-state)
+            templates=(state)
+          elif [[ "$OPERATION" == *-hosting ]]; then
             options+=(--include-test-hosting)
             templates+=(hosting)
           elif [[ "$OPERATION" == *-files || "$OPERATION" == *-guard ]]; then
@@ -183,7 +189,9 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == *-worker ]]; then
+          if [[ "$OPERATION" == *-state ]]; then
+            python3 -B -E -s -u scripts/ci/azure_state.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == *-worker ]]; then
             python3 -B -E -s -u scripts/ci/azure_worker.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-paired-bus ]]; then
             python3 -B -E -s -u scripts/ci/azure_direct.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"

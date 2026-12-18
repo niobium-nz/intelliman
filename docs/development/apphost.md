@@ -79,13 +79,40 @@ For the approved inputs, the generated names and location are:
 
 The [TEST services](../evidence/core-poc.md#azure-test-services) are deployed and verified through the Azure management API. The PROD names remain proposed.
 
-The application Table names `SourceObservations` and `FacebookPollProgress` are recorded as reserved inputs. The Table service is represented in the Aspire model; individual application tables are not created by this scaffold. Naming and access must be finalized with the later provider and deployment implementation.
+The default export reserves `SourceObservations` and `FacebookPollProgress`. Use the [Direct application tables](#direct-application-tables) export to define both tables in a separate template.
 
 Add `--include-preprocessor` to export the optional `preprocesspostcommand` queue and record the separate future role. The MVP model omits that queue. TEST and PROD inputs produce distinct physical namespace and storage names.
 
 The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The default export omits hosting resources and grants. The optional TEST model below adds the hosting definitions for the isolated transport experiment.
 
 The implementation uses the verified [Service Bus hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-service-bus/azure-service-bus-host/), [Azure infrastructure customization](https://aspire.dev/integrations/cloud/azure/customize-resources/), [Blob hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-blobs/azure-storage-blobs-host/) and [Table hosting APIs](https://aspire.dev/integrations/cloud/azure/azure-storage-tables/azure-storage-tables-host/).
+
+## Direct application tables
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) uses a separate [state template](../../src/Intelliman.AppHost/DirectState.bicep) so preparing the tables cannot replace the existing sender or start a consumer. The two storage accounts are environment-specific. AppHost derives table names from the [observation](../../src/Intelliman.Contracts/Direct/SourceObservation.cs) and [Page checkpoint](../../src/Intelliman.Contracts/Direct/FacebookPollProgress.cs) contracts. Use a fresh directory for each export after the locked Release build.
+
+```bash
+set -euo pipefail
+root=$(mktemp -d)
+for stage in TEST PROD; do
+  dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+    --export-azure-model "$root/$stage" --environment "$stage" \
+    --prefix intelliman --location westus2 --include-direct-state
+  bicep build "$root/$stage/intelliman-state.bicep" --no-restore
+done
+```
+
+Inspect the compiled [Azure table resources](https://learn.microsoft.com/en-us/azure/templates/microsoft.storage/2024-01-01/storageaccounts/tableservices/tables) before a release. Only two child resources with empty properties may be present. The existing storage account and default table service are references. For Bicep 0.49.2 on Linux x64, the reviewed TEST hash is pinned in [the bootstrap script](../../scripts/ci/azure_state.py). PROD export is for inspection only.
+
+Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on reviewed protected main with a blank queue run. The state operations use the same TEST environment and deployment concurrency group. They transfer only the compiled TEST state definition. No queue data access, role assignments, operator secrets or session actions are involved.
+
+| Operation | Expected result |
+| --- | --- |
+| `check-state` | Read account security, the private media container and the table inventory. Succeed only when both exact table names exist. |
+| `validate-state` | When both tables are absent, check the template hash and use provider validation and [ARM what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if) to confirm exactly two creates. Review the completed run before provisioning. |
+| `provision-state` | On a fresh run, repeat the same checks, reject earlier deployment history under the reserved name, recheck the inventory and submit one incremental deployment. Require a successful response and read back both resources. |
+
+All three operations leave an existing complete table set alone. A partial set, case difference or unexpected change stops the workflow. After an uncertain result, use only `check-state` and inspect the existing `intelliman-test-state` deployment privately. Never repeat a write to resolve ambiguity. Keep the tables during rollback. No data-plane credential is granted here. Verify actual Edge access and [storage behavior](direct-storage.md) separately before activation.
 
 ## Provision TEST PoC services
 
