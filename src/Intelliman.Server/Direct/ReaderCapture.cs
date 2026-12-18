@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,21 +13,17 @@ internal sealed class ReaderCapture
     private const int MaxEnvelope = 2 * 1024 * 1024;
     private readonly Dictionary<string, SourceIdentity> sources = new(StringComparer.Ordinal);
     private readonly byte[] webhookKey;
-    private readonly byte[] authorization;
-    private readonly string alias;
 
     private ReaderCapture(IConfiguration watcher, IReadOnlyList<DirectRoute> routes, string apiKey,
         string hookKey, string operatorKey)
     {
-        alias = SourceIdentity.RequireAlias(watcher["AccountAlias"] ?? "");
-        if (alias is "." or ".." || !IsSecret(apiKey) || !IsSecret(hookKey) || !IsSecret(operatorKey)
+        if (!SessionOperator.IsSecret(apiKey) || !SessionOperator.IsSecret(hookKey)
             || hookKey == operatorKey || hookKey == apiKey || operatorKey == apiKey)
         {
             throw new InvalidOperationException("Expected separate reader credentials.");
         }
 
         webhookKey = Encoding.ASCII.GetBytes(hookKey);
-        authorization = Encoding.ASCII.GetBytes("Bearer " + operatorKey);
         Dictionary<string, SourceIdentity> bindings = routes
             .Where(r => r.Source.Provider == SourceKind.WhatsApp)
             .ToDictionary(r => r.Source.SourceId, r => r.Source, StringComparer.Ordinal);
@@ -54,16 +49,16 @@ internal sealed class ReaderCapture
         }
     }
 
-    private static bool IsSecret(string value)
-        => value.Length is >= 32 and <= 128 && value.All(c => c is >= '!' and <= '~');
-
     public static void Register(WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
     {
         IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:WhatsApp");
         string apiKey = builder.Configuration["WHATSAPP_READER_WAHA_API_KEY"] ?? "";
+        string operatorKey = builder.Configuration["WHATSAPP_READER_OPERATOR_KEY"] ?? "";
+        builder.Services.AddSingleton(new SessionOperator(watcher["AccountAlias"] ?? "", operatorKey));
+        builder.Services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaReader>());
         ReaderCapture settings = new(watcher, routes, apiKey,
             builder.Configuration["WHATSAPP_READER_WEBHOOK_KEY"] ?? "",
-            builder.Configuration["WHATSAPP_READER_OPERATOR_KEY"] ?? "");
+            operatorKey);
         builder.Services.AddSingleton(settings);
         builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
@@ -73,56 +68,13 @@ internal sealed class ReaderCapture
     public void Map(WebApplication app)
     {
         app.MapPost("/events/whatsapp/reader", AcceptAsync);
-        foreach (string operation in new[] { "status", "qr" })
-        {
-            app.MapGet($"/operator/whatsapp/{alias}/{operation}", (HttpContext context, IWahaReader reader,
-                CancellationToken token) => ObserveAsync(context, reader, operation, token));
-        }
-    }
-
-    private static bool PrivatePeer(HttpContext context)
-    {
-        context.Response.Headers.CacheControl = "private, no-store";
-        context.Response.Headers.Pragma = "no-cache";
-        context.Response.Headers.XContentTypeOptions = "nosniff";
-        return context.Connection.RemoteIpAddress is IPAddress peer && IPAddress.IsLoopback(peer)
-            && !context.Request.QueryString.HasValue
-            && !context.Request.Headers.ContainsKey("Forwarded")
-            && !context.Request.Headers.ContainsKey("X-Forwarded-For");
-    }
-
-    private async Task<IResult> ObserveAsync(HttpContext context, IWahaReader reader, string operation, CancellationToken token)
-    {
-        bool local = PrivatePeer(context);
-        if (!local || !CryptographicOperations.FixedTimeEquals(authorization,
-            Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString())))
-        {
-            return Results.NotFound();
-        }
-
-        try
-        {
-            await reader.VerifyRuntimeAsync(token);
-            if (operation == "qr")
-            {
-                byte[] png = await reader.GetQrPngAsync(token);
-                return Results.Bytes(png, "image/png");
-            }
-
-            WahaSessionState state = await reader.GetStatusAsync(token);
-            return Results.Ok(new { Status = state.ToString() });
-        }
-        catch (WahaException)
-        {
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
     }
 
     private async Task<IResult> AcceptAsync(HttpContext context, ReaderFlow flow,
         ILogger<ReaderCapture> logger, CancellationToken token)
     {
         HttpRequest request = context.Request;
-        bool local = PrivatePeer(context);
+        bool local = SessionOperator.PrivatePeer(context);
         if (!local || !request.HasJsonContentType()
             || request.ContentLength is not (>= 1 and <= MaxEnvelope)
             || request.Headers["X-Webhook-Hmac-Algorithm"].ToString() != "sha512")

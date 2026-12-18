@@ -77,16 +77,27 @@ if (!direct)
     }
 }
 
+SessionOperator? control = app.Services.GetService<SessionOperator>();
+control?.Map(app);
+DispatchSubscription? subscription = app.Services.GetService<DispatchSubscription>();
+subscription?.Map(app);
 List<string> integrations = [];
-if (app.Services.GetService<ReaderCapture>() is { } reader)
+ReaderCapture? reader = app.Services.GetService<ReaderCapture>();
+if (reader != null)
 {
     reader.Map(app);
     integrations.Add("WhatsApp");
 }
 
-if (app.Services.GetService<PageSchedule>() is not null)
+PageSchedule? schedule = app.Services.GetService<PageSchedule>();
+if (schedule != null)
 {
     integrations.Add("FacebookPage");
+}
+
+if (profile.Role == HostRole.Dispatcher && control != null)
+{
+    integrations.Add(subscription == null ? "SenderOperator" : "Dispatch");
 }
 
 if (app.Environment.IsDevelopment())
@@ -108,7 +119,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.Logger.LogInformation(
-    integrations.Count > 0 ? "intelliman source capture starting for {Role} in {Environment}."
+    integrations.Count > 0 ? "intelliman Direct integrations configured for {Role} in {Environment}."
     : direct ? "intelliman Direct storage and routing configured for {Role} in {Environment}. Provider workers remain inactive."
     : "intelliman scaffold started for {Role} in {Environment}. External integrations are not implemented or active in this scaffold.",
     profile.Role,
