@@ -12,15 +12,17 @@ dotnet test --solution Intelliman.slnx --configuration Release --no-build \
     --report-trx --results-directory "$PWD/$results/trx"
 
 # Merge the native reports so shared application lines count only once.
-merge=()
+# Bash 3.2 on macOS treats an empty array as unbound under nounset.
+# Start with no merge arguments, then pass the preceding suite's report.
+set --
 for suite in Core Server AppHost; do
     target="tests/Intelliman.$suite.Tests/bin/Release/net10.0/Intelliman.$suite.Tests.dll"
     coverlet "$target" --target dotnet --targetargs "$target" \
         --include '[Intelliman.Contracts]*' --include '[Intelliman.Core]*' \
         --include '[Intelliman.Server]*' --include '[Intelliman.AppHost]*' \
         --exclude-by-file '**/obj/**' --format json --format cobertura \
-        --output "$results/$suite/" "${merge[@]}"
-    merge=(--merge-with "$results/$suite/coverage.json")
+        --output "$results/$suite/" "$@"
+    set -- --merge-with "$results/$suite/coverage.json"
 done
 python3 scripts/ci/coverage_gate.py "$results/AppHost/coverage.cobertura.xml" | tee "$results/coverage.md"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

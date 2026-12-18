@@ -452,6 +452,12 @@ The [cancellation](https://github.com/niobium-nz/intelliman/actions/runs/5025931
 
 Offline tests simulate a replica left after detachment, zero without a wake, delayed and persistent replica listings, permission loss and revision drift. The combined detachment and conditional stop have no live trial result yet.
 
+#### Second F05 window before authorization
+
+On 18 December 2026 UTC the operator Mac verified the first temporary publisher assignment was absent using the original receipt. The first approval remains cancelled. On protected [main at cf7d3db](https://github.com/niobium-nz/intelliman/commit/cf7d3db7f92d8fcdfb4354546851f9ec886753b7), a [management read](https://github.com/niobium-nz/intelliman/actions/runs/50265635026/job/155034845410) at 09:23:26 found the second approval app running with one active revision and zero replicas. That observation applies to the approval page. The private worker still needs its own automatic scale-down measurement.
+
+The [09:24 inspection](https://github.com/niobium-nz/intelliman/actions/runs/50265817699/job/155035452913) found both Basic queues empty, a 60-second dispatch lock, a ten-delivery limit and managed Dapr `1.16.4-msft.18`. The workflow could no longer confirm publisher access. Separate management reads showed both synthetic consumers stopped. Neither inspection contacted the operator endpoint or submitted a command. A new trial requires a separate temporary grant, current private authorization and independent settlement and phone checks.
+
 ### Direct publisher rehearsal
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Run procedure](../development/apphost.md#observe-a-single-direct-publication) · [Offline checks](../../scripts/ci/test_azure_publish.py)

@@ -63,6 +63,14 @@ AppHost selects Edge and Dispatcher as separate processes from the same Server p
 
 ## Tests and coverage
 
+For the [verification workflow](../../.github/workflows/verify.yml), use Python 3.11 or later for the policy tests (`unittest.TestCase.enterContext`), Node.js for the offline sender tests, and Coverlet console 10.1.1 on `PATH` alongside the pinned Aspire CLI. Run these commands from the repository root. On macOS the coverage script supports the system Bash 3.2.
+
+```sh
+python3 -B -m unittest discover -s scripts/ci
+node --test scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
+bash scripts/ci/verify.sh
+```
+
 The solution uses MSTest with Microsoft.Testing.Platform, selected in `global.json`. On a normal development host:
 
 ```sh
