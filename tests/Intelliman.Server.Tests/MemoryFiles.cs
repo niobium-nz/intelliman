@@ -14,7 +14,8 @@ internal sealed class MemoryFiles(string? failure = null) : IFileService
         IDictionary<string, string>? tags = null, bool createIfNotExist = true, CancellationToken cancellationToken = default)
     {
         Assert.AreEqual(MediaReference.MediaContainer, partition);
-        Assert.IsFalse(createIfNotExist || replaceIfExist);
+        Assert.IsFalse(createIfNotExist);
+        Assert.AreEqual(filename.StartsWith("/direct/v1/", StringComparison.Ordinal), replaceIfExist);
         if (this.Count == 1 && failure == "write")
         {
             throw new InvalidDataException();
@@ -22,7 +23,14 @@ internal sealed class MemoryFiles(string? failure = null) : IFileService
 
         using MemoryStream buffer = new();
         await stream.CopyToAsync(buffer, cancellationToken);
-        this.blobs.Add(filename, buffer.ToArray());
+        if (replaceIfExist)
+        {
+            this.blobs[filename] = buffer.ToArray();
+        }
+        else
+        {
+            this.blobs.Add(filename, buffer.ToArray());
+        }
     }
 
     public Task<Stream?> GetAsync(string partition, string filename, bool createIfNotExist = true,

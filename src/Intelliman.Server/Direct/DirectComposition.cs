@@ -1,0 +1,108 @@
+using System.Text.RegularExpressions;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
+using Niobium;
+using Niobium.Database.StorageTable;
+using Niobium.File.Blob;
+using Niobium.Platform;
+
+namespace Intelliman.Server.Direct;
+
+internal static class DirectComposition
+{
+    // Niobium 5.0.0 registers each storage module once per process. Reuse only its
+    // unconfigured descriptors. Each host owns its options, scopes and credentials.
+    private static readonly Lazy<IServiceCollection> Blob = new(() => new ServiceCollection().AddFile());
+    private static readonly Lazy<IServiceCollection> Table = new(() => new ServiceCollection().AddDatabase());
+
+    public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile)
+    {
+        IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
+        if (!root.GetValue<bool>("Direct:Enabled"))
+        {
+            return false;
+        }
+
+        if (root.GetValue<bool>("SenderSignIn:Enabled") || root.GetValue<bool>("OperatorProbe:Enabled")
+            || root.GetSection("DirectProbe").Exists() || root["StartupProbeRunId"] is not null
+            || root["TransportProbeRunId"] is not null || profile.Role == HostRole.Preprocessor)
+        {
+            throw new InvalidOperationException("Direct requires an isolated Edge or Dispatcher host.");
+        }
+
+        IServiceCollection services = builder.Services;
+        services.AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>));
+        string blob = Endpoint(root, "Media", "blob");
+        foreach (ServiceDescriptor item in Blob.Value)
+        {
+            services.Add(item);
+        }
+
+        services.Configure<StorageBlobOptions>(o => o.FullyQualifiedDomainName = blob);
+        if (profile.Role == HostRole.Dispatcher)
+        {
+            services.AddSingleton(new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "",
+                root.GetSection("Destinations").GetChildren().Select(d =>
+                    KeyValuePair.Create(d.Key, d["GroupId"] ?? ""))));
+            services.AddTransient<ImageReader>();
+            return true;
+        }
+
+        if (!profile.WhatsAppWatcherConfigured && !profile.FacebookPageWatcherConfigured)
+        {
+            throw new InvalidOperationException("Direct Edge requires an enabled source.");
+        }
+
+        List<DirectRoute> routes = [];
+        if (profile.FacebookPageWatcherConfigured)
+        {
+            routes.AddRange(ReadRoutes(root, SourceKind.FacebookPage));
+        }
+
+        if (profile.WhatsAppWatcherConfigured)
+        {
+            routes.AddRange(ReadRoutes(root, SourceKind.WhatsApp));
+        }
+
+        services.AddSingleton(new EdgeRoutes(root["ConfigurationVersion"] ?? "", routes));
+        services.AddTransient<ImageWriter>();
+        string table = Endpoint(root, "ApplicationState", "table");
+        foreach (ServiceDescriptor item in Table.Value)
+        {
+            services.Add(item);
+        }
+
+        services.Configure<StorageTableOptions>(o => o.FullyQualifiedDomainName = table);
+        services.AddRepository<SourceObservation>(SourceObservation.Table);
+        services.AddDomain<ObservationDomain, SourceObservation>();
+        services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
+        services.AddDomain<PollDomain, FacebookPollProgress>();
+        services.AddTransient<SourceTracking>();
+        return true;
+    }
+
+    private static List<DirectRoute> ReadRoutes(IConfiguration root, SourceKind kind)
+    {
+        List<DirectRoute> routes = [];
+        foreach (IConfigurationSection route in root.GetSection($"Routes:{kind}").GetChildren())
+        {
+            routes.Add(new DirectRoute(new SourceIdentity(kind, route["SourceId"] ?? ""), route.Key,
+                route.GetSection("Destinations").GetChildren().Select(child => child.Value ?? "")));
+        }
+
+        return routes.Count > 0 ? routes : throw new InvalidOperationException("Missing routes for enabled source.");
+    }
+
+    private static string Endpoint(IConfiguration root, string purpose, string service)
+    {
+        string value = root[$"Storage:{purpose}"] ?? "";
+        if (!Regex.IsMatch(value, $@"\Ahttps://[a-z0-9]{{3,24}}\.{service}\.core\.windows\.net/?\z"))
+        {
+            throw new InvalidOperationException($"Invalid Azure Storage endpoint for {purpose}.");
+        }
+
+        return value;
+    }
+}

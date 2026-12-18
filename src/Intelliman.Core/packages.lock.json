@@ -54,7 +54,10 @@
         "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "intelliman.contracts": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Niobium.Abstractions": "[5.0.0, )"
+        }
       }
     }
   }

@@ -1,0 +1,63 @@
+# Direct routing and storage
+
+[IM-107 (#13)](https://github.com/niobium-nz/intelliman/issues/13) adds an opt-in host profile for the [Direct design](../02_Implementation_Design.md). The service starts without contacting a provider or opening an account. Watcher jobs, queue callbacks and live sends belong to IM-108 through IM-110. Leave existing PoC deployments on their own pinned images.
+
+## Host configuration
+
+Each deployment supplies its own settings under `Intelliman`. The default leaves `Direct:Enabled` off. Setting it to true excludes the operator, sign-in and transport probes and rejects Preprocessor. The inactive scaffold still supports all three roles. Keep TEST and PROD endpoints, identities, queues and account files separate. An enabled Edge needs one route for each configured source and at least one route per enabled watcher. Dispatcher needs its own allowlist. Configuration IDs are case-sensitive ASCII letters, digits, dots, underscores or hyphens, up to 128 characters.
+
+These synthetic examples illustrate the separate inputs to the same image. They contain no login settings. The host checks configuration at startup. A successful health check does not attest to storage or provider access.
+
+### Facebook-only Edge
+
+```json
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Edge",
+    "PipelineMode": "Direct",
+    "Direct": { "Enabled": true },
+    "ConfigurationVersion": "synthetic-v1",
+    "Storage": {
+      "ApplicationState": "https://exampletest.table.core.windows.net",
+      "Media": "https://exampletest.blob.core.windows.net"
+    },
+    "Watchers": { "FacebookPage": { "Enabled": true } },
+    "Routes": {
+      "FacebookPage": {
+        "pages": { "SourceId": "example", "Destinations": ["north"] }
+      }
+    }
+  }
+}
+```
+
+For an Edge reader, enable `Watchers:WhatsApp:Enabled` and define `Routes:WhatsApp` with the same shape. A source ID names one configured account and source within its provider. Keep this alias stable and retire it when that binding changes. The route key must be unique across enabled providers. Use a single destination list for fanout. Unconfigured sources fail routing. The Edge requires no sender alias or destination group addresses. Only its WhatsApp authentication may persist locally under R29.
+
+### Dispatcher
+
+```json
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Dispatcher",
+    "PipelineMode": "Direct",
+    "Direct": { "Enabled": true },
+    "Storage": { "Media": "https://exampletest.blob.core.windows.net" },
+    "WhatsApp": { "AccountAlias": "sender" },
+    "Destinations": { "north": { "GroupId": "100@g.us" } }
+  }
+}
+```
+
+The Dispatcher resolves the complete list of destination IDs against its own configuration. An unknown ID rejects the entire lookup. The deployment owner must verify actual group authorization separately. Each account keeps its own credentials.
+
+## Wire and persistence
+
+The v1 command maps to `dispatchpostcommand` through the published Dapr adapter. It preserves original text or caption, timestamps, opaque post ID, optional public Facebook permalink and ordered media references. A stable job ID depends on provider, source, post and route. It carries no delivery guarantee. The producer stamps the configuration version separately. Keep the PoC fixtures isolated from this wire format.
+
+Edge writes supported JPEG or PNG images up to 8 MiB to the pre-provisioned private `intelliman-media` container. A v1 reference holds a SHA-256 digest and MIME type. The model derives the complete name under `/direct/v1/` using the digest. This prevents arbitrary paths and signed URLs from entering the media lookup. Repeated writes replace identical bytes. The reader checks the digest and file signature. The size and signature checks follow the selected WAHA client and do not decode the image.
+
+The Edge uses `SourceObservations` for provider/source and hashed post keys plus UTC observation time, and `FacebookPollProgress` for the latest completed poll per Page. GenericDomain saves use ordinary upserts. Scope tracking to a single poll or event to bound the Niobium domain cache. Concurrent updates have no cross-process ordering guarantee. Storage, queue and WhatsApp calls remain separate failure boundaries. There is no local spool, outbox or target ledger.
+
+The host uses Niobium's Azure credential chain with dedicated HTTPS service endpoints. Provision infrastructure and least-privilege access separately. No runtime creation of tables or containers is required. The [dependency record](dependency-baseline.md) describes package evidence. Run [the normal verification](build-and-run.md) for host combinations, SDK serialization and synthetic Dapr round trips. The isolated image check in `scripts/ci/check_image.sh` exercises the same Linux build across roles without provider access.

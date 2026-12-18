@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using DirectContracts = Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Poc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -21,14 +22,39 @@ public sealed class DaprAdapterTests
     [TestMethod]
     public async Task DispatchContractRoundTripsThroughThePublishedAdapterAsync()
     {
+        Guid id = Guid.NewGuid();
+        DispatchPostCommand command = new(1, id, "adapter-only", "synthetic-v1",
+            new RelayPost("synthetic", id.ToString("N"), "Synthetic\n🌿"), [new DestinationReference("no-send")]);
+        (DispatchPostCommand received, JsonElement posted) = await RoundTripAsync(command);
+        Assert.AreEqual(id, posted.GetProperty("jobId").GetGuid());
+        Assert.IsFalse(posted.GetProperty("post").TryGetProperty("media", out _));
+        Assert.AreEqual(command.Post.Text, received.Post.Text);
+        Assert.AreEqual("no-send", received.Destinations.Single().DestinationId);
+    }
+
+    [TestMethod]
+    public async Task DirectPostAndOrderedMediaRoundTripThroughThePublishedAdapterAsync()
+    {
+        DirectContracts.RelayPost post = new(new(DirectContracts.SourceKind.FacebookPage, "synthetic"), "post-1",
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(1), "Caption\n🌿",
+            [DirectContracts.MediaReference.Create("image/png", [137, 80, 78, 71, 13, 10, 26, 10, 1]), DirectContracts.MediaReference.Create("image/jpeg", [255, 216, 255, 2])]);
+        DirectContracts.DispatchPostCommand command = DirectContracts.DispatchPostCommand.Create("route", "v1", post, [new("no-send")]);
+        (DirectContracts.DispatchPostCommand received, JsonElement posted) = await RoundTripAsync(command);
+        Assert.AreEqual(command.JobId, posted.GetProperty("jobId").GetString());
+        Assert.AreEqual(post.Text, received.Post.Text);
+        Assert.AreEqual(post.Media[1].BlobName, received.Post.Media[1].BlobName);
+    }
+
+    private static async Task<(T Received, JsonElement Posted)> RoundTripAsync<T>(T command) where T : class
+    {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.AddContainerServiceDefaults();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
-        Capture capture = new();
-        builder.Services.AddSingleton<IDaprQueueHandler<DispatchPostCommand>>(capture);
+        Capture<T> capture = new();
+        builder.Services.AddSingleton<IDaprQueueHandler<T>>(capture);
         await using WebApplication receiver = builder.Build();
-        DaprQueue<DispatchPostCommand> inbound = new("test-receiver");
+        DaprQueue<T> inbound = new("test-receiver");
         receiver.MapDaprQueue(inbound, "test-edge", "test-publisher");
         await receiver.StartAsync();
         using HttpClient client = new() { BaseAddress = new Uri(receiver.Urls.Single()) };
@@ -53,16 +79,11 @@ public sealed class DaprAdapterTests
         WebApplicationBuilder producer = WebApplication.CreateBuilder();
         producer.AddContainerServiceDefaults();
         producer.Logging.ClearProviders();
-        producer.Services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>("test-publisher"),
+        producer.Services.AddDaprQueuePublisher(new DaprQueue<T>("test-publisher"),
             new Uri(sidecar.Urls.Single()).Port);
         await using WebApplication edge = producer.Build();
-        IDaprQueuePublisher<DispatchPostCommand> publisher = edge.Services.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>();
-        Guid id = Guid.NewGuid();
-        DispatchPostCommand command = new(1, id, "adapter-only", "synthetic-v1",
-            new RelayPost("synthetic", id.ToString("N"), "Synthetic\n🌿"), [new DestinationReference("no-send")]);
+        IDaprQueuePublisher<T> publisher = edge.Services.GetRequiredService<IDaprQueuePublisher<T>>();
         await publisher.PublishAsync(command);
-        Assert.AreEqual(id, posted.GetProperty("jobId").GetGuid());
-        Assert.IsFalse(posted.GetProperty("post").TryGetProperty("media", out _));
         using HttpResponseMessage callback = await client.PostAsJsonAsync(subscription.GetProperty("route").GetString(), new
         {
             specversion = "1.0",
@@ -77,17 +98,16 @@ public sealed class DaprAdapterTests
         Assert.AreEqual(HttpStatusCode.OK, callback.StatusCode);
         JsonElement result = await callback.Content.ReadFromJsonAsync<JsonElement>();
         Assert.AreEqual("SUCCESS", result.GetProperty("status").GetString());
-        DispatchPostCommand received = capture.Messages.Single();
+        T received = capture.Messages.Single();
         Assert.IsTrue(JsonElement.DeepEquals(posted, JsonSerializer.SerializeToElement(received, JsonSerializerOptions.Web)));
-        Assert.AreEqual(command.Post.Text, received.Post.Text);
-        Assert.AreEqual("no-send", received.Destinations.Single().DestinationId);
+        return (received, posted);
     }
 
-    private sealed class Capture : IDaprQueueHandler<DispatchPostCommand>
+    private sealed class Capture<T> : IDaprQueueHandler<T> where T : class
     {
-        internal List<DispatchPostCommand> Messages { get; } = [];
+        internal List<T> Messages { get; } = [];
 
-        public Task HandleAsync(DispatchPostCommand message, CancellationToken cancellationToken)
+        public Task HandleAsync(T message, CancellationToken cancellationToken)
         {
             this.Messages.Add(message);
             return Task.CompletedTask;
