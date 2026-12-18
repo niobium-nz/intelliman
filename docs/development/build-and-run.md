@@ -201,6 +201,8 @@ Require the approval process to exit before the publisher starts. The new sender
 
 ### Separate queue approval and cold delivery
 
+> [F05 is complete](../evidence/core-poc.md#f05-live-queue-delivery). Use the offline checks below. Leave the approval page closed and never replay a queued attempt.
+
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Private consent](../../scripts/poc/direct-consent.cjs) · [Offline checks](../../scripts/poc/test-direct-consent.cjs) · [Results](../evidence/core-poc.md#queue-consent-and-dedicated-sender-subscription)
 
 The two-post TEST page and the queued text need separate operator decisions. The following modes describe application behavior. The local rehearsal uses synthetic inputs. A real trial requires the matched private supervisor, a separate reviewed deployment and live operator confirmation.
@@ -236,6 +238,8 @@ These values are diagnostic. A publisher or other local process can supply metad
 The [component renewal loop](https://github.com/dapr/components-contrib/blob/19e249c945dbbbd187a86ff7b23cd214ba1e1258/common/component/azure/servicebus/subscription.go#L290-L379) runs on its own interval. A decision before the first deadline does not establish whether a renewal occurred. Compare observed callback attempts, elapsed times, queue state and any sanitized sidecar renewal result in the dedicated Azure trial. If the callback crosses the initial deadline without positive renewal evidence, record renewal as unverified. Do not infer a renewal from the configured interval, a short callback or an empty queue.
 
 ## Operator-controlled delivery preview
+
+> The [two-post trial](../evidence/core-poc.md#controlled-delivery-and-credential-update) is complete. The following describes the tested protocol. Do not repeat the posts.
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Web handler](../../src/Intelliman.Server/Poc/DeliveryTrial.cs) · [Operator page](../../src/Intelliman.Server/Poc/TrialPage.cs)
 
@@ -388,6 +392,8 @@ The launcher supplies a network-isolated, non-root container with a fresh tempor
 The lab changes permissions and moves a lock file only on its temporary filesystem. It does not start an authenticated session. A successful run is a local observation. Before pairing an Azure sender, exercise the intended share with disposable data, verify exclusive ownership during replacement and check that the vendor process cannot keep running after the owner or storage is lost.
 
 ## TEST sender sign-in
+
+> The operator [already linked Sender A and selected the destination](../evidence/core-poc.md#linked-azure-sender-and-test-destination). Preserve both sessions and the original private selection. Do not pair again or change the destination.
 
 [IM-101 #7](https://github.com/niobium-nz/intelliman/issues/7) · [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Evidence](../evidence/core-poc.md#test-sender-sign-in)
 

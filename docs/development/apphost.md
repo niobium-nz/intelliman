@@ -195,6 +195,8 @@ An inspection can succeed with missing inputs. An unconfirmed permission may hav
 
 ### Isolated TEST sender host
 
+> **TEST complete.** [Sender A is already linked](../evidence/core-poc.md#linked-azure-sender-and-test-destination). Preserve the private selection, keep Reader B paused and leave the operator page closed. Use synthetic data for offline checks.
+
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Operator configuration](build-and-run.md#test-sender-sign-in) · [Evidence](../evidence/core-poc.md#isolated-test-sender-host)
 
 Build the AppHost in Release. Use a separate empty directory for the [sender template](../../src/Intelliman.AppHost/TestSender.bicep) and the embedded [supervisor](../../scripts/poc/sender.cjs). Linux Bicep 0.49.2 compiles the pinned template. The local [container check](../../scripts/poc/sender-local.sh) needs Bash, GNU timeout, OpenSSL and Docker on Linux AMD64. It creates and removes its own new volume with networking disabled. It substitutes a mount report for the local filesystem. It never mounts a real session.
@@ -236,9 +238,11 @@ AppHost combines the [inventory module](../../scripts/poc/sender-destinations.cj
 
 The guard checks that the owner marker is intact and independently writes, syncs, reads and removes a temporary file in the active NOWEB session directory. The share holds NOWEB data, the owner claim and a single trial reservation. SQLite metadata stays local. A normal shutdown waits for WAHA exit and checks ownership before releasing the claim. A storage fault or uncertain exit can leave a claim. Never reclaim it automatically. Confirm all prior owners have exited and inspect privately before recovery.
 
-Ask the selected operator to sign in only after the deployment checks pass. The operator uses the original Sender A phone, independently of Reader B. Never share a QR or session data. Wait for separate authorization of a TEST group and confirmation of its administrators before any delivery trial.
+The operator used the original Sender A phone independently of Reader B. Keep QR codes and session data private. Any future delivery needs fresh authorization and private checks of the group, members, administrators and posting rights.
 
 ### Controlled Sender A trial
+
+> The [text and captioned photo](../evidence/core-poc.md#controlled-delivery-and-credential-update) were received once each. The steps below document the completed trial. Do not repeat either post.
 
 [IM-102 #8](https://github.com/niobium-nz/intelliman/issues/8) · [Private supervisor](../../scripts/poc/sender-trial.cjs) · [Offline tests](../../scripts/poc/test-sender-trial.cjs) · [Image and lab evidence](../evidence/core-poc.md#controlled-sender-trial-preparation)
 
@@ -286,6 +290,8 @@ Staging adds no permissions. It can run before the temporary publishing window. 
 The F06 workflow checks the paired app before resuming either role and before publishing. Leave it paused during approval and queue delivery. The shared workflow concurrency group serializes these operations. Manual changes outside the workflows can invalidate an observation.
 
 ### Prepare the queue approval page
+
+> [F05 is complete](../evidence/core-poc.md#f05-live-queue-delivery). The preparation, worker and publication procedures below are for reference. Do not reopen the approval page or reuse any trial ID or permit.
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [Preparation evidence](../evidence/core-poc.md#queue-approval-host-checks) · [Policy tests](../../scripts/ci/test_azure_sender.py)
 
@@ -341,6 +347,8 @@ An activated worker may initially have a replica because a new revision was depl
 
 ### Observe a single Direct publication
 
+> The [single F05 publication](../evidence/core-poc.md#f05-live-queue-delivery) settled and its temporary grant was removed. Never replay it. A new trial would need a new operator decision.
+
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) F05 · [Manual workflow](../../.github/workflows/azure-test-direct.yml) · [Verification policy](../../scripts/ci/azure_publish.py) · [Offline evidence](../evidence/core-poc.md#direct-publisher-rehearsal)
 
 1. Finish the [private approval and handoff](#switch-the-approved-run-to-the-private-worker). Keep Reader B paused and other clients stopped. Use protected `main`, the `test` environment and only the public UUID as `queue_run`. The run title is public. Never supply group data, a credential, an approval file or message text. Check the remaining time on the 30-minute permit before proceeding.
@@ -379,6 +387,8 @@ The workflow checks the deployed configuration, dispatcher identity and dedicate
 Record the run link and observed count. After a confirmed zero **with a previously linked account**, open a fresh operator login. Without requesting a code, wait for **Sender A is linked**. Verify the approved group is present privately and close the tab. If the page requests pairing or stays unavailable, stop without scanning or reselecting. Record only the stage. Keep the previous export on the operator machine. This operator wake cannot establish F05. The joint queue trial needs a separate zero observation and no intervening HTTP request.
 
 ### Observe the F06 trial in Azure
+
+> [F06 passed](../evidence/core-poc.md#azure-queue-activation-with-edge-stopped). Both synthetic applications were stopped at [F05 closeout](../evidence/core-poc.md#f05-live-queue-delivery). Do not resume them or resend the fixture to verify the historical result.
 
 [IM-103 #9](https://github.com/niobium-nz/intelliman/issues/9) · [manual workflow](../../.github/workflows/azure-test-activation.yml) · [activation check](../../scripts/ci/azure_activation.py) · [publisher component](../../scripts/poc/activation/publisher.yaml)
 
