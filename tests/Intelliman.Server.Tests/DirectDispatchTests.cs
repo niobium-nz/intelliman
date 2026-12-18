@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -17,7 +18,7 @@ using Niobium.WhatsApp.Waha;
 namespace Intelliman.Server.Tests;
 
 [TestClass]
-public sealed class DirectDispatchTests
+public sealed partial class DirectDispatchTests
 {
     private static readonly string Key = new('a', 64);
     private static readonly string Operator = new('b', 64);
@@ -45,16 +46,31 @@ public sealed class DirectDispatchTests
 
     private sealed class Supervisor : DelegatingHandler
     {
-        public List<JsonElement> Sends { get; } = [];
-        public Queue<string> States { get; } = new();
-        public int Requests { get; private set; }
-        public int Reads { get; private set; }
+        // Local Dapr can deliver several jobs concurrently. Snapshot the simulated receipts.
+        private readonly Lock gate = new();
+        private readonly List<JsonElement> sends = [];
+        private int requests;
+        private int reads;
+        public IReadOnlyList<JsonElement> Sends
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return sends.ToArray();
+                }
+            }
+        }
+
+        public ConcurrentQueue<string> States { get; } = new();
+        public int Requests => Volatile.Read(ref requests);
+        public int Reads => Volatile.Read(ref reads);
         public bool Owned { get; init; } = true;
         public int FailAt { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Requests++;
+            Interlocked.Increment(ref requests);
             Assert.AreEqual(Key, request.Headers.GetValues("X-Api-Key").Single());
             Assert.AreEqual("http://127.0.0.1:3000", request.RequestUri!.GetLeftPart(UriPartial.Authority));
             string path = request.RequestUri.AbsolutePath;
@@ -68,10 +84,13 @@ public sealed class DirectDispatchTests
             {
                 Assert.IsTrue(path is "/api/sendText" or "/api/sendImage");
                 var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
-                Sends.Add(body);
-                if (Sends.Count == FailAt)
+                lock (gate)
                 {
-                    throw new HttpRequestException("Synthetic lost reply.");
+                    sends.Add(body);
+                    if (sends.Count == FailAt)
+                    {
+                        throw new HttpRequestException("Synthetic lost reply.");
+                    }
                 }
 
                 result.Content = JsonContent.Create(new
@@ -81,7 +100,7 @@ public sealed class DirectDispatchTests
             }
             else if (path == "/api/sessions/default")
             {
-                Reads++;
+                Interlocked.Increment(ref reads);
                 string state = States.TryDequeue(out var next) ? next : "WORKING";
                 if (state == "offline")
                 {
@@ -138,6 +157,23 @@ public sealed class DirectDispatchTests
         });
         Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
         return (await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSimulatedReceiptsRetainEveryPost()
+    {
+        using Supervisor guard = new();
+        using HttpClient client = new(guard) { BaseAddress = new Uri("http://127.0.0.1:3000") };
+        client.DefaultRequestHeaders.Add("X-Api-Key", Key);
+        await Task.WhenAll(Enumerable.Range(0, 32).Select(async i =>
+        {
+            await Task.Yield();
+            using var response = await client.PostAsJsonAsync("/api/sendText", new { chatId = "222@g.us", text = i.ToString() });
+            response.EnsureSuccessStatusCode();
+        }));
+        Assert.AreEqual(32, guard.Requests);
+        Assert.HasCount(32, guard.Sends);
+        Assert.AreEqual(32, guard.Sends.Select(s => s.GetProperty("text").GetString()).Distinct().Count());
     }
 
     [TestMethod]

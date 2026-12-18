@@ -19,7 +19,7 @@ using Niobium.WhatsApp.Waha;
 namespace Intelliman.Server.Tests;
 
 [TestClass]
-public sealed class ReaderCaptureTests
+public sealed partial class ReaderCaptureTests
 {
     private const string Watch = "Intelliman:Watchers:WhatsApp:";
     private const string Events = "/events/whatsapp/reader";
