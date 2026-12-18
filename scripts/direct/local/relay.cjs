@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
+const http = require('node:http');
+const { handler } = require('/lab/direct/guard.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const env = {
@@ -142,6 +144,50 @@ function verifyBacklog() {
     assert.deepEqual(query('XINFO', 'GROUPS', topic), []);
 }
 
+// Run the shipped HTTP handler. Substitute only its ownership proof and vendor calls.
+async function supervisor() {
+    const receipts = [];
+    let started = false;
+    // Keep ownership counts local to each callback, even when requests overlap.
+    async function serve(req, res) {
+        let checks = 0;
+        const handle = handler({
+            secret: 'a'.repeat(64),
+            worker: true,
+            start() { started = true; },
+            ready() { return started; },
+            verify: async () => { checks++; assert.ok(started); },
+            vendor: async (path, method, body) => {
+                if (method === 'GET' && path === '/api/sessions/default') {
+                    return Response.json({ name: 'default', status: 'WORKING' });
+                }
+                if (method === 'GET' && path === '/api/server/version') {
+                    return Response.json({ version: '2026.11.1', engine: 'NOWEB' });
+                }
+                assert.equal(method, 'POST');
+                assert.equal(checks, 1);
+                assert.ok(['/api/sendImage', '/api/sendText'].includes(path));
+                assert.ok(['333@g.us', '444@g.us'].includes(body.chatId));
+                receipts.push(body);
+                return Response.json({ key: { id: 'synthetic', fromMe: true, remoteJid: body.chatId } });
+            },
+        });
+        await handle(req, res);
+        if (req.method === 'POST') assert.equal(checks, 2);
+    }
+    const guard = http.createServer((req, res) => serve(req, res).catch(fail));
+    guard.listen(3000, '127.0.0.1');
+    await once(guard, 'listening');
+    assert.equal((await fetch('http://127.0.0.1:3000/api/server/version')).status, 403);
+    assert.equal(started, false);
+    return () => {
+        assert.equal(receipts.length, 8);
+        fs.writeFileSync('/tmp/receipts.json', JSON.stringify(receipts));
+        guard.close();
+        console.log('PASS HTTP guard rejected unauthenticated access and accepted eight simulated posts');
+    };
+}
+
 async function check() {
     stage = 'ephemeral Redis';
     const server = start(musl, [...redis, '/lab/redis/redis-server', '--bind', '127.0.0.1',
@@ -167,6 +213,7 @@ async function check() {
     console.log('PASS all Edge processes stopped, three distinct CloudEvents waiting, no subscriber');
 
     stage = 'Dispatcher startup';
+    const snapshot = await supervisor();
     const app = test('Dispatch');
     await wait(app, () => fs.existsSync('/tmp/dispatch.up'));
     stage = 'Dispatcher subscription';
@@ -178,6 +225,7 @@ async function check() {
         return groups.length === 1 && groups[0].name === sender &&
             groups[0].lag === 0 && groups[0].pending === 0;
     });
+    snapshot();
     fs.writeFileSync('/tmp/queue-drained', 'ok');
     assert.equal(await app.done, 0);
     assert.equal(fs.readFileSync('/tmp/dispatch.done', 'utf8'), '8');

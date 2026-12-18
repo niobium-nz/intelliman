@@ -39,6 +39,7 @@ image=$(jq -er '.image | select(test("^docker[.]io/niobiumnz/intelliman@sha256:[
 waha=docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf
 redis=docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 azurite=mcr.microsoft.com/azure-storage/azurite:3.37.0
+azurite_id=830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5
 # Apple Container can wrap a single-platform manifest in a local OCI index.
 container image list --format json > "$work/images.json"
 for ref in "$image" "$waha" "$redis"; do
@@ -47,8 +48,8 @@ for ref in "$image" "$waha" "$redis"; do
             any(.variants[]; .digest == $digest and .platform.architecture == "amd64")))' \
         "$work/images.json" >/dev/null
 done
-jq -e --arg ref "$azurite" 'any(.[]; .configuration.name == $ref and
-    .id == "830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5")' \
+jq -e --arg ref "$azurite" --arg id "$azurite_id" 'any(.[]; .configuration.name == $ref and
+    .id == $id)' \
     "$work/images.json" >/dev/null
 
 stage='test assembly build'
@@ -58,6 +59,9 @@ dotnet build "$project" --no-restore -c Release --artifacts-path "$work/build" \
     -p:DirectRelayLab=true -m:1 > "$work/build.log" 2>&1
 mv "$work/build/bin/Intelliman.Server.Tests/release" "$input/linux"
 cp Intelliman.slnx scripts/direct/local/relay.cjs "$input/"
+mkdir "$input/direct" "$input/poc"
+cp scripts/direct/guard.cjs "$input/direct/"
+cp scripts/poc/sender-version.cjs "$input/poc/"
 manifest="$input/linux/MvcTestingAppManifest.json"
 jq 'map_values("/lab/src/" + (split("/") | last))' "$manifest" > "$work/manifest"
 mv "$work/manifest" "$manifest"
@@ -82,11 +86,17 @@ openssl rand -base64 32 | tr -d '\n' > "$ssl/azurite-key"
 id="im112-$(openssl rand -hex 12)"
 container network create --internal "$id-net" >/dev/null
 net="$id-net"
-container run -d --name "$id" --network "$net" --no-dns --volume "$ssl:/ssl:ro" \
+container create --platform linux/arm64 --name "$id" --network "$net" --no-dns --volume "$ssl:/ssl:ro" \
     --entrypoint /bin/sh "$azurite" -ec '
 export AZURITE_ACCOUNTS="devstoreaccount1:$(cat /ssl/azurite-key)"
 exec azurite -l /data --blobHost 0.0.0.0 --blobPort 10443 --tableHost 0.0.0.0 --tablePort 10445 \
     --cert /ssl/server.crt --key /ssl/server.key --silent --skipApiVersionCheck' > "$work/storage.log" 2>&1
+# The local tag can change during the build. Check what the stopped guest actually resolved.
+container inspect "$id" | jq -e --arg id "$id" --arg digest "sha256:$azurite_id" '
+    length == 1 and (.[0] | .id == $id and .status.state == "stopped" and
+        .configuration.image.descriptor.digest == $digest and
+        .configuration.platform.os == "linux" and .configuration.platform.architecture == "arm64")' >/dev/null
+container start "$id" >> "$work/storage.log" 2>&1
 ip=$(container exec "$id" hostname -i | python3 -I -B -c '
 import sys, ipaddress
 v = ipaddress.ip_interface(sys.stdin.read().split()[0]).ip

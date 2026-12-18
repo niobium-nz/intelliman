@@ -70,7 +70,7 @@ The tests use the published Niobium clients and adapters. HTTP handlers stand in
 
 ## Rehearse the released worker on an Apple Silicon Mac
 
-[IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) also has an opt-in [Mac runner](../../scripts/direct/local/mac.sh). Use Apple Container with Rosetta, the repository .NET SDK and package feed, Python 3, jq and OpenSSL 3. Have the [recorded Direct image](../../scripts/ci/direct-release.json), the Linux amd64 Redis and WAHA images pinned in the runner and the arm64 Azurite 3.37.0 image in the local cache. The runner checks the local image identities and the SHA-256 of the Linux amd64 Dapr 1.19.3 stablecomponents binary.
+[IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) also has an opt-in [Mac runner](../../scripts/direct/local/mac.sh). Use Apple Container with Rosetta, the repository .NET SDK and package feed, Python 3, jq and OpenSSL 3. Have the [recorded Direct image](../../scripts/ci/direct-release.json), the Linux amd64 Redis and WAHA images pinned in the runner and the arm64 Azurite 3.37.0 image in the local cache. The runner checks the local image identities and the SHA-256 of the Linux amd64 Dapr 1.19.3 stablecomponents binary. It verifies the resolved image digest and Linux arm64 platform of the stopped Azurite guest before startup.
 
 From the repository root, pass the path to that binary.
 
@@ -82,6 +82,6 @@ The runner compiles three extra [test methods](../../scripts/direct/local/Direct
 
 1. The [controller](../../scripts/direct/local/relay.cjs) starts empty Redis and a Dapr publisher. Separate WhatsApp and Facebook-only Edge processes exercise the synthetic inputs above against TLS Azurite. Expect four observation rows, one poll progress row and three private blobs.
 2. Both Edge processes and the publisher exit. The controller checks three distinct CloudEvents in the stream and verifies that no consumer group exists.
-3. Dispatcher starts with its own Dapr subscription. Two synthetic destinations each receive one text, one photo and a two-image album. The test checks bytes, captions and album order, then requires eight simulated calls, zero lag, zero pending entries and no preprocessing stream.
+3. Dispatcher starts with its own Dapr subscription. Its published client calls the [supervisor HTTP handler](../../scripts/direct/guard.cjs) over loopback. The handler checks authentication and payloads. Test doubles supply the ownership check and WAHA responses. Two synthetic destinations each receive one text, one photo and a two-image album. The test checks bytes, captions and album order, then requires eight simulated calls, zero lag, zero pending entries and no preprocessing stream.
 
 A failed stage exits nonzero. A successful run checks local Dapr delivery and Redis settlement. Azure Service Bus, Container Apps activation from zero, live account ownership, real provider input and receipt on a phone still require their own evidence.

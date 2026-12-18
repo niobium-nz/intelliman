@@ -1,5 +1,6 @@
 // IM-112 (#18). Opt-in synthetic processes under the isolated Mac runner only.
 using System.Net;
+using System.Text.Json;
 using Azure.Data.Tables;
 using Azure.Storage;
 using Azure.Storage.Blobs;
@@ -184,13 +185,8 @@ public sealed partial class DirectDispatchTests
         RelayLab.RequireIsolation();
         var settings = Settings();
         RelayLab.Profile(settings, null);
-        using var guard = new Supervisor();
         await using var factory = new ScaffoldServerFactory("Production", settings);
-        await using var app = factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
-        {
-            RelayLab.Configure(s, true);
-            s.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => guard);
-        }));
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureServices(s => RelayLab.Configure(s, consumer: true)));
         app.UseKestrel(o => o.Listen(IPAddress.Loopback, 5740));
         using var client = app.CreateClient();
         Assert.IsNull(app.Services.GetService<IWahaReader>());
@@ -204,7 +200,7 @@ public sealed partial class DirectDispatchTests
         }
 
         // The broker has acknowledged the three callbacks before the signal is written.
-        var receipts = guard.Sends;
+        var receipts = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText("/tmp/receipts.json"))!;
         Assert.HasCount(8, receipts);
         foreach (var group in new[] { "333@g.us", "444@g.us" })
         {
