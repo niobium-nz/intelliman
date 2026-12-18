@@ -49,7 +49,8 @@ public sealed class AppHostModelTests
                 "Intelliman__SenderSignIn__QueueTrialRunId", "Intelliman__DirectProbe__RunId",
                 "Intelliman__DirectProbe__Key", "deliveryTrial ? trialServer : server",
                 "deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'",
-                "deliveryTrial ? trialScript : script", "loadTextContent('sender-trial.cjs')"
+                "loadTextContent('sender-adapter.cjs')", "adapter ? adapterServer", "adapter ? adapterScript",
+                "adapter ? 'Intelliman__SenderSignIn__AdapterTrial'", "deliveryTrial ? trialScript : script", "loadTextContent('sender-trial.cjs')"
             })
             {
                 StringAssert.Contains(template, field);
@@ -58,7 +59,9 @@ public sealed class AppHostModelTests
             Assert.AreEqual(3, Regex.Count(template, "@secure"));
             Assert.AreEqual(1, Regex.Count(template, "volumeMounts:"));
             Assert.AreEqual(1, Regex.Count(template, "targetPort:"));
-            Assert.AreEqual(4, Regex.Count(template, "@sha256:[0-9a-f]{64}"));
+            MatchCollection digests = Regex.Matches(template, "@sha256:[0-9a-f]{64}");
+            Assert.AreEqual(5, digests.Count);
+            Assert.AreEqual(5, digests.Select(match => match.Value).Distinct().Count());
             Assert.IsFalse(Regex.IsMatch(template, "OperatorProbe|TransportProbe|synthetic|preprocesspostcommand|output "));
             string script = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender.cjs"));
             StringAssert.Contains(script, "WAHA_NAMESPACE: 'metadata'");
