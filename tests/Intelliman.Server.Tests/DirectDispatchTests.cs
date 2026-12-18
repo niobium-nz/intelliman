@@ -47,12 +47,14 @@ public sealed class DirectDispatchTests
     {
         public List<JsonElement> Sends { get; } = [];
         public Queue<string> States { get; } = new();
+        public int Requests { get; private set; }
         public int Reads { get; private set; }
         public bool Owned { get; init; } = true;
         public int FailAt { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            Requests++;
             Assert.AreEqual(Key, request.Headers.GetValues("X-Api-Key").Single());
             Assert.AreEqual("http://127.0.0.1:3000", request.RequestUri!.GetLeftPart(UriPartial.Authority));
             string path = request.RequestUri.AbsolutePath;
@@ -207,7 +209,7 @@ public sealed class DirectDispatchTests
 
         if (staleConfiguration)
         {
-            Assert.AreEqual(0, guard.Reads);
+            Assert.AreEqual(0, guard.Requests);
             Assert.HasCount(0, guard.Sends);
             return;
         }
