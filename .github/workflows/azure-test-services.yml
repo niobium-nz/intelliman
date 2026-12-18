@@ -11,6 +11,7 @@ on:
           - validate
           - provision
           - check-state
+          - validate-direct
           - validate-state
           - provision-state
           - validate-hosting
@@ -101,7 +102,10 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == *-state ]]; then
+          if [[ "$OPERATION" == validate-direct ]]; then
+            options=(--include-direct-worker)
+            templates=(direct)
+          elif [[ "$OPERATION" == *-state ]]; then
             options=(--include-direct-state)
             templates=(state)
           elif [[ "$OPERATION" == *-hosting ]]; then
@@ -189,7 +193,9 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == *-state ]]; then
+          if [[ "$OPERATION" == validate-direct ]]; then
+            python3 -B -E -s -u scripts/ci/azure_direct_preview.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == *-state ]]; then
             python3 -B -E -s -u scripts/ci/azure_state.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-worker ]]; then
             python3 -B -E -s -u scripts/ci/azure_worker.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"

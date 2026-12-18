@@ -44,6 +44,28 @@ Confirm the subscription, resource group, environment and service identities aga
 
 Reconcile the dedicated sender storage, environment, identity, quota and grants independently. The model references existing resources and does not create role assignments. The initial operator bootstrap is separate. An existing account must never be paired again as a deployment step.
 
+## Validate the first TEST change
+
+Run the [protected services workflow](../../.github/workflows/azure-test-services.yml) on reviewed main with `validate-direct` and no queue run. It checks a pinned AppHost template, the TEST storage and queues, an empty dispatch queue and a single active sender revision at zero replicas. It performs [provider validation](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if) on the three modes using synthetic inputs and a placeholder digest. It previews the worker change and checks the sender and queue again. No real destination, operator credential or registry access is required.
+
+The first deployment preview must contain only the new dedicated mount and changes to the existing scoped Dapr component and sender app. If the baseline has changed, review the differences privately before planning any deployment. This operation has no deployment step. It cannot prove data access, image availability, ownership or delivery.
+
+## Check real inputs offline
+
+Use the [local validator](../../scripts/ci/check_worker_parameters.py) on the private deployment host. Supply the desired mode, independently verified image reference and matching Edge configuration version. Feed a private JSON object through standard input. It must contain exactly the seven [worker template](../../src/Intelliman.AppHost/DirectWorker.bicep) parameters listed below. Use a single `value` field per entry, as in `{"mode":{"value":"standby"}}`. Supply no outer template envelope. Keep the input below 64 KiB and out of logs, command arguments, CI and source control.
+
+- Set `mode`, `serverDigest` and `configurationVersion` to the intended release values.
+- Set `destinationAliases` to an ordered array and `destinationGroups` to the exact alias-to-group map. The generated environment keys must remain distinct when compared without regard to case. Avoid double underscores and trailing underscores because the environment provider interprets double underscores as path separators.
+- Set independent `guardKey` and `operatorKey` values. Keep the group map and credentials private.
+
+For example, run the following locally with an already protected parameter file. Select standby for the first check. Recheck the exact inputs whenever the mode or bindings change.
+
+```bash
+python3 -I -B scripts/ci/check_worker_parameters.py standby "$SERVER_IMAGE" "$CONFIGURATION_VERSION" < "$PRIVATE_PARAMETERS"
+```
+
+This checks structure and agreement with the supplied release references. Verify the destination, intended members, administrator control and posting rights separately. Nothing is saved, signed in or sent by this check.
+
 ## Activation boundary
 
 Standby is the default. It has no ingress, subscription, queue rule or minimum replica. Operator mode requests one private replica and keeps consumption disabled. Use protected local session access inside the replica. Worker mode enables private Dapr and queue activation from zero with one nominal replica, the reviewed supervisor and the shared key. Keep the Dapr callback inaccessible through HTTP ingress and external proxies. Check health, storage, queue state and ownership separately. An empty queue does not establish a successful send.
