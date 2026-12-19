@@ -53,22 +53,26 @@ def compare(test_bytes, candidate_bytes, record):
     require(canonical(candidate) == canonical(expected), "Standby differs from the reviewed TEST worker.")
 
 
+def receipt(data, record, revision, inspection):
+    value = {
+        "environment": "PROD", "mode": "standby", "release": record, "revision": revision,
+        "inspectionRun": inspection, "testTemplateSha256": TEMPLATE[1],
+        "standbyTemplateSha256": sha(data),
+    }
+    return (canonical(value) + "\n").encode("utf-8")
+
+
 def package(destination, data, record, env):
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
             and env["GITHUB_RUN_ATTEMPT"] == "1" and env["OPERATION"] == "inspect-release"
             and env["CHECKED_IMAGE"] == record["image"] and matches("[0-9a-f]{40}", env["GITHUB_SHA"])
             and matches("[1-9][0-9]*", env["GITHUB_RUN_ID"]), "Expected a protected TEST release inspection.")
-    receipt = {
-        "environment": "PROD", "mode": "standby", "release": record, "revision": env["GITHUB_SHA"],
-        "inspectionRun": int(env["GITHUB_RUN_ID"]), "testTemplateSha256": TEMPLATE[1],
-        "standbyTemplateSha256": sha(data),
-    }
     # Write only the already compared bytes to a fresh directory. Never copy the
     # general models, source directory, input settings or deployment parameters.
     destination.mkdir(mode=0o700)
     (destination / WORKER).write_bytes(data)
-    (destination / "candidate.json").write_text(canonical(receipt) + "\n", encoding="utf-8")
+    (destination / "candidate.json").write_bytes(receipt(data, record, env["GITHUB_SHA"], int(env["GITHUB_RUN_ID"])))
 
 
 def main(args):
