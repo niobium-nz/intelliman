@@ -82,14 +82,15 @@ for profile in Scaffold:Edge Scaffold:Dispatcher Scaffold:Preprocessor Direct:Ed
 done
 
 # IM-111. Use the release host, synthetic settings and no Dapr or WAHA process.
-# Only read health, the private subscription descriptor and unauthenticated status.
+# Test the private command with no supervisor or account. Other modes must refuse to connect.
 for suffix in test prod; do
     environment=$(printf '%s' "$suffix" | tr '[:lower:]' '[:upper:]')
     for mode in standby operator worker; do
-        runtime=false
-        worker=false
-        if [[ "$mode" != standby ]]; then runtime=true; fi
-        if [[ "$mode" == worker ]]; then worker=true; fi
+        # Match the ARM string(bool) values in DirectWorker.bicep.
+        runtime=False
+        worker=False
+        if [[ "$mode" != standby ]]; then runtime=True; fi
+        if [[ "$mode" == worker ]]; then worker=True; fi
         bus="intelliman-sender-$suffix-bus"
         container=$(docker run --detach --rm --pull=never --network none --read-only \
             --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \
@@ -110,6 +111,15 @@ for suffix in test prod; do
         wait_for_host
         get_endpoint scaffold 404 >/dev/null
         get_endpoint operator/whatsapp/sender/status 404 >/dev/null
+        result=0
+        status=$(docker exec "$container" timeout 15 dotnet /app/Intelliman.Server.dll \
+            --sender-session "$environment" status 2>&1) || result=$?
+        [[ "$result" == 2 ]]
+        if [[ "$mode" == operator ]]; then
+            [[ "$status" == "Sender status unavailable. Check the private operator replica." ]]
+        else
+            [[ "$status" == "Sender command rejected. Check the operator profile and environment." ]]
+        fi
         if [[ "$mode" == worker ]]; then
             get_endpoint dapr/subscribe | jq -e --arg bus "$bus" '
                 length == 1 and .[0].pubsubname == $bus
