@@ -71,7 +71,13 @@ class ModeTests(StandbyFixture):
             self.assertEqual(delta["configuration"].keys(), {"dapr"})
         if not self.accept:
             return
-        self.config.update(delta.get("configuration", {}))
+        # A nested Dapr object is merged recursively. A null removes it.
+        if "configuration" in delta:
+            dapr = delta["configuration"]["dapr"]
+            if dapr is None:
+                self.config.pop("dapr", None)
+            else:
+                self.config["dapr"] = {**(self.config.get("dapr") or {}), **dapr}
         target = self.props["template"]
         target["scale"].update(delta["template"]["scale"])
         target["containers"] = delta["template"]["containers"]
@@ -117,6 +123,7 @@ class ModeTests(StandbyFixture):
         self.roles.return_value = {"role": False}
         self.select(DISABLE)
         self.assertEqual(before["template"], self.props["template"])
+        self.assertIsNone(before["configuration"].pop("dapr"))
         self.assertEqual(before["configuration"], self.config)
         self.assertEqual(len(self.wires), 2)
 
@@ -202,6 +209,48 @@ class ModeTests(StandbyFixture):
         self.select(modes.INSPECT)
         self.assertIn("worker mode. Replicas 0.", self.log.getvalue())
         self.assertEqual(len(self.wires), 1)
+
+    def test_termination_and_mount_drift_in_either_template_blocks_activation(self):
+        self.accept = False
+        for label, template in (("desired", self.props["template"]), ("active", self.active["template"])):
+            for grace in (0, 15, 60, True, 30.0, "30"):
+                with self.subTest(source=label, grace=grace), patch.dict(template, terminationGracePeriodSeconds=grace):
+                    with self.assertRaisesRegex(RuntimeError, "shutdown"):
+                        self.select(ENABLE)
+            for option in ("ro", "dir_mode=0777", False):
+                with self.subTest(source=label, option=option), patch.dict(template["volumes"][0], mountOptions=option):
+                    with self.assertRaisesRegex(RuntimeError, "mount"):
+                        self.select(OPEN)
+        self.assertFalse(self.wires)
+
+    def test_explicit_and_default_grace_allow_the_reviewed_sender_volume(self):
+        for grace in (None, 30):
+            self.props["template"]["terminationGracePeriodSeconds"] = grace
+            self.active["template"]["terminationGracePeriodSeconds"] = grace
+            self.select(OPEN)
+            self.select(CLOSE)
+        self.assertEqual(len(self.wires), 4)
+
+    def test_dapr_health_override_cannot_survive_worker_activation(self):
+        self.accept = False
+        for extra in [dict(appHealth=dict(enabled=True, path="/missing")), dict(enableApiLogging=True),
+                      dict(appHealth=dict(enabled=0)), dict(appHealth=dict(path="/missing"))]:
+            with self.subTest(extra=extra), patch.dict(self.config, dapr=dict(enabled=False, **extra)):
+                with self.assertRaisesRegex(RuntimeError, "Dapr"):
+                    self.select(ENABLE)
+        self.assertFalse(self.wires)
+
+    def test_nested_dapr_merge_and_readback(self):
+        health = dict(enabled=False)
+        self.config["dapr"] = dict(enabled=False, appHealth=health)
+        self.select(ENABLE)
+        self.assertNotIn("appHealth", self.requests[0]["configuration"]["dapr"])
+        self.assertEqual(self.config["dapr"]["appHealth"], health)
+        with patch.dict(health, enabled=True, path="/missing"), self.assertRaisesRegex(RuntimeError, "Dapr"):
+            self.select(modes.INSPECT)
+        self.select(DISABLE)
+        self.assertNotIn("dapr", self.config)
+        self.assertEqual(len(self.wires), 2)
 
     def test_unreviewed_container_settings_in_either_template_block_writes(self):
         for template in (self.props["template"], self.active["template"]):

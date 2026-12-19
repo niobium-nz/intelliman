@@ -30,8 +30,13 @@ def change(scope, installed, target, image, model, version, aliases):
     template = props["template"]
     consuming = target == "worker"
     config = props["configuration"]
-    config["dapr"] = (dict(enabled=True, appId=sender.APP, appPort=8080, appProtocol="http")
-                      if consuming else None)
+    # PATCH merges nested objects, including Dapr settings preserved from standby.
+    dapr = None
+    if consuming:
+        dapr = dict(enabled=True, appId=sender.APP, appPort=8080, appProtocol="http")
+        config["dapr"] = {**(config.get("dapr") or {}), **dapr}
+    elif installed.mode == "worker":
+        config.pop("dapr", None)
     rule = dict(name="queue", custom=dict(type="azure-servicebus", identity=scope + sender.IDENTITY,
                 metadata=dict(namespace="intelliman-sb-test", queueName=host.QUEUES[0], messageCount="1")))
     scale = dict(minReplicas=int(target == "operator"), rules=[rule] if consuming else [])
@@ -50,7 +55,7 @@ def change(scope, installed, target, image, model, version, aliases):
                               version, aliases, installed.client, installed.storage, live=True)
     patch = {"template": {"containers": template["containers"], "scale": scale}}
     if "worker" in (installed.mode, target):
-        patch["configuration"] = {"dapr": config["dapr"]}
+        patch["configuration"] = {"dapr": dapr}
     return patch
 
 
