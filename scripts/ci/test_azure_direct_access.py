@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import azure_direct_access as access
-from azure_direct_access import activation, edge, host, preview, sender, state, worker
+from azure_direct_access import activation, edge, host, sender, state, worker
 
 
 class DirectAccessTests(unittest.TestCase):
@@ -60,7 +60,7 @@ class DirectAccessTests(unittest.TestCase):
                 status="Active", messageCount=0,
                 countDetails=dict(activeMessageCount=0, deadLetterMessageCount=0, scheduledMessageCount=0)))
         self.resolver = enter(patch.object(worker, "snapshot", return_value=(self.app, 0)))
-        self.snapshot = enter(patch.object(preview, "snapshot", return_value=self.resolver_path + "/revisions/ready"))
+        self.storage = enter(patch.object(sender, "check_storage"))
         enter(patch.object(host, "read_resource", side_effect=lambda path, version: self.items[path]))
         enter(patch.object(host, "get_list", side_effect=self.list_resources))
         self.cli = enter(patch.object(host, "az", return_value=self.inherited))
@@ -87,7 +87,8 @@ class DirectAccessTests(unittest.TestCase):
                                          "--fill-principal-name", "false", "--fill-role-definition-name", "false")
         self.assertEqual(self.resolver.call_count, 2)
         self.resolver.assert_called_with(self.scope, "private", "client", worker.OBSERVER, "")
-        self.assertEqual(self.snapshot.call_count, 2)
+        self.assertEqual(self.storage.call_count, 2)
+        self.storage.assert_called_with(self.scope)
         self.assertEqual(self.power.call_count, 4)
         self.assertNotIn("EDGE_FEDERATION", os.environ)
         for private in [self.sub, self.tenant, *self.principals, "issuer.invalid", "private-publisher"]:
@@ -103,16 +104,20 @@ class DirectAccessTests(unittest.TestCase):
             access.inspect_access(self.trust)
         self.cli.assert_called_once()
 
-    def test_reject_same_revision_with_changed_ingress_or_etag(self):
-        for change in ("configuration", "etag"):
+    def test_reject_changed_ingress_etag_or_revision(self):
+        for change in ("configuration", "etag", "revision"):
             with self.subTest(change=change):
                 before = deepcopy(self.app)
+
                 def drift(*args):
                     if change == "configuration":
                         self.app["properties"]["configuration"].pop("ingress")
+                    elif change == "revision":
+                        self.app["properties"]["latestReadyRevisionName"] = "changed"
                     else:
                         self.app["etag"] = "changed"
                     return []
+
                 self.cli.side_effect = drift
                 self.resolver.side_effect = [(before, 0), (self.app, 0)]
                 with self.assertRaisesRegex(RuntimeError, "observed resolver changed"):
@@ -231,13 +236,10 @@ class DirectAccessTests(unittest.TestCase):
                 access.inspect()
         self.scope_check.assert_not_called()
 
-    def test_absent_tables_active_consumers_or_changed_sender_stop_inspection(self):
+    def test_absent_tables_active_consumers_or_running_sender_stop_inspection(self):
         for call, value in [(self.tables, (set(), False)), (self.power, "Running"), (self.resolver, (self.app, 1))]:
             old = call.return_value
             call.return_value = value
             with self.assertRaises(RuntimeError):
                 access.inspect()
             call.return_value = old
-        self.snapshot.side_effect = ["earlier", "later"]
-        with self.assertRaises(RuntimeError):
-            access.inspect()

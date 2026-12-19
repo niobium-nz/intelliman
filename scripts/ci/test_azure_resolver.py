@@ -114,14 +114,34 @@ class ResolverTests(unittest.TestCase):
 
     def test_access_inspection_checks_the_active_detached_revision_without_waking_it(self):
         self.config.pop("ingress")
-        revision = self.path + "/revisions/" + self.props["latestRevisionName"]
-        with patch.object(worker.direct, "isolation"), patch.object(preview, "snapshot", return_value=revision):
+        revision = self.props["latestRevisionName"]
+        with patch.object(worker.direct, "isolation"):
             mode, observed, *_ = access.baseline(fixture.SCOPE, allow_detached=True)
             self.assertEqual((mode, observed), (worker.IDLE, revision))
             self.revision = deepcopy(self.props["template"])
             self.revision["scale"]["rules"] = [dict(name="queue")]
             with self.assertRaises(RuntimeError):
                 access.baseline(fixture.SCOPE, allow_detached=True)
+        self.submit.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_restored_ingress_at_last_app_read_blocks_the_same_revision(self):
+        ingress = self.config.pop("ingress")
+        readings = 0
+
+        def restore_on_final_read(path, version):
+            nonlocal readings
+            if path == self.path:
+                readings += 1
+                # Mode selection, then both sides of the replica inventory.
+                if readings == 3:
+                    self.config["ingress"] = ingress
+            return self.read(path, version)
+
+        with patch.object(worker.direct, "isolation"), patch.object(host, "read_resource", restore_on_final_read):
+            with self.assertRaisesRegex(RuntimeError, "detached TEST intermediate"):
+                access.baseline(fixture.SCOPE, allow_detached=True)
+        self.assertEqual(readings, 3)
         self.submit.assert_not_called()
         self.cli.assert_not_called()
 

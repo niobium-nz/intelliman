@@ -133,16 +133,14 @@ def observe_resolver(scope, domain, identity):
 def baseline(scope, *, allow_detached):
     # A stopped app can still have draining replicas. Check every revision and both Basic queues.
     direct.isolation(scope)
+    sender.check_storage(scope)
     domain, client = sender.context(scope)
     current, mode, count = observe_resolver(scope, domain, client)
     require(count == 0 and (mode == worker.OBSERVER or (allow_detached and mode == worker.IDLE)),
             "Expected the idle TEST resolver.")
     props = current["properties"]
-    revision = preview.snapshot(scope)
-    expected = scope + sender.RESOURCE + "/revisions/" + props["latestReadyRevisionName"]
-    require(revision.lower() == expected.lower(), "Unexpected resolver revision during access inspection.")
     # Ingress is application configuration. Removing it need not change the active revision.
-    return mode, revision, current.get("etag"), props["configuration"], props["template"]
+    return mode, props["latestReadyRevisionName"], current.get("etag"), props["configuration"], props["template"]
 
 
 def inspect():
