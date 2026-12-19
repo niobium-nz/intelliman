@@ -1,5 +1,6 @@
 """IM-111 (#17). Simulated ARM management metadata, with no account or network."""
 from contextlib import redirect_stdout
+from copy import deepcopy
 from io import StringIO
 import json
 import os
@@ -8,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import azure_direct_access as access
-from azure_direct_access import activation, edge, host, preview, sender, state
+from azure_direct_access import activation, edge, host, sender, state, worker
 
 
 class DirectAccessTests(unittest.TestCase):
@@ -47,8 +48,19 @@ class DirectAccessTests(unittest.TestCase):
         self.tables = enter(patch.object(state, "inventory", return_value=(set(), True)))
         self.power = enter(patch.object(activation, "running", return_value="Stopped"))
         enter(patch.object(sender, "context", return_value=("private", "client")))
-        self.resolver = enter(patch.object(sender, "replica_state", return_value=({}, 0)))
-        self.snapshot = enter(patch.object(preview, "snapshot", return_value="ready"))
+        self.resolver_path = self.scope + sender.RESOURCE
+        self.app = dict(etag="private-etag", properties=dict(latestReadyRevisionName="ready",
+                        configuration=dict(ingress=dict(external=True)), template=dict(containers=[])))
+        self.items[self.resolver_path] = self.app
+        self.apps = [self.scope + host.hosting_ids(role)[1] for role in host.ROLES]
+        enter(patch.object(host, "inventory", return_value=[p.lower() for p in self.apps + [self.resolver_path]]))
+        self.draining = 0
+        for name in host.QUEUES:
+            self.items[activation.queue(self.scope, name)] = dict(properties=dict(
+                status="Active", messageCount=0,
+                countDetails=dict(activeMessageCount=0, deadLetterMessageCount=0, scheduledMessageCount=0)))
+        self.resolver = enter(patch.object(worker, "snapshot", return_value=(self.app, 0)))
+        self.storage = enter(patch.object(sender, "check_storage"))
         enter(patch.object(host, "read_resource", side_effect=lambda path, version: self.items[path]))
         enter(patch.object(host, "get_list", side_effect=self.list_resources))
         self.cli = enter(patch.object(host, "az", return_value=self.inherited))
@@ -58,7 +70,10 @@ class DirectAccessTests(unittest.TestCase):
         return {"properties": dict(scope=path, roleDefinitionId=definition, principalType="ServicePrincipal",
                                    principalId=self.principals[owner])}
 
-    def list_resources(self, path, version):
+    def list_resources(self, path, version=None):
+        if path.endswith("/revisions"):
+            self.assertIn(path.removesuffix("/revisions"), self.apps)
+            return [dict(properties=dict(replicas=self.draining))]
         if path == self.scope + "Microsoft.Authorization/roleAssignments":
             self.assertEqual(version, "2022-04-01")
             return self.roles
@@ -71,11 +86,62 @@ class DirectAccessTests(unittest.TestCase):
         self.cli.assert_called_once_with("role", "assignment", "list", "--scope", self.group, "--include-inherited",
                                          "--fill-principal-name", "false", "--fill-role-definition-name", "false")
         self.assertEqual(self.resolver.call_count, 2)
-        self.assertEqual(self.snapshot.call_count, 2)
+        self.resolver.assert_called_with(self.scope, "private", "client", worker.OBSERVER, "")
+        self.assertEqual(self.storage.call_count, 2)
+        self.storage.assert_called_with(self.scope)
         self.assertEqual(self.power.call_count, 4)
         self.assertNotIn("EDGE_FEDERATION", os.environ)
         for private in [self.sub, self.tenant, *self.principals, "issuer.invalid", "private-publisher"]:
             self.assertNotIn(private, self.log.getvalue())
+
+    def test_detached_inspection_does_not_authorize_a_second_detachment(self):
+        del self.app["properties"]["configuration"]["ingress"]
+        self.assertTrue(access.inspect())
+        self.resolver.assert_called_with(self.scope, "private", "client", worker.IDLE, "")
+        self.assertIn("ingress absent. Replicas 0", self.log.getvalue())
+        self.assertNotIn("private-etag", self.log.getvalue())
+        with self.assertRaisesRegex(RuntimeError, "idle TEST resolver"):
+            access.inspect_access(self.trust)
+        self.cli.assert_called_once()
+
+    def test_reject_changed_ingress_etag_or_revision(self):
+        for change in ("configuration", "etag", "revision"):
+            with self.subTest(change=change):
+                before = deepcopy(self.app)
+
+                def drift(*args):
+                    if change == "configuration":
+                        self.app["properties"]["configuration"].pop("ingress")
+                    elif change == "revision":
+                        self.app["properties"]["latestReadyRevisionName"] = "changed"
+                    else:
+                        self.app["etag"] = "changed"
+                    return []
+
+                self.cli.side_effect = drift
+                self.resolver.side_effect = [(before, 0), (self.app, 0)]
+                with self.assertRaisesRegex(RuntimeError, "observed resolver changed"):
+                    access.inspect_access(self.trust, allow_detached=True)
+                self.app.update(before)
+
+    def test_reject_drift_within_one_observation(self):
+        stale = deepcopy(self.app)
+        stale["properties"]["template"]["containers"].append("different")
+        self.resolver.return_value = (stale, 0)
+        with self.assertRaisesRegex(RuntimeError, "during observation"):
+            access.inspect()
+        self.cli.assert_not_called()
+
+    def test_draining_consumer_or_work_in_either_queue_blocks_access_check(self):
+        self.draining = 1
+        with self.assertRaisesRegex(RuntimeError, "draining"):
+            access.inspect()
+        self.draining = 0
+        for name in host.QUEUES:
+            details = self.items[activation.queue(self.scope, name)]["properties"]["countDetails"]
+            with patch.dict(details, scheduledMessageCount=1), self.assertRaisesRegex(RuntimeError, "empty"):
+                access.inspect()
+        self.cli.assert_not_called()
 
     def test_each_missing_grant_blocks(self):
         for i in range(len(self.roles)):
@@ -170,13 +236,10 @@ class DirectAccessTests(unittest.TestCase):
                 access.inspect()
         self.scope_check.assert_not_called()
 
-    def test_absent_tables_active_consumers_or_changed_sender_stop_inspection(self):
-        for call, value in [(self.tables, (set(), False)), (self.power, "Running"), (self.resolver, ({}, 1))]:
+    def test_absent_tables_active_consumers_or_running_sender_stop_inspection(self):
+        for call, value in [(self.tables, (set(), False)), (self.power, "Running"), (self.resolver, (self.app, 1))]:
             old = call.return_value
             call.return_value = value
             with self.assertRaises(RuntimeError):
                 access.inspect()
             call.return_value = old
-        self.snapshot.side_effect = ["earlier", "later"]
-        with self.assertRaises(RuntimeError):
-            access.inspect()

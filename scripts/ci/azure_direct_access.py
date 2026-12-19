@@ -6,11 +6,13 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import azure_activation as activation
+import azure_direct as direct
 import azure_direct_preview as preview
 import azure_edge_identities as edge
 import azure_sender as sender
 import azure_state as state
 import azure_test as host
+import azure_worker as worker
 from azure_test import require
 from check_worker_parameters import unique
 
@@ -114,32 +116,50 @@ def assignments(scope, owners):
             "Named principals restricted to expected TEST assignments": restricted}
 
 
-def baseline(scope):
-    require(all(activation.running(scope, role) == "Stopped" for role in host.ROLES),
-            "Both PoC consumers must be stopped.")
+def observe_resolver(scope, domain, identity):
+    """Inspect the desired and active templates without opening the operator endpoint."""
+    item = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)
+    mode = worker.IDLE if item["properties"]["configuration"].get("ingress") is None else worker.OBSERVER
+    current, count = worker.snapshot(scope, domain, identity, mode, "")
+    props = current["properties"]
+    require(item.get("etag") == current.get("etag") and all(
+        props[k] == item["properties"][k] for k in ("latestReadyRevisionName", "configuration", "template")),
+        "Unexpected resolver change during observation.")
+    ingress = "absent" if mode == worker.IDLE else "attached"
+    print(f"TEST resolver ingress {ingress}. Replicas {count}.")
+    return current, mode, count
+
+
+def baseline(scope, *, allow_detached):
+    # A stopped app can still have draining replicas. Check every revision and both Basic queues.
+    direct.isolation(scope)
+    sender.check_storage(scope)
     domain, client = sender.context(scope)
-    _, count = sender.replica_state(scope, domain, client, allowed_scripts=(sender.SCRIPT,))
-    require(count == 0, "Expected the idle TEST resolver.")
-    return preview.snapshot(scope)
+    current, mode, count = observe_resolver(scope, domain, client)
+    require(count == 0 and (mode == worker.OBSERVER or (allow_detached and mode == worker.IDLE)),
+            "Expected the idle TEST resolver.")
+    props = current["properties"]
+    # Ingress is application configuration. Removing it need not change the active revision.
+    return mode, props["latestReadyRevisionName"], current.get("etag"), props["configuration"], props["template"]
 
 
 def inspect():
     require(os.environ.get("OPERATION") == "inspect-direct-access" and not os.getenv("TRIAL")
             and not os.getenv("WINDOW_START"), "Use inspection with blank trial and window.")
-    return inspect_access(expected_trust(os.environ.pop("EDGE_FEDERATION", "")))
+    return inspect_access(expected_trust(os.environ.pop("EDGE_FEDERATION", "")), allow_detached=True)
 
 
-def inspect_access(expected):
+def inspect_access(expected, *, allow_detached=False):
     if not expected:
         print("No expected federation configured. Both Edge trust checks will remain blocked.")
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     require(state.inventory()[1], "Missing application tables.")
-    before = baseline(scope)
+    before = baseline(scope, allow_detached=allow_detached)
     owners, trust = identities(scope, expected)
     checks = {**trust, **assignments(scope, owners)}
-    require(before == baseline(scope), "The observed sender revision changed.")
-    print("PASS - both PoC consumers stopped, dispatch queue empty and resolver unchanged at zero.")
+    require(before == baseline(scope, allow_detached=allow_detached), "The observed resolver changed.")
+    print("PASS - both PoC consumers stopped, both queues empty and resolver unchanged at zero.")
     for name, match in checks.items():
         print(("MATCH - " if match else "BLOCKED - ") + name)
     print("Management metadata only. No workload signed in, sent a message or changed resources.")
