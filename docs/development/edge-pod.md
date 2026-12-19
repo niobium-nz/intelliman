@@ -4,7 +4,7 @@
 
 ## Before staging
 
-Use a dedicated rootless Linux amd64 Podman user per environment. Keep the user, [secrets](https://docs.podman.io/en/latest/markdown/podman-run.1.html), volumes and networking separate. Use a current Podman with pasta, secret existence checks, absolute secret mount targets and the `nocreate` named volume option. No ports are published. Restrict access to the Podman socket, pod network, process environments and secret store to the privileged operator. Local administration of this pod grants access to its credentials.
+Use a dedicated rootless Linux amd64 Podman user per environment. Keep the user, [secrets](https://docs.podman.io/en/latest/markdown/podman-run.1.html), volumes and networking separate. Use a current Podman with pasta, [secret inspection](https://docs.podman.io/en/latest/markdown/podman-secret-inspect.1.html), absolute secret mount targets and the `nocreate` named volume option. No ports are published. Restrict access to the Podman socket, pod network, process environments and secret store to the privileged operator. Local administration of this pod grants access to its credentials.
 
 1. Check out the reviewed release in an owner-controlled directory. Install the [pinned Linux daprd](build-and-run.md#isolated-dapr-transport-probe) in its own trusted location with mode 0755. Allow container reads of this binary and the selected component file under the host security policy. Preserve their paths while the pod exists.
 2. Preload the approved `docker.io/niobiumnz/intelliman@sha256:...` release into the local image store. Use the tested digest for the Server and Dapr's base filesystem. Staging matches the supplied reference to the checkout's [release record](../../scripts/ci/direct-release.json), then [inspects the local image](https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html) for the recorded image ID and Linux amd64 platform before checking workload inputs. A matching record alone does not authorize deployment. For reader profiles also preload the exact NOWEB 2026.11.1 digest in the staging command. Verify the pod infrastructure image is installed.
@@ -14,7 +14,7 @@ Use a dedicated rootless Linux amd64 Podman user per environment. Keep the user,
 
 ## Private inputs
 
-Provision Podman secrets privately under the exact prefix `intelliman-edge-test-` or `intelliman-edge-prod-`. Use a protected source on stdin, without shell tracing, command-line values or trailing newlines. Verify each binding and its contents privately before starting. Staging checks existence only.
+Provision Podman secrets privately under the exact prefix `intelliman-edge-test-` or `intelliman-edge-prod-`. Use a protected source on stdin, without shell tracing, command-line values or trailing newlines. Verify each binding and its contents privately before starting. Staging checks that all required secrets exist. It reads only the settings payload into memory for the route check. It never prints that payload. Keep command tracing off.
 
 | Suffix | Required by | Contents |
 | --- | --- | --- |
@@ -26,6 +26,12 @@ Provision Podman secrets privately under the exact prefix `intelliman-edge-test-
 | `reader-hook`, `reader-operator` | Reader | Shared webhook HMAC key and a separate Server-only operator credential |
 
 Build the private JSON from the [Page](page-polling.md) and [reader](reader-capture.md) examples, with one top-level `Intelliman` section. Supply only approved sources, distinct route names and destination aliases and the exact `ConfigurationVersion` accepted by the dispatcher. Keep account IDs, group addresses and routes out of shell history. Store no sender settings or sign-in files here. Use one webhook path, with session-specific hooks and the NOWEB message store disabled.
+
+Use ordinary nested JSON with ASCII keys, one spelling per field and no colon in a key. The check rejects duplicate paths including case variants. Use arrays for destinations.
+
+Before staging, load the two nonsecret references from the approved [Dispatcher settings](direct-worker.md#install-and-verify-the-first-test-standby) for this environment into the operator shell. Set `DIRECT_CONFIGURATION_VERSION` to the exact version and `DIRECT_DESTINATION_ALIASES` to the JSON array of logical IDs. Keep the Dispatcher group map and credentials off Edge. Do not derive either reference from the local route file.
+
+Staging compares the version and every destination of each enabled route before creating a pod. A route can use any nonempty subset of the approved aliases in its own order. Spelling and case must match. A Pages-only profile needs no WhatsApp route. Server mounts the inspected settings by full Podman secret ID. If the check fails, reconcile the two configurations before staging. This check cannot establish that an alias maps to the intended group or that the live worker has the approved settings. Verify those separately before enabling a source.
 
 The Server reads this file at `/app/appsettings.Production.json` in both environments. That name selects the non-development .NET host. The staging command sets the actual Intelliman environment, endpoints, profile switches, role and loopback listener separately.
 
@@ -84,7 +90,7 @@ The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises 
 
 The first step requires a GitHub-hosted runner before checkout or installation. The runner builds [Podman 6.2.1](https://github.com/podman-container-tools/podman/tree/3471162efb28760529d852706c493c29245def6d) using the upstream vendored dependencies. It installs the binary at the packaged Podman path on the disposable VM, leaves the host security policy in force and runs all Podman commands as the unprivileged runner. Keep the `nocreate` protection on the reader volume. A missing volume must stop staging before any attempt to use new authentication storage.
 
-The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. The first phase checks the normal network configuration. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. All three remain stopped. The runner removes the inspected fixtures by ID between profiles.
+The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. The first phase checks the normal network configuration. It requires a stale version and a case-mismatched destination to stop staging without creating a pod. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. All three remain stopped. The runner removes the inspected fixtures by ID between profiles.
 
 ### Offline pod rehearsal
 

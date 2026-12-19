@@ -16,6 +16,7 @@ edge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(edge)
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "1" * 64
 SERVER_ID = "2" * 64
+SETTINGS_ID = "b" * 25
 
 
 class EdgeStagingTests(unittest.TestCase):
@@ -31,7 +32,15 @@ class EdgeStagingTests(unittest.TestCase):
         self.enterContext(patch.object(edge, "RELEASE", self.root / "release.json"))
         edge.RELEASE.write_text(json.dumps(dict(source="a" * 40, run=123, attempt=1,
                                                 image=IMAGE, image_id="sha256:" + SERVER_ID)))
-        self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root)))
+        self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root),
+                                     DIRECT_CONFIGURATION_VERSION="r1",
+                                     DIRECT_DESTINATION_ALIASES='["north","south","west"]'))
+        self.routes = {
+            "FacebookPage": {"pages": {"SourceId": "example", "Destinations": ["south", "north"]}},
+            "WhatsApp": {"group": {"SourceId": "inbox", "Destinations": ["north"]}},
+        }
+        self.settings = {"Intelliman": {"ConfigurationVersion": "r1", "Routes": self.routes}}
+        self.report = None
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -41,11 +50,16 @@ class EdgeStagingTests(unittest.TestCase):
                 directory.chmod(0o711)
                 (directory / "token").write_text("synthetic-" + purpose)
 
-    @staticmethod
-    def response(command, **kwargs):
+    def response(self, command, **kwargs):
         output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
         if command[2:4] == ["image", "inspect"]:
             output = SERVER_ID + " linux amd64"
+        if command[2:4] == ["secret", "inspect"]:
+            self.assertTrue(kwargs["capture_output"])
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(command[4], "--showsecret")
+            output = self.report if self.report is not None else json.dumps([{
+                "ID": SETTINGS_ID, "Spec": {"Name": command[-1]}, "SecretData": json.dumps(self.settings)}])
         return subprocess.CompletedProcess(command, 0, stdout=output)
 
     def stage(self, environment="TEST", profile="pages"):
@@ -56,6 +70,8 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create", "unshare"])
             if command[2:4] == ["image", "inspect"]:
                 self.assertEqual(command[4:], ["--format", "{{.Id}} {{.Os}} {{.Architecture}}", IMAGE])
+            elif command[2:4] == ["secret", "inspect"]:
+                self.assertEqual(command[4:], ["--showsecret", "intelliman-edge-" + environment.lower() + "-settings"])
             elif command[2] in ("secret", "image", "volume"):
                 self.assertEqual(command[3], "exists")
             self.assertFalse(any(arg.startswith(("--publish", "--replace", "--privileged")) for arg in command))
@@ -71,6 +87,93 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertIn("--security-opt=no-new-privileges", command)
             self.assertIn("--http-proxy=false", command)
         return [" ".join(c) for c in created]
+
+    def refused_routes(self, profile="both"):
+        self.run.reset_mock()
+        with self.assertRaisesRegex(ValueError, "^Edge route check failed") as refusal:
+            self.stage(profile=profile)
+        self.assertIsInstance(refusal.exception, edge.RouteCheckError)
+        self.assertNotIn("private-marker", str(refusal.exception))
+        self.assertNotIn("private-marker", str(self.run.call_args_list))
+        self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+    def test_mount_checked_settings_id_and_allow_a_subset_per_route(self):
+        sidecar, reader, server = self.stage(profile="both")
+        self.assertIn("--secret=" + SETTINGS_ID + ",type=mount,target=/app/appsettings.Production.json,", server)
+        self.assertNotIn(SETTINGS_ID, sidecar + reader)
+        self.assertNotIn("settings,type=mount", server)
+        self.assertEqual(sum("--showsecret" in c.args[0] for c in self.run.call_args_list), 1)
+        arguments = [arg for c in self.run.call_args_list for arg in c.args[0] if not arg.startswith("/")]
+        for value in ("DIRECT_", "north", "south", "west", "SourceId"):
+            self.assertFalse(any(value in arg for arg in arguments))
+
+    def test_check_only_enabled_routes_and_all_their_destinations(self):
+        del self.routes["WhatsApp"]
+        self.stage(profile="pages")
+        self.refused_routes()
+        self.routes["WhatsApp"] = {"group": {"SourceId": "inbox", "Destinations": ["north"]}}
+        self.routes["FacebookPage"]["other"] = {"SourceId": "other", "Destinations": ["west", "North"]}
+        self.run.reset_mock()
+        self.stage(profile="reader")
+        self.refused_routes("pages")
+        self.refused_routes()
+
+    def test_reject_missing_or_incompatible_dispatcher_bindings(self):
+        for key, values in (
+                ("DIRECT_CONFIGURATION_VERSION", [None, "", "R1", "r2", "private-marker"]),
+                ("DIRECT_DESTINATION_ALIASES", [None, "", "{}", "[]", '["north"]', '["north","South"]',
+                                               '["north","south","South"]', '["north","south","bad__key"]'])):
+            for value in values:
+                with self.subTest(key=key, value=value), patch.dict(os.environ):
+                    if value is None:
+                        del os.environ[key]
+                    else:
+                        os.environ[key] = value
+                    self.refused_routes()
+
+    def test_reject_invalid_edge_bindings_before_first_write(self):
+        for bad in (None, 1, "north", {"0": "north"}, [], ["north", "north"], [None],
+                    ["south", "private-marker"], ["north", ["south"]]):
+            self.routes["WhatsApp"]["group"]["Destinations"] = bad
+            self.refused_routes()
+        for bad in (None, {}, [], {"x": None}, {"x": {}}):
+            self.routes["WhatsApp"] = bad
+            self.refused_routes("reader")
+        for bad in (None, {}, [], {"Intelliman": {}}, {"Intelliman": {"ConfigurationVersion": "r1"}}):
+            self.settings = bad
+            self.refused_routes("pages")
+
+    def test_reject_case_collisions_flattened_keys_and_duplicate_json(self):
+        data = json.dumps(self.settings)
+        for prefix in ('"Intelliman:Routes:FacebookPage:pages:Destinations:2":"private-marker",',
+                       '"intelliman":{},', '"Intelliman":{},'):
+            self.report = json.dumps([dict(ID=SETTINGS_ID, Spec=dict(Name="intelliman-edge-test-settings"),
+                                           SecretData="{" + prefix + data[1:])])
+            self.refused_routes()
+        self.report = None
+        self.routes["FacebookPage"]["pages"]["destinations"] = ["private-marker"]
+        self.refused_routes()
+
+    def test_inspection_failure_does_not_print_or_retry_private_input(self):
+        def fail(command, **kwargs):
+            if command[2:4] == ["secret", "inspect"]:
+                raise subprocess.CalledProcessError(1, command, output="private-marker", stderr="private-marker")
+            return self.response(command, **kwargs)
+
+        self.run.side_effect = fail
+        self.refused_routes()
+        self.assertEqual(sum("--showsecret" in c.args[0] for c in self.run.call_args_list), 1)
+
+    def test_inspection_must_return_one_exact_named_setting_and_safe_id(self):
+        valid = dict(ID=SETTINGS_ID, Spec=dict(Name="intelliman-edge-test-settings"),
+                     SecretData=json.dumps(self.settings))
+        for bad in ([], [valid, valid], {}, [None], [dict(valid, Spec=dict(Name="intelliman-edge-prod-settings"))],
+                    [dict(valid, ID="short")], [dict(valid, ID="b" * 24 + ",")], [dict(valid, SecretData=None)],
+                    [dict(valid, SecretData="{private-marker")]):
+            self.report = json.dumps(bad)
+            self.refused_routes()
+        self.report = "private-marker"
+        self.refused_routes()
 
     def test_offline_mode_is_for_isolated_test_pods_only(self):
         with self.assertRaises(ValueError):
@@ -198,7 +301,7 @@ class EdgeStagingTests(unittest.TestCase):
     def test_bad_mapped_owner_or_permissions_prevent_staging(self):
         for output in ("0:400", "1654:444", "1654:600"):
             def wrong(command, **kwargs):
-                response = self.response(command)
+                response = self.response(command, **kwargs)
                 if command[2] == "unshare":
                     response.stdout = "1654:400\n" + output
                 return response
@@ -234,7 +337,7 @@ class EdgeStagingTests(unittest.TestCase):
 
     def test_prefixed_local_id_keeps_both_containers_on_the_release_digest(self):
         def prefixed(command, **kwargs):
-            result = self.response(command)
+            result = self.response(command, **kwargs)
             if command[2:4] == ["image", "inspect"]:
                 result.stdout = "sha256:" + result.stdout
             return result
@@ -247,7 +350,7 @@ class EdgeStagingTests(unittest.TestCase):
         for details in ["9" * 64 + " linux amd64", SERVER_ID + " linux arm64",
                         SERVER_ID + " windows amd64", SERVER_ID, ""]:
             def mismatch(command, **kwargs):
-                result = self.response(command)
+                result = self.response(command, **kwargs)
                 if command[2:4] == ["image", "inspect"]:
                     result.stdout = details
                 return result
@@ -281,7 +384,7 @@ class EdgeStagingTests(unittest.TestCase):
             def call(command, **kwargs):
                 if command[2:4] == [resource, operation] and command[-1] == target:
                     raise subprocess.CalledProcessError(1, command)
-                return self.response(command)
+                return self.response(command, **kwargs)
 
             self.run.reset_mock()
             self.run.side_effect = call
@@ -293,7 +396,7 @@ class EdgeStagingTests(unittest.TestCase):
         def interrupted(command, **kwargs):
             if command[2] == "create":
                 raise subprocess.TimeoutExpired(command, 90)
-            return self.response(command)
+            return self.response(command, **kwargs)
 
         self.run.side_effect = interrupted
         with self.assertRaises(subprocess.TimeoutExpired):

@@ -18,6 +18,7 @@ import azure_test as host
 import azure_worker as worker
 import check_worker_parameters as bindings
 from azure_test import require
+from check_worker_parameters import route_settings as settings
 
 NAME = "intelliman-test-direct-standby"
 INSTALL = "install-standby"
@@ -30,14 +31,6 @@ def history():
                    "--query", "[].{name:name,state:properties.provisioningState}")
     require(isinstance(rows, list), "Incomplete TEST deployment history.")
     return [row["state"] for row in rows if row["name"].lower() == NAME]
-
-
-def settings():
-    version = os.environ["DIRECT_CONFIGURATION_VERSION"]
-    aliases = json.loads(os.environ["DIRECT_DESTINATION_ALIASES"])
-    require(bindings.matches("[0-9A-Za-z_.-]{1,128}", version), "Invalid configuration version.")
-    bindings.check_aliases(aliases)
-    return version, aliases
 
 
 def detached(scope, expected):

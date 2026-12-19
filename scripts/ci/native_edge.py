@@ -311,6 +311,19 @@ def fixtures(binary):
     podman("pull", IMAGE)
     install_secrets(["storage-tenant", "storage-client", "bus-tenant", "bus-client", "pages-key"],
                     settings=private_settings())
+    # Use deliberately different Dispatcher inputs against the same private fixture.
+    for version, aliases in (("old", ["north"]), ("isolated-v1", ["North"])):
+        os.environ["DIRECT_CONFIGURATION_VERSION"] = version
+        os.environ["DIRECT_DESTINATION_ALIASES"] = json.dumps(aliases)
+        try:
+            edge.stage("TEST", "pages", IMAGE, binary)
+        except edge.RouteCheckError:
+            require(not podman("pod", "ls", "--quiet"), "Incompatible routes left a pod.")
+        else:
+            raise RuntimeError("Incompatible routes passed Edge staging.")
+    print("PASS - rejected a stale version and an unknown destination before pod creation.", flush=True)
+    os.environ["DIRECT_CONFIGURATION_VERSION"] = "isolated-v1"
+    os.environ["DIRECT_DESTINATION_ALIASES"] = '["north","south"]'
     edge.stage("TEST", "pages", IMAGE, binary)
     first = check_profile("pages")
     require(not podman("volume", "ls", "--quiet"), "Pages unexpectedly created a volume.")
