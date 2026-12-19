@@ -94,6 +94,34 @@ The command drops any inherited `EDGE_FEDERATION` setting before running Podman 
 
 Schedule the same invocations with `refresh` in place of `install` well before expiry. Serialize both roles. The command takes a nonblocking lock on the private parent and swaps only the selected file after checking that its issuance time is strictly newer, by at least one second. Preserve the modification times and mount directories. On failure, inspect ownership, mode and modification time privately before taking further action. After rename, the command rechecks ownership, file identity, issuance time and validity, including any not-before time. A failure at that point can leave the new file installed. Stop the affected workload if renewal cannot be confirmed in time. The issuer owns scheduling and key rollover. The command works offline and cannot confirm Azure exchange or SDK renewal.
 
+## Check TEST Edge sign-in on the operator Mac
+
+Run the [Mac sign-in check](../../scripts/ci/check_edge_signin.py) separately for each approved workload after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) reports `MATCHED`. Keep all sources and workers stopped. This check needs network access to Azure for the management inventory and sign-in. The offline [Mac relay](direct-dispatch.md#rehearse-the-released-worker-on-an-apple-silicon-mac) uses synthetic credentials instead.
+
+Use the non-root operator account on Apple Silicon with Rosetta, Apple Container, the cached [release image](../../scripts/ci/direct-release.json) for Linux amd64, Python 3.11 or later, OpenSSL 3 and Azure CLI signed into the reviewed TEST subscription. Export the independently verified `EXPECTED_TENANT` and `EXPECTED_SUBSCRIPTION` privately. Set `RESOURCE_GROUP=rg-intelliman-test`, `LOCATION=westus2` and `AZURE_RESOURCE_PREFIX=intelliman` in the environment. Set `INTELLIMAN_EDGE_IDENTITY_ROOT` to a canonical absolute path on the Mac. Under it, create the operator-owned `intelliman-edge-test` directory with mode `0700` and the [same three private input files](#install-or-refresh-a-test-assertion). The Mac check needs only the approved bindings and two pinned public keys. It skips Podman and the Linux token directories.
+
+Build the standalone check from a clean, reviewed checkout using the repository SDK and locked packages. Retain the trusted SHA-256 as `CHECK_SHA256`.
+
+```sh
+project=scripts/direct/edge/storage
+dll="$project/bin/Release/net10.0/Intelliman.EdgeStorageCheck.dll"
+dotnet restore "$project" --locked-mode &&
+  dotnet build "$project" -c Release --no-restore &&
+  chmod 444 "$dll" &&
+  shasum -a 256 "$dll"
+```
+
+Have the approved issuer invoke one command at a time, supplying one fresh role-specific assertion over a private pipe and closing the pipe. Use the same input limits and clock checks as for Linux projection. Never paste the assertion or put it in arguments, environment variables, logs or files on the Mac.
+
+```sh
+python3 -B -E -s scripts/ci/check_edge_signin.py TEST storage "$CHECK_SHA256"
+python3 -B -E -s scripts/ci/check_edge_signin.py TEST publisher "$CHECK_SHA256"
+```
+
+The command checks both trusts and the full role inventory before reading input, verifies the signature and checks the inventory again before exchange and after success. A read-only guest receives only the selected workload's assertion through standard input. It stores that assertion temporarily in a private directory on memory-backed `/tmp`. The released [WorkloadIdentityCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.workloadidentitycredential) makes one [token request](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow) for [Storage](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-azure-active-directory) or [Service Bus](https://learn.microsoft.com/en-us/azure/service-bus-messaging/authenticate-application). The check discards the access token and reports only the role and stage. On any failure, stop and reconcile the reported stage privately before proceeding. A timeout can leave the outcome unknown.
+
+A verified sign-in establishes one exchange for that workload. Storage access, Dapr publication, renewal and message delivery each require separate evidence.
+
 ## Verify TEST Edge storage
 
 Use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.

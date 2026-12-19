@@ -21,6 +21,17 @@ ASSEMBLY = ROOT / "storage" / "bin" / "Release" / "net10.0" / NAME
 TARGETS = ("SourceObservations", "FacebookPollProgress", "media")
 
 
+def verified_assembly(digest):
+    if (not re.fullmatch("[0-9a-f]{64}", digest) or ":" in str(ASSEMBLY)
+            or ASSEMBLY.resolve(strict=True) != ASSEMBLY or not ASSEMBLY.is_file()
+            or stat.S_IMODE(ASSEMBLY.stat().st_mode) not in (0o444, 0o644)):
+        raise ValueError()
+    verified = ASSEMBLY.read_bytes()
+    if hashlib.sha256(verified).hexdigest() != digest:
+        raise ValueError()
+    return verified
+
+
 def check(args):
     if len(args) == 2 and args[0] == "verify":
         run = uuid.uuid4().hex
@@ -31,13 +42,7 @@ def check(args):
     else:
         raise ValueError()
 
-    if (not re.fullmatch("[0-9a-f]{64}", args[1]) or ":" in str(ASSEMBLY)
-            or ASSEMBLY.resolve(strict=True) != ASSEMBLY or not ASSEMBLY.is_file()
-            or stat.S_IMODE(ASSEMBLY.stat().st_mode) not in (0o444, 0o644)):
-        raise ValueError()
-    verified = ASSEMBLY.read_bytes()
-    if hashlib.sha256(verified).hexdigest() != args[1]:
-        raise ValueError()
+    verified = verified_assembly(args[1])
     image, image_id = edge.release()
     edge.check_local_image(image, image_id)
     edge.check_identities(POD)
