@@ -54,7 +54,10 @@ class EdgeStagingTests(unittest.TestCase):
         output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
         if command[2:4] == ["image", "inspect"]:
             output = SERVER_ID + " linux amd64"
-        if command[2:4] == ["secret", "inspect"]:
+        if command[2:5] == ["secret", "inspect", "--format"]:
+            self.assertEqual(command[5], "{{.ID}} {{.Spec.Name}}")
+            output = SETTINGS_ID + " " + command[-1]
+        elif command[2:4] == ["secret", "inspect"]:
             self.assertTrue(kwargs["capture_output"])
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(command[4], "--showsecret")
@@ -71,7 +74,8 @@ class EdgeStagingTests(unittest.TestCase):
             if command[2:4] == ["image", "inspect"]:
                 self.assertEqual(command[4:], ["--format", "{{.Id}} {{.Os}} {{.Architecture}}", IMAGE])
             elif command[2:4] == ["secret", "inspect"]:
-                self.assertEqual(command[4:], ["--showsecret", "intelliman-edge-" + environment.lower() + "-settings"])
+                self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
+                self.assertIn(command[4:-1], (["--showsecret"], ["--format", "{{.ID}} {{.Spec.Name}}"]))
             elif command[2] in ("secret", "image", "volume"):
                 self.assertEqual(command[3], "exists")
             self.assertFalse(any(arg.startswith(("--publish", "--replace", "--privileged")) for arg in command))
@@ -106,6 +110,33 @@ class EdgeStagingTests(unittest.TestCase):
         arguments = [arg for c in self.run.call_args_list for arg in c.args[0] if not arg.startswith("/")]
         for value in ("DIRECT_", "north", "south", "west", "SourceId"):
             self.assertFalse(any(value in arg for arg in arguments))
+
+    def test_replaced_or_missing_settings_after_server_create_leave_the_pod_stopped(self):
+        for change in ("other-id", "other-name", "missing", "timeout"):
+            def replace(command, **kwargs):
+                result = self.response(command, **kwargs)
+                if command[2:5] == ["secret", "inspect", "--format"]:
+                    if change == "missing":
+                        raise subprocess.CalledProcessError(1, command)
+                    if change == "timeout":
+                        raise subprocess.TimeoutExpired(command, 90)
+                    if change == "other-id":
+                        result.stdout = "c" * 25 + " " + command[-1]
+                    else:
+                        result.stdout = SETTINGS_ID + " other-settings"
+                return result
+
+            self.run.reset_mock()
+            self.run.side_effect = replace
+            with self.subTest(change=change), self.assertRaises((ValueError, subprocess.SubprocessError)):
+                self.stage(profile="both")
+            commands = [m.args[0][2:] for m in self.run.call_args_list]
+            self.assertEqual(commands[-1], ["secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}",
+                                            "intelliman-edge-test-settings"])
+            self.assertIn("intelliman-edge-test-server", commands[-2])
+            self.assertEqual([c[0] for c in commands if c[0] not in ("info", "image", "volume", "secret", "unshare")],
+                             ["pod", "create", "create", "create"])
+            self.assertEqual(sum(c[:2] == ["secret", "inspect"] for c in commands), 2)
 
     def test_check_only_enabled_routes_and_all_their_destinations(self):
         del self.routes["WhatsApp"]

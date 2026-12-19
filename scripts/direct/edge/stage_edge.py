@@ -238,6 +238,11 @@ def stage(environment, profile, image, daprd, *, offline=False):
            "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
            "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
+    # Podman resolves the ID first but copies the data by name during create.
+    # Recheck metadata only. Never start or replace a partially staged pod.
+    name = pod + "-settings"
+    if podman("secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", name) != settings_id + " " + name:
+        raise ValueError("Edge settings changed while staging.")
 
 
 if __name__ == "__main__":
@@ -252,5 +257,5 @@ if __name__ == "__main__":
     except RouteCheckError as error:
         sys.exit(str(error))
     except (ValueError, OSError, subprocess.SubprocessError):
-        sys.exit("Edge staging incomplete. Check prerequisites and inspect local pod state before any further action.")
+        sys.exit("Edge staging incomplete. Keep the pod stopped and inspect prerequisites and local state before any further action.")
     print("Edge pod staged. No container started.")

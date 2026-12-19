@@ -31,7 +31,11 @@ Use ordinary nested JSON with ASCII keys, one spelling per field and no colon in
 
 Before staging, load the two nonsecret references from the approved [Dispatcher settings](direct-worker.md#install-and-verify-the-first-test-standby) for this environment into the operator shell. Set `DIRECT_CONFIGURATION_VERSION` to the exact version and `DIRECT_DESTINATION_ALIASES` to the JSON array of logical IDs. Keep the Dispatcher group map and credentials off Edge. Do not derive either reference from the local route file.
 
-Staging compares the version and every destination of each enabled route before creating a pod. A route can use any nonempty subset of the approved aliases in its own order. Spelling and case must match. A Pages-only profile needs no WhatsApp route. Server mounts the inspected settings by full Podman secret ID. If the check fails, reconcile the two configurations before staging. This check cannot establish that an alias maps to the intended group or that the live worker has the approved settings. Verify those separately before enabling a source.
+Staging compares the version and every destination of each enabled route before creating a pod. A route can use any nonempty subset of the approved aliases in its own order. Spelling and case must match. A Pages-only profile needs no WhatsApp route. Staging supplies the inspected settings by full Podman secret ID. If the check fails, reconcile the two configurations before staging.
+
+Keep settings unchanged during staging. Podman [resolves the ID](https://github.com/podman-container-tools/podman/blob/3471162efb28760529d852706c493c29245def6d/pkg/specgen/generate/container_create.go) and [copies the data by name](https://github.com/podman-container-tools/podman/blob/3471162efb28760529d852706c493c29245def6d/libpod/container_internal.go) during creation. After creating Server, staging checks the name and ID again without reading the contents. If that final check fails, leave the pod stopped and inspect the partial state privately. Never start it on the strength of the first check alone.
+
+The staging check cannot establish that an alias maps to the intended group or that the live worker has the approved settings. Verify those separately before enabling a source.
 
 The Server reads this file at `/app/appsettings.Production.json` in both environments. That name selects the non-development .NET host. The staging command sets the actual Intelliman environment, endpoints, profile switches, role and loopback listener separately.
 
