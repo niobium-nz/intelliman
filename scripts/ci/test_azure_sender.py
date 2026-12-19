@@ -565,7 +565,7 @@ class SenderTests(unittest.TestCase):
         self.submit.assert_called_once()
         self.assertFalse(self.commands or self.requests)
 
-    def inspect(self, count, *, change=None):
+    def inspect(self, count, *, change=None, paged=False):
         # Use the real routing, host checks and inventory parser with ARM replies only.
         path = SCOPE + sender.RESOURCE + "/revisions"
         name = sender.APP + "--test"
@@ -579,17 +579,28 @@ class SenderTests(unittest.TestCase):
         last = json.loads(json.dumps(first))
         if change:
             change(props, first, inventory, last)
+        url = "https://management.azure.com" + path + "?api-version=" + host.APP_VERSION
+        target = "https://management.azure.com" + replicas + "?api-version=" + host.APP_VERSION
+        replies = [first, inventory, last]
+        expected = [url, target, url]
+        if paged:
+            more = url + "&pageSize=1&skipToken=private%2Fcursor%3D"
+            old = sender.APP + "--old"
+            page = {"value": [{"name": old, "id": path + "/" + old,
+                               "properties": {"active": False, "replicas": 0}}], "nextLink": more}
+            # Put the active revision on page two of both snapshots.
+            replies = [page, first, inventory, page, last]
+            expected = [url, more, target, url, more]
         calls = []
 
         def rest(*args):
             self.assertEqual(args[:4], ("rest", "--method", "get", "--url"))
             calls.append(args[4])
-            return [first, inventory, last][len(calls)-1]
+            return replies[len(calls)-1]
 
         with patch.object(host, "az", side_effect=rest), redirect_stdout(StringIO()) as out:
             activation.run("inspect-sender-replicas", "", None)
-        self.assertEqual(calls, ["https://management.azure.com"+p+"?api-version="+host.APP_VERSION
-                                 for p in [path, replicas, path]])
+        self.assertEqual(calls, expected)
         self.assertIn("Observed TEST sender replicas — "+str(count), out.getvalue())
         for value in (name, "private", DOMAIN, IDENTITY, CLIENT, TENANT):
             self.assertNotIn(value, out.getvalue())
@@ -599,6 +610,20 @@ class SenderTests(unittest.TestCase):
         with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
             self.inspect(0)
             self.inspect(1)
+
+    def test_sender_checks_every_page_before_and_after_the_replica_read(self):
+        with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
+            self.inspect(0, paged=True)
+            self.inspect(1, paged=True)
+
+    def test_later_revision_page_cannot_hide_drift_or_a_draining_replica(self):
+        with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "count changed"):
+                self.inspect(0, paged=True, change=lambda p, a, r, b: b["value"][0]["properties"].update(replicas=1))
+            with self.assertRaisesRegex(RuntimeError, "draining sender revision"):
+                self.inspect(0, paged=True, change=lambda p, a, r, b: a["value"][0]["properties"].update(
+                    active=False, replicas=1))
+        self.assertFalse(self.requests or self.commands or self.inputs)
 
     def test_replica_inspection_rejects_trial_and_configuration_drift(self):
         with self.assertRaises(RuntimeError):

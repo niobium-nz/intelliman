@@ -433,6 +433,10 @@ The workflow checks the deployed configuration, dispatcher identity and dedicate
 
 Record the run link and observed count. In the [completed F03 check](../evidence/core-poc.md#sender-a-recovery-after-automatic-scale-to-zero) the operator opened a fresh login after observing zero and verified that the linked session recovered. Leave the page closed. [F05](../evidence/core-poc.md#f05-live-queue-delivery) required a separate zero observation with no intervening HTTP request.
 
+The [IM-111 inventory reader](../../scripts/ci/azure_test.py) follows revision pages only for the three known TEST Container Apps. The sender first crossed the 20-entry page boundary during IM-106 retirement. A single page can omit an active or draining revision. Every continuation must use the same management endpoint, resource, API version and page size. Duplicate revisions, repeated cursors, incomplete responses or more than 100 pages stop the check. Other inventories, including replica lists and permissions, still require a single page.
+
+If inspection fails, keep the operator page closed. Investigate with management reads and repeat only the inspection after the cause is clear. Never repeat a deployment to resolve an incomplete count.
+
 ### Observe the F06 trial in Azure
 
 > [F06 passed](../evidence/core-poc.md#azure-queue-activation-with-edge-stopped). Both synthetic applications were stopped at [F05 closeout](../evidence/core-poc.md#f05-live-queue-delivery). Do not resume them or resend the fixture to verify the historical result.
