@@ -21,7 +21,7 @@ internal static class Program
             if (args is ["TEST", "sign-in", "storage" or "publisher"] && Console.IsInputRedirected)
             {
                 using CancellationTokenSource signInDeadline = new(TimeSpan.FromSeconds(45));
-                using var handler = IdentityHandler();
+                using var handler = NoRedirectHandler();
                 await EdgeSignIn.CheckAsync(args[2], Console.OpenStandardInput(), handler, signInDeadline.Token);
                 Console.WriteLine("TEST " + args[2] + " sign-in verified");
                 return 0;
@@ -40,7 +40,7 @@ internal static class Program
             TokenCredential credential;
             if (piped)
             {
-                using var handler = IdentityHandler();
+                using var handler = NoRedirectHandler();
                 credential = await EdgeSignIn.StorageAsync(Console.OpenStandardInput(), handler, deadline.Token);
             }
             else
@@ -73,7 +73,7 @@ internal static class Program
         }
     }
 
-    private static HttpClientHandler IdentityHandler() => new()
+    private static HttpClientHandler NoRedirectHandler() => new()
     {
         UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
     };
@@ -87,16 +87,14 @@ internal static class Program
         return new StorageCheck(tables, blobs.GetBlobContainerClient(MediaReference.Container), id);
     }
 
-    internal static HttpClientTransport CreateTransport() => new(new SingleAttemptHandler());
+    internal static HttpClientTransport CreateTransport(HttpMessageHandler? inner = null)
+        => new(new SingleAttemptHandler(inner ?? NoRedirectHandler()));
 
     // A zero Azure retry budget alone does not stop SocketsHttpHandler from replaying
     // a bodyless DELETE on EOF. Use an explicit empty body and no 100-continue handshake.
-    private sealed class SingleAttemptHandler() : DelegatingHandler(new HttpClientHandler
+    private sealed class SingleAttemptHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
-        UseProxy = false, UseCookies = false, AllowAutoRedirect = false
-    })
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Head)
             {
@@ -105,7 +103,15 @@ internal static class Program
                 request.Headers.ExpectContinue = false;
                 request.Content ??= new ByteArrayContent([]);
             }
-            return base.SendAsync(request, token);
+            HttpResponseMessage response = await base.SendAsync(request, token);
+            // The Azure bearer policy can resubmit a request on an authentication
+            // challenge independently of Retry.MaxRetries. Stop below that policy.
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                response.Dispose();
+                throw new InvalidDataException();
+            }
+            return response;
         }
     }
 

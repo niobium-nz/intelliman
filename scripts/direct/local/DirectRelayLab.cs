@@ -359,6 +359,39 @@ public sealed partial class ReaderCaptureTests
         }
     }
 
+    private sealed class StorageChallenge(Guid tenant, HttpMethod method) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            Assert.AreEqual(method, request.Method);
+            Assert.AreEqual("Bearer synthetic", request.Headers.Authorization?.ToString());
+            var response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            response.Headers.TryAddWithoutValidation("WWW-Authenticate",
+                $"Bearer authorization_uri=\"https://login.microsoftonline.com/{tenant:D}/oauth2/authorize\", resource_id=\"https://storage.azure.com\"");
+            return Task.FromResult(response);
+        }
+    }
+
+    private static async Task ChallengeStorageAsync(Azure.Core.TokenCredential credential, Guid tenant, CancellationToken token)
+    {
+        foreach (var method in new[] { HttpMethod.Put, HttpMethod.Delete })
+        {
+            using var challenge = new StorageChallenge(tenant, method);
+            using var transport = EdgeStorageCheck.Program.CreateTransport(challenge);
+            BlobServiceClient client = new(new Uri("https://intellimanstdtest.blob.core.windows.net"), credential,
+                new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+            var blob = client.GetBlobContainerClient(MediaReference.Container).GetBlobClient("TEST_EDGE_probe/probe");
+            Task Attempt() => method == HttpMethod.Put
+                ? blob.UploadAsync(BinaryData.FromBytes(new byte[32]), cancellationToken: token)
+                : blob.DeleteAsync(cancellationToken: token);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(Attempt);
+            Assert.AreEqual(1, challenge.Calls, method.Method);
+        }
+    }
+
     private static async Task InspectWithStorageCredentialAsync(CancellationToken cancellation)
     {
         Guid tenant = Guid.NewGuid();
@@ -385,6 +418,7 @@ public sealed partial class ReaderCaptureTests
         Assert.AreEqual(3, fixture.Calls);
         Assert.ThrowsExactly<InvalidDataException>(() =>
             credential.GetToken(new Azure.Core.TokenRequestContext(["https://servicebus.azure.net/.default"]), cancellation));
+        await ChallengeStorageAsync(credential, tenant, cancellation);
         Assert.IsTrue(identity.Matched);
         Assert.AreEqual(1, identity.Calls);
     }
