@@ -68,6 +68,11 @@ jobs:
             --export-azure-model "$root/hosting" --environment PROD \
             --prefix intelliman --location westus2 --include-prod-hosting
           "$root/bicep" build "$root/hosting/intelliman-prod-hosting.bicep" --no-restore
+          dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+            --export-azure-model "$root/federation" --environment TEST \
+            --prefix intelliman --location westus2 --include-edge-federation
+          "$root/bicep" build "$root/federation/intelliman-edge-federation.bicep" --no-restore
+          python3 -B -E -s scripts/ci/check_federation_model.py "$root/federation"
           python3 -I -B scripts/ci/check_direct_model.py "$root"
           python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
       - name: Check the Linux Server image with external networking disabled
