@@ -1,10 +1,7 @@
 """IM-111 (#17). Inspect the first Direct cutover's TEST prerequisites using ARM reads only."""
-import json
 import os
-import re
 import sys
 from typing import NamedTuple
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import azure_activation as activation
@@ -16,14 +13,12 @@ import azure_state as state
 import azure_test as host
 import azure_worker as worker
 from azure_test import require
-from check_worker_parameters import unique
+from check_worker_parameters import AUDIENCE, PURPOSES, expected_trust
 
 TABLE_WRITER = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
 BLOB_WRITER = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
 BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
 BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
-AUDIENCE = "api://AzureADTokenExchange"
-PURPOSES = ("storage", "publisher")
 ISOLATED = "No other visible built-in bus data grants on dispatch queue"
 RESTRICTED = "Named principals restricted to expected TEST assignments"
 
@@ -49,28 +44,6 @@ def grants(scope):
         "edgeObservations": Grant("storage", tables + observations, TABLE_WRITER, f"Edge access on {observations}"),
         "edgeProgress": Grant("storage", tables + progress, TABLE_WRITER, f"Edge access on {progress}"),
     }
-
-
-def expected_trust(raw):
-    if not raw:
-        return {}
-    settings = json.loads(raw, object_pairs_hook=unique)
-    require(isinstance(settings, dict) and set(settings) == set(PURPOSES), "Unexpected federation settings.")
-    for value in settings.values():
-        require(isinstance(value, dict) and set(value) == {"issuer", "subject"}
-                and all(isinstance(v, str) and 1 <= len(v) <= 600 and v.isprintable()
-                        and v == v.strip() and "*" not in v for v in value.values()),
-                "Invalid issuer or subject.")
-        issuer = value["issuer"]
-        url = urlsplit(issuer)
-        require(url.scheme == "https" and url.hostname and not any(c in issuer for c in "?#\\ ")
-                and not re.search(r"%(?![0-9a-fA-F]{2})", issuer)
-                and ("[" not in url.netloc or re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", url.netloc))
-                and not url.netloc.endswith(":") and url.port != 0
-                and url.username is None and url.password is None, "Invalid issuer.")
-    require(settings["storage"]["subject"] != settings["publisher"]["subject"],
-            "Edge workload subjects must be distinct.")
-    return settings
 
 
 def identity_paths(scope):

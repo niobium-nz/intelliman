@@ -3,7 +3,10 @@ import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
+AUDIENCE = "api://AzureADTokenExchange"
+PURPOSES = ("storage", "publisher")
 FIELDS = {"mode", "guardKey", "operatorKey", "configurationVersion",
           "serverDigest", "destinationAliases", "destinationGroups"}
 
@@ -19,6 +22,33 @@ def unique(items):
         require(name not in result, "duplicate JSON field")
         result[name] = value
     return result
+
+
+def expected_trust(raw):
+    """Parse the same approved binding pair for ARM inspection and host projection."""
+    def check_binding(ok, reason):
+        if not ok:
+            raise RuntimeError(reason)
+
+    if not raw:
+        return {}
+    settings = json.loads(raw, object_pairs_hook=unique)
+    check_binding(isinstance(settings, dict) and set(settings) == set(PURPOSES), "Unexpected federation settings.")
+    for value in settings.values():
+        check_binding(isinstance(value, dict) and set(value) == {"issuer", "subject"}
+                      and all(isinstance(v, str) and 1 <= len(v) <= 600 and v.isprintable()
+                              and v == v.strip() and "*" not in v for v in value.values()),
+                      "Invalid issuer or subject.")
+        issuer = value["issuer"]
+        url = urlsplit(issuer)
+        check_binding(url.scheme == "https" and url.hostname and not any(c in issuer for c in "?#\\ ")
+                      and not re.search(r"%(?![0-9a-fA-F]{2})", issuer)
+                      and ("[" not in url.netloc or re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", url.netloc))
+                      and not url.netloc.endswith(":") and url.port != 0
+                      and url.username is None and url.password is None, "Invalid issuer.")
+    check_binding(settings["storage"]["subject"] != settings["publisher"]["subject"],
+                  "Edge workload subjects must be distinct.")
+    return settings
 
 
 def matches(pattern, value):
