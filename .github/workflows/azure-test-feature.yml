@@ -1,0 +1,90 @@
+name: Verify Azure TEST after feature CI
+run-name: TEST for feature run ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows: [Intelliman verification]
+    types: [completed]
+    branches: ['feature/**']
+
+permissions: {}
+
+jobs:
+  source:
+    name: Match the completed feature push to its verification run
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.receipt.outputs.commit }}
+    steps:
+      - name: Verify the source without downloading feature content
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[1-9][0-9]*$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ && "$HEAD" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD" --arg run "$RUN" --arg attempt "$ATTEMPT" '
+              .repository.full_name == $repo and .head_repository.full_name == $repo and
+              (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and
+              .path == ".github/workflows/verify.yml" and .event == "push" and
+              (.head_branch | startswith("feature/")) and .head_sha == $sha and
+              .status == "completed" and .conclusion == "success"' >/dev/null
+          echo "commit=$HEAD" >> "$GITHUB_OUTPUT"
+          echo "[Feature verification](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT) passed on \`$HEAD\`." >> "$GITHUB_STEP_SUMMARY"
+
+  inventory:
+    name: Check the Direct TEST services from protected main
+    needs: source
+    if: >-
+      needs.source.result == 'success' && needs.source.outputs.commit == github.event.workflow_run.head_sha &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment:
+      name: test
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+    steps:
+      # github.sha is protected main for workflow_run. Never use the feature ref, artifact or cache.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Confirm the trusted checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Sign in to TEST with GitHub OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Verify the existing TEST resources without opening a session
+        env:
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          AZURE_RESOURCE_PREFIX: intelliman
+          FEATURE_SHA: ${{ needs.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_feature.py | tee -a "$GITHUB_STEP_SUMMARY"
