@@ -79,7 +79,7 @@ def check_activation(config, scale, mode, identity):
     custom = rule["custom"]
     require(isinstance(dapr, dict) and dapr.get("enabled") is True and dapr["appId"] == sender.APP
             and dapr["appProtocol"] == "http" and dapr["appPort"] == 8080
-            and rule["name"] == "queue" and not rule.get("http") and not rule.get("tcp")
+            and rule["name"] == "queue" and all(rule.get(k) is None for k in ("http", "tcp", "azureQueue"))
             and custom["type"] == "azure-servicebus"
             and custom["identity"].lower() == identity.lower() and not custom.get("auth")
             and custom["metadata"] == dict(namespace="intelliman-sb-test",
@@ -109,6 +109,7 @@ def inspect_release(result, scope, mode, image, vendor, script):
         ingress.get("external") is False and not ingress.get("targetPort") and not ingress.get("fqdn")
         and not ingress.get("exposedPort") and not ingress.get("additionalPortMappings")
         and not ingress.get("customDomains"))), "Unexpected preview ingress or revision policy.")
+    require(config.get("identitySettings") in (None, []), "Unexpected identity lifecycle override.")
     require(not config.get("registries") and not any(item.get("keyVaultUrl") for item in config["secrets"])
             and sorted(item["name"] for item in config["secrets"]) == ["destination-0", "guard-key", "operator-key"],
             "Unexpected TEST release secret inventory.")
