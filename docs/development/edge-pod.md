@@ -74,6 +74,26 @@ Set `INTELLIMAN_EDGE_IDENTITY_ROOT` to a trusted, absolute, canonical path on a 
 3. Refresh before expiry by atomically renaming a prepared replacement file onto `token` on the same filesystem. Preserve the directories, UID and mode. Each process sees just its own directory mounted read-only at `/run/intelliman-identity`. The SDK can reopen the path on refresh. Replacing a whole directory would leave the existing bind mount pointing at the old directory.
 4. Each container gets its own `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE`. The Server constrains [Azure.Identity](https://learn.microsoft.com/en-us/dotnet/azure/sdk/authentication/credential-chains) to `WorkloadIdentityCredential`. The Dapr component selects only `workloadidentity`. Staging no longer consumes `bus-key` or `storage-key`. It checks file metadata without reading the assertions. Verify actual token exchange, renewal and scoped access separately before activating an approved source.
 
+### Install or refresh a TEST assertion
+
+Use the [projection command](../../scripts/direct/edge/project_identity.py) on the native Linux amd64 host as the same rootless Podman user. It needs Python 3.11 or later, [OpenSSL 3](https://docs.openssl.org/3.5/man1/openssl-dgst/) and [`renameat2` with `RENAME_NOREPLACE`](https://man7.org/linux/man-pages/man2/rename.2.html) in libc and on the runtime filesystem. Keep the host clock synchronized.
+
+Before the first installation, create both empty leaf directories as above. Place these three regular, single-link files directly inside the private `intelliman-edge-test` parent, outside both mounts. The same host user must own them with mode `0400` or `0600`.
+
+- `bindings.json` contains the approved storage and publisher pair used for the [private binding check](deployment-inputs.md#check-private-edge-bindings).
+- `storage.pem` and `publisher.pem` each contain one independently verified issuer RSA public key in PEM format (`BEGIN PUBLIC KEY`). Confirm each key with the approved issuer before installation or rollover. Never accept keys from a submitted assertion. Keep private signing keys off this path.
+
+Configure the trusted issuer to invoke each command below separately, feeding one fresh compact RS256 assertion through a private pipe to standard input. Allow at most 32 KiB plus an optional final LF. Keep values out of arguments, environment variables, terminal input and logs.
+
+```sh
+python3 -I -B scripts/direct/edge/project_identity.py TEST storage install
+python3 -I -B scripts/direct/edge/project_identity.py TEST publisher install
+```
+
+The command verifies the signature, exact issuer and subject, single Azure exchange audience, integer issuance and expiry times, and any not-before time. It installs `storage/token` for Server or `bus/token` for Dapr with namespace ownership `1654:1654` and mode `0400`. Installation requires an empty leaf. The host keeps the issuance time as the file modification time.
+
+Schedule the same invocations with `refresh` in place of `install` well before expiry. Serialize both roles. The command takes a nonblocking lock on the private parent and swaps only the selected file after checking that its issuance time is strictly newer, by at least one second. Preserve the modification times and mount directories. On failure, inspect ownership, mode and modification time privately before taking further action. A failure after rename can leave the new file installed. Stop the affected workload if renewal cannot be confirmed in time. The issuer owns scheduling and key rollover. The command works offline and cannot confirm Azure exchange or SDK renewal.
+
 ## Verify TEST Edge storage
 
 Use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
@@ -127,7 +147,7 @@ The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises 
 
 The first step requires a GitHub-hosted runner before checkout or installation. The runner builds [Podman 6.2.1](https://github.com/podman-container-tools/podman/tree/3471162efb28760529d852706c493c29245def6d) using the upstream vendored dependencies. It installs the binary at the packaged Podman path on the disposable VM, leaves the host security policy in force and runs all Podman commands as the unprivileged runner. Keep the `nocreate` protection on the reader volume. A missing volume must stop staging before any attempt to use new authentication storage.
 
-The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. The first phase checks the normal network configuration. It requires a stale version and a case-mismatched destination to stop staging without creating a pod. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. All three remain stopped. The runner removes the inspected fixtures by ID between profiles.
+The check verifies that both Podman storage paths point into a private temporary directory. It starts with an empty rootless store and creates synthetic secrets only. The fixture installs two assertions signed by disposable test keys through the same projection command used by the host. The first phase checks the normal network configuration. It requires a stale version and a case-mismatched destination to stop staging without creating a pod. It inspects the Pages pod before fetching the reader image. Next it stages a reader pod and a combined pod using one disposable volume. All three remain stopped. The runner removes the inspected fixtures by ID between profiles.
 
 ### Offline pod rehearsal
 
@@ -136,7 +156,7 @@ The second phase builds separate TEST pods with Podman networking set to `none`.
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version and an empty session list. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
 3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable because the empty runtime has no session. In each, run the [private status command](reader-capture.md#control-an-existing-reader-session) inside Server and require `Missing`. Confirm WAHA still has no sessions. The rehearsal never requests a session change.
-4. Replace the two synthetic files independently. Confirm both processes can read each new marker and neither can write its file. This verifies file visibility during rotation. It does not test token exchange or SDK cache refresh.
+4. Refresh each signed assertion twice through the host command. After every refresh, reject an assertion from the wrong workload. Confirm both processes can read their latest assertion and neither can write its file. This verifies file visibility during rotation. It does not test token exchange or SDK cache refresh.
 5. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
 
 The rehearsal has no login, session creation, external network, provider access or message operation. The marker verifies the volume path across recreation. Real login persistence, data access and delivery require separate evidence.
@@ -154,4 +174,4 @@ For an approved window, use the matching environment and follow this order.
 
 For shutdown, quiesce the reader session first and confirm that outstanding webhook requests have finished. Stop the reader container while Server is still available. For Page polling, choose a quiet interval after a completed poll. Stop Server gracefully with Dapr running until Server exits. Stop Dapr last. Preserve the reader volume. Check the queue, Table observations, media and receiving outcome before restarting after any ambiguous handoff. Never automatically replay a source. For a release or secret change, stop and reconcile the old pod before creating its replacement. Keep the previous image digest and configuration version together for rollback.
 
-Run `python3 -B -m unittest discover -s scripts/ci -p test_edge_staging.py` to check command construction and failure paths without contacting a provider. These tests do not start Podman or prove a deployed delivery.
+Run `python3 -B -m unittest discover -s scripts/ci -p 'test_edge_*.py'` to check command construction, signed assertion handling and failure paths without contacting a provider. These tests do not start Podman or prove a deployed delivery.

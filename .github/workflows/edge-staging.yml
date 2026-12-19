@@ -10,6 +10,8 @@ on:
       - scripts/ci/direct-release.json
       - scripts/ci/check_worker_parameters.py
       - scripts/ci/native_edge.py
+      - scripts/ci/edge_assertion_fixture.py
+      - scripts/ci/test_edge_projection.py
       - scripts/ci/test_edge_staging.py
       - scripts/ci/test_native_edge.py
 

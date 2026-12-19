@@ -61,9 +61,9 @@ class NativeEdgeTests(unittest.TestCase):
                                ("dapr", "bridge")):
                 host = self.rows[probe.POD + "-" + role]["HostConfig"]
                 with self.subTest(role=role), patch.dict(host, NetworkMode=mode), self.assertRaises(RuntimeError):
-                    probe.exercise(None, "both", "before", "synthetic", "marker")
+                    probe.exercise(None, "both", "before", "synthetic", "marker", None)
             with self.assertRaisesRegex(RuntimeError, "volume replacement"):
-                probe.exercise(None, "both", "missing", "synthetic", "marker")
+                probe.exercise(None, "both", "missing", "synthetic", "marker", None)
             cli.assert_not_called()
 
     def test_unconfirmed_start_is_not_repeated(self):
@@ -71,7 +71,7 @@ class NativeEdgeTests(unittest.TestCase):
         with patch.object(probe.edge, "stage") as stage, patch.object(probe, "podman",
                 side_effect=subprocess.TimeoutExpired("start", 1)) as cli:
             with self.assertRaises(subprocess.TimeoutExpired):
-                probe.exercise(None, "both", "before", "synthetic", "marker")
+                probe.exercise(None, "both", "before", "synthetic", "marker", None)
             stage.assert_called_once_with("TEST", "both", probe.IMAGE, None, offline=True)
             cli.assert_called_once_with("start", "2" * 64)
 

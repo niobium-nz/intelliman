@@ -19,6 +19,10 @@ SPEC = importlib.util.spec_from_file_location("stage_edge", SOURCE)
 edge = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(edge)
 
+FIXTURE = importlib.util.spec_from_file_location("edge_assertion_fixture", Path(__file__).with_name("edge_assertion_fixture.py"))
+issuer = importlib.util.module_from_spec(FIXTURE)
+FIXTURE.loader.exec_module(issuer)
+
 IMAGE, SERVER_ID = edge.release()
 READER_ID = "1cc6e7c1937ff11eb3358d9eccfdabe25eacad4952117f16937bb21536a700a1"
 POD = "intelliman-edge-test"
@@ -215,32 +219,30 @@ def check_volume(container, marker, first):
     """, "volume", marker, "first" if first else "again")
 
 
-def project_marker(purpose):
-    # Only called in the disposable hosted runner's private fixture directory.
-    folder = edge.identity_dir(POD, purpose)
-    value = "synthetic-" + purpose + "-" + secrets.token_hex(16)
-    temporary = folder / ".next"
-    with temporary.open("x", encoding="ascii") as stream:
-        stream.write(value)
-    temporary.chmod(0o400)
-    podman("unshare", "chown", "1654:1654", str(temporary))
-    temporary.replace(folder / "token")
-    return value
+def project_assertion(purpose, operation, data, expected=0):
+    result = subprocess.run([sys.executable, "-I", "-B", str(SOURCE.with_name("project_identity.py")),
+                             "TEST", purpose, operation], input=data, capture_output=True, timeout=90)
+    require(result.returncode == expected and data not in result.stdout + result.stderr,
+            "Unexpected TEST assertion projection.")
 
 
-def check_rotation(ids):
-    for role, purpose in (("dapr", "bus"), ("server", "storage")):
+def check_rotation(ids, signer):
+    for role, purpose in (("dapr", "publisher"), ("server", "storage")):
+        other = "publisher" if purpose == "storage" else "storage"
         for _ in range(2):
-            marker = project_marker(purpose)
+            marker = signer.issue(purpose)
+            project_assertion(purpose, "refresh", marker)
+            project_assertion(purpose, "refresh", signer.issue(other), expected=2)
             podman("exec", "-i", ids[role], "bash", "-ec", """
                 IFS= read -r expected
                 test ! -w "$AZURE_FEDERATED_TOKEN_FILE"
                 test "$(<"$AZURE_FEDERATED_TOKEN_FILE")" = "$expected"
-            """, data=marker + "\n")
-    print("PASS - isolated identity files rotated in place for Dapr and Server.", flush=True)
+            """, data=marker.decode("ascii") + "\n")
+    edge.check_identities(POD)
+    print("PASS - signed TEST assertions rotated for Dapr and Server, swapped inputs rejected.", flush=True)
 
 
-def exercise(binary, profile, created, key, marker):
+def exercise(binary, profile, created, key, marker, signer):
     print(f"Checking offline TEST {profile} startup.", flush=True)
     edge.stage("TEST", profile, IMAGE, binary, offline=True)
     owner = check_profile(profile)
@@ -256,7 +258,7 @@ def exercise(binary, profile, created, key, marker):
             check_volume(container, marker, profile == "reader")
         else:
             wait_ready(container, role, lambda: get(container, 8080, "alive")[0] == 200)
-    check_rotation(ids)
+    check_rotation(ids, signer)
     server = ids["server"]
     reader = "reader" in ids
     require(get(server, 8080, "health")[0] == (503 if reader else 200)
@@ -306,7 +308,11 @@ def fixtures(binary):
         folder = edge.identity_dir(POD, purpose)
         folder.mkdir()
         folder.chmod(0o711)
-        project_marker(purpose)
+    signer = issuer.DisposableIssuer(parent)
+    for purpose in ("storage", "publisher"):
+        project_assertion(purpose, "install", signer.issue(purpose))
+    edge.check_identities(POD)
+    print("PASS - installed both signed TEST assertions with mapped ownership.", flush=True)
     print("Preparing the Server image and synthetic settings.", flush=True)
     podman("pull", IMAGE)
     install_secrets(["storage-tenant", "storage-client", "bus-tenant", "bus-client", "pages-key"],
@@ -346,7 +352,7 @@ def fixtures(binary):
     print("PASS - no service started in any staged networked pod.", flush=True)
     marker = secrets.token_hex(16)
     for profile in ("pages", "reader", "both"):
-        exercise(binary, profile, created, key, marker)
+        exercise(binary, profile, created, key, marker, signer)
     print("PASS - isolated volume reuse and exclusive ownership. No account or external connection.")
 
 

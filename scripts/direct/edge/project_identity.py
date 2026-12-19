@@ -1,0 +1,162 @@
+"""IM-111 (#17). Install or renew one TEST assertion from a trusted local issuer."""
+import base64
+import ctypes
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+
+SPEC = importlib.util.spec_from_file_location("stage_edge", Path(__file__).with_name("stage_edge.py"))
+edge = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(edge)
+
+POD = "intelliman-edge-test"
+LIMIT = 32768
+require = edge.bindings.require
+
+
+def private_input(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) in (0o400, 0o600), "Unprotected configuration.")
+        data = stream.read(LIMIT + 1)
+        require(0 < len(data) <= LIMIT, "Invalid configuration size.")
+        return data
+
+
+def decode(segment):
+    require(re.fullmatch(rb"[A-Za-z0-9_-]+", segment), "Invalid assertion encoding.")
+    data = base64.urlsafe_b64decode(segment + b"=" * (-len(segment) % 4))
+    require(base64.urlsafe_b64encode(data).rstrip(b"=") == segment, "Noncanonical encoding.")
+    return data
+
+
+def verify(token, binding, public_key, scratch):
+    header, payload, signature = token.split(b".")
+    # The issuer, verification key and algorithm are chosen by the host.
+    # Never follow a URL or select another key from token metadata.
+    options = json.loads(decode(header).decode("utf-8"), object_pairs_hook=edge.bindings.unique)
+    require(isinstance(options, dict) and options.get("alg") == "RS256"
+            and not {"crit", "b64", "jku", "jwk", "x5u"}.intersection(options), "Unsupported signature.")
+    require(public_key.startswith(b"-----BEGIN PUBLIC KEY-----")
+            and public_key.strip().endswith(b"-----END PUBLIC KEY-----")
+            and public_key.count(b"-----BEGIN ") == 1, "Expected one public key.")
+    key = scratch / "issuer.pem"
+    key.write_bytes(public_key)
+    sig = scratch / "signature"
+    sig.write_bytes(decode(signature))
+    subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key), "-sigopt", "rsa_padding_mode:pkcs1",
+                    "-signature", str(sig)], input=header + b"." + payload,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
+    claims = json.loads(decode(payload).decode("utf-8"), object_pairs_hook=edge.bindings.unique)
+    audience = edge.bindings.AUDIENCE
+    require(isinstance(claims, dict) and claims.get("iss") == binding["issuer"]
+            and claims.get("sub") == binding["subject"] and claims.get("aud") in (audience, [audience]),
+            "Wrong workload.")
+    issued, start, expires = claims.get("iat"), claims.get("nbf", 0), claims.get("exp")
+    require(all(type(v) is int for v in (issued, start, expires))
+            and 0 < issued <= time.time() < expires and 0 <= start <= time.time(), "Invalid lifetime.")
+    return issued, expires
+
+
+def mapped(path):
+    require(edge.podman("unshare", "stat", "-c", "%u:%g:%a", str(path)) == "1654:1654:400",
+            "Incorrect identity file ownership.")
+
+
+def current(folder, operation):
+    target = folder / "token"
+    entries = list(folder.iterdir())
+    if operation == "install":
+        require(not entries, "Install requires an empty directory.")
+        return None
+    require(operation == "refresh" and entries == [target], "Refresh requires an existing assertion.")
+    item = target.lstat()
+    require(stat.S_ISREG(item.st_mode) and item.st_nlink == 1 and 0 < item.st_size <= LIMIT,
+            "Unexpected current file.")
+    mapped(target)
+    return item.st_dev, item.st_ino, item.st_mtime_ns, item.st_ctime_ns
+
+
+def install(candidate, target):
+    # Linux renameat2(RENAME_NOREPLACE) fails atomically if another installer
+    # won the race. A hard link to a mapped UID file can be rejected by Linux.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    cwd, no_replace = -100, 1
+    if rename(cwd, os.fsencode(candidate), cwd, os.fsencode(target), no_replace) != 0:
+        raise OSError(ctypes.get_errno(), "Cannot install assertion.")
+
+
+def project(purpose, operation, token):
+    folders = edge.identity_directories(POD)
+    folder = edge.identity_dir(POD, {"storage": "storage", "publisher": "bus"}[purpose])
+    require(folder in folders, "Unexpected workload directory.")
+    original = folder.stat()
+    parent = folder.parent
+    target = folder / "token"
+    lock = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        previous = current(folder, operation)
+        bindings = private_input(parent / "bindings.json")
+        expected = edge.bindings.expected_trust(bindings.decode("utf-8"))
+        public_key = private_input(parent / (purpose + ".pem"))
+        # Never stage a partial assertion inside a mounted directory.
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            scratch = Path(tmp)
+            issued, expires = verify(token, expected[purpose], public_key, scratch)
+            # Preserve issuance time as mtime. A delayed refresh must not undo a newer assertion.
+            require(previous is None or issued * 10**9 > previous[2], "Stale refresh.")
+            candidate = scratch / "assertion"
+            with candidate.open("xb") as stream:
+                stream.write(token)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o400)
+                os.utime(stream.fileno(), times=(issued, issued))
+                os.fsync(stream.fileno())
+            edge.podman("unshare", "chown", "1654:1654", str(candidate))
+            mapped(candidate)
+            require(folder in edge.identity_directories(POD) and os.path.samestat(original, folder.stat())
+                    and private_input(parent / "bindings.json") == bindings
+                    and private_input(parent / (purpose + ".pem")) == public_key
+                    and current(folder, operation) == previous and issued <= time.time() < expires,
+                    "Projection changed or expired during preparation.")
+            if previous is None:
+                install(candidate, target)
+            else:
+                os.replace(candidate, target)
+            mapped(target)
+    finally:
+        os.close(lock)
+
+
+def main(args, stream):
+    try:
+        require(len(args) == 3 and args[0] == "TEST" and args[1] in edge.bindings.PURPOSES
+                and args[2] in ("install", "refresh") and not stream.isatty(), "Invalid request.")
+        require(os.getuid() != 0 and edge.podman("info", "--format",
+                "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") == "true linux amd64",
+                "Use local rootless Podman.")
+        token = stream.read(LIMIT + 2).removesuffix(b"\n")
+        require(0 < len(token) <= LIMIT, "Invalid input size.")
+        project(args[1], args[2], token)
+        print("TEST", args[1], "assertion projected. Azure exchange unverified.")
+        return 0
+    except Exception:
+        print("STOP - TEST projection not confirmed. Inspect file metadata privately before any further action.",
+              file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:], sys.stdin.buffer))
