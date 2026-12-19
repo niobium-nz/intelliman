@@ -272,15 +272,20 @@ class EdgeStagingTests(unittest.TestCase):
         self.run.return_value.stdout = "false linux amd64"
         with self.assertRaises(ValueError):
             self.stage()
-        for missing in ("volume", "image", "secret"):
+        for resource, operation, target in [
+            ("image", "inspect", IMAGE),
+            ("volume", "exists", "intelliman-edge-test-reader-auth"),
+            ("image", "exists", edge.WAHA),
+            ("secret", "exists", "intelliman-edge-test-settings"),
+        ]:
             def call(command, **kwargs):
-                if command[2] == missing:
+                if command[2:4] == [resource, operation] and command[-1] == target:
                     raise subprocess.CalledProcessError(1, command)
                 return self.response(command)
 
             self.run.reset_mock()
             self.run.side_effect = call
-            with self.assertRaises(subprocess.CalledProcessError):
+            with self.subTest(missing=target), self.assertRaises(subprocess.CalledProcessError):
                 self.stage(profile="both")
             self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
 

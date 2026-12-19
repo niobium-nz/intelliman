@@ -9,6 +9,7 @@ on:
       - scripts/direct/edge/**
       - scripts/ci/direct-release.json
       - scripts/ci/native_edge.py
+      - scripts/ci/test_edge_staging.py
       - scripts/ci/test_native_edge.py
 
 permissions:
