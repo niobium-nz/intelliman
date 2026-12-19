@@ -69,6 +69,17 @@ On protected main, choose `inspect-release` in the same workflow and leave the q
 
 All three modes have a maximum of one replica. The inspection makes no deployment, starts no session and submits no messages.
 
+## Remove TEST ingress before the first deployment
+
+Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on protected main for these steps. Leave the queue run blank. Keep the operator browser closed. The [resolver check](../../scripts/ci/azure_resolver.py) uses management reads without waking the application or opening the session store.
+
+1. Run `inspect-resolver`. It checks the dedicated account and share, the original resolver image, supervisor, secret references and the template of the active revision. It reports ingress and the replica count. A successful inspection can still show an attached endpoint or one replica. Wait for automatic scale-down before a change.
+2. Complete the [account trial](apphost.md#verify-the-published-waha-client-with-sender-a) and [Direct foundation](direct-storage.md). Confirm [TEST access](deployment-inputs.md#inspect-access-before-the-first-direct-cutover), including actual workload access. For an authorized switch, choose `detach-resolver` once. Both [#12](https://github.com/niobium-nz/intelliman/issues/12) and [#13](https://github.com/niobium-nz/intelliman/issues/13) must be completed on GitHub. The job checks the published image, all three plans, scoped grants and federation, the paused consumers and empty queues. It checks current main and the idle attached resolver again before requesting only the removal of ingress.
+3. Run `inspect-resolver` independently after the change. Require **ingress absent** and **Replicas 0**. Keep the worker undeployed until that result is clear. A failed or interrupted change requires the same read-only inspection. Never repeat the write to find out whether it worked.
+4. To cancel before replacing the resolver, verify that the original resolver is detached and idle. The existing `restore-offline-worker` operation restores the resolver's HTTPS endpoint with the queue run blank. Check for attached ingress and zero replicas again. This recovery applies only to the original resolver. It cannot roll back an installed Direct worker.
+
+Neither resolver operation installs a worker, starts a session, changes permissions or publishes a command.
+
 ## Check real inputs offline
 
 Use the [local validator](../../scripts/ci/check_worker_parameters.py) on the private deployment host. Supply the desired mode, independently verified image reference and matching Edge configuration version. Feed a private JSON object through standard input. It must contain exactly the seven [worker template](../../src/Intelliman.AppHost/DirectWorker.bicep) parameters listed below. Use a single `value` field per entry, as in `{"mode":{"value":"standby"}}`. Supply no outer template envelope. Keep the input below 64 KiB and out of logs, command arguments, CI and source control.

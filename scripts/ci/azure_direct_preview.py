@@ -150,10 +150,10 @@ def candidate():
 
 def run(directory):
     operation = os.environ.get("OPERATION")
-    require(operation in ("validate-direct", "inspect-release") and not os.environ.get("QUEUE_RUN"),
+    require(operation in ("validate-direct", "inspect-release", "detach-resolver") and not os.environ.get("QUEUE_RUN"),
             "Expected Direct validation with no queue run.")
     image = candidate()
-    release = operation == "inspect-release"
+    release = operation != "validate-direct"
     path = host.template(directory, TEMPLATE)
     model = json.loads(Path(path).read_bytes())["variables"] if release else None
     scope = host.checked_scope()
@@ -187,7 +187,7 @@ def run(directory):
                 if release:
                     inspect_release(result, scope, mode, image, model["vendor"], model["script"])
     require(snapshot(scope) == before, "TEST sender revision changed during validation.")
-    if release:
+    if operation == "inspect-release":
         print("Inspection only. Before any cutover, detach and verify absent ingress on the live resource.")
     print("PASS - existing mount verified. Only Dapr component and sender would change. Revision unchanged at zero.")
 

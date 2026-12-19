@@ -126,7 +126,10 @@ def baseline(scope):
 def inspect():
     require(os.environ.get("OPERATION") == "inspect-direct-access" and not os.getenv("TRIAL")
             and not os.getenv("WINDOW_START"), "Use inspection with blank trial and window.")
-    expected = expected_trust(os.environ.pop("EDGE_FEDERATION", ""))
+    return inspect_access(expected_trust(os.environ.pop("EDGE_FEDERATION", "")))
+
+
+def inspect_access(expected):
     if not expected:
         print("No expected federation configured. Both Edge trust checks will remain blocked.")
     scope = host.checked_scope()

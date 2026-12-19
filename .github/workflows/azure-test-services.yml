@@ -16,6 +16,8 @@ on:
           - check-state
           - validate-direct
           - inspect-release
+          - inspect-resolver
+          - detach-resolver
           - validate-state
           - provision-state
           - validate-hosting
@@ -106,7 +108,7 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
+          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release || "$OPERATION" == *-resolver ]]; then
             options=(--include-direct-worker)
             templates=(direct)
           elif [[ "$OPERATION" == *-identities ]]; then
@@ -141,7 +143,9 @@ jobs:
 
   release:
     name: Inspect the published TEST image without Azure access
-    if: inputs.operation == 'inspect-release' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: >-
+      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver') &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -186,13 +190,14 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.export.result == 'success' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      ((inputs.operation == 'inspect-release' && needs.release.result == 'success') ||
-       (inputs.operation != 'inspect-release' && needs.release.result == 'skipped')) }}
+      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver') && needs.release.result == 'success') ||
+       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 40
     permissions:
       contents: read
+      issues: read
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -233,8 +238,24 @@ jobs:
             python3 -B -E -s -u scripts/ci/azure_direct.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           python3 -B -E -s -u scripts/ci/azure_sender.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Inspect or detach the idle TEST resolver
+        if: inputs.operation == 'inspect-resolver' || inputs.operation == 'detach-resolver'
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OPERATION: ${{ inputs.operation }}
+          EDGE_FEDERATION: ${{ inputs.operation == 'detach-resolver' && secrets.EDGE_FEDERATION || '' }}
+          GH_TOKEN: ${{ inputs.operation == 'detach-resolver' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_resolver.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
-        if: ${{ !endsWith(inputs.operation, '-sender') }}
+        if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') }}
         env:
           ATTEMPT: ${{ github.run_attempt }}
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}
