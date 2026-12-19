@@ -195,6 +195,13 @@ def check_reader(container, key):
     return True
 
 
+def check_private_status(server):
+    # Exercise the release entry point and injected credential without pairing or starting a session.
+    status = podman("exec", server, "timeout", "15", "dotnet", "/app/Intelliman.Server.dll",
+                    "--reader-session", "TEST", "status")
+    require(status == "Reader status Missing.", "Unexpected private reader status.")
+
+
 def check_volume(container, marker, first):
     # A second lock attempt must lose to the reader process. The marker is not a credential.
     podman("exec", container, "sh", "-ec", """
@@ -258,7 +265,9 @@ def exercise(binary, profile, created, key, marker):
             and get(server, 8080, "events/whatsapp/reader")[0] == (405 if reader else 404)
             and check_dapr(server), "Unexpected Edge or Dapr state.")
     if reader:
+        check_private_status(server)
         check_reader(ids["reader"], key)
+        print("PASS - private reader status confirmed an empty session store.", flush=True)
     for role in ("reader", "server", "dapr"):
         if role in ids:
             podman("stop", "--time", "15", ids[role])

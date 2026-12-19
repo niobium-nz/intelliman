@@ -96,6 +96,16 @@ class NativeEdgeTests(unittest.TestCase):
             with patch.dict(metadata, change), patch.object(probe, "get", return_value=(200, json.dumps(metadata))):
                 self.assertFalse(probe.check_dapr("fixture"))
 
+    def test_private_command_only_reads_the_absent_test_session(self):
+        with patch.object(probe, "podman", return_value="Reader status Missing.") as cli:
+            probe.check_private_status("fixture")
+            cli.assert_called_once_with("exec", "fixture", "timeout", "15", "dotnet",
+                                        "/app/Intelliman.Server.dll", "--reader-session", "TEST", "status")
+            for wrong in ("", "Reader status Working.", "Reader status Stopped.", "Reader status Missing.\nextra"):
+                cli.return_value = wrong
+                with self.assertRaisesRegex(RuntimeError, "Unexpected private reader status"):
+                    probe.check_private_status("fixture")
+
     def test_reader_requires_empty_session_list_and_key_passed_on_stdin(self):
         with patch.object(probe, "podman", return_value="unexpected") as cli:
             with self.assertRaisesRegex(RuntimeError, "Unexpected reader"):
