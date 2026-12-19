@@ -3,6 +3,7 @@ import sys
 
 
 EXPECTED = (
+    b"PASS Edge storage check verified two tables and media, preserved conflicts and left no records",
     b"PASS Reader process exited after emission and storage readback",
     b"PASS Pages process exited after emission and storage readback",
     b"PASS all Edge processes stopped, three distinct CloudEvents waiting, no subscriber",
@@ -14,7 +15,7 @@ EXPECTED = (
     b"PASS zero pending commands, zero lag and no preprocessing",
 )
 STAGES = (
-    b"setup", b"ephemeral Redis", b"Edge publisher", b"Reader", b"Pages", b"broker snapshot",
+    b"setup", b"Edge storage", b"ephemeral Redis", b"Edge publisher", b"Reader", b"Pages", b"broker snapshot",
     b"Dispatcher startup", b"Dispatcher subscription", b"receipts and broker settlement",
     b"sender shutdown", b"Pages restart",
 )

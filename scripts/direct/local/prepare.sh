@@ -11,10 +11,15 @@ redis_tools='cp -L /lib/ld-musl-x86_64.so.1 /usr/lib/libssl.so.3 /usr/lib/libcry
 node_sha=a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01
 
 stage='test assembly build'
+project=scripts/direct/edge/storage
+dotnet restore "$project" --locked-mode --artifacts-path "$work/build" -m:1 > "$work/check-restore.log" 2>&1
+dotnet build "$project" --no-restore -c Release --artifacts-path "$work/build" -m:1 > "$work/check-build.log" 2>&1
+assembly="$work/build/bin/Intelliman.EdgeStorageCheck/release/Intelliman.EdgeStorageCheck.dll"
+test -s "$assembly"
 project=tests/Intelliman.Server.Tests
 dotnet restore "$project" --locked-mode --artifacts-path "$work/build" -m:1 > "$work/restore.log" 2>&1
 dotnet build "$project" --no-restore -c Release --artifacts-path "$work/build" \
-    -p:DirectRelayLab=true -m:1 > "$work/build.log" 2>&1
+    -p:DirectRelayLab=true -p:StorageCheckAssembly="$assembly" -m:1 > "$work/build.log" 2>&1
 mv "$work/build/bin/Intelliman.Server.Tests/release" "$input/linux"
 cp Intelliman.slnx scripts/direct/local/{relay.cjs,relay-guard.cjs,guest.sh} "$input/"
 mkdir "$input/direct" "$input/poc"

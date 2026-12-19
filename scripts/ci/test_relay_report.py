@@ -14,7 +14,7 @@ class RelayReportTests(unittest.TestCase):
 
     def test_rejects_incomplete_reordered_or_untrusted_output(self):
         for status, lines in (
-            ("1", EXPECTED), ("0", EXPECTED[:-1]), ("0", EXPECTED[::-1]),
+            ("1", EXPECTED), ("0", EXPECTED[:-1]), ("0", EXPECTED[1:]), ("0", EXPECTED[::-1]),
             ("0", (EXPECTED[-1],) * len(EXPECTED)), ("0", EXPECTED + (b"PASS private-123!",)),
             ("0", EXPECTED + (b"FAIL private",)),
         ):
@@ -25,10 +25,10 @@ class RelayReportTests(unittest.TestCase):
 
     def test_one_cycle_cannot_stand_in_for_two(self):
         # The old runner ended with a clean queue after just eight simulated calls.
-        single = EXPECTED[:5] + EXPECTED[-1:]
+        single = EXPECTED[:6] + EXPECTED[-1:]
         with self.assertRaisesRegex(SystemExit, "^Incomplete or unexpected relay result[.]$"):
             report("0", b"\n".join(single))
-        for stage in ("sender shutdown", "Pages restart"):
+        for stage in ("Edge storage", "sender shutdown", "Pages restart"):
             with self.assertRaisesRegex(SystemExit, "^Relay failed at " + stage + "[.]$"):
                 report("1", ("FAIL " + stage + "\nprivate details").encode("ascii"))
 

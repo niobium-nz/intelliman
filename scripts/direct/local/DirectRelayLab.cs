@@ -49,6 +49,114 @@ internal static class RelayLab
         await Media.CreateAsync();
     }
 
+    private sealed class TableFault(bool loseResponse, Func<Task> onDelete) : Azure.Core.Pipeline.HttpPipelinePolicy
+    {
+        public int Inserts { get; private set; }
+        public int Deletes { get; private set; }
+
+        public override void Process(Azure.Core.HttpMessage message, ReadOnlyMemory<Azure.Core.Pipeline.HttpPipelinePolicy> pipeline)
+            => throw new InvalidOperationException();
+
+        public override async ValueTask ProcessAsync(Azure.Core.HttpMessage message,
+            ReadOnlyMemory<Azure.Core.Pipeline.HttpPipelinePolicy> pipeline)
+        {
+            var method = message.Request.Method;
+            if (method == Azure.Core.RequestMethod.Delete)
+            {
+                Deletes++;
+                await onDelete();
+            }
+            await ProcessNextAsync(message, pipeline);
+            if (method == Azure.Core.RequestMethod.Post)
+            {
+                Inserts++;
+                if (loseResponse)
+                {
+                    throw new IOException();
+                }
+            }
+        }
+    }
+
+    public static async Task CheckInterruptedAsync(bool loseResponse)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var id = Guid.NewGuid();
+        var prefix = "TEST_EDGE_" + id.ToString("N");
+        var table = Tables.GetTableClient(SourceObservation.Table);
+        // Inject a lost response after a committed insert, or a concurrent edit just before deletion.
+        var fault = new TableFault(loseResponse, async () =>
+        {
+            var row = (await table.GetEntityAsync<TableEntity>(prefix, "probe")).Value;
+            row["Marker"] = "changed";
+            await table.UpdateEntityAsync(row, row.ETag);
+        });
+        var options = new TableClientOptions { Retry = { MaxRetries = 0 } };
+        options.AddPolicy(fault, Azure.Core.HttpPipelinePosition.PerRetry);
+        var client = new TableServiceClient(Tables.Uri, new TableSharedKeyCredential(Account, Value), options);
+        var check = new EdgeStorageCheck.StorageCheck(client, Media, id);
+        if (loseResponse)
+        {
+            await Assert.ThrowsExactlyAsync<IOException>(() => check.RunAsync(false, TextWriter.Null, deadline.Token));
+            Assert.AreEqual(SourceObservation.Table + " insert", check.Stage);
+        }
+        else
+        {
+            var error = await Assert.ThrowsExactlyAsync<Azure.RequestFailedException>(() => check.RunAsync(false, TextWriter.Null, deadline.Token));
+            Assert.AreEqual(412, error.Status);
+            Assert.AreEqual(SourceObservation.Table + " cleanup", check.Stage);
+        }
+        using var output = new StringWriter();
+        await check.RunAsync(true, output, deadline.Token);
+        Assert.AreEqual($"{SourceObservation.Table} present\n{FacebookPollProgress.Table} absent\nmedia absent\n", output.ToString());
+        Assert.AreEqual(1, fault.Inserts);
+        Assert.AreEqual(loseResponse ? 0 : 1, fault.Deletes);
+        var remaining = (await table.GetEntityAsync<TableEntity>(prefix, "probe")).Value;
+        if (!loseResponse)
+        {
+            Assert.AreEqual("changed", remaining.GetString("Marker"));
+        }
+        await table.DeleteEntityAsync(prefix, "probe", remaining.ETag);
+        await Count(0, 0, 0);
+    }
+
+    public static async Task CheckStorageAsync()
+    {
+        var tables = Tables;
+        var media = Media;
+        var id = Guid.NewGuid();
+        var check = new EdgeStorageCheck.StorageCheck(tables, media, id);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        async Task Run(bool inspect, string observations, string pages, string images)
+        {
+            using var output = new StringWriter();
+            await check.RunAsync(inspect, output, deadline.Token);
+            Assert.AreEqual($"{SourceObservation.Table} {observations}\n{FacebookPollProgress.Table} {pages}\nmedia {images}\n", output.ToString());
+        }
+
+        await Run(true, "absent", "absent", "absent");
+        await Run(false, "verified", "verified", "verified");
+        await Run(true, "absent", "absent", "absent");
+        await Count(0, 0, 0);
+
+        // Inspect must not mutate anything. A collision must stop the run before overwriting.
+        var prefix = "TEST_EDGE_" + id.ToString("N");
+        var table = tables.GetTableClient(SourceObservation.Table);
+        var row = await table.AddEntityAsync(new TableEntity(prefix, "probe") { ["Marker"] = "other" });
+        var blob = media.GetBlobClient(prefix + "/probe");
+        var other = await blob.UploadAsync(BinaryData.FromString("other"));
+        await Run(true, "present", "absent", "present");
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => check.RunAsync(false, TextWriter.Null, deadline.Token));
+        Assert.AreEqual(SourceObservation.Table + " lookup", check.Stage);
+        await table.DeleteEntityAsync(prefix, "probe", row.Headers.ETag!.Value);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => check.RunAsync(false, TextWriter.Null, deadline.Token));
+        Assert.AreEqual("media lookup", check.Stage);
+        await Run(true, "absent", "absent", "present");
+        await blob.DeleteAsync(conditions: new() { IfMatch = other.Value.ETag });
+        await Count(0, 0, 0);
+    }
+
     public static void Configure(IServiceCollection services, bool consumer = false)
     {
         var permissions = consumer
@@ -118,10 +226,20 @@ internal static class RelayLab
 public sealed partial class ReaderCaptureTests
 {
     [TestMethod]
-    public async Task IsolatedRelayReader()
+    public async Task IsolatedRelayStorage()
     {
         RelayLab.RequireIsolation();
         await RelayLab.Initialize();
+        await RelayLab.CheckStorageAsync();
+        await RelayLab.CheckInterruptedAsync(loseResponse: true);
+        await RelayLab.CheckInterruptedAsync(loseResponse: false);
+        File.WriteAllText("/tmp/storage.done", "1");
+    }
+
+    [TestMethod]
+    public async Task IsolatedRelayReader()
+    {
+        RelayLab.RequireIsolation();
         var settings = Settings();
         RelayLab.Profile(settings, "WhatsApp:groups");
         using var reader = new LocalReader();
