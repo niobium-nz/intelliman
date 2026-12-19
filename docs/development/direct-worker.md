@@ -123,10 +123,27 @@ Never upload an operator destination file or ARM parameter file. The [deployment
 
 The first install replaces the original resolver configuration. A successful standby check establishes neither a working WhatsApp session nor delivery. Operator activation, queue consumption, real TEST messages and the production pilot remain separate.
 
+## Change the installed TEST mode
+
+Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on verified, protected main with the queue run blank. Use one operation per fresh run. Keep Edge publishers and other writers paused for the entire change. Never go directly from operator to worker or worker to operator. Verify standby between them.
+
+| Operation | Required state | Result to verify |
+| --- | --- | --- |
+| `inspect-direct-mode` | No cutover yet, or an installed idle worker, standby or ready operator | Read-only. Before installation, verifies the original resolver at zero. After installation, reports the mode and replica count. |
+| `open-operator-mode` | Verified standby at zero | One private replica with both containers ready. No Dapr subscription, scaler or send permission in the supervisor. |
+| `close-operator-mode` | One ready operator with private work finished | Standby at zero. No ingress or activation source. |
+| `enable-worker-mode` | Verified standby at zero and an approved delivery window | Private worker at zero with Dapr and the managed identity scaler on `dispatchpostcommand`. A queued command can now wake the sender and deliver a post. |
+| `disable-worker-mode` | Drained worker at zero | Standby at zero with Dapr and the queue rule removed. |
+
+1. Run `inspect-direct-mode` independently before and after each change. Require the expected result each time. `NOT INSTALLED` means stop and use the [first installation procedure](#install-and-verify-the-first-test-standby). An inspection checks management state. It does not establish access, WhatsApp ownership, account health or delivery.
+2. Open the operator only for an authorized private check. Use the [status command](direct-dispatch.md#check-an-existing-private-operator-replica) inside the verified replica. A status request can start the existing session. Stop on a pairing prompt, an unexpected account or uncertain ownership. Close the operator after the check and confirm the old revision drained.
+3. Before enabling the worker, verify the sender, intended routes, configuration version, exact authorized posts, group members, posting rights and control of at least two administrators privately. Verify actual workload access separately. Keep publishers paused until the worker verification and independent inspection pass. Only release the approved work. Never reuse an expired decision.
+4. To stop, pause publishing, reconcile pending and in-flight deliveries privately and wait for both queues to empty and the worker to scale to zero. Disable the worker and inspect standby. Preserve the sender share and queue. Do not clear a claim, force a replica to stop or start another owner to resolve an uncertain send.
+
+The [mode helper](../../scripts/ci/azure_direct_mode.py) checks the successful first installation, pinned release, active and desired templates, mounted share, secret references, stopped legacy consumers, empty queues and [replicas](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps-revision-replicas/list-replicas?view=rest-resource-manager-containerapps-2025-07-01). Opening the operator and enabling the worker also require both Edge trusts and the scoped access inventory before and after the change. Returning to standby still works if those permissions drift. The helper takes no destination addresses or operator keys.
+
+The helper issues one [Container Apps PATCH](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/update?view=rest-resource-manager-containerapps-2025-07-01). It includes the existing region, the containers with the same release and secret references, the scale changes and, for worker transitions, the Dapr change. It supplies `If-Match` when an ETag is present. Repeated reads cannot exclude a concurrent write. HTTP 200 or 202 only permits polling for a new ready [revision](https://learn.microsoft.com/en-us/azure/container-apps/revisions) and a full readback. If the response, access or readback is uncertain, keep publishers paused and use **only** `inspect-direct-mode` to reconcile. Do not rerun the change, publish a test command or automatically roll back.
+
 ## Activation boundary
 
-Standby is the default. It has no ingress, subscription, queue rule or minimum replica. Operator mode requests one private replica and keeps consumption disabled. Use protected local session access inside the replica. Worker mode enables private Dapr and queue activation from zero with one nominal replica, the reviewed supervisor and the shared key. Keep the Dapr callback inaccessible through HTTP ingress and external proxies. Check health, storage, queue state and ownership separately. An empty queue does not establish a successful send.
-
-For a stop, pause the intended Edge publisher, inspect pending and in-flight work privately and return the dedicated sender to standby after safe drain. Verify zero replicas and no competing owners before changing revisions. Keep the auth volume, application data and queue intact. Investigate uncertain sends privately. A rollback uses the previous verified image and its matching configuration with delivery disabled until reconciled.
-
-Operator and worker activation, protected environment bindings, deployment grants, live TEST verification and the production release decision remain open. Neither the template nor the offline CI check is a pilot release.
+Keep the Dapr callback private. An empty queue does not prove delivery. Live TEST activation, protected environment bindings, deployment grants, real workload verification and the production pilot require separate evidence. A rollback needs a reviewed image and matching configuration with delivery disabled until reconciled.

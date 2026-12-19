@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 import azure_direct_access as access
 import azure_direct_preview as preview
@@ -50,7 +51,16 @@ def detached(scope, expected):
     return observed
 
 
-def verify_installed(scope, image, model, version, aliases):
+class Installed(NamedTuple):
+    mode: str
+    app: dict
+    active_template: dict
+    client: str
+    storage: str
+
+
+def inspect_installed(scope, image, model, version, aliases, expected):
+    """Verify an idle Direct revision, or the one private operator replica."""
     require(history() == ["Succeeded"], "No confirmed standby deployment.")
     _, client = sender.context(scope)
     worker.guard(scope, client, activating=False)
@@ -68,22 +78,30 @@ def verify_installed(scope, image, model, version, aliases):
                 and props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
                 and bindings.matches(sender.APP + "--[a-z0-9-]+", name)
                 and props["latestRevisionName"] == name, "Unready TEST application.")
-        # Check the full configuration of the same response used for the revision snapshot.
-        revision = preview.snapshot(scope, application=item)
-        require(revision.lower() == (path + "/revisions/" + name).lower(), "Unexpected standby revision.")
+        scale = props["template"]["scale"]
+        mode = "worker" if scale.get("rules") else "operator" if scale["minReplicas"] else "standby"
+        require(expected is None or mode == expected, "Unexpected Direct mode.")
+        count = int(mode == "operator")
+        revision = preview.snapshot(scope, application=item, replicas=count)
+        require(revision.lower() == (path + "/revisions/" + name).lower(), "Unexpected Direct revision.")
         active = host.read_resource(revision, host.APP_VERSION)["properties"]
-        require(active["active"] is True and type(active["replicas"]) is int and active["replicas"] == 0,
-                "Expected the active standby revision at zero.")
+        require(active["active"] is True and type(active["replicas"]) is int and active["replicas"] == count,
+                "Unexpected Direct revision count.")
         actual = deepcopy(item)
         actual["properties"]["template"] = active["template"]
         for app in (item, actual):
-            preview.check_application(app, scope, "standby", image, model["vendor"], model["script"],
+            preview.check_application(app, scope, mode, image, model["vendor"], model["script"],
                                       version, aliases, client, storage, live=True)
-        return item.get("etag"), name, props["configuration"], props["template"], active["template"]
+        return Installed(mode, item, active["template"], client, storage)
 
     first = read()
     worker.direct.isolation(scope)
-    require(read() == first, "Standby changed during inspection.")
+    require(read() == first, "Direct mode changed during inspection.")
+    return first
+
+
+def verify_installed(scope, image, model, version, aliases):
+    inspect_installed(scope, image, model, version, aliases, "standby")
     print("PASS - Direct standby installed. Desired and active templates match the release at zero replicas.")
     print("No ingress, Dapr subscription, queue scaler or live account operation. Secret values were not read.")
 
@@ -103,26 +121,36 @@ def plan(options, scope, image, model, version, aliases):
                             version=version, aliases=aliases)
 
 
-def submit_once(scope, template, parameters):
-    # Use one direct request. The CLI deployment client can repeat PUT after a lost response.
+def write_once(method, path, version, properties, etag=None):
+    # The CLI deployment client can repeat PUT after a lost response.
     arm = "management.azure.com"
-    deployment = scope + "Microsoft.Resources/deployments/" + NAME
-    version = "2025-04-01"
     token = host.az("account", "get-access-token", "--resource", f"https://{arm}/",
                     "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
     require(isinstance(token, str) and token, "Missing TEST deployment credential.")
-    body = json.dumps({"properties": {"mode": "Incremental", "template": template,
-                                      "parameters": parameters}}).encode()
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+    if etag:
+        headers["If-Match"] = etag
+    payload = {"properties": properties}
+    if method == "PATCH":
+        payload["location"] = host.REGION
+    body = json.dumps(payload).encode()
     connection = http.client.HTTPSConnection(arm, timeout=60)
     try:
-        print("Submitting the first TEST standby deployment once.", flush=True)
-        connection.request("PUT", f"{deployment}?api-version={version}", body,
-                           {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+        connection.request(method, f"{path}?api-version={version}", body, headers)
         with connection.getresponse() as response:
-            # 200 means an update. Only a new deployment is expected here.
-            require(response.status == 201, "Unconfirmed first standby request.")
+            return response.status
     finally:
         connection.close()
+
+
+def submit_once(scope, template, parameters):
+    deployment = scope + "Microsoft.Resources/deployments/" + NAME
+    version = "2025-04-01"
+    print("Submitting the first TEST standby deployment once.", flush=True)
+    status = write_once("PUT", deployment, version,
+                        {"mode": "Incremental", "template": template, "parameters": parameters})
+    # 200 means an update. Only a new deployment is expected here.
+    require(status == 201, "Unconfirmed first standby request.")
 
     # Only read the fixed deployment's status. Never follow a redirect or a polling URL.
     for _ in range(60):
@@ -132,6 +160,14 @@ def submit_once(scope, template, parameters):
         require(state in ("Accepted", "Running", "Creating"), "Unconfirmed standby deployment.")
         time.sleep(10)
     raise RuntimeError("Standby deployment still pending.")
+
+
+def checked_template(directory):
+    path = host.template(directory, preview.TEMPLATE)
+    raw = Path(path).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == preview.TEMPLATE[1], "Standby template changed.")
+    template = json.loads(raw)
+    return path, template
 
 
 def run(directory):
@@ -145,10 +181,7 @@ def run(directory):
     guard = os.environ.pop("DIRECT_GUARD_KEY", "")
     operator = os.environ.pop("DIRECT_OPERATOR_KEY", "")
     image = preview.candidate()
-    path = host.template(directory, preview.TEMPLATE)
-    raw = Path(path).read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == preview.TEMPLATE[1], "Standby template changed.")
-    template = json.loads(raw)
+    path, template = checked_template(directory)
     model = template["variables"]
     scope = host.checked_scope()
     prior = history()

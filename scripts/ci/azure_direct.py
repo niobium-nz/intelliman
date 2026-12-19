@@ -34,14 +34,17 @@ def isolation(scope):
     print("PASS — both F06 apps stopped, no draining replicas and empty Basic queues.")
 
 
+def check_broker(settings):
+    require(settings.get("lockDuration") in ("PT1M", "PT60S") and type(settings.get("maxDeliveryCount")) is int
+            and settings["maxDeliveryCount"] == 10, "Reviewed broker lock or delivery limit changed.")
+
+
 def access(scope):
     path = activation.queue(scope, activation.DISPATCH)
     owner = host.read_resource(scope + sender.IDENTITY, "2024-11-30")["properties"]
     receivers = {principal for principal, role in activation.direct_roles(path) if role == activation.RECEIVER}
     require(receivers == {owner["principalId"].lower()}, "Unexpected direct TEST queue receiver assignments.")
-    settings = host.read_resource(path, "2024-01-01")["properties"]
-    require(settings.get("lockDuration") in ("PT1M", "PT60S") and type(settings.get("maxDeliveryCount")) is int
-            and settings["maxDeliveryCount"] == 10, "Reviewed broker lock or delivery limit changed.")
+    check_broker(host.read_resource(path, "2024-01-01")["properties"])
     print("PASS — paired Dispatcher queue receiver assignment. Lock 60 seconds, maximum 10 deliveries.")
     publish = activation.explicit_send_action(path)
     print("Workflow send permission on dispatchpostcommand — " + ("found." if publish else "unconfirmed."))

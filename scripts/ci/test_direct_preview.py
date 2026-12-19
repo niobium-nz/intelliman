@@ -89,7 +89,7 @@ class PreviewFixture(unittest.TestCase):
         self.model.write_bytes(b'{"variables":{"vendor":"pinned","script":"guard"}}')
         self.scope = sender_fixture.SCOPE
         self.app = self.scope + preview.APP + "/revisions"
-        self.queue = dict(properties=dict(status="Active", messageCount=0,
+        self.queue = dict(properties=dict(status="Active", messageCount=0, lockDuration="PT1M", maxDeliveryCount=10,
                                          countDetails=dict(activeMessageCount=0, deadLetterMessageCount=0,
                                                            scheduledMessageCount=0)))
         self.revision = dict(id=self.app + "/ready", name="ready", properties=dict(active=True, replicas=0))
@@ -153,7 +153,7 @@ class PreviewFixture(unittest.TestCase):
         identity = self.scope + preview.sender.IDENTITY
         client = f"[reference('{identity}', '2024-11-30').clientId]"
         storage = f"[reference('{self.scope}{preview.host.STORAGE}', '2024-01-01').primaryEndpoints.blob]"
-        server = dict(name="dispatcher", image=IMAGE, env=[
+        server = dict(name="dispatcher", image=IMAGE, resources=dict(cpu=0.5, memory="1Gi"), env=[
             dict(name="Intelliman__WhatsApp__Runtime__Enabled", value=str(mode != "standby")),
             dict(name="Intelliman__Dispatch__Enabled", value=str(worker)),
             dict(name="AZURE_CLIENT_ID", value=client),
@@ -170,6 +170,7 @@ class PreviewFixture(unittest.TestCase):
             dict(name="WHATSAPP_SENDER_OPERATOR_KEY", secretRef="operator-key"),
             dict(name="Intelliman__Destinations__dryrun__GroupId", secretRef="destination-0")])
         vendor = dict(name="supervisor", image="pinned", command=["/usr/local/bin/node"], args=["--eval", "guard"],
+                      resources=dict(cpu=1, memory="2Gi"),
                       env=[dict(name="INTELLIMAN_SENDER_MODE", value="worker" if worker else "operator"),
                            dict(name="WHATSAPP_SENDER_GUARD_KEY", secretRef="guard-key")],
                       volumeMounts=[dict(volumeName="sender", mountPath="/mnt/sender")])
