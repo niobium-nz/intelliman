@@ -124,7 +124,7 @@ A verified sign-in establishes one exchange for that workload. Storage access, D
 
 ## Verify TEST Edge storage
 
-Use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
+On Linux, use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
 
 Build the [standalone check](../../scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj) in a clean, reviewed checkout with the repository SDK and locked restore. Record the SHA-256 of this trusted build as `CHECK_SHA256`. On the host the DLL must be a regular file in that location, mode `0444` or `0644`. If copying from another machine, install just that DLL. Keep the expected digest from the trusted build.
 
@@ -141,7 +141,7 @@ Run once in the authorized window. Save the run ID printed before the container 
 python3 -I -B scripts/direct/edge/check_storage.py verify "$CHECK_SHA256"
 ```
 
-The temporary rootless container uses the pinned Server runtime and a private read-only copy of the exact DLL bytes that passed the digest check. Only the TEST storage identity goes into the container. The [entry point](../../scripts/direct/edge/storage/Program.cs) uses [WorkloadIdentityCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.workloadidentitycredential?view=azure-dotnet) and fixed TEST endpoints with SDK retries disabled. Writes use HTTP/1.1 without a continue handshake and deletes carry explicit zero-length content. This avoids an automatic [transport retry on a lost response](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs#L581-L590). It never starts the application, Dapr or WAHA. It cannot provision tables, containers or permissions.
+The temporary rootless container uses the pinned Server runtime and a private read-only copy of the exact DLL bytes that passed the digest check. Only the TEST storage identity goes into the container. The [entry point](../../scripts/direct/edge/storage/Program.cs) uses [WorkloadIdentityCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.workloadidentitycredential?view=azure-dotnet) and fixed TEST endpoints with SDK retries disabled. Both the Linux and Mac storage checks stop on HTTP 401 before the [Blob authentication policy](https://github.com/Azure/azure-sdk-for-net/blob/Azure.Storage.Blobs_12.29.2/sdk/storage/Azure.Storage.Common/src/Shared/StorageBearerTokenChallengeAuthorizationPolicy.cs#L94-L112) can trigger a [second request](https://github.com/Azure/azure-sdk-for-net/blob/Azure.Core_1.62.0/sdk/core/Azure.Core/src/Pipeline/BearerTokenAuthenticationPolicy.cs#L212-L228). Writes use HTTP/1.1 without a continue handshake and deletes carry explicit zero-length content. This avoids an automatic [transport retry on a lost response](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs#L581-L590). It never starts the application, Dapr or WAHA. It cannot provision tables, containers or permissions.
 
 The [check](../../scripts/direct/edge/storage/StorageCheck.cs) uses partition `TEST_EDGE_<run ID>` and row `probe` in both tables, then blob `TEST_EDGE_<run ID>/probe` in the private media container. It checks absence, [inserts](https://learn.microsoft.com/en-us/rest/api/storageservices/insert-entity) a random marker or uploads 32 random bytes, compares the contents and version, conditionally removes only that version and checks absence again. [Table deletion](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1) and [Blob conditions](https://learn.microsoft.com/en-us/azure/storage/blobs/concurrency-manage) protect concurrent changes. Storage retention rules still apply.
 
@@ -154,6 +154,26 @@ python3 -I -B scripts/direct/edge/check_storage.py inspect "$CHECK_SHA256" "$RUN
 ```
 
 Inspection reports only presence or absence at those three keys. Even three absent results cannot prove a successful check. Keep the cutover blocked and reconcile any uncertainty or remaining records privately with the storage owner.
+
+### Check the same TEST storage from the operator Mac
+
+Use the [Mac storage command](../../scripts/ci/check_mac_storage.py) when the operator has Apple Container. This is a separate operation from [checking sign-in](#check-test-edge-sign-in-on-the-operator-mac). Use the same reviewed assembly digest, environment, bindings, pinned public keys and cached release. Keep sources and workers stopped. Verify the TEST access inventory, complete the storage sign-in check and confirm authorization for the synthetic writes before running `verify`. Use one host for the trial.
+
+Have the issuer invoke this command once through a private pipe with a fresh storage assertion. Allow time for the management checks and leave more than 60 seconds on the assertion and exchanged token for the guest operation. A publisher assertion cannot authorize storage.
+
+```sh
+python3 -B -E -s scripts/ci/check_mac_storage.py TEST verify "$CHECK_SHA256"
+```
+
+The command checks the stopped guest, prints a fresh run ID before starting it and uses one storage exchange for both tables and the media container. Save that ID. The guest runs the same conditional create, readback and cleanup checks as the Linux command. Require all three `verified` results after the final inventory and guest removal. No watcher, sender, queue or messaging client participates.
+
+If the result is uncertain, never repeat the write. Supply the printed ID and a fresh storage assertion to the following read-only command. A timeout during guest creation can leave a stopped guest with no assertion. Check any remaining `im111-signin-` guest privately and confirm ownership before cleanup.
+
+```sh
+python3 -B -E -s scripts/ci/check_mac_storage.py TEST inspect "$CHECK_SHA256" "$RUN_ID"
+```
+
+Inspection reports only `present` or `absent` for each key. It never deletes a record or confirms the earlier write. Keep any unexplained result for private reconciliation.
 
 ## Stage and check
 

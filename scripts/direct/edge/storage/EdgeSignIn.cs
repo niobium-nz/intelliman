@@ -9,7 +9,45 @@ namespace Intelliman.EdgeStorageCheck;
 
 internal static class EdgeSignIn
 {
-    internal static async Task CheckAsync(
+    private const string StorageScope = "https://storage.azure.com/.default";
+
+    internal static async Task CheckAsync(string role, Stream input, HttpMessageHandler handler, CancellationToken cancellation)
+        => _ = await ExchangeAsync(role, input, handler, cancellation);
+
+    internal static async Task<TokenCredential> StorageAsync(
+        Stream input, HttpMessageHandler handler, CancellationToken cancellation)
+    {
+        var result = await ExchangeAsync("storage", input, handler, cancellation);
+        // Leave enough lifetime for the entire guest deadline before starting
+        // a probe, including its conditional cleanup.
+        DateTimeOffset until = DateTimeOffset.UtcNow.AddSeconds(60);
+        if (result.End <= until.ToUnixTimeSeconds() || result.Token.ExpiresOn <= until)
+        {
+            throw new InvalidDataException();
+        }
+        return new StorageOnly(result.Token, result.Start, result.End);
+    }
+
+    // Both storage clients share the one exchanged token. They cannot request a
+    // different resource or trigger another exchange after an uncertain write.
+    private sealed class StorageOnly(AccessToken token, long start, long end) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext context, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (context.Scopes is not [StorageScope] || context.Claims is not null
+                || !Current(start, end) || token.ExpiresOn <= DateTimeOffset.UtcNow)
+            {
+                throw new InvalidDataException();
+            }
+            return token;
+        }
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken cancellation)
+            => ValueTask.FromResult(GetToken(context, cancellation));
+    }
+
+    private static async Task<(AccessToken Token, long Start, long End)> ExchangeAsync(
         string role, Stream input, HttpMessageHandler handler, CancellationToken cancellation)
     {
         if (!OperatingSystem.IsLinux())
@@ -18,7 +56,7 @@ internal static class EdgeSignIn
         }
         string scope = role switch
         {
-            "storage" => "https://storage.azure.com/.default",
+            "storage" => StorageScope,
             "publisher" => "https://servicebus.azure.net/.default",
             _ => throw new InvalidDataException(),
         };
@@ -65,6 +103,7 @@ internal static class EdgeSignIn
             {
                 throw new InvalidDataException();
             }
+            return (access, start, end);
         }
         finally
         {

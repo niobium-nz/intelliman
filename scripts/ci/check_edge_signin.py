@@ -102,13 +102,19 @@ def check_guest(name, image, snapshot, command):
                     and m["type"] == {"virtiofs": {}} for m in mounts), "Unexpected guest mounts.")
 
 
-def exchange(snapshot, image, purpose, client, token, valid_from, expiry):
+def exchange(snapshot, image, purpose, client, token, valid_from, expiry, probe=None):
     tenant = UUID(os.environ["EXPECTED_TENANT"])
     require(tenant.int and UUID(client).int and tenant != UUID(client), "Unexpected identity.")
     name = "im111-signin-" + uuid4().hex
+    if probe is None:
+        mode = ("sign-in", purpose)
+    else:
+        require(purpose == "storage", "A storage check needs the storage identity.")
+        action, run, allowed = probe
+        mode = ("mac-storage", action, run)
     command = ("exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
                "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + storage.NAME,
-               "TEST", "sign-in", purpose)
+               "TEST", *mode)
     created = apple("create", "--name", name, "--platform", "linux/amd64", "--rosetta", "-i",
                     "--cap-drop", "ALL", "--user", "1654:1654", "--read-only", "--tmpfs", "/tmp",
                     "--entrypoint", "dotnet", "--volume", f"{snapshot}:/app/{storage.NAME}:ro", image[0], *command)
@@ -116,15 +122,23 @@ def exchange(snapshot, image, purpose, client, token, valid_from, expiry):
         require(created.strip() == name.encode("ascii"), "Unexpected guest ID.")
         check_guest(name, image, snapshot, command)
         require(valid_from <= time.time() < expiry, "Expired input.")
+        if probe is not None:
+            require(expiry > time.time() + 60, "Insufficient lifetime for storage check.")
         data = f"{tenant}\n{client}\n{valid_from}\n{expiry}\n".encode("ascii") + token
+        if probe is not None:
+            # Save the reconciliation key before any possible storage request.
+            print("Run " + run, flush=True)
         output = apple("start", "--attach", "--interactive", name, data=data)
+        if probe is not None:
+            return storage.report(output.decode("ascii"), allowed)
         require(output == f"TEST {purpose} sign-in verified\n".encode("ascii"), "Unconfirmed exchange.")
+        return f"TEST {purpose} sign-in verified. No data access or delivery checked."
     finally:
         deleted = apple("delete", "--force", name)
         require(deleted.strip() == name.encode("ascii"), "Unconfirmed guest removal.")
 
 
-def main(args, stream):
+def main(args, stream, *, probe=None):
     os.environ.pop("EDGE_FEDERATION", None)
     stage = "Mac prerequisites"
     try:
@@ -152,16 +166,20 @@ def main(args, stream):
             stage = "TEST pre-exchange inventory"
             require(authorize_host() == (scope, records, parent, pair, keys)
                     and local_image() == image and start <= time.time() < end, "Changed target or expired input.")
-            stage = "TEST identity exchange"
-            exchange(snapshot, image, purpose, records.clients[purpose], token, start, end)
+            stage = "TEST identity exchange" if probe is None else "TEST storage check"
+            report = exchange(snapshot, image, purpose, records.clients[purpose], token, start, end, probe)
 
-        stage = "TEST sign-in confirmation"
+        stage = "TEST sign-in confirmation" if probe is None else "TEST storage confirmation"
         require(authorize_host() == (scope, records, parent, pair, keys) and start <= time.time() < end,
                 "Changed settings or expired input.")
-        print(f"TEST {purpose} sign-in verified. No data access or delivery checked.")
+        print(report)
         return 0
-    except Exception:
-        print(f"STOP - {stage} not confirmed. No automatic retry.", file=sys.stderr)
+    except Exception as error:
+        if probe is not None and stage in ("TEST storage check", "TEST storage confirmation"):
+            print(storage.failed_stage(error) + ". If a run ID was printed, inspect only. Do not repeat a write.",
+                  file=sys.stderr)
+        else:
+            print(f"STOP - {stage} not confirmed. No automatic retry.", file=sys.stderr)
         return 2
 
 
