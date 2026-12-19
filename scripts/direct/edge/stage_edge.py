@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,29 @@ DAPR_SHA256 = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
 WAHA = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
 COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-only",
           "--cap-drop=ALL", "--security-opt=no-new-privileges"]
+
+RELEASE = Path(__file__).resolve().parents[2] / "ci" / "direct-release.json"
+
+
+def release():
+    """Read only the reviewed checkout's release record. Never accept an override path."""
+    def unique(items):
+        values = dict(items)
+        if len(values) != len(items):
+            raise ValueError("Duplicate release field.")
+        return values
+
+    if RELEASE.is_symlink() or not RELEASE.is_file():
+        raise ValueError("Expected the original Direct release record.")
+    record = json.loads(RELEASE.read_bytes(), object_pairs_hook=unique)
+    if (not isinstance(record, dict) or set(record) != {"source", "run", "attempt", "image", "image_id"}
+            or not all(type(record[k]) is int and 1 <= record[k] < 10**15 for k in ("run", "attempt"))
+            or not all(isinstance(record[k], str) for k in ("source", "image", "image_id"))
+            or not re.fullmatch("[0-9a-f]{40}", record["source"])
+            or not re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", record["image"])
+            or not re.fullmatch("sha256:[0-9a-f]{64}", record["image_id"])):
+        raise ValueError("Invalid Direct release record.")
+    return record["image"], record["image_id"].removeprefix("sha256:")
 
 
 def podman(*args):
@@ -76,8 +100,9 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Offline rehearsal requires TEST.")
     if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "both"):
         raise ValueError("Choose one environment and watcher profile.")
-    if not re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", image):
-        raise ValueError("Expected the approved Server repository and an immutable digest.")
+    approved, server_id = release()
+    if image != approved:
+        raise ValueError("Use the reviewed Server release digest.")
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
     binary = checked_binary(daprd)
@@ -86,6 +111,9 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Invalid local component or mount path.")
     if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
         raise ValueError("Use a local rootless Linux amd64 Podman engine.")
+    details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
+    if details.removeprefix("sha256:") != server_id + " linux amd64":
+        raise ValueError("Local Server image differs from the reviewed Linux amd64 release.")
     pages = profile in ("pages", "both")
     reader = profile in ("reader", "both")
     volume = pod + "-reader-auth"
@@ -97,7 +125,6 @@ def stage(environment, profile, image, daprd, *, offline=False):
         names.extend(["reader-key", "reader-key-hash", "reader-hook", "reader-operator"])
         podman("volume", "exists", volume)
         podman("image", "exists", WAHA)
-    podman("image", "exists", image)
     for name in names:
         podman("secret", "exists", pod + "-" + name)
 

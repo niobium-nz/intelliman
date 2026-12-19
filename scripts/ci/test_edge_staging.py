@@ -1,6 +1,7 @@
 """IM-111 (#17). Exercise staging with no Podman engine or access to secrets."""
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,7 @@ spec = importlib.util.spec_from_file_location("stage_edge", EDGE / "stage_edge.p
 edge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(edge)
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "1" * 64
+SERVER_ID = "2" * 64
 
 
 class EdgeStagingTests(unittest.TestCase):
@@ -26,6 +28,9 @@ class EdgeStagingTests(unittest.TestCase):
         self.run = self.enterContext(patch.object(subprocess, "run"))
         self.run.side_effect = self.response
         self.root = self.binary.resolve().parent
+        self.enterContext(patch.object(edge, "RELEASE", self.root / "release.json"))
+        edge.RELEASE.write_text(json.dumps(dict(source="a" * 40, run=123, attempt=1,
+                                                image=IMAGE, image_id="sha256:" + SERVER_ID)))
         self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root)))
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
@@ -39,6 +44,8 @@ class EdgeStagingTests(unittest.TestCase):
     @staticmethod
     def response(command, **kwargs):
         output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
+        if command[2:4] == ["image", "inspect"]:
+            output = SERVER_ID + " linux amd64"
         return subprocess.CompletedProcess(command, 0, stdout=output)
 
     def stage(self, environment="TEST", profile="pages"):
@@ -47,7 +54,9 @@ class EdgeStagingTests(unittest.TestCase):
         for command in commands:
             self.assertEqual(command[:2], ["podman", "--remote=false"])
             self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create", "unshare"])
-            if command[2] in ("secret", "image", "volume"):
+            if command[2:4] == ["image", "inspect"]:
+                self.assertEqual(command[4:], ["--format", "{{.Id}} {{.Os}} {{.Architecture}}", IMAGE])
+            elif command[2] in ("secret", "image", "volume"):
                 self.assertEqual(command[3], "exists")
             self.assertFalse(any(arg.startswith(("--publish", "--replace", "--privileged")) for arg in command))
         pod, = [c for c in commands if c[2] == "pod"]
@@ -198,6 +207,56 @@ class EdgeStagingTests(unittest.TestCase):
                 self.stage()
         self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
 
+    def test_well_formed_but_different_digest_never_reaches_podman(self):
+        other = "docker.io/niobiumnz/intelliman@sha256:" + "9" * 64
+        for environment in ("TEST", "PROD"):
+            with self.subTest(environment=environment), self.assertRaisesRegex(ValueError, "release"):
+                edge.stage(environment, "both", other, self.binary)
+        self.run.assert_not_called()
+
+    def test_invalid_or_ambiguous_release_record_rejected_before_podman(self):
+        valid = edge.RELEASE.read_text()
+        record = json.loads(valid)
+        for value in ["null", "{}", valid[:-1] + ',"image":"' + IMAGE + '"}',
+                      *[json.dumps({**record, **change}) for change in (
+                          dict(source="main"), dict(run=True), dict(attempt=0), dict(extra="x"),
+                          dict(image_id=None), dict(image_id="sha256:broken"), dict(image=IMAGE + ":latest"))]]:
+            edge.RELEASE.write_text(value)
+            with self.assertRaises(ValueError):
+                self.stage()
+        edge.RELEASE.unlink()
+        other = self.root / "other.json"
+        other.write_text(valid)
+        edge.RELEASE.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.stage()
+        self.run.assert_not_called()
+
+    def test_prefixed_local_id_keeps_both_containers_on_the_release_digest(self):
+        def prefixed(command, **kwargs):
+            result = self.response(command)
+            if command[2:4] == ["image", "inspect"]:
+                result.stdout = "sha256:" + result.stdout
+            return result
+        self.run.side_effect = prefixed
+        sidecar, server = self.stage("TEST", "pages")
+        self.assertIn(IMAGE + " --app-id", sidecar)
+        self.assertTrue(server.endswith(" " + IMAGE))
+
+    def test_wrong_local_image_or_platform_stops_before_accessing_pod_inputs(self):
+        for details in ["9" * 64 + " linux amd64", SERVER_ID + " linux arm64",
+                        SERVER_ID + " windows amd64", SERVER_ID, ""]:
+            def mismatch(command, **kwargs):
+                result = self.response(command)
+                if command[2:4] == ["image", "inspect"]:
+                    result.stdout = details
+                return result
+            self.run.reset_mock()
+            self.run.side_effect = mismatch
+            with self.subTest(details=details), self.assertRaisesRegex(ValueError, "image"):
+                self.stage(profile="both")
+            self.assertEqual([call.args[0][2] for call in self.run.call_args_list], ["info", "image"])
+
     def test_invalid_inputs_stop_before_podman(self):
         for env, mode, image in [("LOCAL", "reader", IMAGE), ("PROD", "sender", IMAGE),
                                  ("TEST", "both", "intelliman:latest"), ("TEST", "both", IMAGE + ":latest")]:
@@ -213,15 +272,20 @@ class EdgeStagingTests(unittest.TestCase):
         self.run.return_value.stdout = "false linux amd64"
         with self.assertRaises(ValueError):
             self.stage()
-        for missing in ("volume", "image", "secret"):
+        for resource, operation, target in [
+            ("image", "inspect", IMAGE),
+            ("volume", "exists", "intelliman-edge-test-reader-auth"),
+            ("image", "exists", edge.WAHA),
+            ("secret", "exists", "intelliman-edge-test-settings"),
+        ]:
             def call(command, **kwargs):
-                if command[2] == missing:
+                if command[2:4] == [resource, operation] and command[-1] == target:
                     raise subprocess.CalledProcessError(1, command)
                 return self.response(command)
 
             self.run.reset_mock()
             self.run.side_effect = call
-            with self.assertRaises(subprocess.CalledProcessError):
+            with self.subTest(missing=target), self.assertRaises(subprocess.CalledProcessError):
                 self.stage(profile="both")
             self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
 
