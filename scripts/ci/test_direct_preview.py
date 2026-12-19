@@ -138,7 +138,7 @@ class PreviewTests(unittest.TestCase):
         self.files.append(private)
         with private.open("rb") as f:
             values = bindings.read(f)
-        if os.environ["OPERATION"] == "inspect-release":
+        if os.environ["OPERATION"] in ("inspect-release", "detach-resolver"):
             self.assertEqual(values["serverDigest"], IMAGE.split(":")[-1])
             if args[2] == "what-if":
                 self.proposed(values["mode"])
@@ -150,7 +150,8 @@ class PreviewTests(unittest.TestCase):
 
     def test_inspection_requires_exact_checked_image_and_no_queue_input(self):
         for operation, image, run in (("inspect-release", "", ""), ("inspect-release", IMAGE + "f", ""),
-                                      ("inspect-release", IMAGE, "trial"), ("validate-direct", IMAGE, "")):
+                                      ("inspect-release", IMAGE, "trial"), ("validate-direct", IMAGE, ""),
+                                      ("detach-resolver", IMAGE + "f", ""), ("detach-resolver", IMAGE, "trial")):
             with patch.dict(os.environ, OPERATION=operation, CHECKED_IMAGE=image, QUEUE_RUN=run):
                 with self.assertRaises(RuntimeError):
                     preview.run(self.root)
@@ -163,6 +164,12 @@ class PreviewTests(unittest.TestCase):
                                       ("validate", "operator"), ("what-if", "operator"),
                                       ("validate", "worker"), ("what-if", "worker")])
         self.assertTrue(all(not f.exists() for f in self.files))
+
+    def test_detachment_requires_the_same_three_release_plans(self):
+        with patch.dict(os.environ, OPERATION="detach-resolver", CHECKED_IMAGE=IMAGE):
+            preview.run(self.root)
+        self.assertEqual(self.calls, [(operation, mode) for mode in ("standby", "operator", "worker")
+                                      for operation in ("validate", "what-if")])
 
     def proposed(self, mode):
         worker = mode == "worker"
