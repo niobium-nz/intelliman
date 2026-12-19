@@ -111,7 +111,9 @@ internal static class AzureModelExporter
 
         var description = new
         {
-            Scope = options.IncludeDirectWorker
+            Scope = options.IncludeProdStandby
+                ? "PROD standby only with the reviewed image. No deployment or activation."
+                : options.IncludeDirectWorker
                 ? "Direct worker resource definitions only. No deployment or activation."
                 : "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",
             options.Environment,

@@ -41,6 +41,7 @@
     <EmbeddedResource Include="../../scripts/poc/waha-runtime.cjs" LogicalName="waha-runtime.cjs" />
     <EmbeddedResource Include="../../scripts/poc/waha-session.mjs" LogicalName="waha-session.mjs" />
     <EmbeddedResource Include="../../scripts/poc/dispatcher-crash.sh" LogicalName="dispatcher-crash.sh" />
+    <EmbeddedResource Include="../../scripts/ci/direct-release.json" LogicalName="direct-release.json" />
     <EmbeddedResource Include="DirectWorker.bicep" LogicalName="DirectWorker.bicep" />
     <EmbeddedResource Include="../../scripts/direct/guard.cjs" LogicalName="direct-guard.cjs" />
     <InternalsVisibleTo Include="Intelliman.AppHost.Tests" />

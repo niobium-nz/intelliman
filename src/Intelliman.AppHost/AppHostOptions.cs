@@ -15,6 +15,7 @@ internal sealed record AppHostOptions(
     bool IncludeDirectAccess = false,
     bool IncludeEdgeFederation = false,
     bool IncludeProdHosting = false,
+    bool IncludeProdStandby = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -35,6 +36,7 @@ internal sealed record AppHostOptions(
         bool includeDirectAccess = false;
         bool includeEdgeFederation = false;
         bool includeProdHosting = false;
+        bool includeProdStandby = false;
 
         if (arguments is ["--help"])
         {
@@ -92,12 +94,21 @@ internal sealed record AppHostOptions(
                 case "--include-edge-identities":
                     includeEdgeIdentities = true;
                     break;
+                case "--include-prod-standby":
+                    includeProdStandby = true;
+                    includeDirectWorker = true;
+                    break;
                 case "--include-direct-worker":
                     includeDirectWorker = true;
                     break;
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
+        }
+
+        if (includeProdStandby && (environment != "PROD" || suppliedOptions.Count != 5))
+        {
+            throw new ArgumentException("Use --include-prod-standby alone for a dedicated intelliman PROD export in westus2.");
         }
 
         if (includeEdgeFederation && (exportDirectory is null || environment != "TEST" || prefix != "intelliman"
@@ -221,7 +232,7 @@ internal sealed record AppHostOptions(
 
         return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting,
             includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker, includeEdgeIdentities, includeDirectAccess,
-            includeEdgeFederation, includeProdHosting);
+            includeEdgeFederation, includeProdHosting, includeProdStandby);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

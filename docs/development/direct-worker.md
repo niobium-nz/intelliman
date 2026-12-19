@@ -83,6 +83,21 @@ On protected main, choose `inspect-release` in the same workflow and leave the q
 
 All three modes have a maximum of one replica. The inspection makes no deployment, starts no session and submits no messages.
 
+### Prepare the PROD standby candidate
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) uses the same `inspect-release` run for both the TEST preview and the candidate. Wait for the protected main push to pass verification first. Use a new dispatch on that revision, leave the queue run blank and check that the image, template export and TEST services jobs all passed. The [packaging job](../../.github/workflows/azure-test-services.yml) runs only on the first attempt. It has no deployment environment, Azure login or repository write access.
+
+AppHost reads the [release record](../../scripts/ci/direct-release.json) at build time. The `--include-prod-standby` export requires PROD, `intelliman`, `westus2` and a new empty directory. Its worker uses [allowed values](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/parameters#allowed-values) to restrict the mode to `standby` and the image to that digest. The regular worker export remains available for modelling all three modes.
+
+The [comparison](../../scripts/ci/standby_candidate.py) starts from the exact compiled TEST worker that passed Azure inspection in this run. It verifies the pinned TEST file hash, changes the stage and the two sender mount references, and constrains the mode and digest. It compares the entire result with the compiled standby worker, excluding only Bicep’s generated template hash. This includes the embedded supervisor, image expressions, secure inputs, scaling configuration and all resources. The [verification workflow](../../.github/workflows/verify.yml) also exercises the comparison offline.
+
+Download `standby-candidate-<main SHA>-1` from that successful run within seven days. Verify the [GitHub artifact digest](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow#validating-artifacts) against the ZIP before extraction. Expect just two files.
+
+- `candidate.json` records the revision, inspection run, release image, publication details and both template digests. Check them against the trusted run and checkout.
+- `intelliman-direct.json` is the standby worker and scoped Dapr component. Compare its SHA-256 with `standbyTemplateSha256`. Reject any mismatch.
+
+The package supplies no credentials or destinations. Keep it separate from deployment settings. The TEST previews use synthetic values. Production approval still requires live TEST evidence for this digest, isolated infrastructure and grants, private production settings, provider validation and a separate release decision. The package cannot establish pairing, delivery or production readiness.
+
 ## Remove TEST ingress before the first deployment
 
 Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on protected main for these steps. Leave the queue run blank. Keep the operator browser closed. The [resolver check](../../scripts/ci/azure_resolver.py) uses management reads without waking the application or opening the session store.
