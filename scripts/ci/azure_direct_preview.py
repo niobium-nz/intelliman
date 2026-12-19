@@ -6,6 +6,7 @@ import secrets
 import sys
 import tempfile
 
+import azure_direct
 import azure_sender as sender
 import azure_state
 import azure_test as host
@@ -56,10 +57,51 @@ def inspect_changes(result, scope):
     require(changes == expected, "Worker preview differs from the reviewed first deployment.")
 
 
-def inspect_release(result, scope, mode, image, vendor):
-    """Check the resolved TEST plan, including the difference between zero and queue activation."""
-    app, = (c for c in result["changes"] if c["resourceId"].lower() == (scope + APP).lower())
-    proposed = app["after"]["properties"]
+def check_environment(container, values, references):
+    entries = container["env"]
+    actual = {e["name"]: e.get("value") for e in entries if e.get("secretRef") is None}
+    refs = {e["name"]: e.get("secretRef") for e in entries if e.get("value") is None}
+    require(len(entries) == len(values) + len(references) and actual == values and refs == references,
+            "Unexpected release values or secret references.")
+
+
+def check_activation(config, scale, mode, identity):
+    worker = mode == "worker"
+    require(type(scale["minReplicas"]) is int and scale["minReplicas"] == int(mode == "operator")
+            and type(scale["maxReplicas"]) is int and scale["maxReplicas"] == 1, "Unexpected TEST scale bounds.")
+    dapr = config.get("dapr")
+    if not worker:
+        disabled = dapr is None or (isinstance(dapr, dict) and dapr.get("enabled") is False)
+        require(disabled and scale.get("rules") in (None, []),
+                "Unexpected activation outside worker mode.")
+        return
+    rule, = scale["rules"]
+    custom = rule["custom"]
+    require(isinstance(dapr, dict) and dapr.get("enabled") is True and dapr["appId"] == sender.APP
+            and dapr["appProtocol"] == "http" and dapr["appPort"] == 8080
+            and rule["name"] == "queue" and not rule.get("http") and not rule.get("tcp")
+            and custom["type"] == "azure-servicebus"
+            and custom["identity"].lower() == identity.lower() and not custom.get("auth")
+            and custom["metadata"] == dict(namespace="intelliman-sb-test",
+                                           queueName="dispatchpostcommand", messageCount="1"),
+            "Unexpected TEST queue activation.")
+
+
+def inspect_release(result, scope, mode, image, vendor, script):
+    """Inspect the protected synthetic release plan without exposing any proposed values."""
+    require(mode in ("standby", "operator", "worker"), "Unknown TEST mode.")
+    app, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + APP).lower())
+    bus, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + COMPONENT).lower())
+    identity = scope + sender.IDENTITY
+    # ARM what-if preserves these reference() expressions. Bind both to their TEST resource IDs.
+    client = f"[reference('{identity}', '2024-11-30').clientId]"
+    storage = f"[reference('{scope}{host.STORAGE}', '2024-01-01').primaryEndpoints.blob]"
+    azure_direct.check_component(bus["properties"], client)
+    proposed = app["properties"]
+    require(app["identity"]["type"] == "UserAssigned"
+            and [k.lower() for k in app["identity"]["userAssignedIdentities"]] == [identity.lower()]
+            and proposed["environmentId"].lower() == (scope + host.ENVIRONMENT).lower()
+            and proposed["workloadProfileName"] == "Consumption", "Unexpected TEST identity or environment.")
     config = proposed["configuration"]
     # ARM can expand null ingress to defaults. A preview cannot establish detachment.
     ingress = config.get("ingress")
@@ -67,32 +109,30 @@ def inspect_release(result, scope, mode, image, vendor):
         ingress.get("external") is False and not ingress.get("targetPort") and not ingress.get("fqdn")
         and not ingress.get("exposedPort") and not ingress.get("additionalPortMappings")
         and not ingress.get("customDomains"))), "Unexpected preview ingress or revision policy.")
+    require(not config.get("registries") and not any(item.get("keyVaultUrl") for item in config["secrets"])
+            and sorted(item["name"] for item in config["secrets"]) == ["destination-0", "guard-key", "operator-key"],
+            "Unexpected TEST release secret inventory.")
     template = proposed["template"]
     server, supervisor = sender.check_sender_volume(template)
-    require(server["name"] == "dispatcher" and server["image"] == image
-            and supervisor["name"] == "supervisor" and supervisor["image"] == vendor,
-            "Unexpected TEST images.")
+    require(server["image"] == image and not server.get("command") and not server.get("args")
+            and supervisor["image"] == vendor and supervisor["command"] == ["/usr/local/bin/node"]
+            and supervisor["args"] == ["--eval", script], "Unexpected TEST images or startup commands.")
     worker = mode == "worker"
-    guard_mode, = (e["value"] for e in supervisor["env"] if e["name"] == "INTELLIMAN_SENDER_MODE")
-    require(guard_mode == ("worker" if worker else "operator"), "Unexpected supervisor mode.")
-    for name in ("Intelliman__WhatsApp__Runtime__Enabled", "Intelliman__Dispatch__Enabled"):
-        flag, = (e["value"] for e in server["env"] if e["name"] == name)
-        require(flag.lower() == str(worker).lower(), "Unexpected TEST runtime settings.")
-    scale = template["scale"]
-    require(scale["minReplicas"] == 0 and scale["maxReplicas"] == 1, "Unexpected TEST scale bounds.")
-    dapr = config.get("dapr") or {}
-    if worker:
-        rule, = scale["rules"]
-        custom = rule["custom"]
-        require(dapr["enabled"] is True and dapr["appId"] == "intelliman-sender-test"
-                and custom["type"] == "azure-servicebus"
-                and custom["metadata"] == dict(namespace="intelliman-sb-test",
-                                              queueName="dispatchpostcommand", messageCount="1"),
-                "Unexpected TEST queue activation.")
-    else:
-        require(mode == "standby" and not dapr.get("enabled") and scale.get("rules") in (None, []),
-                "Unexpected standby activation.")
-    print(f"PASS - {mode} preview matched the reviewed images and activation settings.")
+    check_environment(supervisor, {"INTELLIMAN_SENDER_MODE": "worker" if worker else "operator"},
+                      {"WHATSAPP_SENDER_GUARD_KEY": "guard-key"})
+    check_environment(server, {
+        "AZURE_CLIENT_ID": client, "Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
+        "Intelliman__Direct__Enabled": "true", "Intelliman__ConfigurationVersion": VERSION,
+        "Intelliman__Storage__Media": storage, "Intelliman__WhatsApp__AccountAlias": "sender",
+        "Intelliman__WhatsApp__Runtime__Enabled": str(mode != "standby"),
+        "Intelliman__Dispatch__Enabled": str(worker),
+        "Intelliman__Dapr__PubSubName": sender.APP + "-bus",
+        "Intelliman__Dapr__PublisherAppId": "intelliman-edge-test",
+        "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues",
+    }, {"WHATSAPP_SENDER_GUARD_KEY": "guard-key", "WHATSAPP_SENDER_OPERATOR_KEY": "operator-key",
+        "Intelliman__Destinations__dryrun__GroupId": "destination-0"})
+    check_activation(config, template["scale"], mode, identity)
+    print(f"PASS - {mode} preview matched the reviewed images, bindings and activation settings.")
 
 
 def candidate():
@@ -114,6 +154,7 @@ def run(directory):
     image = candidate()
     release = operation == "inspect-release"
     path = host.template(directory, TEMPLATE)
+    model = json.loads(Path(path).read_bytes())["variables"] if release else None
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     require(azure_state.inventory()[1], "Both application tables must exist.")
@@ -138,13 +179,12 @@ def run(directory):
                     and validation["properties"].get("provisioningState") in (None, "Succeeded"),
                     "Provider rejected Direct configuration.")
             print(f"PASS - TEST validated the synthetic {mode} model.")
-            if mode == "worker" or (release and mode == "standby"):
+            if release or mode == "worker":
                 result = host.az("deployment", "group", "what-if", *options, "--no-pretty-print",
                                  "--no-prompt", "--result-format", "FullResourcePayloads")
                 inspect_changes(result, scope)
                 if release:
-                    vendor = json.loads(Path(path).read_bytes())["variables"]["vendor"]
-                    inspect_release(result, scope, mode, image, vendor)
+                    inspect_release(result, scope, mode, image, model["vendor"], model["script"])
     require(snapshot(scope) == before, "TEST sender revision changed during validation.")
     if release:
         print("Inspection only. Before any cutover, detach and verify absent ingress on the live resource.")
