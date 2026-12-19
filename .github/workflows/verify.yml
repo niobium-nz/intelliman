@@ -40,7 +40,7 @@ jobs:
         run: bash scripts/ci/verify.sh
       - name: Check Direct telemetry and private values on loopback
         run: node --test scripts/ci/test-telemetry.cjs
-      - name: Compile Direct worker definitions without credentials
+      - name: Compile Direct worker and administrator definitions without credentials
         run: |
           set -euo pipefail
           umask 077
@@ -59,8 +59,13 @@ jobs:
             for file in "$root/$stage"/*.bicep; do
               "$root/bicep" build "$file" --no-restore
             done
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/access/$stage" --environment "$stage" \
+              --prefix intelliman --location westus2 --include-direct-access
+            "$root/bicep" build "$root/access/$stage/intelliman-direct-access.bicep" --no-restore
           done
           python3 -I -B scripts/ci/check_direct_model.py "$root"
+          python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
       - name: Check the Linux Server image with external networking disabled
         id: image
         env:

@@ -46,7 +46,7 @@ Run the workflow on protected main and leave the queue run blank. The environmen
 2. Only for the two expected creates, run `provision-identities` once. It repeats validation, checks for a prior deployment and inventories again before submitting one incremental deployment. It verifies distinct client and principal identifiers in the expected tenant and checks both federation lists. No identifiers are printed.
 3. If a response is lost or the result is unclear, use only `check-identities` and inspect deployment history. Never retry a write to resolve uncertainty. Check permissions separately in Azure before configuring access.
 
-The template defines no role assignment, client secret or federated credential. Its scope ends before trust is established. After trust is configured, use the issuer and access checks below. The bootstrap intentionally rejects already federated identities. Never remove a trust relationship to make this check pass.
+The template defines no role assignment, client secret or federated credential. Use the [separate administrator preview](deployment-inputs.md#preview-the-missing-test-role-assignments) to check the missing TEST data roles. After trust is configured, use the issuer and access checks below. The bootstrap intentionally rejects already federated identities. Never remove a trust relationship to make this check pass.
 
 ## Project the two Azure identities
 

@@ -51,6 +51,18 @@ internal static class AppHostComposition
     {
         string environmentSuffix = options.Environment.ToLowerInvariant();
 
+        if (options.IncludeDirectAccess)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectAccess.bicep")!);
+            builder.AddBicepTemplateString("intelliman-direct-access", template.ReadToEnd()
+                .Replace("__STAGE__", environmentSuffix, StringComparison.Ordinal)
+                .Replace("__QUEUE__", DispatchQueue, StringComparison.Ordinal)
+                .Replace("__MEDIA__", MediaContainer, StringComparison.Ordinal)
+                .Replace("__OBSERVATIONS__", SourceObservation.Table, StringComparison.Ordinal)
+                .Replace("__PROGRESS__", FacebookPollProgress.Table, StringComparison.Ordinal));
+            return;
+        }
+
         if (options.IncludeEdgeIdentities)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("EdgeIdentities.bicep")!);
