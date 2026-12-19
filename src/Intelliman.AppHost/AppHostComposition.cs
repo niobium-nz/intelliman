@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
@@ -46,6 +47,20 @@ internal static class AppHostComposition
             .WithEnvironment("Intelliman__Watchers__WhatsApp__Enabled", "false")
             .WithEnvironment("Intelliman__Watchers__FacebookPage__Enabled", "false")
             .WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS");
+    }
+
+    internal static string ReleaseDigest(Stream record)
+    {
+        const string prefix = "docker.io/niobiumnz/intelliman@sha256:";
+        using JsonDocument release = JsonDocument.Parse(record, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        string? image = release.RootElement.GetProperty("image").GetString();
+        if (image is null || !image.StartsWith(prefix, StringComparison.Ordinal) || image.Length != prefix.Length + 64
+            || !image[prefix.Length..].All(char.IsAsciiHexDigitLower))
+        {
+            throw new InvalidDataException("Invalid Direct release image.");
+        }
+
+        return image[prefix.Length..];
     }
 
     private static void AddAzureModel(IDistributedApplicationBuilder builder, AppHostOptions options)
@@ -150,7 +165,17 @@ internal static class AppHostComposition
         {
             using StreamReader worker = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectWorker.bicep")!);
             string mount = options.Environment == "TEST" ? "im102-sender" : ProductionSenderMount;
+            string digestParameter = "param serverDigest string";
+            if (options.IncludeProdStandby)
+            {
+                using Stream record = typeof(AppHostComposition).Assembly.GetManifestResourceStream("direct-release.json")!;
+                string digest = ReleaseDigest(record);
+                digestParameter = $"@allowed(['{digest}'])\nparam serverDigest string = '{digest}'";
+            }
+
             string template = worker.ReadToEnd()
+                .Replace("__SERVER_DIGEST_PARAMETER__", digestParameter, StringComparison.Ordinal)
+                .Replace("__MODES__", options.IncludeProdStandby ? "['standby']" : "['standby', 'operator', 'worker']", StringComparison.Ordinal)
                 .Replace("__STAGE__", options.Environment, StringComparison.Ordinal)
                 .Replace("__SENDER_MOUNT__", mount, StringComparison.Ordinal);
             builder.AddBicepTemplateString("intelliman-direct", template);

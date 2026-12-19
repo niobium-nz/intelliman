@@ -12,7 +12,7 @@ param operatorKey string
 
 @minLength(64)
 @maxLength(64)
-param serverDigest string
+__SERVER_DIGEST_PARAMETER__
 
 @minLength(1)
 @maxLength(128)
@@ -24,7 +24,7 @@ param destinationAliases string[]
 @secure()
 param destinationGroups object
 
-@allowed(['standby', 'operator', 'worker'])
+@allowed(__MODES__)
 param mode string = 'standby'
 
 var stage = '__STAGE__'

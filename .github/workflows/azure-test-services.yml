@@ -94,7 +94,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
-      - name: Install the pinned Aspire CLI and Bicep compiler
+      - &install-model-tools
+        name: Install the pinned Aspire CLI and Bicep compiler
         run: |
           set -euo pipefail
           version=$(jq -er '.tools["aspire.cli"].version' .config/dotnet-tools.json)
@@ -173,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$QUEUE_RUN"
-          if [[ "$OPERATION" == install-standby || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
+          if [[ "$OPERATION" == inspect-release || "$OPERATION" == install-standby || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs" \
               -f event=push -f branch=main -f head_sha="$GITHUB_SHA" |
               jq -e --arg sha "$GITHUB_SHA" '
@@ -342,3 +343,52 @@ jobs:
           else
             python3 -I scripts/ci/azure_test.py "$OPERATION" "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+  candidate:
+    name: Package the inspected image for PROD standby without Azure access
+    needs: [export, release, services]
+    if: >-
+      success() && inputs.operation == 'inspect-release' && github.run_attempt == '1' &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      ASPIRE_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.export.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/inspected
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - *install-model-tools
+      - name: Compile the pinned standby and compare with the inspected TEST template
+        env:
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dotnet restore Intelliman.slnx --locked-mode
+          dotnet build src/Intelliman.AppHost --configuration Release --no-restore
+          dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+            --export-azure-model "$RUNNER_TEMP/standby" --environment PROD \
+            --prefix intelliman --location westus2 --include-prod-standby
+          "$RUNNER_TEMP/bicep" build "$RUNNER_TEMP/standby/intelliman-direct.bicep" --no-restore
+          python3 -B -E -s scripts/ci/standby_candidate.py \
+            "$RUNNER_TEMP/inspected" "$RUNNER_TEMP/standby" "$RUNNER_TEMP/candidate"
+          echo "Standby candidate only. No production access, deployment or pilot approval." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: standby-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7

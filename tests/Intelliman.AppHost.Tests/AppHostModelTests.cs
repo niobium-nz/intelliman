@@ -14,6 +14,77 @@ namespace Intelliman.AppHost.Tests;
 public sealed class AppHostModelTests
 {
     [TestMethod]
+    public async Task ProductionStandbyFixesTheReviewedImageAndOnlyAllowsStandbyAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-standby-");
+        try
+        {
+            string[] args = ["--export-azure-model", folder.FullName, "--environment", "PROD", "--prefix",
+                "intelliman", "--location", "westus2", "--include-prod-standby"];
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            using Stream record = typeof(AppHostComposition).Assembly.GetManifestResourceStream("direct-release.json")!;
+            string digest = AppHostComposition.ReleaseDigest(record);
+            string worker = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "intelliman-direct.bicep"));
+            string source = worker.ReplaceLineEndings("\n");
+            StringAssert.Contains(source, $"@allowed(['{digest}'])\nparam serverDigest string = '{digest}'");
+            StringAssert.Contains(source, "@allowed(['standby'])\nparam mode string = 'standby'");
+            StringAssert.Contains(source, "var stage = 'PROD'");
+            StringAssert.Contains(source, "name: 'direct-sender-prod'");
+            Assert.IsFalse(source.Contains("__MODES__") || source.Contains("__SERVER_DIGEST_PARAMETER__"));
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            StringAssert.Contains(model.RootElement.GetProperty("scope").GetString(), "PROD standby only");
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void ProductionStandbyRequiresADedicatedProductionExport()
+    {
+        const string flag = "--include-prod-standby";
+        string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2", flag];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([flag]));
+        foreach (string other in new[] { "--include-direct-worker", "--include-prod-hosting", "--include-direct-state",
+            "--include-preprocessor", "--include-test-files", "--include-test-hosting", "--include-test-sender",
+            "--include-edge-identities", "--include-direct-access", "--include-edge-federation", flag })
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
+        }
+
+        foreach ((int index, string value) in new[] { (3, "TEST"), (3, "LOCAL"), (5, "other"), (7, "eastus") })
+        {
+            string[] changed = [.. args];
+            changed[index] = value;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+        }
+    }
+
+    [TestMethod]
+    public void ProductionStandbyRejectsUnpinnedAndAmbiguousReleaseReferences()
+    {
+        const string prefix = "docker.io/niobiumnz/intelliman@sha256:";
+        string digest = new('a', 64);
+        foreach (string image in new[] { prefix + digest.ToUpperInvariant(), prefix + digest + "\n",
+            prefix + digest[..63], prefix + digest[..63] + "'", "other@" + digest, "latest" })
+        {
+            using MemoryStream input = new(JsonSerializer.SerializeToUtf8Bytes(new { image }));
+            Assert.ThrowsExactly<InvalidDataException>(() => AppHostComposition.ReleaseDigest(input));
+        }
+
+        using MemoryStream duplicate = new("""{"image":"first","image":"second"}"""u8.ToArray());
+        Assert.Throws<JsonException>(() => AppHostComposition.ReleaseDigest(duplicate));
+    }
+
+    [TestMethod]
     [DataRow("TEST")]
     [DataRow("PROD")]
     public async Task PrivateDirectExportSeparatesEnvironmentsAndContainsOnlyTheSelectedWorkerAsync(string stage)
