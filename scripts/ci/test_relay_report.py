@@ -23,6 +23,15 @@ class RelayReportTests(unittest.TestCase):
                     report(status, b"\n".join(lines))
                 self.assertEqual(output.getvalue(), "")
 
+    def test_one_cycle_cannot_stand_in_for_two(self):
+        # The old runner ended with a clean queue after just eight simulated calls.
+        single = EXPECTED[:5] + EXPECTED[-1:]
+        with self.assertRaisesRegex(SystemExit, "^Incomplete or unexpected relay result[.]$"):
+            report("0", b"\n".join(single))
+        for stage in ("sender shutdown", "Pages restart"):
+            with self.assertRaisesRegex(SystemExit, "^Relay failed at " + stage + "[.]$"):
+                report("1", ("FAIL " + stage + "\nprivate details").encode("ascii"))
+
     def test_known_failure_stage_without_raw_details(self):
         with self.assertRaisesRegex(SystemExit, "^Relay failed at Reader[.]$"):
             report("1", b"FAIL Reader\nprivate details")
