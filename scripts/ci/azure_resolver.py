@@ -43,9 +43,8 @@ def observe(scope, domain, identity):
     mode = worker.IDLE if item["properties"]["configuration"].get("ingress") is None else worker.OBSERVER
     current, count = worker.snapshot(scope, domain, identity, mode, "")
     props = current["properties"]
-    require(props["template"]["scale"].get("rules") in (None, [])
-            and props["latestReadyRevisionName"] == item["properties"]["latestReadyRevisionName"],
-            "Unexpected scale rule or revision change.")
+    require(props["latestReadyRevisionName"] == item["properties"]["latestReadyRevisionName"],
+            "Unexpected resolver revision change.")
     state = "absent" if mode == worker.IDLE else "attached"
     print(f"TEST resolver ingress {state}. Replicas {count}.")
     return current, mode, count
@@ -81,6 +80,7 @@ def run(directory):
             and all(current["properties"][key] == original[key] for key in
                     ("latestReadyRevisionName", "configuration", "template")),
             "Resolver drift during inspection.")
+    expected_config = dict(original["configuration"], ingress=None)
     # No change of image, revision template, Dapr, secrets, scale, power or grants.
     sender.patch_app(scope, current, {"configuration": {"ingress": None}})
     for _ in range(60):
@@ -90,7 +90,9 @@ def run(directory):
         if props["provisioningState"] == "Succeeded" and props["configuration"].get("ingress") is None:
             worker.guard(scope, identity, activating=False)
             after, mode, count = observe(scope, domain, identity)
-            require(mode == worker.IDLE and count == 0 and after["properties"]["template"] == original["template"],
+            verified = after["properties"]
+            require(mode == worker.IDLE and count == 0 and verified["template"] == original["template"]
+                    and {"ingress": None, **verified["configuration"]} == expected_config,
                     "Cannot confirm idle detached resolver.")
             print("PASS - TEST ingress removed. Resolver verified at zero. No Direct worker deployed.")
             return

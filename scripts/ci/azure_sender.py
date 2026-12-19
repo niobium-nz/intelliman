@@ -113,12 +113,14 @@ def check_network(config, scale, scope, domain, *, direct, detached):
                     "queueName": host.QUEUES[0], "namespace": "intelliman-sb-test", "messageCount": "1"},
                 "Unexpected paired queue scaler.")
         return
-    require(not dapr.get("enabled") and not any(rule.get("custom") for rule in rules),
-            "Unexpected sender ingress or Dapr.")
+    require(not dapr.get("enabled"), "Unexpected sender ingress or Dapr.")
     if detached:
         require(ingress is None and scale.get("rules") in (None, []),
                 "Expected a detached TEST intermediate without ingress or scale rules.")
         return
+    # TestSender.bicep uses only implicit HTTP scaling while attached. Check both
+    # the desired template and the live revision before any network transition.
+    require(scale.get("rules") in (None, []), "Unexpected scale rule on the attached TEST sender.")
     require(ingress and ingress["external"] is True and ingress["targetPort"] == 8080 and ingress["allowInsecure"] is False
             and ingress["fqdn"] == domain and ingress["transport"].lower() == "auto"
             and not ingress.get("additionalPortMappings") and not ingress.get("customDomains")

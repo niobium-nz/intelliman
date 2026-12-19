@@ -168,6 +168,15 @@ class ResolverTests(unittest.TestCase):
             self.invoke()
         self.submit.assert_not_called()
 
+    def test_reject_attached_revision_rule_before_any_change(self):
+        for kind in ("azureQueue", "tcp", "http", "custom"):
+            self.revision = deepcopy(self.props["template"])
+            self.revision["scale"]["rules"] = [{"name": "extra", kind: {}}]
+            with self.subTest(kind=kind), self.assertRaises(RuntimeError):
+                self.invoke()
+            self.submit.assert_not_called()
+            self.plan.assert_not_called()
+
     def test_never_reissue_uncertain_patch(self):
         for failure in (RuntimeError("uncertain"), None):
             self.submit.reset_mock()
@@ -183,4 +192,14 @@ class ResolverTests(unittest.TestCase):
         self.submit.side_effect = changed
         with self.assertRaises(RuntimeError):
             self.invoke()
+        self.submit.assert_called_once()
+
+    def test_unrelated_configuration_change_is_not_a_confirmed_detachment(self):
+        def changed(*args):
+            self.apply(*args)
+            self.config.update(maxInactiveRevisions=8)
+        self.submit.side_effect = changed
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertNotIn("PASS - TEST ingress removed", self.log.getvalue())
         self.submit.assert_called_once()
