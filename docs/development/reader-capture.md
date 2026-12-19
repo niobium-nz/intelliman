@@ -58,6 +58,36 @@ Mount a dedicated, owner-only local Podman volume at `/app/.sessions` for the re
 
 The server checks the runtime and session for readiness at `/health`. A stopped or unlinked reader fails readiness while `/alive` stays independent. From inside the pod use an authenticated GET on `/operator/whatsapp/reader/status` or `/operator/whatsapp/reader/qr`, substituting the configured account alias. Supply the operator credential in the Authorization header only. QR reads return a no-store PNG only when the reader requests a scan. Neither endpoint starts or changes a session.
 
+## Control an existing reader session
+
+Use the [staged Edge pod](edge-pod.md) with the reader enabled. Only the local operator with permission to run commands inside the Server container can use this procedure. The command reads the pod's existing credentials. It does not start a second host, create or pair a session, log out, or expose a control endpoint. Use the exact environment of the pod. These examples apply to TEST.
+
+Before using any command below, match the running Server image ID to the [reviewed release](../../scripts/ci/direct-release.json) and verify its Linux image checks include `--reader-session`. Older images can interpret these arguments as normal Server startup and launch another watcher. Never probe an unknown image with the command itself.
+
+Check the session privately after starting the reader container and Server. This read does not require Dapr.
+
+```sh
+podman --remote=false exec intelliman-edge-test-server dotnet /app/Intelliman.Server.dll --reader-session TEST status
+```
+
+Exit 0 for `status` means the state was read. Require `Stopped` before resuming. For `Missing`, `ScanQrCode` or an unexpected state, stop and reconcile privately. Do not replace the session or scan a new code.
+
+Only during a separately authorized live capture window, verify the sources, routes, destinations and downstream access first. With the listener ready, run once.
+
+```sh
+podman --remote=false exec intelliman-edge-test-server dotnet /app/Intelliman.Server.dll --reader-session TEST resume
+```
+
+Resume checks loopback liveness, the webhook route, Dapr outbound health, the environment's app ID and the Service Bus queues component. It checks the stopped state again before requesting a start. Confirm `Working` and check `/health` separately. These checks cannot establish cloud permissions or delivery.
+
+Before shutdown, leave Server and WAHA running and pause the session. Pause is also available if Dapr is down.
+
+```sh
+podman --remote=false exec intelliman-edge-test-server dotnet /app/Intelliman.Server.dll --reader-session TEST pause
+```
+
+Resume and pause are serialized within the Server container. Exit 0 means the requested state was observed, including when it was already reached. Exit 2 means no change was requested. Exit 3, loss of the terminal or any uncertain outcome requires a private `status` read and reconciliation. Never repeat an uncertain command. Confirm `Stopped` and let outstanding webhook requests finish before stopping the containers.
+
 ## Verification and recovery
 
 The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. An existing source observation skips the event before download. Concurrent events and ambiguous writes can still produce duplicates. The shared client validates the local runtime, media URL, type and caption. Edge writes the original supported image to private Blob storage, publishes the normalized post once through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.

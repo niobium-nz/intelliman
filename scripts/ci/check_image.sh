@@ -146,6 +146,7 @@ for profile in pages reader both; do
         readiness=503
         settings+=(--env Intelliman__Watchers__WhatsApp__Enabled=true
             --env Intelliman__Watchers__WhatsApp__Capture__Enabled=true
+            --env Intelliman__Watchers__WhatsApp__Waha__Port=3000
             --env Intelliman__Watchers__WhatsApp__AccountAlias=reader
             --env Intelliman__Watchers__WhatsApp__Sources__inbox__GroupId=111@g.us
             --env Intelliman__Routes__WhatsApp__group__SourceId=inbox
@@ -168,9 +169,16 @@ for profile in pages reader both; do
     get_endpoint scaffold 404 >/dev/null
     get_endpoint dapr/subscribe 404 >/dev/null
     get_endpoint operator/whatsapp/reader/status 404 >/dev/null
+    # A private status process must exit without starting another Server or watcher.
+    result=0
+    status=$(docker exec "$container" timeout 15 dotnet /app/Intelliman.Server.dll \
+        --reader-session TEST status 2>&1) || result=$?
+    [[ "$result" == 2 ]]
     if [[ "$profile" == pages ]]; then
+        [[ "$status" == "Reader command rejected. Check the staged Edge profile and command." ]]
         get_endpoint events/whatsapp/reader 404 >/dev/null
     else
+        [[ "$status" == "Reader checks incomplete. No change requested." ]]
         get_endpoint events/whatsapp/reader 405 >/dev/null
         # An unsigned JSON body must not reach capture.
         docker exec "$container" bash -ec '

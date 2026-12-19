@@ -3,6 +3,7 @@
     <ContainerRepository>niobiumnz/intelliman</ContainerRepository>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
@@ -12,6 +13,6 @@
     <PackageReference Include="Niobium.File.Blob" Version="5.0.0" />
     <PackageReference Include="Niobium.Messaging.Dapr" Version="5.0.96" />
     <PackageReference Include="Niobium.Platform" Version="5.0.94" />
-    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.98" />
+    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" />
   </ItemGroup>
 </Project>

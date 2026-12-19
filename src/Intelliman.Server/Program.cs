@@ -5,6 +5,13 @@ using Intelliman.Server.Poc;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
+// The private Edge command must never start another host or any source workers.
+if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = await ReaderSessionCommand.ExecuteAsync(args);
+    return;
+}
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.

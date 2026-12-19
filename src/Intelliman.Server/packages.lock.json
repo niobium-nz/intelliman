@@ -96,9 +96,9 @@
       },
       "Niobium.WhatsApp.Waha": {
         "type": "Direct",
-        "requested": "[5.0.98, )",
-        "resolved": "5.0.98",
-        "contentHash": "z5E7F6vIby25nK9jY9YC0XBvK4uvaJbO8kblJt92kE83R31iCUvRzBAARJv6zcX4nqkkVYrKmLduS/5Ym9PJPw==",
+        "requested": "[5.0.104, )",
+        "resolved": "5.0.104",
+        "contentHash": "deV32fYdmUIjYXpp+G4+4AyKQcx+aDwKsAFLdHrEv5QcUN+8KkmHi/Wo6zqmFVNfKLmphNjpeD0GoqLo0XDOUA==",
         "dependencies": {
           "Microsoft.Extensions.Http.Resilience": "10.9.0",
           "Niobium.Helper": "5.0.0"
@@ -533,7 +533,7 @@
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.Facebook.ScrapeCreators": "[5.0.102, )",
           "Niobium.File": "[5.0.0, )",
-          "Niobium.WhatsApp.Waha": "[5.0.98, )"
+          "Niobium.WhatsApp.Waha": "[5.0.104, )"
         }
       }
     }

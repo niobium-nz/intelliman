@@ -67,6 +67,12 @@ On 18 December 2026 UTC, Server restored [Niobium.WhatsApp.Waha 5.0.98](https://
 
 The ordinary host still leaves the clients inactive. Live account checks require fresh operator scope. Preserve the existing logins and private destination, keep Reader B paused and never repeat the completed PoC posts.
 
+### Session transitions in 5.0.104
+
+[IM-108 #14](https://github.com/niobium-nz/intelliman/issues/14) uses [Niobium.WhatsApp.Waha 5.0.104](https://www.nuget.org/packages/Niobium.WhatsApp.Waha/5.0.104). [Framework PR #15](https://github.com/niobium-nz/Niobium/pull/15) fixed repeated start and stop requests when the peer received the POST and closed before responding. The [publication](https://github.com/niobium-nz/Niobium/actions/runs/50477553013) released only this package. The NuGet repository signature, [source commit](https://github.com/niobium-nz/Niobium/commit/93e03eac1fe916a8d92d3b5787780ddb4f5eb9f1), locked restore and Server DLL matched.
+
+The [reader command tests](../../tests/Intelliman.Server.Tests/ReaderSessionCommandTests.cs) counted four HTTP requests per transition with 5.0.98 and one with 5.0.104 under the same lost-response condition. The command reports uncertainty in both cases. The Linux check used a network-disabled container and an empty WAHA store for status. Only simulated endpoints received start and stop requests. These tests do not establish live delivery or session recovery.
+
 ### Controlled client check
 
 [IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses a new, opt-in TEST path. The [operator page](../../src/Intelliman.Server/Poc/TrialPage.cs) previews a fixed IM-106 text and a blue, green and gold PNG with a caption. The historic two-post setting is rejected by this build. Keep the earlier reservations and authentication files intact.
