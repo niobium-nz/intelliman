@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,12 @@ WAHA = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a
 COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-only",
           "--cap-drop=ALL", "--security-opt=no-new-privileges"]
 
-RELEASE = Path(__file__).resolve().parents[2] / "ci" / "direct-release.json"
+CI = Path(__file__).resolve().parents[2] / "ci"
+RELEASE = CI / "direct-release.json"
+# Load from this checkout even when the operator runs Python in isolated mode.
+SPEC = importlib.util.spec_from_file_location("check_worker_parameters", CI / "check_worker_parameters.py")
+bindings = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bindings)
 
 
 def release():
@@ -95,6 +101,51 @@ def check_identities(pod):
         raise ValueError("Expected read-only files owned by the mapped application UID.")
 
 
+class RouteCheckError(ValueError):
+    pass
+
+
+def configuration_object(items):
+    # The .NET provider flattens keys with ":" and compares paths without regard to case.
+    folded = {}
+    for key, value in items:
+        if not key.isascii() or ":" in key or key.lower() in folded:
+            raise ValueError("Ambiguous configuration path.")
+        folded[key.lower()] = value
+    return folded
+
+
+def checked_settings(pod, pages, reader):
+    """Compare the local settings with the approved Dispatcher references before any create."""
+    try:
+        version, aliases = bindings.route_settings()
+        name = pod + "-settings"
+        raw = podman("secret", "inspect", "--showsecret", name)
+        report, = json.loads(raw, object_pairs_hook=bindings.unique)
+        settings_id = report["ID"]
+        if report["Spec"]["Name"] != name or not bindings.matches("[a-z0-9]{25}", settings_id):
+            raise ValueError("Unexpected settings identity.")
+        root = json.loads(report["SecretData"], object_pairs_hook=configuration_object)["intelliman"]
+        if root["configurationversion"] != version:
+            raise ValueError("Incorrect route version.")
+        allowed = set(aliases)
+        for kind, enabled in (("facebookpage", pages), ("whatsapp", reader)):
+            if not enabled:
+                continue
+            routes = root["routes"][kind]
+            if not isinstance(routes, dict) or not routes:
+                raise ValueError("Missing enabled routes.")
+            for route in routes.values():
+                targets = route["destinations"]
+                bindings.check_aliases(targets)
+                if not allowed.issuperset(targets):
+                    raise ValueError("Unknown destination.")
+        # A name can be rebound while other containers are being created.
+        return settings_id
+    except (ValueError, KeyError, TypeError, RecursionError, OSError, subprocess.SubprocessError):
+        raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
+
+
 def stage(environment, profile, image, daprd, *, offline=False):
     if offline and environment != "TEST":
         raise ValueError("Offline rehearsal requires TEST.")
@@ -127,6 +178,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
         podman("image", "exists", WAHA)
     for name in names:
         podman("secret", "exists", pod + "-" + name)
+    settings_id = checked_settings(pod, pages, reader)
 
     def secret(name, target):
         return "--secret=" + pod + "-" + name + ",type=env,target=" + target
@@ -173,7 +225,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
 
     storage = "https://intellimanstd" + suffix
     podman(*create, "--name", pod + "-server", "--user=1654:1654",
-           f"--secret={pod}-settings,type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
+           f"--secret={settings_id},type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
            *azure("storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
            "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
            "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
@@ -186,6 +238,11 @@ def stage(environment, profile, image, daprd, *, offline=False):
            "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
            "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
+    # Podman resolves the ID first but copies the data by name during create.
+    # Recheck metadata only. Never start or replace a partially staged pod.
+    name = pod + "-settings"
+    if podman("secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", name) != settings_id + " " + name:
+        raise ValueError("Edge settings changed while staging.")
 
 
 if __name__ == "__main__":
@@ -197,6 +254,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         stage(args.environment, args.profile, args.image, args.daprd)
+    except RouteCheckError as error:
+        sys.exit(str(error))
     except (ValueError, OSError, subprocess.SubprocessError):
-        sys.exit("Edge staging incomplete. Check prerequisites and inspect local pod state before any further action.")
+        sys.exit("Edge staging incomplete. Keep the pod stopped and inspect prerequisites and local state before any further action.")
     print("Edge pod staged. No container started.")

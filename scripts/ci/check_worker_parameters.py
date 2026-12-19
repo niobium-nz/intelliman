@@ -1,5 +1,6 @@
 """IM-111 (#17). Offline checks for the private ARM worker parameters."""
 import json
+import os
 import re
 import sys
 
@@ -32,6 +33,15 @@ def check_aliases(aliases):
         require(matches("[0-9A-Za-z_.-]{1,128}", alias) and "__" not in alias
                 and not alias.endswith("_"), "destination key")
     require(len({name.lower() for name in aliases}) == len(aliases), "destination keys")
+
+
+def route_settings():
+    """Shared nonsecret Dispatcher references for installation and Edge staging."""
+    version = os.environ["DIRECT_CONFIGURATION_VERSION"]
+    aliases = json.loads(os.environ["DIRECT_DESTINATION_ALIASES"])
+    require(matches("[0-9A-Za-z_.-]{1,128}", version), "Invalid configuration version.")
+    check_aliases(aliases)
+    return version, aliases
 
 
 def check(parameters, *, mode, image, version):
