@@ -94,7 +94,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
-      - name: Install the pinned Aspire CLI and Bicep compiler
+      - &install-model-tools
+        name: Install the pinned Aspire CLI and Bicep compiler
         run: |
           set -euo pipefail
           version=$(jq -er '.tools["aspire.cli"].version' .config/dotnet-tools.json)
@@ -368,6 +369,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
+      - *install-model-tools
       - name: Compile the pinned standby and compare with the inspected TEST template
         env:
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}
@@ -375,11 +377,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
-            --output "$RUNNER_TEMP/bicep"
-          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bicep" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/bicep"
           dotnet restore Intelliman.slnx --locked-mode
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
