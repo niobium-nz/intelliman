@@ -1,7 +1,7 @@
 """IM-111 (#17). Simulated ARM management metadata, with no account or network."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 import unittest
@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import azure_access_plan as plan
 import azure_direct_access as access
+import check_edge_federation as federation
 from azure_direct_access import activation, edge, host, sender, state, worker
 
 
@@ -246,6 +247,109 @@ class DirectAccessTests(DirectAccessFixture):
             with self.assertRaises(RuntimeError):
                 access.inspect()
             call.return_value = old
+
+
+class EdgeFederationTests(DirectAccessFixture):
+    def setUp(self):
+        super().setUp()
+        self.errors = self.enterContext(redirect_stderr(StringIO()))
+
+    def check(self, mode="compare", result=0, payload=None):
+        data = json.dumps(self.trust).encode() if payload is None else payload
+        self.assertEqual(federation.main([mode], BytesIO(data)), result)
+        for secret in [self.sub, self.tenant, *self.principals, "issuer.invalid", "private-", "untrusted!"]:
+            self.assertNotIn(secret, self.log.getvalue() + self.errors.getvalue())
+        self.resolver.assert_not_called()
+        self.storage.assert_not_called()
+
+    def test_validates_both_bindings_offline(self):
+        self.trust["storage"]["subject"] = "s" * 600
+        self.check("validate")
+        self.scope_check.assert_not_called()
+        self.cli.assert_not_called()
+        self.assertIn("format", self.log.getvalue())
+
+    def test_rejects_invalid_private_inputs_before_azure(self):
+        for field, bad in [("subject", ""), ("subject", "s" * 601), ("subject", "private-*"),
+                           ("issuer", "https://issuer.invalid/" + "x" * 600),
+                           ("issuer", "https://user@issuer.invalid"), ("issuer", "https://*.invalid/"),
+                           ("issuer", "https://issuer.invalid:99999"), ("issuer", "https://issuer.invalid:"),
+                           ("issuer", "https://bad host/"), ("issuer", "https://issuer.invalid/?"),
+                           ("issuer", "https://issuer.invalid/#"), ("issuer", "https://issuer.invalid\\path")]:
+            with self.subTest(field=field), patch.dict(self.trust["storage"], {field: bad}):
+                self.check(result=2)
+                with self.assertRaises((ValueError, RuntimeError)):
+                    access.expected_trust(json.dumps(self.trust))
+        for payload in (b"", b"{}", b"\xff", b'{"untrusted!":1,"untrusted!":2}'):
+            self.check(result=2, payload=payload)
+        self.check("apply", result=2)
+        self.scope_check.assert_not_called()
+        self.assertNotIn("MATCH", self.log.getvalue())
+
+    def test_no_expectation_cannot_claim_existing_credentials_match(self):
+        # Inventory ignores both the setting in the process environment and stdin.
+        self.federation[self.paths[0]] = []
+        self.assertEqual(federation.main(["inventory"], None), 0)
+        self.assertIn("ABSENT Edge storage", self.log.getvalue())
+        self.assertIn("UNVERIFIED Edge publisher", self.log.getvalue())
+        self.assertNotIn("MATCH Edge", self.log.getvalue())
+
+    def test_exact_private_comparison_uses_only_metadata(self):
+        self.check()
+        self.assertIn("MATCH Edge publisher", self.log.getvalue())
+        self.assertIn("MATCH Edge storage", self.log.getvalue())
+        self.assertIn("6 of 6", self.log.getvalue())
+        self.assertEqual(self.scope_check.call_count, 2)
+        self.cli.assert_called_once_with("role", "assignment", "list", "--scope", self.group, "--include-inherited",
+                                         "--fill-principal-name", "false", "--fill-role-definition-name", "false")
+
+    def test_misbound_or_multiple_credentials_are_distinct_from_absence(self):
+        self.federation[self.paths[0]] *= 2
+        self.federation[self.paths[1]][0]["properties"]["issuer"] = "https://issuer.invalid/private"
+        self.check(result=1)
+        self.assertIn("MULTIPLE Edge storage", self.log.getvalue())
+        self.assertIn("MISMATCH Edge publisher", self.log.getvalue())
+        self.assertNotIn("ABSENT", self.log.getvalue())
+
+    def test_each_role_and_queue_isolation_check_is_required(self):
+        self.inherited.append(dict(principalId=str(uuid4()), roleDefinitionId="/roles/" + access.BUS_OWNER))
+        self.check(result=1)
+        self.assertIn("Additional queue access REVIEW", self.log.getvalue())
+        self.inherited.clear()
+        self.inherited.append(dict(principalId=self.principals[0]))
+        self.check(result=1)
+        self.assertIn("Named role scopes REVIEW", self.log.getvalue())
+        self.inherited.clear()
+        self.roles.pop()
+        self.check(result=1)
+        self.assertIn("5 of 6", self.log.getvalue())
+
+    def test_external_dispatcher_binding_never_passes(self):
+        self.federation[self.paths[2]] = self.federation[self.paths[0]]
+        self.check(result=1)
+        self.assertIn("UNEXPECTED Dispatcher", self.log.getvalue())
+
+    def test_changed_identity_or_incomplete_response_never_prints_a_match(self):
+        original = access.identity_records(self.scope)
+        changed = deepcopy(original)
+        changed[1]["storage"].clear()
+        with patch.object(access, "identity_records", side_effect=[original, changed]):
+            self.check(result=2)
+        for invalid in (None, {}, "untrusted!", [None], [{}]):
+            self.federation[self.paths[2]] = invalid
+            self.check(result=2)
+        self.assertNotIn("MATCH", self.log.getvalue())
+
+    def test_suppresses_provider_error_and_rejects_tty_or_extra_args(self):
+        with patch.object(host, "checked_scope", side_effect=RuntimeError("untrusted!")):
+            self.check(result=2)
+        stream = BytesIO(b"untrusted!")
+        with patch.object(stream, "isatty", return_value=True):
+            self.assertEqual(federation.main(["compare"], stream), 2)
+            self.assertEqual(stream.tell(), 0)
+        self.assertEqual(federation.main(["compare", "untrusted!"], None), 2)
+        self.assertNotIn("untrusted!", self.errors.getvalue())
+        self.scope_check.assert_not_called()
 
 
 class AccessPlanTests(DirectAccessFixture):

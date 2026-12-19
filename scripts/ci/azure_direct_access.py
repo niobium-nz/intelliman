@@ -57,10 +57,13 @@ def expected_trust(raw):
     require(isinstance(settings, dict) and set(settings) == set(PURPOSES), "Unexpected federation settings.")
     for value in settings.values():
         require(isinstance(value, dict) and set(value) == {"issuer", "subject"}
-                and all(isinstance(v, str) and v and v.isprintable() and v == v.strip() for v in value.values()),
+                and all(isinstance(v, str) and 1 <= len(v) <= 600 and v.isprintable()
+                        and v == v.strip() and "*" not in v for v in value.values()),
                 "Invalid issuer or subject.")
-        url = urlsplit(value["issuer"])
-        require(url.scheme == "https" and url.hostname and not url.query and not url.fragment
+        issuer = value["issuer"]
+        url = urlsplit(issuer)
+        require(url.scheme == "https" and url.hostname and not any(c in issuer for c in "?#\\ ")
+                and not url.netloc.endswith(":") and url.port != 0
                 and url.username is None and url.password is None, "Invalid issuer.")
     require(settings["storage"]["subject"] != settings["publisher"]["subject"],
             "Edge workload subjects must be distinct.")
@@ -73,8 +76,8 @@ def identity_paths(scope):
     return paths
 
 
-def identities(scope, expected):
-    owners, trust, seen = {}, {}, set()
+def identity_records(scope):
+    owners, bindings, seen = {}, {}, set()
     for purpose, path in identity_paths(scope).items():
         name = path.split("/")[-1]
         item = host.read_resource(path, edge.VERSION)
@@ -88,16 +91,28 @@ def identities(scope, expected):
             require(identifier.int and identifier not in seen, "Invalid or shared identity.")
             seen.add(identifier)
         owners[purpose] = str(UUID(props["principalId"]))
+        if purpose != "dispatcher":
+            require(item["tags"] == {"purpose": name.removesuffix("-identity")}, "Unexpected Edge purpose.")
         rows = host.get_list(path + "/federatedIdentityCredentials", edge.VERSION)
-        if purpose == "dispatcher":
-            trust["Dispatcher has no external federation"] = not rows
-            continue
-        require(item["tags"] == {"purpose": name.removesuffix("-identity")}, "Unexpected Edge purpose.")
-        trust[f"Edge {purpose} federation"] = (
-            purpose in expected and len(rows) == 1
-            and rows[0]["properties"].get("audiences") == [AUDIENCE]
-            and all(rows[0]["properties"].get(k) == v for k, v in expected[purpose].items())
-            and not rows[0]["properties"].get("claimsMatchingExpression"))
+        require(isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get("properties"), dict)
+                                              for r in rows), "Incomplete TEST federation inventory.")
+        bindings[purpose] = rows
+    return owners, bindings
+
+
+def matches_binding(rows, expected):
+    if len(rows) != 1:
+        return False
+    props = rows[0]["properties"]
+    return (props.get("audiences") == [AUDIENCE] and not props.get("claimsMatchingExpression")
+            and all(props.get(k) == expected[k] for k in ("issuer", "subject")))
+
+
+def identities(scope, expected):
+    owners, bindings = identity_records(scope)
+    trust = {f"Edge {p} federation": p in expected and matches_binding(bindings[p], expected[p])
+             for p in PURPOSES}
+    trust["Dispatcher has no external federation"] = not bindings["dispatcher"]
     return owners, trust
 
 
