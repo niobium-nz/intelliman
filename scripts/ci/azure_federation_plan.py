@@ -10,6 +10,8 @@ import azure_test as host
 import check_federation_model as model
 from azure_test import require
 
+NAME = "intelliman-test-edge-federation"
+
 
 def inventory(scope):
     require(host.az("account", "show")["user"]["type"] == "user", "Use the administrator CLI.")
@@ -67,7 +69,7 @@ def preview(directory, bindings):
         before = inventory(scope)
         for selected in ({}, bindings):
             args = ["--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--resource-group", host.GROUP,
-                    "--name", "intelliman-test-edge-federation", "--mode", "Incremental",
+                    "--name", NAME, "--mode", "Incremental",
                     "--validation-level", "Provider", "--template-file", host.template(private, model.TEST)]
             if selected:
                 path = private / "parameters.json"

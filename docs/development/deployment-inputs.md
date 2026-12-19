@@ -83,7 +83,30 @@ Use the [AppHost toolchain](apphost.md#toolchain), pinned Linux x64 Bicep 0.49.2
 
 The [administrator preview](../../scripts/ci/azure_federation_plan.py) requires the pinned template, all six scoped assignments and no existing bindings. It verifies a private copy for both CLI calls and checks inventory before and after two [provider previews](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if). Defaults must propose no changes. Opting in must propose exactly two creates. An [ignored credential](https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if?view=rest-resources-2025-04-01#changetype) on either Edge identity or Dispatcher contradicts the empty inventory and fails the check. ARM can return references to [secure parameters](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/parameters#secure-parameters). Each issuer and subject must match its exact reference or the submitted value. Review any partial result, potential change, replacement or other queue access before proceeding. The command cannot apply a change.
 
-An actual deployment requires independent verification of the issuer, both workload subjects and their refresh mechanism, plus authorization to establish trust. Use only the reviewed TEST template in incremental mode, with `provision` set to true and the validated pair passed as the secure object `bindings` through a private parameter file. Do not put values on a command line. The operator must check both subjects even when using the template directly. The two creates can succeed independently. If either outcome is uncertain, inspect deployment history and run `inventory` and `compare` before any further action. Never resubmit to resolve uncertainty. Repeat the [protected inspection](#inspect-access-before-the-first-direct-cutover) and [workload checks](edge-pod.md#project-the-two-azure-identities) before switching.
+### Install the first TEST Edge trust pair
+
+The [administrator command](../../scripts/ci/azure_federation_install.py) is for a single initial installation on the operator Mac. It uses the same pinned model and provider previews as above. It cannot create an issuer, assign a role or start an application. Use the signed-in human administrator and the five TEST environment settings from the preview. Keep `EDGE_FEDERATION` out of the shell.
+
+1. Independently verify control of the issuer, both exact subjects, public keys and the mechanism for refreshing each workload's assertion. Obtain authorization for those two trusts. Resolve other visible queue access with the role administrator before installation. Keep sources, both PoC consumers and the sender idle. Serialize administrator work through final readback.
+2. Use the same Mac account and home directory throughout. Create `$HOME/.intelliman-test-federation` with mode `0700` on durable private storage. Place the approved `bindings.json` there, owned by the operator with mode `0400` or `0600`, without symlinks or additional hard links. Use the [private pair format](#check-private-edge-bindings). Keep assertions and signing keys out of this directory.
+3. Export and compile the template as above into a private directory retained for the installation. Set `MODEL_DIR` to that directory. Use the following commands for inventory and preparation. Keep synthetic rehearsals on the preview-only path above.
+
+```sh
+python3 -B -E -s scripts/ci/azure_federation_install.py TEST inspect
+python3 -B -E -s scripts/ci/azure_federation_install.py TEST prepare "$MODEL_DIR"
+```
+
+Require an absent initial inventory followed by a successful two-create preview. Inspect the local inputs privately against the approved pair. The private `preview.sha256` receipt binds those values to the administrator, tenant, group, identities, template and fixed deployment name. A preview grants no access. The installation repeats both previews and checks the operator, idle state, identity inventory, permissions and prior deployment history. Any existing attempt, changed input or extra dispatch grant prevents submission.
+
+Only for the authorized pair, invoke the following command once.
+
+```sh
+python3 -B -E -s scripts/ci/azure_federation_install.py TEST install "$MODEL_DIR"
+```
+
+The command records and syncs `submitted.sha256` before a single [incremental deployment](https://learn.microsoft.com/en-us/rest/api/resources/deployments/create-or-update?view=rest-resources-2025-04-01). It passes the secure object in the request body. Confirmation requires a new deployment, [successful history](https://learn.microsoft.com/en-us/rest/api/resources/deployments/get?view=rest-resources-2025-04-01), exact [individual credential reads](https://learn.microsoft.com/en-us/rest/api/managedidentity/federated-identity-credentials/get?view=rest-managedidentity-2024-11-30) and matching access inventory. The two resources can succeed independently. If interrupted or uncertain, preserve the directory and both receipts. Run only `TEST inspect` on the same Mac. Review any partial result privately. Never remove a receipt, change home directories or submit again to resolve uncertainty.
+
+After verified installation, set the separately controlled TEST environment binding from the same approved pair, repeat the [protected inspection](#inspect-access-before-the-first-direct-cutover) and verify [workload sign-in](edge-pod.md#check-test-edge-sign-in-on-the-operator-mac) and renewal before switching. Installation alone proves neither workload access nor message delivery.
 
 ### Preview the missing TEST role assignments
 
