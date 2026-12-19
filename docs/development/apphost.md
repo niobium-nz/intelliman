@@ -271,13 +271,21 @@ The operator used the original Sender A phone independently of Reader B. Keep QR
 
 ### Verify the published WAHA client with Sender A
 
-[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses the [published image from protected main a176b1a](https://github.com/niobium-nz/intelliman/actions/runs/50485661620) with Niobium.WhatsApp.Waha 5.0.104 and its [separate supervisor](../../scripts/poc/sender-adapter.cjs). The image passed an anonymous pull by digest. The [AppHost template](../../src/Intelliman.AppHost/TestSender.bicep) still defaults to the observer.
+**Completed on 19 December 2026 UTC.** Preserve the reservation and both existing logins. Do not run `prepare-adapter-sender` again or replay either post. The [earlier PoC trial](#controlled-sender-a-trial) and its reservation are separate.
 
-1. Keep Reader B paused and the operator page closed. [Inspect replicas](#check-sender-a-replicas-without-waking-the-app). Require the destination resolver at zero. Keep the queue run blank for every operation below.
-2. Run `prepare-adapter-sender` once in [Azure TEST services](../../.github/workflows/azure-test-services.yml) on protected main. It rechecks the source, storage and idle revision before patching the containers. It uses the pinned image and script, checks anonymous denials and verifies the sign-in challenge. It neither submits a post nor enables a queue subscriber.
-3. Use the existing operator sign-in and saved private file only on **Sender A client check · IM-106**. Stop on a QR request, a different page or an error. Compare the [two proposed posts](dependency-baseline.md#controlled-client-check) and group details within the [ten-minute preview](dependency-baseline.md#controlled-client-check). If the page shows a shorter window, close it without submitting. On the phone verify every current member, posting rights and at least two administrators under the owner's control. Only a fresh decision for both posts permits one click on **Send both IM-106 posts**.
-4. Close the page after the result. A missing response, expired preview, existing reservation or uncertain outcome requires investigation. Never retry or delete the reservation. Verify the number and content of each post on a receiving phone. Keep the file, session and group details private.
-5. After the attempt is accounted for or the check is cancelled, observe the typed client trial at zero. Use `retire-adapter-sender` once and verify the destination resolver returns to zero. Both transitions preserve the original login and selection. An uncertain deployment requires management-only inspection before any further write.
+[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) used [Niobium.WhatsApp.Waha 5.0.104](dependency-baseline.md#session-transitions-in-50104), WAHA NOWEB 2026.11.1 and the [reviewed supervisor](https://github.com/niobium-nz/intelliman/blob/bef77a4dd1a979f81e16ecda285fc5af3d568f96/scripts/poc/sender-adapter.cjs). The [protected main release record](https://github.com/niobium-nz/intelliman/blob/bef77a4dd1a979f81e16ecda285fc5af3d568f96/scripts/ci/direct-release.json) identifies the [tested image](https://github.com/niobium-nz/intelliman/actions/runs/50485661620) by digest.
+
+| UTC | Evidence |
+| --- | --- |
+| 12:27 | The [management inspection](https://github.com/niobium-nz/intelliman/actions/runs/50487220297) confirmed the original resolver at zero replicas. |
+| 12:30 | The [TEST transition](https://github.com/niobium-nz/intelliman/actions/runs/50487354717) verified the new revision and protected sign-in. Sender A resumed the existing login. Reader B remained paused. |
+| 12:31 | A fresh [ten-minute preview](dependency-baseline.md#controlled-client-check) opened for the original selection. Earlier previews supplied no approval. |
+| 12:33 | The operator checked the group, members, posting rights and two controlled administrators, then authorized both posts. Both requests were accepted after one submission at 12:33:24. The tab closed at 12:33:36. |
+| 12:33 | The operator received one exact two-line text with its emoji followed by one exact image and caption on a receiving phone. |
+| 12:41 | A management read confirmed the trial had scaled down to zero replicas. |
+| 12:43 | The [retirement workflow](https://github.com/niobium-nz/intelliman/actions/runs/50488668182) verified the original resolver and its protected sign-in. |
+
+This check exercised the published client directly. It did not publish a queue command, change group membership or enable a Direct worker. Keep the browser closed and use [management reads](#check-sender-a-replicas-without-waking-the-app) for replica checks.
 
 ### Controlled Sender A trial
 
