@@ -12,7 +12,7 @@ from azure_direct_standby import access, bindings, host, preview, sender, worker
 import test_direct_preview as fixture
 
 
-class StandbyTests(fixture.PreviewFixture):
+class StandbyFixture(fixture.PreviewFixture):
     def setUp(self):
         super().setUp()
         self.log = self.enterContext(redirect_stdout(StringIO()))
@@ -85,6 +85,10 @@ class StandbyTests(fixture.PreviewFixture):
         with patch.dict(os.environ, {**inputs, **overrides}):
             standby.run(self.root)
 
+    def submit(self, wire):
+        self.calls.append("create")
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+
     def connect(self, connection):
         # Use the real http.client encoder and parser against an in-memory socket.
         self.assertEqual((connection.host, connection.port), ("management.azure.com", 443))
@@ -94,8 +98,7 @@ class StandbyTests(fixture.PreviewFixture):
         connection.sock.sendall.side_effect = wire.extend
 
         def response(*args):
-            self.calls.append("create")
-            self.records.append(dict(name=standby.NAME, state="Succeeded"))
+            self.submit(wire)
             if isinstance(self.create_result, Exception):
                 stream = Mock()
                 stream.readline.side_effect = self.create_result
@@ -147,6 +150,8 @@ class StandbyTests(fixture.PreviewFixture):
         for marker in [*self.private.values(), "synthetic-arm-token", "@g.us", "issuer.invalid", "north", "south-2"]:
             self.assertNotIn(marker, text)
 
+
+class StandbyTests(StandbyFixture):
     def test_one_standby_write_and_readback(self):
         self.pending = ["Accepted", "Running"]
         self.invoke()

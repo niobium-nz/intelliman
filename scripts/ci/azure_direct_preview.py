@@ -20,8 +20,9 @@ QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
 
 
-def snapshot(scope, *, application=None):
+def snapshot(scope, *, application=None, replicas=0):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
+    azure_direct.check_broker(props)
     counts = props["countDetails"]
     require(props["status"] == "Active" and type(props["messageCount"]) is int
             and props["messageCount"] == 0
@@ -36,13 +37,26 @@ def snapshot(scope, *, application=None):
     sender.check_sender_volume(current["template"])
     base = scope + APP + "/revisions"
     rows = host.get_list(base)
-    require(all(type(r["properties"]["active"]) is bool and type(r["properties"]["replicas"]) is int
-                and r["properties"]["replicas"] == 0 for r in rows), "Sender revisions must be at zero.")
+    require(type(replicas) is int and replicas in (0, 1) and all(
+        type(r["properties"]["active"]) is bool and type(r["properties"]["replicas"]) is int
+        and r["properties"]["replicas"] == (replicas if r["properties"]["active"] else 0) for r in rows),
+        "Unexpected live or draining sender replicas.")
     active = [r for r in rows if r["properties"]["active"]]
-    require(len(active) == 1 and active[0]["id"].lower() == (base + "/" + active[0]["name"]).lower()
-            and not host.get_list(active[0]["id"] + "/replicas"), "Inconsistent TEST sender inventory.")
-    require(active[0]["name"] == current["latestRevisionName"] == current["latestReadyRevisionName"],
+    require(len(active) == 1 and active[0]["id"].lower() == (base + "/" + active[0]["name"]).lower(),
+            "Inconsistent TEST sender inventory.")
+    name = active[0]["name"]
+    require(name == current["latestRevisionName"] == current["latestReadyRevisionName"],
             "The mounted sender revision changed or is unready.")
+    path = active[0]["id"] + "/replicas"
+    running = host.get_list(path)
+    require(len(running) == replicas, "Inconsistent TEST replica inventory.")
+    if replicas:
+        item, = running
+        containers = item["properties"]["containers"]
+        require(bindings.matches(name + "-[a-z0-9-]+", item["name"])
+                and item["id"].lower() == (path + "/" + item["name"]).lower()
+                and sorted(c["name"] for c in containers) == ["dispatcher", "supervisor"]
+                and all(c["ready"] is True for c in containers), "Operator replica is unready.")
     return active[0]["id"]
 
 
@@ -72,6 +86,12 @@ def check_activation(config, scale, mode, identity):
     require(type(scale["minReplicas"]) is int and scale["minReplicas"] == int(mode == "operator")
             and type(scale["maxReplicas"]) is int and scale["maxReplicas"] == 1, "Unexpected TEST scale bounds.")
     dapr = config.get("dapr")
+    if isinstance(dapr, dict):
+        # Azure merges nested Dapr settings. An existing health probe can suspend subscriptions.
+        health = dapr.get("appHealth")
+        logging = dapr.get("enableApiLogging")
+        require((health is None or (isinstance(health, dict) and health.get("enabled") is False))
+                and (logging is None or logging is False), "Unexpected Dapr health probe or API logging.")
     if not worker:
         disabled = dapr is None or (isinstance(dapr, dict) and dapr.get("enabled") is False)
         require(disabled and scale.get("rules") in (None, []),
@@ -127,6 +147,21 @@ def check_application(app, scope, mode, image, vendor, script, version, aliases,
             "Unexpected TEST release secret inventory.")
     template = proposed["template"]
     server, supervisor = sender.check_sender_volume(template)
+    grace = template.get("terminationGracePeriodSeconds")
+    # Azure uses 30 seconds when omitted. Immediate termination can strand the ownership claim.
+    require(grace is None or (type(grace) is int and grace == 30), "Unexpected sender shutdown grace period.")
+    require(template["volumes"][0].get("mountOptions") in (None, ""), "Unexpected sender mount options.")
+    require(not template.get("serviceBinds") and not template.get("revisionSuffix"),
+            "Unexpected service binding or fixed revision suffix.")
+    for container, cpu, memory in ((server, 0.5, "1Gi"), (supervisor, 1, "2Gi")):
+        resources = container["resources"]
+        require(type(resources["cpu"]) in (int, float) and resources["cpu"] == cpu and resources["memory"] == memory,
+                "Unexpected container resources.")
+        # Container arrays are replaced as a whole. Reject extra executable settings.
+        require(all(not value or key in ("name", "image", "resources", "command", "args", "volumeMounts", "env")
+                    for key, value in container.items()), "Unexpected container setting.")
+        for entry in container["env"]:
+            require(entry.keys() <= {"name", "secretRef", "value"}, "Unexpected variable setting.")
     require(server["image"] == image and not server.get("command") and not server.get("args")
             and supervisor["image"] == vendor and supervisor["command"] == ["/usr/local/bin/node"]
             and supervisor["args"] == ["--eval", script], "Unexpected TEST images or startup commands.")

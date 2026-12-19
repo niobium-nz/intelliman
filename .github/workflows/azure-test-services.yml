@@ -20,6 +20,11 @@ on:
           - detach-resolver
           - inspect-standby
           - install-standby
+          - inspect-direct-mode
+          - open-operator-mode
+          - close-operator-mode
+          - enable-worker-mode
+          - disable-worker-mode
           - validate-state
           - provision-state
           - validate-hosting
@@ -110,7 +115,7 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release || "$OPERATION" == *-resolver || "$OPERATION" == *-standby ]]; then
+          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release || "$OPERATION" == *-resolver || "$OPERATION" == *-standby || "$OPERATION" == *-mode ]]; then
             options=(--include-direct-worker)
             templates=(direct)
           elif [[ "$OPERATION" == *-identities ]]; then
@@ -146,7 +151,7 @@ jobs:
   release:
     name: Inspect the published TEST image without Azure access
     if: >-
-      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby')) &&
+      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -168,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$QUEUE_RUN"
-          if [[ "$OPERATION" == install-standby ]]; then
+          if [[ "$OPERATION" == install-standby || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs" \
               -f event=push -f branch=main -f head_sha="$GITHUB_SHA" |
               jq -e --arg sha "$GITHUB_SHA" '
@@ -206,8 +211,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.export.result == 'success' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby')) && needs.release.result == 'success') ||
-       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && !endsWith(inputs.operation, '-standby') && needs.release.result == 'skipped')) }}
+      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) && needs.release.result == 'success') ||
+       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 40
@@ -291,8 +296,26 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_direct_standby.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Inspect or change an installed Direct TEST mode
+        if: endsWith(inputs.operation, '-mode')
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OPERATION: ${{ inputs.operation }}
+          DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+          DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
+          EDGE_FEDERATION: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.EDGE_FEDERATION || '' }}
+          GH_TOKEN: ${{ inputs.operation != 'inspect-direct-mode' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_direct_mode.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
-        if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') && !endsWith(inputs.operation, '-standby') }}
+        if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') }}
         env:
           ATTEMPT: ${{ github.run_attempt }}
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}
