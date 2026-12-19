@@ -10,9 +10,15 @@ import azure_test as host
 import check_federation_model as model
 from azure_test import require
 
+NAME = "intelliman-test-edge-federation"
 
-def inventory(scope):
-    require(host.az("account", "show")["user"]["type"] == "user", "Use the administrator CLI.")
+
+def inventory(scope, operator=None):
+    account = host.az("account", "show")
+    require(account["user"]["type"] == "user", "Use the administrator CLI.")
+    if operator is not None:
+        require(account["user"]["name"] == operator and account["id"] == os.environ["EXPECTED_SUBSCRIPTION"]
+                and account["tenantId"] == os.environ["EXPECTED_TENANT"], "Unexpected administrator.")
     records = access.identity_records(scope)
     require(not any(records.bindings.values()), "Reconcile existing federation before planning.")
     checks = access.assignments(scope, records.owners)
@@ -56,7 +62,7 @@ def check_changes(result, scope, bindings):
     require(not remaining, "Expected credentials missing.")
 
 
-def preview(directory, bindings):
+def preview(directory, bindings, *, operator=None):
     source = Path(host.template(directory, model.TEST))
     with TemporaryDirectory() as folder:
         # Never hand the CLI a caller-controlled path after checking its contents.
@@ -64,10 +70,10 @@ def preview(directory, bindings):
         (private / source.name).write_bytes(source.read_bytes())
         host.template(private, model.TEST)
         scope = host.checked_scope()
-        before = inventory(scope)
+        before = inventory(scope, operator)
         for selected in ({}, bindings):
             args = ["--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--resource-group", host.GROUP,
-                    "--name", "intelliman-test-edge-federation", "--mode", "Incremental",
+                    "--name", NAME, "--mode", "Incremental",
                     "--validation-level", "Provider", "--template-file", host.template(private, model.TEST)]
             if selected:
                 path = private / "parameters.json"
@@ -77,11 +83,12 @@ def preview(directory, bindings):
             result = host.az("deployment", "group", "what-if", *args, "--no-pretty-print",
                              "--no-prompt", "--result-format", "FullResourcePayloads")
             check_changes(result, scope, selected)
-    require(host.checked_scope() == scope and inventory(scope) == before, "Access changed during preview.")
+    require(host.checked_scope() == scope and inventory(scope, operator) == before, "Access changed during preview.")
     print("PASS - default TEST federation template proposed no changes.")
     print("PROPOSED - one binding per TEST Edge identity. No credentials applied.")
     if not before[1][access.ISOLATED]:
         print("Review additional queue access before cutover.")
+    return scope, before
 
 
 def main(args, stream):

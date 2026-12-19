@@ -15,7 +15,7 @@ from azure_direct_access import edge, host
 from test_azure_direct_access import DirectAccessFixture
 
 
-class FederationPlanTests(DirectAccessFixture):
+class FederationPlanFixture(DirectAccessFixture):
     def setUp(self):
         super().setUp()
         self.directory = Path(self.enterContext(TemporaryDirectory()))
@@ -67,6 +67,8 @@ class FederationPlanTests(DirectAccessFixture):
             changes.extend(self.creates)
         return dict(status="Succeeded", changes=changes)
 
+
+class FederationPlanTests(FederationPlanFixture):
     def test_default_then_pair_preserves_other_queue_warning_and_private_inputs(self):
         self.inherited.append(self.role(0, self.group, access.activation.SENDER)["properties"])
         self.inherited[0]["principalId"] = str(uuid4())

@@ -91,8 +91,9 @@ def matches_binding(rows, expected):
             and all(props.get(k) == expected[k] for k in ("issuer", "subject")))
 
 
-def identities(scope, expected):
+def identities(scope, expected, *, expected_records=None):
     records = identity_records(scope)
+    require(expected_records is None or records == expected_records, "TEST identity inventory changed.")
     bindings = records.bindings
     trust = {f"Edge {p} federation": p in expected and matches_binding(bindings[p], expected[p])
              for p in PURPOSES}
@@ -168,14 +169,14 @@ def inspect():
     return inspect_access(expected_trust(os.environ.pop("EDGE_FEDERATION", "")), allow_detached=True)
 
 
-def inspect_access(expected, *, allow_detached=False):
+def inspect_access(expected, *, allow_detached=False, expected_records=None):
     if not expected:
         print("No expected federation configured. Both Edge trust checks will remain blocked.")
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     require(state.inventory()[1], "Missing application tables.")
     before = baseline(scope, allow_detached=allow_detached)
-    owners, trust = identities(scope, expected)
+    owners, trust = identities(scope, expected, expected_records=expected_records)
     checks = {**trust, **assignments(scope, owners)}
     require(before == baseline(scope, allow_detached=allow_detached), "The observed resolver changed.")
     print("PASS - both PoC consumers stopped, both queues empty and resolver unchanged at zero.")
