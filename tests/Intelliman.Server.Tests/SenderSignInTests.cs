@@ -214,7 +214,7 @@ public sealed class SenderSignInTests
                 using HttpRequestMessage stale = new(HttpMethod.Post, Sender + "/preview");
                 stale.Headers.Add("Origin", "https://" + Host);
                 stale.Headers.Add(Operation, "preview");
-                stale.Headers.Add("X-Intelliman-Fixture", "621cd2ed538a3166dc017c463c98c9cacccb8dbc1471e151b514ca47a4f89f1a");
+                stale.Headers.Add("X-Intelliman-Fixture", DeliveryFixture.CurrentFixture);
                 stale.Content = new StringContent(JsonSerializer.Serialize(new { reference = "test-sender-v1." + new string('a', 64) }),
                     Encoding.UTF8, "application/json");
                 using HttpResponseMessage rejected = await browser.SendAsync(stale);

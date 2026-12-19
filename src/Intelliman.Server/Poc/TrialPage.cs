@@ -74,7 +74,7 @@ internal static class TrialPage
               'use strict';
               const queue = {{(queue ? "true" : "false")}};
               const displayedRun = '{{queueRun?.ToString("D")}}';
-              const displayedFixture = '{{(queue ? "" : DeliveryTrial.Digest)}}';
+              const displayedFixture = '{{(queue ? "" : DeliveryTrial.Fixture)}}';
               const el = id => document.getElementById(id);
               const status = text => { el('status').textContent = text; };
               const input = el('file'), confirm = el('confirm'), send = el('{{action}}'), preview = el('preview');
@@ -157,7 +157,7 @@ internal static class TrialPage
                   el('detail').textContent = row.size + ' members' + (row.created ? ' · Created ' + new Date(row.created * 1000).toISOString().slice(0,10) : '');
                   el('review').hidden = false;
                   status(queue ? 'Check the group and the queued text. The preview expires in two minutes.' :
-                    'Check the destination and both posts. The preview expires in {{DeliveryTrial.PreviewMinutes}} minutes.');
+                    'Check the destination and both posts. The preview expires in {{DeliveryTrial.PreviewMinutes}} minutes. Allow time for both posts before expiry.');
                   deadline = performance.now() + previewMs;
                   timer = setTimeout(expire, previewMs);
                   // Keep the ephemeral TEST replica active only while comparing the two posts.
