@@ -281,7 +281,7 @@ class AccessPlanTests(DirectAccessFixture):
                            ("--template-file", "pinned.json"), ("--result-format", "FullResourcePayloads")]:
             self.assertEqual(args[args.index(key) + 1], value)
         self.requests.append(args)
-        changes = [dict(changeType="Ignore"), dict(changeType="NoChange")]
+        changes = [dict(changeType="Ignore", unsupportedReason=None)]
         if "--parameters" in args:
             changes.extend(self.creates)
         return dict(status="Succeeded", changes=changes)
@@ -342,6 +342,18 @@ class AccessPlanTests(DirectAccessFixture):
             row["after"]["properties"].update(principalId=role["properties"]["principalId"],
                                                principalType="ServicePrincipal")
         self.check()
+
+    def test_default_and_missing_only_plans_reject_existing_receiver_redeployment(self):
+        receiver = {**self.creates[1], "changeType": "NoChange"}
+        other_grants = {k: v for k, v in self.grants.items() if k != "dispatcherReceive"}
+        for missing, changes in [({}, []), (other_grants, self.creates[:1] + self.creates[2:])]:
+            result = dict(status="Succeeded", changes=[*changes, receiver])
+            with self.subTest(selected=len(missing)), self.assertRaises(RuntimeError):
+                plan.check_changes(result, self.scope, self.owners, missing)
+
+    def test_unsupported_reason_invalidates_even_ignored_entry(self):
+        with self.assertRaises(RuntimeError):
+            self.check(changes=[*self.creates, dict(changeType="Ignore", unsupportedReason="unknown")])
 
     def test_incomplete_or_unexpected_plan_fails(self):
         for case in [dict(status="Failed"), dict(error="test"), dict(potentialChanges=["unresolved"]),

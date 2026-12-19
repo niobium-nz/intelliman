@@ -40,7 +40,7 @@ On 19 December 2026 UTC the [TEST inventory](https://github.com/niobium-nz/intel
 
 Use the [administrator template](../../src/Intelliman.AppHost/DirectAccess.bicep) separately from the worker and identity exports. It has six switches. Each fixes one principal, one built-in role and one resource in the table above. All default to false. It cannot create identities, federation, queues, storage or applications. The [verification job](../../.github/workflows/verify.yml) compiles and checks both environments offline.
 
-For TEST, use the [AppHost toolchain](apphost.md#toolchain), the pinned Linux x64 Bicep 0.49.2 compiler, Python 3.11 or later and Azure CLI signed in as the role administrator. Supply `EXPECTED_TENANT` and `EXPECTED_SUBSCRIPTION` privately from the approved TEST inventory. A provider-level [what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if) needs deployment permissions. Keep this operation off the GitHub deployment identity.
+For TEST, use the [AppHost toolchain](apphost.md#toolchain), the pinned Linux x64 Bicep 0.49.2 compiler, Python 3.11 or later and Azure CLI 2.76.0 or later signed in as the role administrator. Supply `EXPECTED_TENANT` and `EXPECTED_SUBSCRIPTION` privately from the approved TEST inventory. A provider-level [what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if) needs deployment permissions. Keep this operation off the GitHub deployment identity.
 
 ```sh
 (
@@ -59,7 +59,7 @@ For TEST, use the [AppHost toolchain](apphost.md#toolchain), the pinned Linux x6
 )
 ```
 
-The [preview](../../scripts/ci/azure_access_plan.py) checks the compiled TEST digest, group, services, identities and role inventory. It first requires zero changes with defaults. If any grants are missing, the second preview selects just those switches. It accepts only the expected role assignment creates. Azure can leave an identity reference unresolved. The check requires the exact TEST reference or the observed principal. It repeats the inventory before reporting. A changed result, broader access for a named identity, extra change or incomplete preview stops the check.
+The [preview](../../scripts/ci/azure_access_plan.py) checks the compiled TEST digest, group, services, identities and role inventory. It first requires zero changes with defaults. If any grants are missing, the second preview selects just those switches. It accepts only the expected creates and unrelated resources marked `Ignore`. A [`NoChange` entry](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if#change-types) would redeploy an existing assignment, so the check rejects it. Azure can leave an identity reference unresolved. The check requires the exact TEST reference or the observed principal. It repeats the inventory before reporting. A changed result, broader access for a named identity, extra change or incomplete preview stops the check.
 
 `PRESENT` leaves an existing grant alone, including one created under a different assignment name. `PROPOSED` confers no permission. Additional Service Bus data grants still block cutover. Review inherited access and the legacy sender separately. Do not remove an assignment to make a preview pass. The tool has no apply operation. After any separately authorized access change, repeat the [protected inspection](#inspect-access-before-the-first-direct-cutover). Federation and live workload access still need verification.
 

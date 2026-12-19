@@ -19,10 +19,11 @@ def check_changes(result, scope, owners, missing):
     remaining = {(g.path.lower(), (prefix + g.role).lower()): g.purpose for g in missing.values()}
     seen = set()
     for item in result["changes"]:
-        if item["changeType"] in ("Ignore", "NoChange"):
+        require(not item.get("unsupportedReason"), "Unsupported TEST preview entry.")
+        # NoChange would still redeploy an existing grant. Only Ignore leaves it outside the plan.
+        if item["changeType"] == "Ignore":
             continue
-        require(item["changeType"] == "Create" and item.get("before") is None
-                and not item.get("unsupportedReason"), "Unexpected TEST change.")
+        require(item["changeType"] == "Create" and item.get("before") is None, "Unexpected TEST change.")
         after = item["after"]
         name = after["name"].lower()
         path, _, suffix = item["resourceId"].lower().rpartition(f"/providers/{model.TYPE.lower()}/")
