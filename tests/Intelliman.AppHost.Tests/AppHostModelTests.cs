@@ -589,6 +589,69 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task ProdHostingExportIsSeparateFromWorkerAndApplicationStorageAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-prod-hosting-");
+        try
+        {
+            string[] export = ["--export-azure-model", folder.FullName, "--environment", "PROD", "--prefix",
+                "intelliman", "--location", "westus2"];
+            string[] args = [.. export, "--include-prod-hosting"];
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            const string template = "intelliman-prod-hosting.bicep";
+            CollectionAssert.AreEquivalent(new[] { template, "model.json" }, folder.GetFiles().Select(f => f.Name).ToArray());
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            Assert.AreEqual("PROD", model.RootElement.GetProperty("environment").GetString());
+            CollectionAssert.AreEqual(new[] { template }, model.RootElement.GetProperty("templates").Deserialize<string[]>());
+            string bicep = await File.ReadAllTextAsync(Path.Combine(folder.FullName, template));
+            StringAssert.Contains(bicep, "param provision bool = false");
+            Assert.AreEqual(5, Regex.Matches(bicep, @"= if \(provision\)").Count);
+            foreach (string name in new[] { "intelliman-aca-prod", "intelliman-dispatcher-prod-identity",
+                "intellimansendprod", "direct-sender-prod" })
+            {
+                StringAssert.Contains(bicep, $"name: '{name}'");
+            }
+
+            Assert.AreEqual(1, Regex.Matches(bicep, @"\.listKeys\(\)").Count);
+            Assert.IsFalse(Regex.IsMatch(bicep, @"(?i)test|im102|intellimanstd|containerApps|roleAssignments|output |__"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(export));
+            File.Move(Path.Combine(folder.FullName, template), Path.Combine(folder.FullName, "intelliman-prod-hosting.json"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(export));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void ProdHostingRequiresTheDedicatedProductionScope()
+    {
+        const string flag = "--include-prod-hosting";
+        string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2", flag];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([flag]));
+        foreach (string other in new[] { "--include-direct-state", "--include-direct-worker", "--include-preprocessor",
+            "--include-test-files", "--include-test-hosting", "--include-test-sender", "--include-edge-identities",
+            "--include-direct-access", flag })
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
+        }
+
+        foreach ((int index, string value) in new[] { (3, "LOCAL"), (3, "TEST"), (5, "other"), (7, "eastus") })
+        {
+            string[] changed = [.. args];
+            changed[index] = value;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+        }
+    }
+
+    [TestMethod]
     [DataRow("--include-edge-identities", "--include-direct-access")]
     [DataRow("--include-direct-access", "--include-edge-identities")]
     public void AccessAndIdentitiesRequireDedicatedExport(string option, string conflict)

@@ -37,13 +37,16 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
-        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess)
+        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeProdHosting)
         {
             var modelInfo = new
             {
-                Scope = options.IncludeDirectAccess
-                    ? "Opt-in data assignments only. All disabled by default. No issuer trust or workload changes."
-                    : "Edge storage and publisher identities only. No issuer trust or data permissions.",
+                Scope = options switch
+                {
+                    { IncludeProdHosting: true } => "PROD environment, Dispatcher identity and dedicated sender storage. Disabled by default. No apps or grants.",
+                    { IncludeDirectAccess: true } => "Opt-in data assignments only. All disabled by default. No issuer trust or workload changes.",
+                    _ => "Edge storage and publisher identities only. No issuer trust or data permissions."
+                },
                 options.Environment,
                 options.Prefix,
                 AzureLocation = options.Location,
