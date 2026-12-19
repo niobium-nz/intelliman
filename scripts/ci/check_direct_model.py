@@ -9,6 +9,32 @@ def require(matched, stage):
         raise ValueError(f"Direct model rejected at {stage}")
 
 
+def check_bindings(resources):
+    # Verify consumers too. An unused existing resource can still have the right name.
+    def resource_id(key):
+        ref = resources[key]
+        return f"resourceId('{ref['type']}', {ref['name'][1:-1]})"
+
+    sender = resources["sender"]
+    props = sender["properties"]
+    identity = resource_id("identity")
+    require(props["environmentId"] == "[" + resource_id("environment") + "]", "sender environment")
+    require(sender["identity"] == {"type": "UserAssigned",
+                                   "userAssignedIdentities": {"[format('{0}', " + identity + ")]": {}}},
+            "sender identity")
+    template = props["template"]
+    rules = template["scale"]["rules"]
+    require(rules.count("'identity',") == 1 and "'identity', " + identity + ", 'metadata'" in rules,
+            "queue scaler identity")
+    env = template["containers"][0]["env"]
+    client = "reference('identity').clientId"
+    require(env.count("'AZURE_CLIENT_ID'") == 1
+            and "createObject('name', 'AZURE_CLIENT_ID', 'value', " + client + ")" in env, "Server identity")
+    metadata = resources["component"]["properties"]["metadata"]
+    require([m["value"] for m in metadata if m["name"] == "azureClientId"] == ["[" + client + "]"],
+            "Dapr identity")
+
+
 def check_hosting(model, worker):
     """Check the compiled PROD prerequisites against the separately compiled worker."""
     require(model["parameters"] == {"provision": {"type": "bool", "defaultValue": False}}
@@ -26,6 +52,7 @@ def check_hosting(model, worker):
         require(ref["existing"] is True and ref["type"] == resource["type"]
                 and ref["name"] == f"[format('{expected}', variables('suffix'))]"
                 and resource["name"] == expected.format("prod"), "worker " + key)
+    check_bindings(names)
     require(all(r["location"] == "[variables('location')]" for r in (env, identity, files))
             and env["type"] == "Microsoft.App/managedEnvironments"
             and env["properties"] == {"appLogsConfiguration": {}, "workloadProfiles": [
