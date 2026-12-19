@@ -5,7 +5,13 @@ using Intelliman.Server.Poc;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
-// The private Edge command must never start another host or any source workers.
+// Private commands run inside existing containers without starting another host or workers.
+if (args.Any(arg => arg.StartsWith("--sender-session", StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = await SenderStatusCommand.ExecuteAsync(args);
+    return;
+}
+
 if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalIgnoreCase)))
 {
     Environment.ExitCode = await ReaderSessionCommand.ExecuteAsync(args);

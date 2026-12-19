@@ -44,6 +44,24 @@ Use a private local connection to the C# service. Supply the operator token as a
 
 Application readiness at `/health` remains independent of sender state. Operator-only mode advertises no subscription. On a private worker the released Dapr adapter validates the CloudEvent at `/dapr/receive`. The host rejects Forwarded and X-Forwarded-For headers on discovery and callback routes. Keep ingress disabled even if a proxy removes these headers. Restrict queue writers and Dapr components to the intended environment. Producer metadata provides a routing check only.
 
+### Check an existing private operator replica
+
+For [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16), first verify the [release](../../scripts/ci/direct-release.json), stage and running revision. Use the private console of the existing `dispatcher` container in operator mode. Keep ingress disabled and publishers stopped. Only run this check in an authorized sender window. An authenticated request can start the supervisor, claim the mounted session and reconnect the existing account.
+
+```sh
+dotnet /app/Intelliman.Server.dll --sender-session TEST status
+```
+
+Use the matching stage argument on a separately approved production deployment. The [command](../../src/Intelliman.Server/Direct/SenderStatusCommand.cs) uses the existing operator credential in memory. It requests only the fixed loopback status URL, with proxies, cookies and redirects disabled. It never requests a QR or submits a post. Do not paste credentials into the console.
+
+| Exit | Result |
+| --- | --- |
+| 0 | The existing operator endpoint reported `Working`. This establishes the observed session state only. |
+| 3 | The endpoint reported another recognized state. Stop and reconcile privately. Preserve the pairing. |
+| 2 | The command or profile was rejected, or the status was unavailable. Check the stage, replica and ownership privately. |
+
+Standby, queue workers and Edge cannot use this command. Do not start a second Server, enable ingress or change mode just to run a status check.
+
 ## Delivery and recovery
 
 Before sending, the dispatcher validates the configuration version and resolves the complete list of destination aliases against its own group allowlist. It allows 30 seconds for normal startup within the callback and waits 500 ms between observations. A QR request, failed state, late result, cancellation or missing ownership prevents success. The handler checks working status before each operation and verifies media references against Blob contents. For each group, a text-only post becomes one text. An album becomes individual photos in source order with the original text on the first photo only.

@@ -7,6 +7,9 @@ namespace Intelliman.Server.Direct;
 
 internal static class SenderRuntime
 {
+    internal static bool ValidCredentials(string guard, string op)
+        => guard.Length == 64 && guard.All(char.IsAsciiHexDigitLower) && guard != op && SessionOperator.IsSecret(op);
+
     public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root)
     {
         bool consuming = root.GetValue<bool>("Dispatch:Enabled");
@@ -22,7 +25,7 @@ internal static class SenderRuntime
 
         string key = builder.Configuration["WHATSAPP_SENDER_GUARD_KEY"] ?? "";
         string op = builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"] ?? "";
-        if (key.Length != 64 || !key.All(char.IsAsciiHexDigitLower) || key == op)
+        if (!ValidCredentials(key, op))
         {
             throw new InvalidOperationException("Configure independent supervisor and operator credentials.");
         }
