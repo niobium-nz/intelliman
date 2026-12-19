@@ -74,6 +74,39 @@ Set `INTELLIMAN_EDGE_IDENTITY_ROOT` to a trusted, absolute, canonical path on a 
 3. Refresh before expiry by atomically renaming a prepared replacement file onto `token` on the same filesystem. Preserve the directories, UID and mode. Each process sees just its own directory mounted read-only at `/run/intelliman-identity`. The SDK can reopen the path on refresh. Replacing a whole directory would leave the existing bind mount pointing at the old directory.
 4. Each container gets its own `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE`. The Server constrains [Azure.Identity](https://learn.microsoft.com/en-us/dotnet/azure/sdk/authentication/credential-chains) to `WorkloadIdentityCredential`. The Dapr component selects only `workloadidentity`. Staging no longer consumes `bus-key` or `storage-key`. It checks file metadata without reading the assertions. Verify actual token exchange, renewal and scoped access separately before activating an approved source.
 
+## Verify TEST Edge storage
+
+Use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
+
+Build the [standalone check](../../scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj) in a clean, reviewed checkout with the repository SDK and locked restore. Record the SHA-256 of this trusted build as `CHECK_SHA256`. On the host the DLL must be a regular file in that location, mode `0444` or `0644`. If copying from another machine, install just that DLL. Keep the expected digest from the trusted build.
+
+```sh
+project=scripts/direct/edge/storage
+dotnet restore "$project" --locked-mode &&
+  dotnet build "$project" -c Release --no-restore &&
+  sha256sum "$project/bin/Release/net10.0/Intelliman.EdgeStorageCheck.dll"
+```
+
+Run once in the authorized window. Save the run ID printed before the container starts.
+
+```sh
+python3 -I -B scripts/direct/edge/check_storage.py verify "$CHECK_SHA256"
+```
+
+The temporary rootless container uses the pinned Server runtime and a private read-only copy of the exact DLL bytes that passed the digest check. Only the TEST storage identity goes into the container. The [entry point](../../scripts/direct/edge/storage/Program.cs) uses [WorkloadIdentityCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.workloadidentitycredential?view=azure-dotnet) and fixed TEST endpoints with SDK retries disabled. Writes use HTTP/1.1 without a continue handshake and deletes carry explicit zero-length content. This avoids an automatic [transport retry on a lost response](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs#L581-L590). It never starts the application, Dapr or WAHA. It cannot provision tables, containers or permissions.
+
+The [check](../../scripts/direct/edge/storage/StorageCheck.cs) uses partition `TEST_EDGE_<run ID>` and row `probe` in both tables, then blob `TEST_EDGE_<run ID>/probe` in the private media container. It checks absence, [inserts](https://learn.microsoft.com/en-us/rest/api/storageservices/insert-entity) a random marker or uploads 32 random bytes, compares the contents and version, conditionally removes only that version and checks absence again. [Table deletion](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-entity1) and [Blob conditions](https://learn.microsoft.com/en-us/azure/storage/blobs/concurrency-manage) protect concurrent changes. Storage retention rules still apply.
+
+Require exit zero and all three results in order, `SourceObservations verified`, `FacebookPollProgress verified` and `media verified`. This proves the tested operations at that time. Check identity renewal, least privilege, Dispatcher reads, queue access and live relay behavior separately.
+
+If interrupted or unsuccessful, stop. Do not repeat the write or delete a leftover by hand. Once the container has stopped, use only this read-only operation with the original ID.
+
+```sh
+python3 -I -B scripts/direct/edge/check_storage.py inspect "$CHECK_SHA256" "$RUN_ID"
+```
+
+Inspection reports only presence or absence at those three keys. Even three absent results cannot prove a successful check. Keep the cutover blocked and reconcile any uncertainty or remaining records privately with the storage owner.
+
 ## Stage and check
 
 The following example is for TEST. Supply the already verified digest reference in `SERVER_IMAGE` and the absolute binary path in `DAPRD`. Select exactly one profile. Use `pages` for Facebook only, `reader` for WhatsApp only or `both`.

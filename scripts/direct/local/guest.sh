@@ -10,12 +10,15 @@ mkdir /lab
 cp -R /input/. /lab/
 cp /app/appsettings.json /lab/src/Intelliman.Server/
 test ! -e /app/Intelliman.Server.Tests.dll
+test ! -e /app/Intelliman.EdgeStorageCheck.dll
 cp -f /app/*.dll /app/Intelliman.Server.deps.json /app/Intelliman.Server.runtimeconfig.json /lab/linux/
 # Fail if test output would silently supply a missing product or adapter assembly.
 for dll in /lab/linux/Intelliman.*.dll /lab/linux/Niobium.*.dll; do
     [ "$dll" = /lab/linux/Intelliman.Server.Tests.dll ] && continue
+    [ "$dll" = /lab/linux/Intelliman.EdgeStorageCheck.dll ] && continue
     cmp "/app/$(basename "$dll")" "$dll"
 done
+install -m 0444 /lab/linux/Intelliman.EdgeStorageCheck.dll /app/
 chmod -R a+rX /lab
 chmod 755 /lab/node /lab/daprd /lab/redis/*
 chown 1654:1654 /run/azurite-key /run/server.crt

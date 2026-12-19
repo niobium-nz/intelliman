@@ -146,6 +146,26 @@ def checked_settings(pod, pages, reader):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
 
+def check_local_image(image, server_id):
+    if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
+        raise ValueError("Use a local rootless Linux amd64 Podman engine.")
+    details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
+    if details.removeprefix("sha256:") != server_id + " linux amd64":
+        raise ValueError("Local Server image differs from the reviewed Linux amd64 release.")
+
+
+def secret(pod, name, target):
+    return "--secret=" + pod + "-" + name + ",type=env,target=" + target
+
+
+def azure(pod, purpose):
+    return [secret(pod, purpose + "-tenant", "AZURE_TENANT_ID"),
+            secret(pod, purpose + "-client", "AZURE_CLIENT_ID"),
+            "--volume", f"{identity_dir(pod, purpose)}:{TOKEN_DIR}:ro",
+            "-e", "AZURE_AUTHORITY_HOST=https://login.microsoftonline.com/",
+            "-e", "AZURE_FEDERATED_TOKEN_FILE=" + TOKEN_PATH]
+
+
 def stage(environment, profile, image, daprd, *, offline=False):
     if offline and environment != "TEST":
         raise ValueError("Offline rehearsal requires TEST.")
@@ -160,11 +180,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     component = Path(__file__).resolve().parent / suffix / "queues.yaml"
     if not component.is_file() or component.is_symlink() or any(":" in str(p) for p in (binary, component)):
         raise ValueError("Invalid local component or mount path.")
-    if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
-        raise ValueError("Use a local rootless Linux amd64 Podman engine.")
-    details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
-    if details.removeprefix("sha256:") != server_id + " linux amd64":
-        raise ValueError("Local Server image differs from the reviewed Linux amd64 release.")
+    check_local_image(image, server_id)
     pages = profile in ("pages", "both")
     reader = profile in ("reader", "both")
     volume = pod + "-reader-auth"
@@ -180,16 +196,6 @@ def stage(environment, profile, image, daprd, *, offline=False):
         podman("secret", "exists", pod + "-" + name)
     settings_id = checked_settings(pod, pages, reader)
 
-    def secret(name, target):
-        return "--secret=" + pod + "-" + name + ",type=env,target=" + target
-
-    def azure(purpose):
-        return [secret(purpose + "-tenant", "AZURE_TENANT_ID"),
-                secret(purpose + "-client", "AZURE_CLIENT_ID"),
-                "--volume", f"{identity_dir(pod, purpose)}:{TOKEN_DIR}:ro",
-                "-e", "AZURE_AUTHORITY_HOST=https://login.microsoftonline.com/",
-                "-e", "AZURE_FEDERATED_TOKEN_FILE=" + TOKEN_PATH]
-
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
     network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
@@ -200,20 +206,20 @@ def stage(environment, profile, image, daprd, *, offline=False):
     podman(*create, "--name", pod + "-dapr", "--user=1654:1654", *host,
            "--volume", f"{binary}:/opt/daprd:ro",
            "--volume", f"{component}:/opt/components/queues.yaml:ro",
-           *azure("bus"), "--entrypoint=/opt/daprd", image,
+           *azure(pod, "bus"), "--entrypoint=/opt/daprd", image,
            "--app-id", pod, "--dapr-listen-addresses", "127.0.0.1",
            "--resources-path", "/opt/components", "--enable-metrics=false")
 
     watcher = []
     if pages:
-        watcher.append(secret("pages-key", "SCRAPECREATORS_API_KEY"))
+        watcher.append(secret(pod, "pages-key", "SCRAPECREATORS_API_KEY"))
     if reader:
-        watcher.extend([secret("reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
-                        secret("reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
-                        secret("reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
+        watcher.extend([secret(pod, "reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
+                        secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
+                        secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
         podman(*create, "--name", pod + "-reader",
                "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
-               secret("reader-key-hash", "WAHA_API_KEY"), secret("reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
+               secret(pod, "reader-key-hash", "WAHA_API_KEY"), secret(pod, "reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
                "-e", "WHATSAPP_DEFAULT_ENGINE=NOWEB", "-e", "WAHA_LOCAL_STORE_BASE_DIR=/app/.sessions",
                "-e", "WAHA_NAMESPACE=metadata", "-e", "WAHA_PRINT_QR=False",
                "-e", "WAHA_WORKER_RESTART_SESSIONS=False", "-e", "WHATSAPP_RESTART_ALL_SESSIONS=False",
@@ -226,7 +232,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     storage = "https://intellimanstd" + suffix
     podman(*create, "--name", pod + "-server", "--user=1654:1654",
            f"--secret={settings_id},type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
-           *azure("storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
+           *azure(pod, "storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
            "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
            "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
            "-e", "Intelliman__PipelineMode=Direct", "-e", "Intelliman__Direct__Enabled=true",

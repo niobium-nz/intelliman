@@ -206,6 +206,17 @@ async function dispatch(cycle, sessionFiles) {
 
 async function check() {
     assert.equal(process.getuid(), 1654);
+    stage = 'Edge storage';
+    // The standalone tool must stop before accessing Azure without a projected identity.
+    assert.equal(await start('/usr/bin/dotnet', [
+        'exec', '--runtimeconfig', '/app/Intelliman.Server.runtimeconfig.json',
+        '--depsfile', '/app/Intelliman.Server.deps.json',
+        '/app/Intelliman.EdgeStorageCheck.dll', 'TEST', 'inspect', '76136a07ab7043d189a443c1152d1605',
+    ]).done, 2);
+    assert.equal(await test('Storage').done, 0);
+    assert.equal(fs.readFileSync('/tmp/storage.done', 'utf8'), '1');
+    console.log('PASS Edge storage check verified two tables and media, preserved conflicts and left no records');
+
     stage = 'ephemeral Redis';
     const server = start(musl, [...redis, '/lab/redis/redis-server', '--bind', '127.0.0.1',
         '--save', '', '--appendonly', 'no']);
