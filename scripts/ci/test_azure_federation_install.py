@@ -132,9 +132,57 @@ class FederationInstallTests(preview.FederationPlanFixture):
     def test_inspection_does_not_print_unrecognized_history_or_claim_absence(self):
         self.rows.append(dict(name=install.plan.NAME, state="private-response"))
         self.invoke(self.read, 2)
-        self.assertIn("deployment Unknown", self.error.getvalue())
+        self.assertIn("deployment history Unknown", self.error.getvalue())
         self.assertNotIn("ABSENT", self.log.getvalue())
         self.write.assert_not_called()
+
+    def test_receipt_lookup_denied_or_directory_missing_never_means_absent(self):
+        self.invoke(self.preview)
+        self.write.side_effect = TimeoutError("private-response")
+        self.invoke(self.apply, 2)
+        original = os.stat
+
+        def denied(path, *args, **kwargs):
+            if path == install.INTENT and "dir_fd" in kwargs:
+                raise PermissionError("private-response")
+            return original(path, *args, **kwargs)
+
+        with patch.object(os, "stat", side_effect=denied):
+            self.invoke(self.read, 2)
+        with patch.object(install, "HOME", self.home / "missing"):
+            self.invoke(self.read, 2)
+        self.home.chmod(0o755)
+        self.invoke(self.read, 2)
+        self.assertNotIn("ABSENT", self.log.getvalue())
+        self.write.assert_called_once()
+
+    def test_inner_preview_cannot_accept_an_intervening_role_change(self):
+        self.invoke(self.preview)
+        original = install.access.assignments(self.scope, dict(zip(
+            (*PURPOSES, "dispatcher"), self.principals, strict=True)))
+        drift = {**original, install.access.ISOLATED: False}
+        with patch.object(install.access, "assignments", side_effect=[original, drift, drift, original]):
+            self.invoke(self.apply, 2)
+        self.assertFalse((self.home / install.INTENT).exists())
+        self.write.assert_not_called()
+
+    def test_inner_preview_cannot_record_a_plan_against_different_clients(self):
+        original = install.access.identity_records(self.scope)
+        drift = original._replace(clients={**original.clients, "storage": str(uuid4())})
+        with patch.object(install.access, "identity_records", side_effect=[original, drift, drift, original]):
+            self.invoke(self.preview, 2)
+        self.assertFalse((self.home / install.PLAN).exists())
+        self.write.assert_not_called()
+
+    def test_intervening_client_change_during_reconciliation_cannot_verify(self):
+        self.invoke(self.preview)
+        self.invoke(self.apply)
+        original = install.access.identity_records(self.scope)
+        drift = original._replace(clients={**original.clients, "publisher": str(uuid4())})
+        with patch.object(install.access, "identity_records", side_effect=[original, drift, original]):
+            self.invoke(self.read, 2)
+        self.assertEqual(self.log.getvalue().count("VERIFIED"), 1)
+        self.write.assert_called_once()
 
     def test_unexpected_arm_status_keeps_receipt(self):
         self.invoke(self.preview)

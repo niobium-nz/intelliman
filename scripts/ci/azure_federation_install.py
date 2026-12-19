@@ -1,5 +1,5 @@
 """IM-111 (#17). First administrator installation of the approved TEST Edge trust pair."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 import io
 import json
@@ -22,28 +22,52 @@ INTENT = "submitted.sha256"
 VERSION = "2025-04-01"
 
 
+@contextmanager
+def private_directory():
+    require(HOME.resolve(strict=True) == HOME, "Unexpected administrator path.")
+    descriptor = os.open(HOME, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700, "Unprotected directory.")
+        yield descriptor
+        require(os.path.samestat(info, HOME.lstat()) and stat.S_IMODE(os.fstat(descriptor).st_mode) == 0o700,
+                "Administrator directory changed.")
+    finally:
+        os.close(descriptor)
+
+
+def absent(name):
+    # A missing or unreadable parent is never evidence of a missing receipt.
+    with private_directory() as parent:
+        try:
+            os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+        return False
+
+
 def private(name):
-    with os.fdopen(os.open(HOME / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
-                and stat.S_IMODE(info.st_mode) in (0o400, 0o600), "Unprotected input.")
-        data = stream.read(32769)
-        require(0 < len(data) <= 32768, "Invalid input.")
-        return data
+    with private_directory() as parent:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                    and stat.S_IMODE(info.st_mode) in (0o400, 0o600), "Unprotected input.")
+            data = stream.read(32769)
+            require(0 < len(data) <= 32768, "Invalid input.")
+            return data
 
 
 def reserve(name, digest):
     # A crash or lost response must leave a local interlock even before the
     # deployment appears in history. Never overwrite or remove an earlier file.
-    with os.fdopen(os.open(HOME / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
-        file.write(digest)
-        file.flush()
-        os.fsync(file.fileno())
-    directory = os.open(HOME, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+    with private_directory() as parent:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+        with os.fdopen(fd, "wb") as file:
+            file.write(digest)
+            file.flush()
+            os.fsync(file.fileno())
+        os.fsync(parent)
     require(private(name) == digest, "Receipt mismatch.")
 
 
@@ -74,8 +98,6 @@ def fingerprint(scope, identities, bindings, operator):
 
 
 def settings():
-    require(HOME.resolve(strict=True) == HOME and HOME.is_dir() and HOME.stat().st_uid == os.getuid()
-            and stat.S_IMODE(HOME.stat().st_mode) == 0o700, "Unexpected administrator directory.")
     pair = access.expected_trust(private("bindings.json").decode("utf-8"))
     require(pair, "Missing bindings.")
     return pair
@@ -103,11 +125,11 @@ def inspect(scope, operator):
     counts = [len(records.bindings[role]) for role in (*access.PURPOSES, "dispatcher")]
     # Report only a fixed state and counts, even for partial or unrecognized
     # installations that cannot be reconciled against the operator receipts.
-    print(f"TEST deployment {state}. External bindings storage {counts[0]}, publisher {counts[1]}, "
+    print(f"TEST deployment history {state}. External bindings storage {counts[0]}, publisher {counts[1]}, "
           f"Dispatcher {counts[2]}.", file=sys.stderr)
-    if not states and not any(counts) and not os.path.lexists(HOME / INTENT):
+    if not states and not any(counts) and absent(INTENT):
         require(host.checked_scope() == scope and access.identity_records(scope) == records
-                and not history() and administrator() == operator and not os.path.lexists(HOME / INTENT),
+                and not history() and administrator() == operator and absent(INTENT),
                 "Inventory changed.")
         return "ABSENT - no TEST Edge deployment or external bindings observed. No change requested."
     pair = settings()
@@ -117,7 +139,8 @@ def inspect(scope, operator):
     require(deployment["provisioningState"] == "Succeeded" and deployment["mode"] == "Incremental"
             and not deployment.get("error"), "Deployment incomplete.")
     installed(scope, records, pair)
-    require(access.inspect_access(pair, allow_detached=True) and host.checked_scope() == scope
+    require(access.inspect_access(pair, allow_detached=True, expected_records=records)
+            and host.checked_scope() == scope
             and access.identity_records(scope) == records and administrator() == operator
             and settings() == pair and history() == states, "Unstable TEST inventory.")
     return "VERIFIED - both TEST Edge bindings installed. Workload sign-in and delivery remain unverified."
@@ -132,9 +155,9 @@ def run(args):
         return inspect(scope, operator)
 
     pair = settings()
-    require(not os.path.lexists(HOME / INTENT) and not history(), "Prior attempt.")
+    require(absent(INTENT) and not history(), "Prior attempt.")
     directory = Path(args[2])
-    records, checks = plan.inventory(scope)
+    records, checks = plan.inventory(scope, operator)
     digest = fingerprint(scope, records, pair, operator)
     applying = args[1] == "install"
     if applying:
@@ -143,14 +166,15 @@ def run(args):
             issuer = urlsplit(value["issuer"]).hostname.lower().rstrip(".")
             require(issuer != "invalid" and not issuer.endswith(".invalid"), "Rehearsal only.")
     else:
-        require(not os.path.lexists(HOME / PLAN), "Prior preview.")
+        require(absent(PLAN), "Prior preview.")
 
     idle = access.baseline(scope, allow_detached=True)
     template = Path(host.template(directory, plan.model.TEST)).read_bytes()
     require(sha256(template).hexdigest() == plan.model.TEST[1], "Changed template.")
-    plan.preview(directory, pair)
+    require(plan.preview(directory, pair, operator=operator) == (scope, (records, checks)),
+            "Different inventory during preview.")
     require(access.baseline(scope, allow_detached=True) == idle and host.checked_scope() == scope
-            and administrator() == operator and plan.inventory(scope) == (records, checks)
+            and administrator() == operator and plan.inventory(scope, operator) == (records, checks)
             and settings() == pair and not history(), "TEST changed.")
     if not applying:
         reserve(PLAN, digest)
