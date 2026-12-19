@@ -62,6 +62,8 @@ The server checks the runtime and session for readiness at `/health`. A stopped 
 
 Use the [staged Edge pod](edge-pod.md) with the reader enabled. Only the local operator with permission to run commands inside the Server container can use this procedure. The command reads the pod's existing credentials. It does not start a second host, create or pair a session, log out, or expose a control endpoint. Use the exact environment of the pod. These examples apply to TEST.
 
+Before using any command below, match the running Server image ID to the [reviewed release](../../scripts/ci/direct-release.json) and verify its Linux image checks include `--reader-session`. Older images can interpret these arguments as normal Server startup and launch another watcher. Never probe an unknown image with the command itself.
+
 Check the session privately after starting the reader container and Server. This read does not require Dapr.
 
 ```sh

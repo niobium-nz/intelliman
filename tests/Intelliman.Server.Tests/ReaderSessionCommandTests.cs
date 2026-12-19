@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using Intelliman.Server.Direct;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,7 @@ public sealed class ReaderSessionCommandTests
         public readonly List<string> Calls = [];
         public readonly Queue<string> States = [];
         public string? Failure { get; set; }
+        public IPEndPoint? DropAt { get; init; }
         public bool Lost { get; set; }
         public Action? OnTransition { get; set; }
         public Dictionary<string, string?> Settings { get; } = new()
@@ -70,7 +72,16 @@ public sealed class ReaderSessionCommandTests
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-            => ReplyAsync(request, true);
+        {
+            if (request.Method == HttpMethod.Post && DropAt is { } endpoint)
+            {
+                // Keep the real typed transport for the transition. Only the port
+                // changes so each test can use an isolated loopback listener.
+                request.RequestUri = new UriBuilder(request.RequestUri!) { Port = endpoint.Port }.Uri;
+                return base.SendAsync(request, token);
+            }
+            return ReplyAsync(request, true);
+        }
 
         private Task<HttpResponseMessage> ReplyAsync(HttpRequestMessage request, bool vendor)
         {
@@ -240,6 +251,50 @@ public sealed class ReaderSessionCommandTests
         Assert.AreEqual(3, result.Code);
         Assert.Contains("Do not retry", result.Message);
         Assert.AreEqual(1, lab.Writes);
+    }
+
+    [TestMethod]
+    [DataRow("resume", "start")]
+    [DataRow("pause", "stop")]
+    public async Task LostResponseAfterWireReceiptIsUncertainAndNeverReplayedAsync(string command, string action)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var lab = new Lab { DropAt = (IPEndPoint)listener.LocalEndpoint };
+        lab.States.Enqueue(command == "pause" ? "WORKING" : "STOPPED");
+        lab.States.Enqueue("STOPPED");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var done = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        List<string> received = [];
+
+        async Task DropResponsesAsync()
+        {
+            while (!done.IsCancellationRequested)
+            {
+                using TcpClient peer = await listener.AcceptTcpClientAsync(done.Token);
+                using var input = new StreamReader(peer.GetStream());
+                string? line = await input.ReadLineAsync(done.Token);
+                Assert.IsNotNull(line);
+                while (await input.ReadLineAsync(done.Token) is { Length: > 0 }) { }
+                received.Add(line);
+            }
+        }
+
+        Task server = DropResponsesAsync();
+        try
+        {
+            var result = await lab.RunAsync(command, token: deadline.Token);
+            Assert.AreEqual(3, result.Code);
+            Assert.Contains("Do not retry", result.Message);
+        }
+        finally
+        {
+            await done.CancelAsync();
+            try { await server; }
+            catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { }
+        }
+        Assert.HasCount(1, received);
+        Assert.AreEqual($"POST /api/sessions/default/{action} HTTP/1.1", received.Single());
     }
 
     [TestMethod]
