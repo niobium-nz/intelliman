@@ -46,7 +46,7 @@ Before setting `EDGE_FEDERATION`, use the [local check](../../scripts/ci/check_e
 
 1. Use `validate` offline. This checks the JSON structure and the [Microsoft Entra limits](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity) for issuer and subject. Preserve the original spelling, case and trailing slash. Successful validation cannot establish who controls the issuer.
 2. Use `inventory` with the signed-in operator to check existing TEST identities without a settings file. For both Azure commands, set `EXPECTED_TENANT`, `EXPECTED_SUBSCRIPTION`, `RESOURCE_GROUP`, `LOCATION` and `AZURE_RESOURCE_PREFIX` as in the [role preview](#preview-the-missing-test-role-assignments).
-3. Use `compare` before and after a separately authorized identity change. Only Azure management metadata is read. The issuer receives no request. The command checks the identity records again after reading role assignments.
+3. Use `compare` before and after a separately authorized identity change. Only Azure management metadata is read. The issuer receives no request. The command compares principal IDs, client IDs and federation records before and after reading role assignments.
 
 ```sh
 python3 -B -E -s scripts/ci/check_edge_federation.py validate < "$PRIVATE_BINDINGS"

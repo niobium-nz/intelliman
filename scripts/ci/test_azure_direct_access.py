@@ -264,6 +264,7 @@ class EdgeFederationTests(DirectAccessFixture):
 
     def test_validates_both_bindings_offline(self):
         self.trust["storage"]["subject"] = "s" * 600
+        self.trust["storage"]["issuer"] = "https://[::1]:8443/allowed%2Fpath"
         self.check("validate")
         self.scope_check.assert_not_called()
         self.cli.assert_not_called()
@@ -273,6 +274,7 @@ class EdgeFederationTests(DirectAccessFixture):
         for field, bad in [("subject", ""), ("subject", "s" * 601), ("subject", "private-*"),
                            ("issuer", "https://issuer.invalid/" + "x" * 600),
                            ("issuer", "https://user@issuer.invalid"), ("issuer", "https://*.invalid/"),
+                           ("issuer", "https://[::1]extra/"), ("issuer", "https://issuer.invalid/%GG"),
                            ("issuer", "https://issuer.invalid:99999"), ("issuer", "https://issuer.invalid:"),
                            ("issuer", "https://bad host/"), ("issuer", "https://issuer.invalid/?"),
                            ("issuer", "https://issuer.invalid/#"), ("issuer", "https://issuer.invalid\\path")]:
@@ -287,9 +289,14 @@ class EdgeFederationTests(DirectAccessFixture):
         self.assertNotIn("MATCH", self.log.getvalue())
 
     def test_no_expectation_cannot_claim_existing_credentials_match(self):
-        # Inventory ignores both the setting in the process environment and stdin.
+        def check_environment(*args):
+            self.assertNotIn("EDGE_FEDERATION", os.environ)
+            return self.scope
+
+        self.scope_check.side_effect = check_environment
         self.federation[self.paths[0]] = []
         self.assertEqual(federation.main(["inventory"], None), 0)
+        self.assertNotIn("EDGE_FEDERATION", os.environ)
         self.assertIn("ABSENT Edge storage", self.log.getvalue())
         self.assertIn("UNVERIFIED Edge publisher", self.log.getvalue())
         self.assertNotIn("MATCH Edge", self.log.getvalue())
@@ -332,13 +339,23 @@ class EdgeFederationTests(DirectAccessFixture):
     def test_changed_identity_or_incomplete_response_never_prints_a_match(self):
         original = access.identity_records(self.scope)
         changed = deepcopy(original)
-        changed[1]["storage"].clear()
+        changed.bindings["storage"].clear()
         with patch.object(access, "identity_records", side_effect=[original, changed]):
             self.check(result=2)
         for invalid in (None, {}, "untrusted!", [None], [{}]):
             self.federation[self.paths[2]] = invalid
             self.check(result=2)
         self.assertNotIn("MATCH", self.log.getvalue())
+
+    def test_changed_client_id_alone_stops_comparison(self):
+        def rotate_client(*args):
+            self.items[self.paths[0]]["properties"]["clientId"] = str(uuid4())
+            return []
+
+        self.cli.side_effect = rotate_client
+        self.check(result=2)
+        self.assertNotIn("MATCH", self.log.getvalue())
+        self.assertIn("inconclusive", self.errors.getvalue())
 
     def test_suppresses_provider_error_and_rejects_tty_or_extra_args(self):
         with patch.object(host, "checked_scope", side_effect=RuntimeError("untrusted!")):

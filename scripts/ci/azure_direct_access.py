@@ -1,6 +1,7 @@
 """IM-111 (#17). Inspect the first Direct cutover's TEST prerequisites using ARM reads only."""
 import json
 import os
+import re
 import sys
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -63,6 +64,8 @@ def expected_trust(raw):
         issuer = value["issuer"]
         url = urlsplit(issuer)
         require(url.scheme == "https" and url.hostname and not any(c in issuer for c in "?#\\ ")
+                and not re.search(r"%(?![0-9a-fA-F]{2})", issuer)
+                and ("[" not in url.netloc or re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", url.netloc))
                 and not url.netloc.endswith(":") and url.port != 0
                 and url.username is None and url.password is None, "Invalid issuer.")
     require(settings["storage"]["subject"] != settings["publisher"]["subject"],
@@ -76,8 +79,14 @@ def identity_paths(scope):
     return paths
 
 
+class IdentityRecords(NamedTuple):
+    owners: dict
+    clients: dict
+    bindings: dict
+
+
 def identity_records(scope):
-    owners, bindings, seen = {}, {}, set()
+    owners, clients, bindings, seen = {}, {}, {}, set()
     for purpose, path in identity_paths(scope).items():
         name = path.split("/")[-1]
         item = host.read_resource(path, edge.VERSION)
@@ -91,13 +100,14 @@ def identity_records(scope):
             require(identifier.int and identifier not in seen, "Invalid or shared identity.")
             seen.add(identifier)
         owners[purpose] = str(UUID(props["principalId"]))
+        clients[purpose] = str(UUID(props["clientId"]))
         if purpose != "dispatcher":
             require(item["tags"] == {"purpose": name.removesuffix("-identity")}, "Unexpected Edge purpose.")
         rows = host.get_list(path + "/federatedIdentityCredentials", edge.VERSION)
         require(isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get("properties"), dict)
                                               for r in rows), "Incomplete TEST federation inventory.")
         bindings[purpose] = rows
-    return owners, bindings
+    return IdentityRecords(owners, clients, bindings)
 
 
 def matches_binding(rows, expected):
@@ -109,11 +119,12 @@ def matches_binding(rows, expected):
 
 
 def identities(scope, expected):
-    owners, bindings = identity_records(scope)
+    records = identity_records(scope)
+    bindings = records.bindings
     trust = {f"Edge {p} federation": p in expected and matches_binding(bindings[p], expected[p])
              for p in PURPOSES}
     trust["Dispatcher has no external federation"] = not bindings["dispatcher"]
-    return owners, trust
+    return records.owners, trust
 
 
 def assignments(scope, owners):

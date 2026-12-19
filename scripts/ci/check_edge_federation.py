@@ -1,4 +1,5 @@
 """IM-111 (#17). Check the TEST Edge bindings privately. No issuer or token calls."""
+import os
 import sys
 
 import azure_direct_access as access
@@ -8,9 +9,10 @@ from azure_test import require
 
 def compare(expected):
     scope = host.checked_scope()
-    owners, rows = access.identity_records(scope)
-    checks = access.assignments(scope, owners)
-    require(host.checked_scope() == scope and access.identity_records(scope) == (owners, rows),
+    records = access.identity_records(scope)
+    rows = records.bindings
+    checks = access.assignments(scope, records.owners)
+    require(host.checked_scope() == scope and access.identity_records(scope) == records,
             "TEST identity inventory changed.")
     for purpose in access.PURPOSES:
         if not rows[purpose]:
@@ -36,6 +38,9 @@ def compare(expected):
 
 
 def main(args, stream):
+    # The operator command reads only stdin. Do not pass an inherited GitHub
+    # setting into Azure CLI subprocesses, even for inventory without a file.
+    os.environ.pop("EDGE_FEDERATION", None)
     try:
         require(args in (["inventory"], ["validate"], ["compare"]), "Unexpected arguments.")
         expected = {}
