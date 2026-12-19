@@ -12,7 +12,7 @@ from unittest.mock import patch
 import standby_candidate as candidate
 
 
-class StandbyCandidateTests(unittest.TestCase):
+class CandidateFixture(unittest.TestCase):
     def setUp(self):
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.error = self.enterContext(redirect_stderr(StringIO()))
@@ -54,6 +54,8 @@ class StandbyCandidateTests(unittest.TestCase):
         self.worker.write_bytes(json.dumps(self.model).encode())
         self.args = [self.source, self.prod, self.package]
 
+
+class StandbyCandidateTests(CandidateFixture):
     def test_offline_comparison_creates_nothing(self):
         self.env.clear()
         self.assertEqual(candidate.main(self.args[:2]), 0)

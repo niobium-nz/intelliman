@@ -98,6 +98,27 @@ Download `standby-candidate-<main SHA>-1` from that successful run within seven 
 
 The package supplies no credentials or destinations. Keep it separate from deployment settings. The TEST previews use synthetic values. Production approval still requires live TEST evidence for this digest, isolated infrastructure and grants, private production settings, provider validation and a separate release decision. The package cannot establish pairing, delivery or production readiness.
 
+### Prepare the production package from an inspection
+
+The [protected packaging workflow](../../.github/workflows/azure-prod.yml) for [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) is the first stage of promotion. It has read access to GitHub Actions and repository contents only. It has no deployment environment, Azure identity or release authority.
+
+1. Wait for the protected main push verification to pass. Run [TEST release inspection](#inspect-a-published-test-candidate) once on that same commit. Require all four jobs to succeed, including the Azure checks and candidate packaging.
+2. In **Prepare Direct PROD package**, select `main` and supply the numeric TEST workflow run ID as `inspection_run`. Use the original successful inspection and its unexpired candidate. A job ID or artifact ID cannot identify the inspection.
+3. Check the [package builder](../../scripts/ci/prod_package.py) result against the [source run](https://docs.github.com/en/rest/actions/workflow-runs) and its [artifact metadata](https://docs.github.com/en/rest/actions/artifacts). The workflow checks that main is still protected and unchanged, the verification and inspection ran in this repository, and the expected steps passed. It checks the source ZIP size and digest before reading the two permitted members. It repeats the source checks after comparing the candidate with a fresh copy of the pinned TEST model.
+4. Download `prod-standby-<main SHA>-<package run ID>` within seven days. Verify the downloaded ZIP against GitHub's digest for that package artifact. Then check the seven file hashes in `manifest.json`. Its `source.digest` refers to the original TEST candidate archive. The manifest also identifies the verification run, inspection, package run and image.
+
+| Packaged file | Reviewed scope |
+| --- | --- |
+| `intelliman-servicebus.json` | Basic namespace and the single dispatch queue |
+| `intelliman-storage.json` and `intelliman-state.json` | Application storage, private media container and both application tables |
+| `intelliman-edge-identities.json` | Two distinct Edge identities with no federation or grants |
+| `intelliman-prod-hosting.json` | Disabled hosting, Dispatcher identity and dedicated sender share registration |
+| `intelliman-direct.json` and `candidate.json` | Exact standby worker and receipt from the TEST inspection |
+
+Both CI and packaging [compile the five prerequisites](../../scripts/ci/compile_prod.sh) with the pinned Linux Bicep tool. Review a changed template against the accepted topology before updating its digest. Ignore unrelated model output when selecting package files. Never use the general three-mode worker in this package.
+
+A failed run produces no verified package. If main advances or the candidate expires, use a fresh inspection on the verified revision. Keep all templates offline until the separate production bootstrap, access, live TEST and owner release decisions are in place. The templates do not include credentials, role grants, routes or a live sender configuration.
+
 ## Remove TEST ingress before the first deployment
 
 Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on protected main for these steps. Leave the queue run blank. Keep the operator browser closed. The [resolver check](../../scripts/ci/azure_resolver.py) uses management reads without waking the application or opening the session store.

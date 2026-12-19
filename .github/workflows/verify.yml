@@ -64,10 +64,7 @@ jobs:
               --prefix intelliman --location westus2 --include-direct-access
             "$root/bicep" build "$root/access/$stage/intelliman-direct-access.bicep" --no-restore
           done
-          dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-            --export-azure-model "$root/hosting" --environment PROD \
-            --prefix intelliman --location westus2 --include-prod-hosting
-          "$root/bicep" build "$root/hosting/intelliman-prod-hosting.bicep" --no-restore
+          bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \
             --prefix intelliman --location westus2 --include-edge-federation
