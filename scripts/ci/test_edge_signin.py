@@ -1,4 +1,5 @@
 """IM-111 (#17). Synthetic signed inputs. No Azure or Apple Container requests."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import hashlib
@@ -53,25 +54,72 @@ class EdgeSignInTests(unittest.TestCase):
         self.engine = self.enterContext(patch.object(login, "apple", side_effect=self.apple))
         self.calls = []
         self.result = None
+        self.index = "1" * 64
+        self.variants = [self.variant]
+        self.overrides = {}
+        self.state = "stopped"
+        self.removed = []
+        self.cleanup = True
+        self.reader, target = os.pipe()
+        os.close(target)
+        self.addCleanup(os.close, self.reader)
 
     def apple(self, *args, data=None):
         self.assertNotIn("EDGE_FEDERATION", os.environ)
-        if args[0] == "image":
+        if args[0] != "start":
             self.assertIsNone(data)
-            return json.dumps([{"configuration": {"name": self.image}, "variants": [self.variant]}]).encode()
-        self.calls.append((args, data))
-        self.snapshot = Path(args[args.index("--volume") + 1].split(":")[0])
-        self.assertEqual(self.snapshot.read_bytes(), b"fixture")
-        self.assertEqual(self.snapshot.stat().st_mode & 0o777, 0o444)
+        if args[0] == "image":
+            return json.dumps([{"configuration": {"name": self.image}, "id": self.index,
+                                "variants": self.variants}]).encode()
+        if args[0] == "create":
+            self.created = args
+            self.name = args[args.index("--name") + 1]
+            self.snapshot = Path(args[args.index("--volume") + 1].split(":")[0])
+            self.assertEqual(self.snapshot.read_bytes(), b"fixture")
+            self.assertEqual(self.snapshot.stat().st_mode & 0o777, 0o444)
+            return self.name.encode()
+        self.assertEqual(args[-1], self.name)
+        if args[0] == "inspect":
+            cfg = {
+                "id": self.name, "platform": self.variant["platform"], "readOnly": True, "capDrop": ["ALL"],
+                "capAdd": [], "publishedPorts": [], "publishedSockets": [],
+                "image": {"reference": self.image, "descriptor": {"digest": "sha256:" + self.index}},
+                "initProcess": {"user": {"raw": {"userString": "1654:1654"}}, "executable": "dotnet",
+                                "terminal": False, "arguments": self.created[self.created.index(self.image) + 1:]},
+                "mounts": [{"destination": "/tmp", "type": {"tmpfs": {}}},
+                           {"destination": "/app/" + login.storage.NAME, "source": str(self.snapshot),
+                            "type": {"virtiofs": {}}, "options": ["ro"]}],
+                **self.overrides,
+            }
+            return json.dumps([{"configuration": cfg, "id": self.name, "status": {"state": self.state}}]).encode()
+        if args[0] == "delete":
+            self.assertEqual(args, ("delete", "--force", self.name))
+            self.removed.append(self.name)
+            return self.name.encode() if self.cleanup else b""
+        self.assertEqual(args, ("start", "--attach", "--interactive", self.name))
+        self.calls.append((self.created, data))
         if isinstance(self.result, BaseException):
             raise self.result
         if self.result is not None:
             return self.result
-        return f"TEST {args[-1]} sign-in verified\n".encode()
+        return f"TEST {self.created[-1]} sign-in verified\n".encode()
 
     def call(self, assertion, role="storage", status=2):
         before = set(self.parent.iterdir())
-        self.assertEqual(login.main(["TEST", role, self.digest], io.BytesIO(assertion + b"\n")), status)
+
+        def supply(fd):
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(assertion + b"\n")
+
+        source, target = os.pipe()
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            write = workers.submit(supply, target)
+            with os.fdopen(source, "rb") as stream:
+                self.assertEqual(login.main(["TEST", role, self.digest], stream), status)
+            try:
+                write.result()
+            except BrokenPipeError:
+                self.assertEqual(status, 2)
         self.assertEqual(set(self.parent.iterdir()), before)
         text = self.output.getvalue() + self.error.getvalue()
         for value in ("private-marker", "issuer.invalid", self.tenant, *self.records.clients.values(),
@@ -118,7 +166,7 @@ class EdgeSignInTests(unittest.TestCase):
         for sequence in cases:
             self.identity.side_effect = sequence
             stream = MagicMock()
-            stream.isatty.return_value = False
+            stream.fileno.return_value = self.reader
             self.assertEqual(login.main(["TEST", "storage", self.digest], stream), 2)
             stream.read.assert_not_called()
         self.assertFalse(self.calls)
@@ -127,7 +175,7 @@ class EdgeSignInTests(unittest.TestCase):
         for key in self.grants.return_value:
             with patch.dict(self.grants.return_value, {key: False}):
                 stream = MagicMock()
-                stream.isatty.return_value = False
+                stream.fileno.return_value = self.reader
                 self.assertEqual(login.main(["TEST", "publisher", self.digest], stream), 2)
                 stream.read.assert_not_called()
         self.assertFalse(self.calls)
@@ -146,7 +194,7 @@ class EdgeSignInTests(unittest.TestCase):
     def test_private_files_and_signature_required(self):
         token = self.issuer.issue("storage")
         for item in (self.issuer.issue("publisher"), self.issuer.issue("storage", exp=int(time.time()) - 1),
-                     b"a" * 32769, b"private-marker", token[:-8]):
+                     b"a" * 32769, b"private-marker", token[:-8], token.rsplit(b".", 1)[0] + b"." + b"A" * 32000):
             self.call(item)
         self.parent.chmod(0o755)
         self.call(token)
@@ -164,6 +212,7 @@ class EdgeSignInTests(unittest.TestCase):
             self.result = result
             self.call(self.issuer.issue("storage"))
             self.assertEqual(len(self.calls), 1)
+            self.assertEqual(self.removed[-1], self.name)
             self.assertFalse(self.snapshot.exists())
             self.calls.clear()
         self.result = None
@@ -183,6 +232,36 @@ class EdgeSignInTests(unittest.TestCase):
         self.variant["digest"] = "sha256:" + "0" * 64
         self.call(self.issuer.issue("storage"))
         self.scope.assert_not_called()
+
+    def test_reject_regular_file_without_reading(self):
+        with self.dll.open("rb") as f:
+            self.assertEqual(login.main(["TEST", "storage", self.digest], f), 2)
+            self.assertEqual(f.tell(), 0)
+        self.engine.assert_not_called()
+
+    def test_require_one_pinned_variant_and_matching_stopped_guest(self):
+        token = self.issuer.issue("storage")
+        self.variants.append({**self.variant, "digest": "sha256:" + "f" * 64})
+        self.call(token)
+        self.scope.assert_not_called()
+        self.variants.pop()
+        self.state = "running"
+        self.call(token)
+        self.state = "stopped"
+        for change in ({"image": {"reference": self.image, "descriptor": {"digest": "sha256:" + "f" * 64}}},
+                       {"platform": {"os": "linux", "architecture": "arm64"}}, {"readOnly": False},
+                       {"mounts": []}, {"publishedPorts": [8080]}, {"initProcess": {}}):
+            self.overrides = change
+            self.call(token)
+        self.assertFalse(self.calls)
+        self.assertEqual(len(set(self.removed)), 7)
+
+    def test_unconfirmed_cleanup_is_not_success(self):
+        self.cleanup = False
+        self.call(self.issuer.issue("storage"))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.removed, [self.name])
+        self.assertNotIn("sign-in verified", self.output.getvalue())
 
     def test_apple_command_does_not_inherit_private_settings(self):
         with patch.dict(os.environ, AZURE_CLIENT_SECRET="private-marker", GH_TOKEN="private-marker"), \

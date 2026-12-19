@@ -52,11 +52,18 @@ def verify(token, binding, public_key, scratch):
             and public_key.count(b"-----BEGIN ") == 1, "Expected one public key.")
     key = scratch / "issuer.pem"
     key.write_bytes(public_key)
-    sig = scratch / "signature"
-    sig.write_bytes(decode(signature))
-    subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key), "-sigopt", "rsa_padding_mode:pkcs1",
-                    "-signature", str(sig)], input=header + b"." + payload,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
+    # Keep the signature off disk. A malformed input must never block on
+    # filling the pipe before OpenSSL has opened its read end.
+    raw = decode(signature)
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as source:
+        with os.fdopen(writer, "wb", buffering=0) as target:
+            os.set_blocking(writer, False)
+            require(target.write(raw) == len(raw), "Signature too large.")
+        subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key), "-sigopt", "rsa_padding_mode:pkcs1",
+                        "-signature", f"/dev/fd/{source.fileno()}"], input=header + b"." + payload,
+                       pass_fds=(source.fileno(),), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=10)
     claims = json.loads(decode(payload).decode("utf-8"), object_pairs_hook=edge.bindings.unique)
     audience = edge.bindings.AUDIENCE
     require(isinstance(claims, dict) and claims.get("iss") == binding["issuer"]

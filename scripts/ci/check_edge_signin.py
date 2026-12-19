@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import azure_direct_access as access
 from azure_test import checked_scope, require
@@ -37,15 +39,20 @@ def apple(*args, data=None):
                           env=env, capture_output=True, check=True, timeout=90).stdout
 
 
+PLATFORM = {"os": "linux", "architecture": "amd64"}
+
+
 def local_image():
     image, _ = storage.edge.release()
     digest = image.split("@")[1]
     inventory = json.loads(apple("image", "list", "--format", "json"))
     cached, = [item for item in inventory if item["configuration"]["name"] == image]
-    variant, = [v for v in cached["variants"] if v["digest"] == digest]
-    require(variant["platform"]["os"] == "linux" and variant["platform"]["architecture"] == "amd64",
-            "Missing pinned Linux image.")
-    return image
+    # Apple Container wraps a single manifest in a local index. Bind the
+    # stopped guest to this index and require exactly the pinned variant.
+    variant, = cached["variants"]
+    require(variant["digest"] == digest and variant["platform"] == PLATFORM
+            and re.fullmatch("[0-9a-f]{64}", cached["id"]), "Missing pinned Linux image.")
+    return image, "sha256:" + cached["id"]
 
 
 def host_files():
@@ -75,17 +82,46 @@ def authorize_host():
     return scope, records, parent, pair, keys
 
 
+def check_guest(name, image, snapshot, command):
+    item, = json.loads(apple("inspect", name))
+    config = item["configuration"]
+    process = config["initProcess"]
+    require(item["id"] == config["id"] == name and item["status"]["state"] == "stopped"
+            and config["image"]["reference"] == image[0]
+            and config["image"]["descriptor"]["digest"] == image[1]
+            and config["platform"] == PLATFORM and config["readOnly"] is True
+            and config["capDrop"] == ["ALL"] and not config["capAdd"]
+            and not config["publishedPorts"] and not config["publishedSockets"]
+            and process["user"] == {"raw": {"userString": "1654:1654"}}
+            and process["executable"] == "dotnet" and process["terminal"] is False
+            and process["arguments"] == list(command), "Unexpected guest.")
+    mounts = config["mounts"]
+    dll = "/app/" + storage.NAME
+    require(len(mounts) == 2 and any(m["destination"] == "/tmp" and m["type"] == {"tmpfs": {}} for m in mounts)
+            and any(m["destination"] == dll and m["source"] == str(snapshot) and m["options"] == ["ro"]
+                    and m["type"] == {"virtiofs": {}} for m in mounts), "Unexpected guest mounts.")
+
+
 def exchange(snapshot, image, purpose, client, token, valid_from, expiry):
     tenant = UUID(os.environ["EXPECTED_TENANT"])
     require(tenant.int and UUID(client).int and tenant != UUID(client), "Unexpected identity.")
-    data = f"{tenant}\n{client}\n{valid_from}\n{expiry}\n".encode("ascii") + token
-    output = apple("run", "--rm", "--platform", "linux/amd64", "--rosetta", "-i",
-                   "--cap-drop", "ALL", "--user", "1654:1654", "--read-only", "--tmpfs", "/tmp",
-                   "--entrypoint", "dotnet", "--volume", f"{snapshot}:/app/{storage.NAME}:ro", image,
-                   "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
-                   "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + storage.NAME,
-                   "TEST", "sign-in", purpose, data=data)
-    require(output == f"TEST {purpose} sign-in verified\n".encode("ascii"), "Unconfirmed exchange.")
+    name = "im111-signin-" + uuid4().hex
+    command = ("exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
+               "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + storage.NAME,
+               "TEST", "sign-in", purpose)
+    created = apple("create", "--name", name, "--platform", "linux/amd64", "--rosetta", "-i",
+                    "--cap-drop", "ALL", "--user", "1654:1654", "--read-only", "--tmpfs", "/tmp",
+                    "--entrypoint", "dotnet", "--volume", f"{snapshot}:/app/{storage.NAME}:ro", image[0], *command)
+    try:
+        require(created.strip() == name.encode("ascii"), "Unexpected guest ID.")
+        check_guest(name, image, snapshot, command)
+        require(valid_from <= time.time() < expiry, "Expired input.")
+        data = f"{tenant}\n{client}\n{valid_from}\n{expiry}\n".encode("ascii") + token
+        output = apple("start", "--attach", "--interactive", name, data=data)
+        require(output == f"TEST {purpose} sign-in verified\n".encode("ascii"), "Unconfirmed exchange.")
+    finally:
+        deleted = apple("delete", "--force", name)
+        require(deleted.strip() == name.encode("ascii"), "Unconfirmed guest removal.")
 
 
 def main(args, stream):
@@ -94,7 +130,8 @@ def main(args, stream):
     try:
         require(platform.system() == "Darwin" and platform.machine() == "arm64" and os.getuid() != 0,
                 "Use the Apple Silicon operator account.")
-        require(len(args) == 3 and args[0] == "TEST" and args[1] in access.PURPOSES and not stream.isatty(),
+        require(len(args) == 3 and args[0] == "TEST" and args[1] in access.PURPOSES
+                and stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode),
                 "Expected one workload and private input.")
         purpose = args[1]
         assembly = storage.verified_assembly(args[2])
