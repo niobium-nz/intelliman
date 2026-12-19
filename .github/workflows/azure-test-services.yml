@@ -18,6 +18,8 @@ on:
           - inspect-release
           - inspect-resolver
           - detach-resolver
+          - inspect-standby
+          - install-standby
           - validate-state
           - provision-state
           - validate-hosting
@@ -108,7 +110,7 @@ jobs:
           dotnet build src/Intelliman.AppHost --configuration Release --no-restore
           options=(--include-preprocessor)
           templates=(servicebus storage)
-          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release || "$OPERATION" == *-resolver ]]; then
+          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release || "$OPERATION" == *-resolver || "$OPERATION" == *-standby ]]; then
             options=(--include-direct-worker)
             templates=(direct)
           elif [[ "$OPERATION" == *-identities ]]; then
@@ -144,7 +146,7 @@ jobs:
   release:
     name: Inspect the published TEST image without Azure access
     if: >-
-      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver') &&
+      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby')) &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -161,10 +163,20 @@ jobs:
       - name: Match the publication and Server inputs
         env:
           GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
           QUEUE_RUN: ${{ inputs.queue_run }}
         run: |
           set -euo pipefail
           test -z "$QUEUE_RUN"
+          if [[ "$OPERATION" == install-standby ]]; then
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs" \
+              -f event=push -f branch=main -f head_sha="$GITHUB_SHA" |
+              jq -e --arg sha "$GITHUB_SHA" '
+                .total_count == 1 and (.workflow_runs | length == 1) and
+                (.workflow_runs[0] | .head_sha == $sha and .head_branch == "main" and
+                 .path == ".github/workflows/verify.yml" and .event == "push" and
+                 .status == "completed" and .conclusion == "success")' >/dev/null
+          fi
           bash scripts/ci/check_release.sh
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
@@ -194,8 +206,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.export.result == 'success' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver') && needs.release.result == 'success') ||
-       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && needs.release.result == 'skipped')) }}
+      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby')) && needs.release.result == 'success') ||
+       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && !endsWith(inputs.operation, '-standby') && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 40
@@ -258,8 +270,29 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_resolver.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install or inspect the first Direct TEST standby
+        if: inputs.operation == 'install-standby' || inputs.operation == 'inspect-standby'
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
+          QUEUE_RUN: ${{ inputs.queue_run }}
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OPERATION: ${{ inputs.operation }}
+          DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+          DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
+          EDGE_FEDERATION: ${{ inputs.operation == 'install-standby' && secrets.EDGE_FEDERATION || '' }}
+          GH_TOKEN: ${{ inputs.operation == 'install-standby' && github.token || '' }}
+          DIRECT_DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_DESTINATION_GROUPS || '' }}
+          DIRECT_GUARD_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_GUARD_KEY || '' }}
+          DIRECT_OPERATOR_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_OPERATOR_KEY || '' }}
+        run: |
+          set -euo pipefail
+          python3 -B -E -s -u scripts/ci/azure_direct_standby.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
-        if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') }}
+        if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') && !endsWith(inputs.operation, '-standby') }}
         env:
           ATTEMPT: ${{ github.run_attempt }}
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}

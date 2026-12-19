@@ -80,7 +80,7 @@ class BindingTests(unittest.TestCase):
                 self.assertNotIn(marker, p.stdout + p.stderr)
 
 
-class PreviewTests(unittest.TestCase):
+class PreviewFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -148,29 +148,6 @@ class PreviewTests(unittest.TestCase):
         self.calls.append((args[2], values["mode"]))
         return self.result if args[2] == "validate" else self.preview
 
-    def test_inspection_requires_exact_checked_image_and_no_queue_input(self):
-        for operation, image, run in (("inspect-release", "", ""), ("inspect-release", IMAGE + "f", ""),
-                                      ("inspect-release", IMAGE, "trial"), ("validate-direct", IMAGE, ""),
-                                      ("detach-resolver", IMAGE + "f", ""), ("detach-resolver", IMAGE, "trial")):
-            with patch.dict(os.environ, OPERATION=operation, CHECKED_IMAGE=image, QUEUE_RUN=run):
-                with self.assertRaises(RuntimeError):
-                    preview.run(self.root)
-        preview.host.checked_scope.assert_not_called()
-
-    def test_publication_supplies_digest_for_all_three_previews(self):
-        with patch.dict(os.environ, OPERATION="inspect-release", CHECKED_IMAGE=IMAGE):
-            preview.run(self.root)
-        self.assertEqual(self.calls, [("validate", "standby"), ("what-if", "standby"),
-                                      ("validate", "operator"), ("what-if", "operator"),
-                                      ("validate", "worker"), ("what-if", "worker")])
-        self.assertTrue(all(not f.exists() for f in self.files))
-
-    def test_detachment_requires_the_same_three_release_plans(self):
-        with patch.dict(os.environ, OPERATION="detach-resolver", CHECKED_IMAGE=IMAGE):
-            preview.run(self.root)
-        self.assertEqual(self.calls, [(operation, mode) for mode in ("standby", "operator", "worker")
-                                      for operation in ("validate", "what-if")])
-
     def proposed(self, mode):
         worker = mode == "worker"
         identity = self.scope + preview.sender.IDENTITY
@@ -215,6 +192,31 @@ class PreviewTests(unittest.TestCase):
             version="v1", scopes=["intelliman-sender-test"], ignoreErrors=False,
             metadata=[dict(name=k, value=v) for k, v in metadata.items()]))
         return config, scale, server, vendor
+
+
+class PreviewTests(PreviewFixture):
+    def test_inspection_requires_exact_checked_image_and_no_queue_input(self):
+        for operation, image, run in (("inspect-release", "", ""), ("inspect-release", IMAGE + "f", ""),
+                                      ("inspect-release", IMAGE, "trial"), ("validate-direct", IMAGE, ""),
+                                      ("detach-resolver", IMAGE + "f", ""), ("detach-resolver", IMAGE, "trial")):
+            with patch.dict(os.environ, OPERATION=operation, CHECKED_IMAGE=image, QUEUE_RUN=run):
+                with self.assertRaises(RuntimeError):
+                    preview.run(self.root)
+        preview.host.checked_scope.assert_not_called()
+
+    def test_publication_supplies_digest_for_all_three_previews(self):
+        with patch.dict(os.environ, OPERATION="inspect-release", CHECKED_IMAGE=IMAGE):
+            preview.run(self.root)
+        self.assertEqual(self.calls, [("validate", "standby"), ("what-if", "standby"),
+                                      ("validate", "operator"), ("what-if", "operator"),
+                                      ("validate", "worker"), ("what-if", "worker")])
+        self.assertTrue(all(not f.exists() for f in self.files))
+
+    def test_detachment_requires_the_same_three_release_plans(self):
+        with patch.dict(os.environ, OPERATION="detach-resolver", CHECKED_IMAGE=IMAGE):
+            preview.run(self.root)
+        self.assertEqual(self.calls, [(operation, mode) for mode in ("standby", "operator", "worker")
+                                      for operation in ("validate", "what-if")])
 
     def test_reject_unexpected_images_ingress_and_activation(self):
         for mode in ("worker", "standby", "operator"):

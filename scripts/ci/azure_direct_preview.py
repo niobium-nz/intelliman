@@ -20,7 +20,7 @@ QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
 
 
-def snapshot(scope):
+def snapshot(scope, *, application=None):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
     counts = props["countDetails"]
     require(props["status"] == "Active" and type(props["messageCount"]) is int
@@ -28,7 +28,9 @@ def snapshot(scope):
             and {"activeMessageCount", "scheduledMessageCount", "deadLetterMessageCount"} <= counts.keys()
             and all(type(v) is int and v == 0 for v in counts.values()), "Expected an empty active dispatch queue.")
     sender.check_storage(scope)
-    current = host.read_resource(scope + APP, host.APP_VERSION)["properties"]
+    if application is None:
+        application = host.read_resource(scope + APP, host.APP_VERSION)
+    current = application["properties"]
     require(current["environmentId"].lower() == (scope + host.ENVIRONMENT).lower(),
             "Unexpected sender environment.")
     sender.check_sender_volume(current["template"])
@@ -87,8 +89,8 @@ def check_activation(config, scale, mode, identity):
             "Unexpected TEST queue activation.")
 
 
-def inspect_release(result, scope, mode, image, vendor, script):
-    """Inspect the protected synthetic release plan without exposing any proposed values."""
+def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSION, aliases=("dryrun",)):
+    """Inspect the release plan without exposing any proposed values."""
     require(mode in ("standby", "operator", "worker"), "Unknown TEST mode.")
     app, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + APP).lower())
     bus, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + COMPONENT).lower())
@@ -97,6 +99,13 @@ def inspect_release(result, scope, mode, image, vendor, script):
     client = f"[reference('{identity}', '2024-11-30').clientId]"
     storage = f"[reference('{scope}{host.STORAGE}', '2024-01-01').primaryEndpoints.blob]"
     azure_direct.check_component(bus["properties"], client)
+    check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, live=False)
+    print(f"PASS - {mode} preview matched the reviewed images, bindings and activation settings.")
+
+
+def check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, *, live):
+    """Share activation, identity, destination and container checks across plan and ARM readback."""
+    identity = scope + sender.IDENTITY
     proposed = app["properties"]
     require(app["identity"]["type"] == "UserAssigned"
             and [k.lower() for k in app["identity"]["userAssignedIdentities"]] == [identity.lower()]
@@ -105,13 +114,16 @@ def inspect_release(result, scope, mode, image, vendor, script):
     config = proposed["configuration"]
     # ARM can expand null ingress to defaults. A preview cannot establish detachment.
     ingress = config.get("ingress")
-    require(config["activeRevisionsMode"] == "Single" and (ingress is None or (
+    require(config["activeRevisionsMode"] == "Single" and (ingress is None or (not live and
         ingress.get("external") is False and not ingress.get("targetPort") and not ingress.get("fqdn")
         and not ingress.get("exposedPort") and not ingress.get("additionalPortMappings")
         and not ingress.get("customDomains"))), "Unexpected preview ingress or revision policy.")
     require(config.get("identitySettings") in (None, []), "Unexpected identity lifecycle override.")
+    destinations = {f"Intelliman__Destinations__{alias}__GroupId": f"destination-{index}"
+                    for index, alias in enumerate(aliases)}
     require(not config.get("registries") and not any(item.get("keyVaultUrl") for item in config["secrets"])
-            and sorted(item["name"] for item in config["secrets"]) == ["destination-0", "guard-key", "operator-key"],
+            and sorted(item["name"] for item in config["secrets"])
+            == sorted(["guard-key", "operator-key", *destinations.values()]),
             "Unexpected TEST release secret inventory.")
     template = proposed["template"]
     server, supervisor = sender.check_sender_volume(template)
@@ -123,7 +135,7 @@ def inspect_release(result, scope, mode, image, vendor, script):
                       {"WHATSAPP_SENDER_GUARD_KEY": "guard-key"})
     check_environment(server, {
         "AZURE_CLIENT_ID": client, "Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
-        "Intelliman__Direct__Enabled": "true", "Intelliman__ConfigurationVersion": VERSION,
+        "Intelliman__Direct__Enabled": "true", "Intelliman__ConfigurationVersion": version,
         "Intelliman__Storage__Media": storage, "Intelliman__WhatsApp__AccountAlias": "sender",
         "Intelliman__WhatsApp__Runtime__Enabled": str(mode != "standby"),
         "Intelliman__Dispatch__Enabled": str(worker),
@@ -131,9 +143,8 @@ def inspect_release(result, scope, mode, image, vendor, script):
         "Intelliman__Dapr__PublisherAppId": "intelliman-edge-test",
         "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues",
     }, {"WHATSAPP_SENDER_GUARD_KEY": "guard-key", "WHATSAPP_SENDER_OPERATOR_KEY": "operator-key",
-        "Intelliman__Destinations__dryrun__GroupId": "destination-0"})
+        **destinations})
     check_activation(config, template["scale"], mode, identity)
-    print(f"PASS - {mode} preview matched the reviewed images, bindings and activation settings.")
 
 
 def candidate():
