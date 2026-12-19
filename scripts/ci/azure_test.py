@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 GROUP = "rg-intelliman-test"
 REGION = "westus2"
@@ -24,6 +25,7 @@ HOSTING = ("hosting", "79b0c6f7b6c552d30a308ea88c29698706f51685a18ec4966d521b5ce
 OPERATIONS = ("validate", "provision", "validate-hosting", "provision-hosting", "check-hosting")
 ENVIRONMENT = "Microsoft.App/managedEnvironments/intelliman-aca-test"
 APP_VERSION = "2025-07-01"
+MAX_REVISION_PAGES = 100
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:bac2eec4977957499b04f30eb48cb430aea084302ddffdbd7d317bf7ed3cfbcc"
 PROBE = "2f4699e8-bf28-4fa1-99ed-a7985b3b105b"
 ROLES = {"Dispatcher": QUEUES[0], "Preprocessor": QUEUES[1]}
@@ -105,10 +107,52 @@ def read_resource(resource_id, version):
 
 
 def get_list(path, version=APP_VERSION):
-    response = az("rest", "--method", "get", "--url",
-                  f"https://management.azure.com{path}?api-version={version}")
-    require(not response.get("nextLink") and isinstance(response["value"], list), "Unexpected paged inventory.")
-    return response["value"]
+    url = f"https://management.azure.com{path}?api-version={version}"
+    response = az("rest", "--method", "get", "--url", url)
+    require(isinstance(response, dict) and isinstance(response.get("value"), list), "Unexpected TEST inventory.")
+    if response.get("nextLink") is None:
+        return response["value"]
+    # Only the reviewed Container Apps revision list can span multiple pages.
+    app = re.fullmatch(r"/subscriptions/[A-Za-z0-9-]+/resourceGroups/" + re.escape(GROUP)
+                       + r"/providers/Microsoft\.App/containerApps/(intelliman-(?:sender|dispatcher|preprocessor)-test)/revisions",
+                       path)
+    require(app and version == APP_VERSION, "Unexpected paged inventory.")
+    return revision_pages(url, path, app[1], response)
+
+
+def revision_pages(url, path, app, page):
+    """Keep the original resource and API version. Never pass an arbitrary nextLink to az."""
+    rows = []
+    names = set()
+    seen = set()
+    size = None
+    continuation = re.compile(re.escape(url) + r"&pageSize=([1-9][0-9]{0,3})&skipToken="
+                              r"((?:[A-Za-z0-9_=+/-]|%2[BbFf]|%3[Dd]){1,2048})")
+    while True:
+        values = page.get("value") if isinstance(page, dict) else None
+        require(isinstance(values, list) and values and (size is None or len(values) <= size),
+                "Invalid TEST revision page.")
+        for item in values:
+            name = item.get("name") if isinstance(item, dict) else None
+            require(isinstance(name, str) and re.fullmatch(re.escape(app) + r"--[a-z0-9-]+", name)
+                    and name not in names and isinstance(item.get("id"), str)
+                    and item["id"].lower() == (path + "/" + name).lower(),
+                    "Invalid or repeated TEST revision.")
+            names.add(name)
+            rows.append(item)
+        link = page.get("nextLink")
+        if link is None:
+            return rows
+        match = continuation.fullmatch(link) if isinstance(link, str) else None
+        require(match and len(values) <= int(match[1]) and size in (None, int(match[1])),
+                "Invalid TEST revision continuation.")
+        # Normalize escape spelling for loop detection only. Preserve the wire token for Azure.
+        cursor = unquote(match[2])
+        require(cursor not in seen, "Invalid TEST revision continuation.")
+        require(len(seen) + 1 < MAX_REVISION_PAGES, "Too many TEST revision pages.")
+        size = int(match[1])
+        seen.add(cursor)
+        page = az("rest", "--method", "get", "--url", url + "&pageSize=" + match[1] + "&skipToken=" + match[2])
 
 
 def verify(resource_id, service):

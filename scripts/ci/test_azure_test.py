@@ -12,6 +12,87 @@ import azure_activation
 import azure_test as target
 
 
+class TestRevisionInventory(unittest.TestCase):
+    app = "intelliman-sender-test"
+    path = "/subscriptions/test/resourceGroups/rg-intelliman-test/providers/Microsoft.App/containerApps/" + app + "/revisions"
+    base = "https://management.azure.com" + path + "?api-version=" + target.APP_VERSION
+    more = base + "&pageSize=20&skipToken=fixture%2Btoken/one=="
+
+    def row(self, index):
+        name = self.app + "--rev" + str(index)
+        return {"name": name, "id": self.path + "/" + name}
+
+    def test_full_first_page_and_two_continuations_preserve_order(self):
+        rows = [self.row(i) for i in range(41)]
+        final = self.base + "&pageSize=20&skipToken=fixture-two"
+        pages = [{"value": rows[:20], "nextLink": self.more}, {"value": rows[20:40], "nextLink": final},
+                 {"value": rows[40:], "nextLink": None}]
+        with patch.object(target, "az", side_effect=pages) as az:
+            self.assertEqual(target.get_list(self.path), rows)
+        self.assertEqual([c.args for c in az.call_args_list],
+                         [("rest", "--method", "get", "--url", u) for u in [self.base, self.more, final]])
+
+    def test_untrusted_or_malformed_continuation_stops_before_another_read(self):
+        for bad in [self.more.replace("management.azure.com", "other.invalid"),
+                    self.more.replace(self.app, "intelliman-dispatcher-test"),
+                    self.more.replace("/subscriptions/test/", "/subscriptions/other/"),
+                    self.more.replace(target.APP_VERSION, "other"),
+                    self.more + "&pageSize=2", self.more + "#extra", self.more + "\n",
+                    self.more.replace("pageSize=20", "pageSize=0"), self.more + "%0A", True, {}]:
+            with self.subTest(link=bad), patch.object(target, "az", return_value={
+                    "value": [self.row(0)], "nextLink": bad}) as az:
+                with self.assertRaisesRegex(RuntimeError, "^Invalid TEST revision continuation[.]$"):
+                    target.get_list(self.path)
+                self.assertEqual(az.call_count, 1)
+
+    def test_no_partial_inventory_on_duplicate_malformed_or_unrelated_rows(self):
+        for page in [None, {}, {"value": []}, {"value": "bad"}, {"value": [None]},
+                     {"value": [self.row(0)]}, {"value": [dict(self.row(1), id=self.row(0)["id"])]},
+                     {"value": [dict(self.row(1), name="another-app--rev1")]},
+                     {"value": [self.row(i+1) for i in range(21)]}]:
+            with self.subTest(page=page), patch.object(target, "az", side_effect=[
+                    {"value": [self.row(0)], "nextLink": self.more}, page]) as az:
+                with self.assertRaises(RuntimeError):
+                    target.get_list(self.path)
+                self.assertEqual(az.call_count, 2)
+
+    def test_repeated_cursor_and_changed_page_size_stop_before_another_read(self):
+        for link in [self.more, self.more.replace("20&", "30&") + "a"]:
+            with patch.object(target, "az", side_effect=[
+                    {"value": [self.row(0)], "nextLink": self.more},
+                    {"value": [self.row(1)], "nextLink": link}]) as az:
+                with self.assertRaises(RuntimeError):
+                    target.get_list(self.path)
+                self.assertEqual(az.call_count, 2)
+
+    def test_equivalent_encoded_cursor_stops_before_a_third_request(self):
+        prefix = self.base + "&pageSize=20&skipToken="
+        first = prefix + "same%2Fabc%2Bdef%3D"
+        for equivalent in ["same%2fabc%2bdef%3d", "same/abc+def="]:
+            with self.subTest(cursor=equivalent), patch.object(target, "az", side_effect=[
+                    {"value": [self.row(0)], "nextLink": first},
+                    {"value": [self.row(1)], "nextLink": prefix + equivalent}]) as az:
+                with self.assertRaisesRegex(RuntimeError, "Invalid TEST revision continuation"):
+                    target.get_list(self.path)
+                self.assertEqual([c.args[-1] for c in az.call_args_list], [self.base, first])
+
+    def test_page_limit_stops_without_reading_or_returning_a_partial_result(self):
+        with patch.object(target, "MAX_REVISION_PAGES", 2), patch.object(target, "az", side_effect=[
+                {"value": [self.row(i)], "nextLink": self.more + str(i)} for i in range(2)]) as az:
+            with self.assertRaisesRegex(RuntimeError, "Too many TEST revision pages"):
+                target.get_list(self.path)
+            self.assertEqual(az.call_count, 2)
+
+    def test_other_resource_types_do_not_accept_revision_continuations(self):
+        for path in [self.path + "/revision/replicas", self.path.replace("rg-intelliman-test", "other"),
+                     self.path.replace(self.app, "other"), "/providers/Microsoft.Authorization/roleAssignments"]:
+            with patch.object(target, "az", return_value={
+                    "value": [self.row(0)], "nextLink": self.more.replace(self.path, path)}) as az:
+                with self.assertRaisesRegex(RuntimeError, "Unexpected paged inventory"):
+                    target.get_list(path)
+                self.assertEqual(az.call_count, 1)
+
+
 class AzureTestServices(unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(contextlib.ExitStack())
