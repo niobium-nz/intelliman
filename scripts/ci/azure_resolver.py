@@ -38,18 +38,6 @@ def release_gate(token):
             "Protected main has changed.")
 
 
-def observe(scope, domain, identity):
-    item = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)
-    mode = worker.IDLE if item["properties"]["configuration"].get("ingress") is None else worker.OBSERVER
-    current, count = worker.snapshot(scope, domain, identity, mode, "")
-    props = current["properties"]
-    require(props["latestReadyRevisionName"] == item["properties"]["latestReadyRevisionName"],
-            "Unexpected resolver revision change.")
-    state = "absent" if mode == worker.IDLE else "attached"
-    print(f"TEST resolver ingress {state}. Replicas {count}.")
-    return current, mode, count
-
-
 def run(directory):
     op = os.environ.get("OPERATION")
     require(op in ("inspect-resolver", "detach-resolver") and os.environ["ATTEMPT"] == "1"
@@ -59,7 +47,7 @@ def run(directory):
     scope = host.checked_scope()
     domain, identity = sender.context(scope)
     sender.check_storage(scope)
-    before, mode, count = observe(scope, domain, identity)
+    before, mode, count = access.observe_resolver(scope, domain, identity)
     if op == "inspect-resolver":
         return
 
@@ -73,7 +61,7 @@ def run(directory):
     require(worker.direct.component(scope, identity), "Expected the scoped TEST component.")
     release_gate(token)
 
-    current, mode, count = observe(scope, domain, identity)
+    current, mode, count = access.observe_resolver(scope, domain, identity)
     original = before["properties"]
     require(mode == worker.OBSERVER and count == 0
             and current.get("etag") == before.get("etag")
@@ -89,7 +77,7 @@ def run(directory):
         require(props["provisioningState"] not in ("Failed", "Canceled"), "Resolver update failed.")
         if props["provisioningState"] == "Succeeded" and props["configuration"].get("ingress") is None:
             worker.guard(scope, identity, activating=False)
-            after, mode, count = observe(scope, domain, identity)
+            after, mode, count = access.observe_resolver(scope, domain, identity)
             verified = after["properties"]
             require(mode == worker.IDLE and count == 0 and verified["template"] == original["template"]
                     and {"ingress": None, **verified["configuration"]} == expected_config,

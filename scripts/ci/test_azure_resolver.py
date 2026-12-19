@@ -112,6 +112,19 @@ class ResolverTests(unittest.TestCase):
         for value in ("private-token", "issuer.invalid", fixture.DOMAIN, fixture.IDENTITY, fixture.TENANT):
             self.assertNotIn(value, self.log.getvalue())
 
+    def test_access_inspection_checks_the_active_detached_revision_without_waking_it(self):
+        self.config.pop("ingress")
+        revision = self.path + "/revisions/" + self.props["latestRevisionName"]
+        with patch.object(worker.direct, "isolation"), patch.object(preview, "snapshot", return_value=revision):
+            mode, observed, *_ = access.baseline(fixture.SCOPE, allow_detached=True)
+            self.assertEqual((mode, observed), (worker.IDLE, revision))
+            self.revision = deepcopy(self.props["template"])
+            self.revision["scale"]["rules"] = [dict(name="queue")]
+            with self.assertRaises(RuntimeError):
+                access.baseline(fixture.SCOPE, allow_detached=True)
+        self.submit.assert_not_called()
+        self.cli.assert_not_called()
+
     def test_wrong_operation_queue_or_rerun(self):
         for settings in [dict(OPERATION="activate"), dict(QUEUE_RUN="test"), dict(ATTEMPT="2")]:
             with self.assertRaises(RuntimeError):

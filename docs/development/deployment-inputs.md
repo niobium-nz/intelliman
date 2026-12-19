@@ -16,7 +16,9 @@ Before enabling [Edge](edge-pod.md) or the [private worker](direct-worker.md), v
 
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) uses `inspect-direct-access` in the [TEST activation workflow](../../.github/workflows/azure-test-activation.yml). Select protected main and leave both the trial and window blank. The [inspection](../../scripts/ci/azure_direct_access.py) uses management reads. It cannot create a grant, sign into WhatsApp, start a consumer or submit a message.
 
-The workflow checks the same idle destination resolver revision, zero replicas, an empty dispatch queue and both paused PoC consumers before and after inspecting access. Those are prerequisites for the first cutover. Keep the resolver in place until the remaining [sender trial](apphost.md) is complete.
+Run the inspection before removing ingress and repeat it after [verifying the detached resolver](direct-worker.md#remove-test-ingress-before-the-first-deployment). Keep the resolver attached until the remaining [sender trial](apphost.md#verify-the-published-waha-client-with-sender-a) is complete. Only the read-only inspection accepts either state. The removal operation still requires the attached resolver.
+
+Before and after reading access, the job checks the desired and active resolver templates, zero replicas, both paused PoC consumers with no draining replicas, and both empty Basic queues including scheduled and dead-letter work. Verify that the reported ingress state matches the intended stage. A change to ingress during the inspection invalidates the result even if the active revision name stays the same.
 
 | TEST principal | Expected [built-in role](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles) | Exact resource scope |
 | --- | --- | --- |
