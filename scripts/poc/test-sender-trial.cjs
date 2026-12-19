@@ -146,7 +146,7 @@ async function clientLab(t) {
     s.start = () => adapter.connect(options);
     s.run = s.start();
     s.call = (op, body) => s.run(op, body, s.stop.signal);
-    s.open = () => s.call('adapter-preview', {grant:s.grant,reference:s.reference});
+    s.open = () => s.call('adapter-preview', {grant:s.grant,reference:s.reference,previewMs:600000});
     s.preview = await s.open();
     assert.equal(s.preview.stage, 'preview');
     assert.equal(s.preview.group, undefined);
@@ -172,6 +172,27 @@ test('adapter checks the fixed client payloads and returns only the matching rec
     assert.equal(s.calls.length, 2);
 });
 
+test('adapter requires agreement on ten minutes and rejects old or caller-selected lifetimes', async t => {
+    const s = await clientLab(t);
+    const binding = {grant:s.grant, reference:s.reference};
+    for (const extra of [{}, {previewMs:120000}, {previewMs:600001}, {previewMs:'600000'}, {previewMs:600000, extra:1}]) {
+        assert.equal((await s.call('adapter-preview', {...binding,...extra})).stage, 'changed');
+    }
+    assert.equal((await s.reserve()).stage, 'changed');
+    assert.equal(s.calls.length, 0);
+});
+
+test('adapter preserves one fixed deadline from preview through both typed submissions', async t => {
+    const s = await clientLab(t);
+    s.time += 599999;
+    assert.equal((await s.reserve()).stage, 'prepared');
+    assert.ok((await s.text()).key);
+    s.time++;
+    assert.equal((await s.image()).stage, 'changed');
+    assert.equal(s.calls.length, 1);
+    assert.equal((await s.open()).stage, 'reserved');
+});
+
 test('adapter rejects missing credentials, expired previews and mismatched consents', async t => {
     const adapter = require('./sender-adapter.cjs');
     const s = await clientLab(t);
@@ -182,7 +203,7 @@ test('adapter rejects missing credentials, expired previews and mismatched conse
         assert.equal((await s.reserve()).stage, 'changed');
     }
     s.consent.ticket = (await s.open()).ticket;
-    s.time += 120000;
+    s.time += 600000;
     assert.equal((await s.reserve()).stage,'changed');
     s.consent.ticket = (await s.open()).ticket;
     s.group.participants.push({id:'7@lid'});
@@ -206,7 +227,7 @@ test('adapter checks the group and reservation before each vendor call', async t
         assert.ok((await s.text()).key);
         const patch = {};
         if (change === 'audience') s.group.participants.pop();
-        if (change === 'deadline') s.time += 120000;
+        if (change === 'deadline') s.time += 600000;
         if (change === 'ownership') s.owned = false;
         if (change === 'file') await fs.unlink(s.file);
         if (change === 'cancelled') s.stop.abort();

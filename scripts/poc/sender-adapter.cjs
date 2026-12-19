@@ -5,6 +5,7 @@ const adapterTrial = (() => {
     const fs = require('node:fs/promises');
     const {createHash, randomBytes} = require('node:crypto');
     const {join} = require('node:path');
+    const previewMs = 10 * 60 * 1000;
     const fixture = '621cd2ed538a3166dc017c463c98c9cacccb8dbc1471e151b514ca47a4f89f1a';
     const exact = (body, fields) => body && Object.keys(body).sort().join(',') === fields;
     const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -46,12 +47,14 @@ const adapterTrial = (() => {
                 await check(Infinity);
                 if (op === 'adapter-preview') {
                     if (await reserved()) return outcome('reserved');
-                    if (!exact(body, 'grant,reference') || !hex(body.grant)) throw Error();
+                    // The Server must agree with this fixed duration. It cannot choose or extend it.
+                    if (!exact(body, 'grant,previewMs,reference') || body.previewMs !== previewMs ||
+                        !hex(body.grant)) throw Error();
                     const row = await observe(body.reference);
                     await check(Infinity);
                     const ticket = randomBytes(32).toString('hex');
                     pending = {next:'adapter-reserve', grant:body.grant, ticket, reference:body.reference,
-                        group:row.id, stamp:row.stamp, until:now()+120000};
+                        group:row.id, stamp:row.stamp, until:now()+previewMs};
                     return {...outcome('preview'), ticket, name:row.name, size:row.size, created:row.created};
                 }
                 if (!prior || op !== prior.next) return outcome(await reserved() ? 'reserved' : 'changed');

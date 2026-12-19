@@ -16,10 +16,10 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "c31a39232c3c058c76f36a57cf942fd2e3776ca8b70ecfe927a3771b9723ffe0")
+TEMPLATE = ("sender", "d8625373ed8e2c627f5aba3c20a61abde0e4035b9c7bf40b62122bcd226b7c0b")
 SCRIPT = "794267d16749574578a8d2f7a4fe8ff5647a7e423682ed2e681ddc14a4ddaf51"
-ADAPTER_SCRIPT = "a6a6829d28350ac9f54df80fdd4659d9239ab7bb37ec14cf13ace9947b6cd5f4"
-ADAPTER_SERVER = "docker.io/niobiumnz/intelliman@sha256:6f6232ebb098ee485eb08822a832bf9daedd984639d97f677dd153e3cc5ad0b1"
+ADAPTER_SCRIPT = "c2be2ac368a22eaa80a68329f90b94fafb4803b3ef5d859de80214d880027353"
+ADAPTER_SERVER = "docker.io/niobiumnz/intelliman@sha256:86f1c1887234d00dd6ab18b5becff79272e93a3224194eba9ed6945845501985"
 TRIAL_SCRIPT = "bae618f4b240ebc4f9c848f9d1a75d74eaa7d261fd8b91d30b96781f55cee922"
 # Accept the deployed #79 pair only for observation and retirement.
 LEGACY_TRIAL_SCRIPT = "284393649f9f65600629dea51eba18e250213bf17d68cc227b1964f2e5dc5ccc"
