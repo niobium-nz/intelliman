@@ -1,4 +1,4 @@
-// IM-112 (#18). Opt-in synthetic processes under the isolated Mac runner only.
+// IM-112 (#18). Opt-in synthetic processes under the isolated Mac and CI runners.
 using System.Net;
 using System.Text.Json;
 using Azure.Data.Tables;

@@ -1,4 +1,4 @@
-// IM-112 (#18). Runs only inside the isolated Linux guest started by mac.sh.
+// IM-112 (#18). Runs only inside the isolated Linux guest on Mac or CI.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -189,6 +189,7 @@ async function supervisor() {
 }
 
 async function check() {
+    assert.equal(process.getuid(), 1654);
     stage = 'ephemeral Redis';
     const server = start(musl, [...redis, '/lab/redis/redis-server', '--bind', '127.0.0.1',
         '--save', '', '--appendonly', 'no']);
