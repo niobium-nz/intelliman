@@ -166,6 +166,9 @@ jobs:
           set -euo pipefail
           test -z "$QUEUE_RUN"
           bash scripts/ci/check_release.sh
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
       - name: Pull the reviewed digest anonymously and exercise it without networking
         id: checked
         run: |
@@ -181,8 +184,9 @@ jobs:
           docker pull --platform linux/amd64 "$image"
           test "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id"
           bash scripts/ci/check_image.sh "$image_id"
+          bash scripts/ci/check_relay.sh "$image_id"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "Verified $image ($image_id) from $tag." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified 14 profiles and the isolated Direct relay on $image ($image_id) from $tag." >> "$GITHUB_STEP_SUMMARY"
 
   services:
     name: Validate and check TEST services

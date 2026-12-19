@@ -19,6 +19,7 @@ image_id=$(docker image inspect "$IMAGE:$TAG" --format '{{.Id}}')
     exit 1
 }
 bash scripts/ci/check_image.sh "$image_id"
+bash scripts/ci/check_relay.sh "$image_id"
 echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
 echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-echo "Checked $IMAGE:$TAG ($image_id) on Linux AMD64." >> "$GITHUB_STEP_SUMMARY"
+echo "Checked 14 profiles and the isolated Direct relay on $IMAGE:$TAG ($image_id) on Linux AMD64." >> "$GITHUB_STEP_SUMMARY"

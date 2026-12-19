@@ -68,6 +68,12 @@ The [relay test](../../tests/Intelliman.Server.Tests/DirectDispatchTests.cs) cap
 
 The tests use the published Niobium clients and adapters. HTTP handlers stand in for the providers and the sender supervisor. Table and Blob state stay in memory. No credentials, account, broker or Azure deployment are needed. Real queue settlement, workload access, restart behavior and receipt on a phone still need deployment evidence.
 
+## Check the Direct relay on Linux
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18), the [Linux runner](../../scripts/ci/check_relay.sh) uses the local image ID that passed all 14 startup profiles. Every feature push, PR to main and main push checks the locally built candidate. The protected image workflow checks the candidate before transferring its archive for publication. The [TEST inspection](direct-worker.md#inspect-a-published-test-candidate) repeats the rehearsal on the anonymously pulled release before the Azure job can start.
+
+To reproduce it, use the [Linux build instructions](build-and-run.md#local-linux-image) on an x86-64 Docker host. The runner downloads pinned Node and Dapr archives, verifies both archives and executables, and pulls Redis and Azurite by digest. Node matches the executable in the pinned WAHA image. Azurite runs in memory with a temporary certificate and key. Docker gives it loopback only. The Server joins that network namespace and checks that loopback is the sole interface before starting the test.
+
 ## Rehearse the released worker on an Apple Silicon Mac
 
 [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18) also has an opt-in [Mac runner](../../scripts/direct/local/mac.sh). Use Apple Container with Rosetta, the repository .NET SDK and package feed, Python 3, jq and OpenSSL 3. Have the [recorded Direct image](../../scripts/ci/direct-release.json), the Linux amd64 Redis and WAHA images pinned in the runner and the arm64 Azurite 3.37.0 image in the local cache. The runner checks the local image identities and the SHA-256 of the Linux amd64 Dapr 1.19.3 stablecomponents binary. It verifies the resolved image digest and Linux arm64 platform of the stopped Azurite guest before startup.
@@ -78,7 +84,11 @@ From the repository root, pass the path to that binary.
 /bin/bash scripts/direct/local/mac.sh /path/to/daprd
 ```
 
-The runner compiles three extra [test methods](../../scripts/direct/local/DirectRelayLab.cs) in a private build directory. Inside the release image it replaces the local application assemblies with the image copies. It uses the test host and synthetic settings. Only the Node executable is taken from the WAHA image. The normal WAHA entrypoint stays off. No session volume, provider key, group file, Azure login or cloud grant is used. The runtime uses an internal network with no exposed ports. The script removes the guests, network, build output and per-run storage credentials on exit.
+The Mac uses two guests on an internal network with no exposed ports. It extracts only the Node executable from the WAHA image.
+
+## What both runners verify
+
+The [shared setup](../../scripts/direct/local/prepare.sh) compiles three extra [test methods](../../scripts/direct/local/DirectRelayLab.cs) in a private directory. Inside the Server image the [guest](../../scripts/direct/local/guest.sh) replaces application assemblies with copies from the image and compares the product and Niobium assemblies byte for byte. It drops privileges before running the test host. The normal WAHA entrypoint stays off. No session volume, provider key, group file, Azure login or cloud grant is used. The runners clean up their guests, build output and per-run storage credentials on exit.
 
 1. The [controller](../../scripts/direct/local/relay.cjs) starts empty Redis and a Dapr publisher. Separate WhatsApp and Facebook-only Edge processes exercise the synthetic inputs above against TLS Azurite. Expect four observation rows, one poll progress row and three private blobs.
 2. Both Edge processes and the publisher exit. The controller checks three distinct CloudEvents in the stream and verifies that no consumer group exists.
