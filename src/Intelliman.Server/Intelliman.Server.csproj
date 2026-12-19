@@ -3,6 +3,7 @@
     <ContainerRepository>niobiumnz/intelliman</ContainerRepository>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />

@@ -18,7 +18,8 @@ IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "1" * 64
 
 class EdgeStagingTests(unittest.TestCase):
     def setUp(self):
-        self.binary = Path(self.enterContext(tempfile.TemporaryDirectory())) / "daprd"
+        # Local mount paths can contain "reader-" even for a Pages-only pod.
+        self.binary = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="reader-lab-"))) / "daprd"
         self.binary.write_bytes(b"fixture")
         self.binary.chmod(0o755)
         self.enterContext(patch.object(edge, "DAPR_SHA256", hashlib.sha256(b"fixture").hexdigest()))
@@ -86,13 +87,15 @@ class EdgeStagingTests(unittest.TestCase):
         self.assertIn("WhatsApp__Capture__Enabled=false", server)
         self.assertIn("http://127.0.0.1:8080", server)
         for call in self.run.call_args_list:
-            self.assertNotIn("reader-", str(call))
+            self.assertNotIn("intelliman-edge-test-reader", str(call))
+            self.assertNotIn("WHATSAPP_READER_", str(call))
             self.assertNotIn(edge.WAHA, str(call))
             self.assertNotIn("volume", call.args[0][2:3])
 
     def test_reader_is_exclusive_and_separates_credentials(self):
         sidecar, reader, server = self.stage("TEST", "reader")
-        self.assertNotIn("reader-", sidecar)
+        self.assertNotIn("intelliman-edge-test-reader", sidecar)
+        self.assertNotIn("WHATSAPP_READER_", sidecar)
         self.assertIn("intelliman-edge-test-reader-auth:/app/.sessions:nocreate,nocopy", reader)
         self.assertIn("flock --no-fork --nonblock --conflict-exit-code 73 /app/.sessions/.owner", reader)
         self.assertIn("reader-key-hash,type=env,target=WAHA_API_KEY", reader)
