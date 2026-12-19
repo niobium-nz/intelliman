@@ -1,6 +1,7 @@
 // IM-112 (#18). Opt-in synthetic processes under the isolated Mac and CI runners.
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using Azure.Data.Tables;
 using Azure.Storage;
@@ -120,10 +121,75 @@ internal static class RelayLab
         await Count(0, 0, 0);
     }
 
+    public static async Task CheckLostDeleteAsync(bool table)
+    {
+        // Close the connection after accepting the DELETE. Count actual HTTP requests,
+        // including retries below the Azure SDK pipeline, without logging headers or paths.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        int received = 0;
+        var token = deadline.Token;
+        async Task DropResponses()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var peer = await server.AcceptTcpClientAsync(token);
+                    using var input = new StreamReader(peer.GetStream());
+                    var first = await input.ReadLineAsync(token);
+                    if (first == null)
+                    {
+                        continue;
+                    }
+                    Assert.IsTrue(first.StartsWith("DELETE ", StringComparison.Ordinal));
+                    while (await input.ReadLineAsync(token) is { Length: > 0 }) { }
+                    received++;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        var listener = DropResponses();
+        var url = new Uri($"http://{server.LocalEndpoint}/{Account}");
+        var tag = new Azure.ETag("\"version\"");
+        using var transport = EdgeStorageCheck.Program.CreateTransport();
+        try
+        {
+            if (table)
+            {
+                var client = new TableServiceClient(url, new TableSharedKeyCredential(Account, Value),
+                    new TableClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+                var target = client.GetTableClient(SourceObservation.Table);
+                await Assert.ThrowsExactlyAsync<Azure.RequestFailedException>(() =>
+                    target.DeleteEntityAsync("TEST_EDGE_probe", "probe", tag, token));
+            }
+            else
+            {
+                var client = new BlobServiceClient(url, new StorageSharedKeyCredential(Account, Value),
+                    new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+                var blob = client.GetBlobContainerClient(MediaReference.Container).GetBlobClient("TEST_EDGE_probe/probe");
+                await Assert.ThrowsExactlyAsync<Azure.RequestFailedException>(() =>
+                    blob.DeleteAsync(conditions: new() { IfMatch = tag }, cancellationToken: token));
+            }
+            Assert.IsFalse(token.IsCancellationRequested);
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            await listener;
+        }
+        Assert.AreEqual(1, received);
+    }
+
     public static async Task CheckStorageAsync()
     {
-        var tables = Tables;
-        var media = Media;
+        using var transport = EdgeStorageCheck.Program.CreateTransport();
+        var tables = new TableServiceClient(Tables.Uri, new TableSharedKeyCredential(Account, Value),
+            new TableClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+        var media = new BlobContainerClient(Media.Uri, new StorageSharedKeyCredential(Account, Value),
+            new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
         var id = Guid.NewGuid();
         var check = new EdgeStorageCheck.StorageCheck(tables, media, id);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -233,6 +299,8 @@ public sealed partial class ReaderCaptureTests
         await RelayLab.CheckStorageAsync();
         await RelayLab.CheckInterruptedAsync(loseResponse: true);
         await RelayLab.CheckInterruptedAsync(loseResponse: false);
+        await RelayLab.CheckLostDeleteAsync(table: true);
+        await RelayLab.CheckLostDeleteAsync(table: false);
         File.WriteAllText("/tmp/storage.done", "1");
     }
 

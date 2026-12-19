@@ -44,6 +44,12 @@ class StorageCheckTests(unittest.TestCase):
             self.assertIn(args[2], [probe.POD + "-storage-tenant", probe.POD + "-storage-client"])
             return ""
         self.assertEqual(args[0], "run")
+        mount, = [a for a in args if a.endswith(f":/app/{probe.NAME}:ro")]
+        self.snapshot = Path(mount.split(":")[0])
+        self.assertNotEqual(self.snapshot, self.dll)
+        self.assertEqual(self.snapshot.read_bytes(), b"fixture")
+        self.assertEqual(self.snapshot.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(self.snapshot.parent.stat().st_mode & 0o777, 0o700)
         self.runs.append(args)
         if isinstance(self.result, Exception):
             raise self.result
@@ -73,10 +79,16 @@ class StorageCheckTests(unittest.TestCase):
             "--secret=intelliman-edge-test-storage-tenant,type=env,target=AZURE_TENANT_ID",
             "--secret=intelliman-edge-test-storage-client,type=env,target=AZURE_CLIENT_ID"])
         self.assertEqual(args.count("--volume"), 2)
-        self.assertIn(f"{self.dll}:/app/{probe.NAME}:ro", args)
+        self.assertFalse(self.snapshot.parent.exists())
         self.assertIn(f"{probe.edge.identity_dir(probe.POD, 'storage')}:/run/intelliman-identity:ro", args)
         for forbidden in ("--pod", "--publish", "bus-", "settings", "waha", "reader", "daprd", "prod"):
             self.assertNotIn(forbidden, " ".join(a for a in args if not a.endswith(":ro")).lower())
+
+    def test_concurrent_build_cannot_replace_the_verified_bytes(self):
+        self.identities.side_effect = lambda _: self.dll.write_bytes(b"replacement")
+        self.invoke(["verify", SHA], True)
+        self.assertEqual(self.dll.read_bytes(), b"replacement")
+        self.assertFalse(self.snapshot.parent.exists())
 
     def test_inspect_is_read_only_and_cannot_claim_verification(self):
         self.result = SEEN
@@ -94,6 +106,7 @@ class StorageCheckTests(unittest.TestCase):
             self.result = error
             self.assertRegex(self.invoke(["verify", SHA]), r"^Run [a-f0-9]{32}\n$")
             self.assertEqual(len(self.runs), 1)
+            self.assertFalse(self.snapshot.parent.exists())
 
     def test_only_recognised_failure_stages_can_leave_the_wrapper(self):
         for label in ("STOP setup", "STOP SourceObservations insert", "STOP media cleanup"):

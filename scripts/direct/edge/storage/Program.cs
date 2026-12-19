@@ -27,10 +27,7 @@ internal static class Program
             }
 
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
-            using HttpClientTransport transport = new(new HttpClientHandler
-            {
-                UseProxy = false, UseCookies = false, AllowAutoRedirect = false
-            });
+            using HttpClientTransport transport = CreateTransport();
             WorkloadIdentityCredential credential = new(new WorkloadIdentityCredentialOptions
             {
                 ClientId = RequiredId("AZURE_CLIENT_ID"),
@@ -53,6 +50,28 @@ internal static class Program
             // Exceptions may contain resource paths, headers or identity details.
             Console.WriteLine("STOP " + (check?.Stage ?? "setup"));
             return 2;
+        }
+    }
+
+    internal static HttpClientTransport CreateTransport() => new(new SingleAttemptHandler());
+
+    // A zero Azure retry budget alone does not stop SocketsHttpHandler from replaying
+    // a bodyless DELETE on EOF. Use an explicit empty body and no 100-continue handshake.
+    private sealed class SingleAttemptHandler() : DelegatingHandler(new HttpClientHandler
+    {
+        UseProxy = false, UseCookies = false, AllowAutoRedirect = false
+    })
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Head)
+            {
+                request.Version = System.Net.HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                request.Headers.ExpectContinue = false;
+                request.Content ??= new ByteArrayContent([]);
+            }
+            return base.SendAsync(request, token);
         }
     }
 

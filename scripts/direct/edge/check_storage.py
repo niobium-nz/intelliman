@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 
 
@@ -32,8 +33,10 @@ def check(args):
 
     if (not re.fullmatch("[0-9a-f]{64}", args[1]) or ":" in str(ASSEMBLY)
             or ASSEMBLY.resolve(strict=True) != ASSEMBLY or not ASSEMBLY.is_file()
-            or stat.S_IMODE(ASSEMBLY.stat().st_mode) not in (0o444, 0o644)
-            or hashlib.sha256(ASSEMBLY.read_bytes()).hexdigest() != args[1]):
+            or stat.S_IMODE(ASSEMBLY.stat().st_mode) not in (0o444, 0o644)):
+        raise ValueError()
+    verified = ASSEMBLY.read_bytes()
+    if hashlib.sha256(verified).hexdigest() != args[1]:
         raise ValueError()
     image, image_id = edge.release()
     edge.check_local_image(image, image_id)
@@ -41,19 +44,30 @@ def check(args):
     for key in ("storage-tenant", "storage-client"):
         edge.podman("secret", "exists", POD + "-" + key)
 
-    # Print before starting so an interrupted write can always be inspected by ID.
-    print("Run " + run, flush=True)
-    result = edge.podman(
-        "run", "--rm", "--name=" + POD + "-storage-check", *edge.COMMON,
-        "--network=pasta:-t,none,-u,none,-T,none,-U,none", "--user=1654:1654",
-        *edge.azure(POD, "storage"), "--volume", f"{ASSEMBLY}:/app/{NAME}:ro",
-        "--entrypoint=dotnet", image, "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
-        "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + NAME, "TEST", args[0], run)
+    # A concurrent rebuild can change the original path during preflight. Mount only
+    # the bytes checked above, in a new private directory outside the build tree.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="intelliman-check-") as folder:
+        snapshot = Path(folder) / NAME
+        with snapshot.open("xb") as handle:
+            handle.write(verified)
+        snapshot.chmod(0o444)
+        result = run_check(snapshot, image, args[0], run)
     lines = result.splitlines()
     if len(lines) != len(TARGETS) or any(line not in [name + " " + state for state in allowed]
                                         for name, line in zip(TARGETS, lines)):
         raise ValueError()
     print("\n".join(lines))
+
+
+def run_check(snapshot, image, mode, run):
+    # Print before starting so an interrupted write can always be inspected by ID.
+    print("Run " + run, flush=True)
+    return edge.podman(
+        "run", "--rm", "--name=" + POD + "-storage-check", *edge.COMMON,
+        "--network=pasta:-t,none,-u,none,-T,none,-U,none", "--user=1654:1654",
+        *edge.azure(POD, "storage"), "--volume", f"{snapshot}:/app/{NAME}:ro",
+        "--entrypoint=dotnet", image, "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
+        "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + NAME, "TEST", mode, run)
 
 
 def failed_stage(error):
