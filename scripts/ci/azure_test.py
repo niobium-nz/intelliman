@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 GROUP = "rg-intelliman-test"
 REGION = "westus2"
@@ -143,11 +144,14 @@ def revision_pages(url, path, app, page):
         if link is None:
             return rows
         match = continuation.fullmatch(link) if isinstance(link, str) else None
-        require(match and len(values) <= int(match[1]) and size in (None, int(match[1]))
-                and match[2] not in seen, "Invalid TEST revision continuation.")
+        require(match and len(values) <= int(match[1]) and size in (None, int(match[1])),
+                "Invalid TEST revision continuation.")
+        # Normalize escape spelling for loop detection only. Preserve the wire token for Azure.
+        cursor = unquote(match[2])
+        require(cursor not in seen, "Invalid TEST revision continuation.")
         require(len(seen) + 1 < MAX_REVISION_PAGES, "Too many TEST revision pages.")
         size = int(match[1])
-        seen.add(match[2])
+        seen.add(cursor)
         page = az("rest", "--method", "get", "--url", url + "&pageSize=" + match[1] + "&skipToken=" + match[2])
 
 

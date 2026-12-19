@@ -65,6 +65,17 @@ class TestRevisionInventory(unittest.TestCase):
                     target.get_list(self.path)
                 self.assertEqual(az.call_count, 2)
 
+    def test_equivalent_encoded_cursor_stops_before_a_third_request(self):
+        prefix = self.base + "&pageSize=20&skipToken="
+        first = prefix + "same%2Fabc%2Bdef%3D"
+        for equivalent in ["same%2fabc%2bdef%3d", "same/abc+def="]:
+            with self.subTest(cursor=equivalent), patch.object(target, "az", side_effect=[
+                    {"value": [self.row(0)], "nextLink": first},
+                    {"value": [self.row(1)], "nextLink": prefix + equivalent}]) as az:
+                with self.assertRaisesRegex(RuntimeError, "Invalid TEST revision continuation"):
+                    target.get_list(self.path)
+                self.assertEqual([c.args[-1] for c in az.call_args_list], [self.base, first])
+
     def test_page_limit_stops_without_reading_or_returning_a_partial_result(self):
         with patch.object(target, "MAX_REVISION_PAGES", 2), patch.object(target, "az", side_effect=[
                 {"value": [self.row(i)], "nextLink": self.more + str(i)} for i in range(2)]) as az:
