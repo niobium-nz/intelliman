@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Intelliman.Core.Poc;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Niobium.WhatsApp.Waha;
 
@@ -11,6 +12,7 @@ namespace Intelliman.Server.Poc;
 // IM-106 #12. Fresh, fixed TEST payloads for the released client. F05 consent stays separate.
 internal static class DeliveryTrial
 {
+    internal const int PreviewMinutes = 10;
     internal const string Text = "Intelliman TEST · IM-106\nKia ora from Sender A 🌿";
     internal const string Caption = "Intelliman TEST · IM-106 · Blue, green and gold";
     internal const string Png = "iVBORw0KGgoAAAANSUhEUgAAAPAAAACQCAMAAAABfxb6AAAACVBMVEUVTHkMlXb0tkFDD5jLAAAAgElEQVR42u3PAQEAAAgCIOv/6H4kPCABAAAAAAAAAAAAAHhqyggLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwv3hLeMsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwcI0DSYOHAZ8R/I4AAAAASUVORK5CYII=";
@@ -54,6 +56,16 @@ internal static class DeliveryTrial
                 }
 
                 bool preview = operation == "preview";
+                if (preview && !queueRun.HasValue)
+                {
+                    // Refuse a short window before requesting a ticket. Never renew a login here.
+                    var expiry = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+                    TimeProvider clock = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+                    if (expiry is null || expiry.Value <= clock.GetUtcNow().AddMinutes(PreviewMinutes + 1))
+                    {
+                        return Results.Json(new { stage = "short-login" });
+                    }
+                }
                 object? input = await InputAsync(request, preview, grant!, queueRun, token);
                 if (input is null)
                 {
@@ -132,7 +144,8 @@ internal static class DeliveryTrial
             {
                 if (!value.StartsWith(Prefix, StringComparison.Ordinal) || !OperatorProbe.IsKey(value[Prefix.Length..])
                     || value != value.ToLowerInvariant()) return null;
-                return queueRun.HasValue ? new { grant, reference = value, run = queueRun.Value } : new { grant, reference = value };
+                return queueRun.HasValue ? new { grant, reference = value, run = queueRun.Value }
+                    : new { grant, reference = value, previewMs = PreviewMinutes * 60000 };
             }
             string consent = queueRun.HasValue ? "confirmQueuePost" : "confirmBothPosts";
             if (!OperatorProbe.IsKey(value) || !item.TryGetProperty(consent, out JsonElement confirm)

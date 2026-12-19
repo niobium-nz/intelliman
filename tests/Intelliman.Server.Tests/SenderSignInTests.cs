@@ -2,13 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Azure.Core;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -19,6 +22,12 @@ namespace Intelliman.Server.Tests;
 [TestClass]
 public sealed class SenderSignInTests
 {
+    private sealed class TrialClock : TimeProvider
+    {
+        public TimeSpan Elapsed { get; set; }
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Elapsed;
+    }
+
     private const string Section = "Intelliman:SenderSignIn:";
     private const string Host = "intelliman-sender-test.example.westus2.azurecontainerapps.io";
     private const string Sender = "/operator/whatsapp/sender";
@@ -129,6 +138,7 @@ public sealed class SenderSignInTests
         await using ScaffoldServerFactory factory = new("Production", settings);
         DestinationFixture inventory = new(Key);
         DeliveryFixture delivery = new(Key, queueRun);
+        TrialClock clock = new();
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
@@ -136,6 +146,7 @@ public sealed class SenderSignInTests
             services.AddKeyedSingleton("poc-trial", (_, _) => new HttpClient(delivery));
             if (scenario == "delivery")
             {
+                services.AddSingleton<TimeProvider>(clock);
                 services.AddHttpClient(typeof(Niobium.WhatsApp.Waha.IWahaSender).FullName!)
                     .AddHttpMessageHandler(() => delivery);
             }
@@ -192,8 +203,26 @@ public sealed class SenderSignInTests
         Assert.IsFalse(new[] { User, Tenant, Client, Key, provider.Nonce }.Any(html.Contains));
         using HttpClient outsider = Browser(host);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await outsider.GetAsync(Sender)).StatusCode);
+        var cookieOptions = host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("SenderSession");
+        Assert.AreEqual(TimeSpan.FromMinutes(scenario == "delivery" ? 15 : 10), cookieOptions.ExpireTimeSpan);
+        Assert.IsFalse(cookieOptions.SlidingExpiration);
         if (scenario is "delivery" or "queue")
         {
+            if (scenario == "delivery")
+            {
+                clock.Elapsed = TimeSpan.FromMinutes(5);
+                using HttpRequestMessage stale = new(HttpMethod.Post, Sender + "/preview");
+                stale.Headers.Add("Origin", "https://" + Host);
+                stale.Headers.Add(Operation, "preview");
+                stale.Headers.Add("X-Intelliman-Fixture", "621cd2ed538a3166dc017c463c98c9cacccb8dbc1471e151b514ca47a4f89f1a");
+                stale.Content = new StringContent(JsonSerializer.Serialize(new { reference = "test-sender-v1." + new string('a', 64) }),
+                    Encoding.UTF8, "application/json");
+                using HttpResponseMessage rejected = await browser.SendAsync(stale);
+                Assert.AreEqual(HttpStatusCode.OK, rejected.StatusCode);
+                Assert.AreEqual("""{"stage":"short-login"}""", await rejected.Content.ReadAsStringAsync());
+                Assert.IsFalse(rejected.Headers.Contains("Set-Cookie"));
+                clock.Elapsed = TimeSpan.FromMinutes(3);
+            }
             await delivery.CheckAsync(browser, outsider, html);
             return;
         }

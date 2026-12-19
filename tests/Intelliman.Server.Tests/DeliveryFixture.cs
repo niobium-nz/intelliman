@@ -31,6 +31,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         if (queueRun is Guid run)
         {
             StringAssert.Contains(html, "Authorize one queued text");
+            StringAssert.Contains(html, "const previewMs = 120000;");
             StringAssert.Contains(html, $"const displayedRun = '{run:D}'");
             StringAssert.Contains(html, "'X-Intelliman-Queue-Run':displayedRun");
             StringAssert.Contains(WebUtility.HtmlDecode(html), $"Intelliman TEST · {run:D}\nKia ora 🌿");
@@ -39,6 +40,10 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         else
         {
             StringAssert.Contains(html, "Send both IM-106 posts");
+            StringAssert.Contains(html, "const previewMs = 600000;");
+            StringAssert.Contains(html, "both posts. The preview expires in 10 minutes.");
+            StringAssert.Contains(html, "if (!queue) heartbeat = setInterval(checkLink, 60000);");
+            StringAssert.Contains(html, "clearInterval(heartbeat);");
             StringAssert.Contains(html, "Kia ora from Sender A 🌿");
             StringAssert.Contains(html, "IM-106 · Blue, green and gold");
             Assert.IsFalse(html.Contains("confirmQueuePost"));
@@ -268,7 +273,8 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         }
         else if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/adapter-preview")
         {
-            Assert.AreEqual(2, data.EnumerateObject().Count());
+            Assert.AreEqual(3, data.EnumerateObject().Count());
+            Assert.AreEqual(600000, data.GetProperty("previewMs").GetInt32());
             Assert.AreEqual(this.reference, data.GetProperty("reference").GetString());
         }
         else

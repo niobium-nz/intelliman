@@ -90,7 +90,8 @@ internal static class SenderSignIn
                 options.Cookie.HttpOnly = true;
                 options.Cookie.Path = "/";
                 options.Cookie.SameSite = SameSiteMode.Lax;
-                options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
+                // IM-106 needs time to reconnect and choose the file before the ten-minute comparison.
+                options.ExpireTimeSpan = TimeSpan.FromMinutes(delivery ? 15 : 10);
                 options.SlidingExpiration = false;
             })
             .AddOpenIdConnect(Login, options =>

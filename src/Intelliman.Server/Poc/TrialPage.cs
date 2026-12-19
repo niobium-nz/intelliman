@@ -78,9 +78,22 @@ internal static class TrialPage
               const el = id => document.getElementById(id);
               const status = text => { el('status').textContent = text; };
               const input = el('file'), confirm = el('confirm'), send = el('{{action}}'), preview = el('preview');
-              let ticket, timer, closed = false, submitted = false;
+              const previewMs = {{(queue ? 2 : DeliveryTrial.PreviewMinutes) * 60000}};
+              let ticket, timer, heartbeat, deadline, closed = false, submitted = false;
+              function expire() { finish('Preview expired. No posts requested.'); }
+              async function checkLink() {
+                const current = ticket;
+                if (!current || submitted || closed) return;
+                if (performance.now() >= deadline) return expire();
+                let linked = false;
+                try { linked = (await call('status')).status === 'WORKING'; } catch {}
+                // A late status reply must not override a submission or a closed page.
+                if (!linked && ticket === current && !submitted && !closed)
+                  finish('Session unavailable. No posts requested.');
+              }
               function clear() {
                 clearTimeout(timer);
+                clearInterval(heartbeat);
                 input.value = '';
                 ticket = null;
                 el('name').textContent = el('detail').textContent = '';
@@ -136,6 +149,7 @@ internal static class TrialPage
                   if (!/^test-sender-v1\.[0-9a-f]{64}$/.test(reference) || closed) throw Error();
                   const row = await call('preview', {reference});
                   if (closed) return;
+                  if (row.stage === 'short-login') return finish('Too little sign-in time left for the full preview. No posts requested.');
                   if (row.stage === 'reserved') return finish(queue ? 'Queue trial already reserved. Do not retry.' : 'Trial already reserved. Check the phone. Do not retry.', row.storage);
                   if (row.stage !== 'preview') return finish('Group verification failed. No posts requested.', row.storage);
                   ticket = row.ticket;
@@ -143,13 +157,17 @@ internal static class TrialPage
                   el('detail').textContent = row.size + ' members' + (row.created ? ' · Created ' + new Date(row.created * 1000).toISOString().slice(0,10) : '');
                   el('review').hidden = false;
                   status(queue ? 'Check the group and the queued text. The preview expires in two minutes.' :
-                    'Check the destination and both posts. The preview expires in two minutes.');
-                  timer = setTimeout(() => finish('Preview expired. No posts requested.'), 120000);
+                    'Check the destination and both posts. The preview expires in {{DeliveryTrial.PreviewMinutes}} minutes.');
+                  deadline = performance.now() + previewMs;
+                  timer = setTimeout(expire, previewMs);
+                  // Keep the ephemeral TEST replica active only while comparing the two posts.
+                  if (!queue) heartbeat = setInterval(checkLink, 60000);
                 } catch { finish('Preview unavailable. Check the saved file. No posts requested.'); }
               };
               confirm.onchange = () => { send.disabled = !confirm.checked || !ticket || submitted; };
               send.onclick = async () => {
                 if (!ticket || !confirm.checked || send.disabled || closed || submitted) return;
+                if (performance.now() >= deadline) return expire();
                 submitted = true;
                 const body = {ticket, {{(queue ? "confirmQueuePost" : "confirmBothPosts")}}:true};
                 clear();
