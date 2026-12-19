@@ -8,11 +8,15 @@ EXPECTED = (
     b"PASS all Edge processes stopped, three distinct CloudEvents waiting, no subscriber",
     b"PASS HTTP guard rejected unauthenticated access and accepted eight simulated posts",
     b"PASS eight simulated calls across two destinations with exact text, photos and first-image captions",
+    b"PASS first Dispatcher and guard exited, ownership released and synthetic session unchanged",
+    b"PASS restarted Pages advanced stored progress, skipped the known album and queued one fresh photo",
+    b"PASS new Dispatcher claimed the same session and sent only the fresh photo to both simulated destinations",
     b"PASS zero pending commands, zero lag and no preprocessing",
 )
 STAGES = (
     b"setup", b"ephemeral Redis", b"Edge publisher", b"Reader", b"Pages", b"broker snapshot",
     b"Dispatcher startup", b"Dispatcher subscription", b"receipts and broker settlement",
+    b"sender shutdown", b"Pages restart",
 )
 
 

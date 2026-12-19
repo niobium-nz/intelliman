@@ -5,8 +5,6 @@ const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
-const http = require('node:http');
-const { handler } = require('/lab/direct/guard.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const env = {
@@ -59,8 +57,7 @@ async function wait(child, probe) {
 }
 
 function sidecar(id) {
-    const dir = '/tmp/' + id;
-    fs.mkdirSync(dir);
+    const dir = fs.mkdtempSync('/tmp/' + id + '-');
     const values = {
         redisHost: '127.0.0.1:6379',
         allowedTopics: topic,
@@ -111,7 +108,7 @@ async function ready(id) {
 async function stop(child) {
     assert.ok(children.has(child));
     child.kill('SIGTERM');
-    await child.done;
+    return child.done;
 }
 
 function test(name) {
@@ -122,9 +119,9 @@ function test(name) {
     ]);
 }
 
-function verifyBacklog() {
+function verifyBacklog(previous) {
     const stream = query('XRANGE', topic, '-', '+');
-    assert.equal(stream.length, 3);
+    assert.equal(stream.length, previous ? 4 : 3);
     const ids = new Set();
     for (const [, fields] of stream) {
         assert.ok(fields.includes('data'));
@@ -140,52 +137,71 @@ function verifyBacklog() {
         assert.deepEqual(body.data.destinations.map(d => d.destinationId), ['north', 'south']);
         assert.ok(!JSON.stringify(body.data).includes('@g.us'));
     }
-    assert.equal(ids.size, 3);
-    assert.deepEqual(query('XINFO', 'GROUPS', topic), []);
+    assert.equal(ids.size, stream.length);
+    if (previous) {
+        assert.deepEqual(stream.slice(0, 3), previous);
+        assert.ok(verifyQueue(1));
+    } else {
+        assert.deepEqual(query('XINFO', 'GROUPS', topic), []);
+    }
+    return stream;
 }
 
-// Run the shipped HTTP handler. Substitute only its ownership proof and vendor calls.
-async function supervisor() {
-    const receipts = [];
-    let started = false;
-    // Keep ownership counts local to each callback, even when requests overlap.
-    async function serve(req, res) {
-        let checks = 0;
-        const handle = handler({
-            secret: 'a'.repeat(64),
-            worker: true,
-            start() { started = true; },
-            ready() { return started; },
-            verify: async () => { checks++; assert.ok(started); },
-            vendor: async (path, method, body) => {
-                if (method === 'GET' && path === '/api/sessions/default') {
-                    return Response.json({ name: 'default', status: 'WORKING' });
-                }
-                if (method === 'GET' && path === '/api/server/version') {
-                    return Response.json({ version: '2026.11.1', engine: 'NOWEB' });
-                }
-                assert.equal(method, 'POST');
-                assert.equal(checks, 1);
-                assert.ok(['/api/sendImage', '/api/sendText'].includes(path));
-                assert.ok(['333@g.us', '444@g.us'].includes(body.chatId));
-                receipts.push(body);
-                return Response.json({ key: { id: 'synthetic', fromMe: true, remoteJid: body.chatId } });
-            },
-        });
-        await handle(req, res);
-        if (req.method === 'POST') assert.equal(checks, 2);
-    }
-    const guard = http.createServer((req, res) => serve(req, res).catch(fail));
-    guard.listen(3000, '127.0.0.1');
-    await once(guard, 'listening');
-    assert.equal((await fetch('http://127.0.0.1:3000/api/server/version')).status, 403);
-    assert.equal(started, false);
-    return () => {
-        assert.equal(receipts.length, 8);
-        fs.writeFileSync('/tmp/receipts.json', JSON.stringify(receipts));
-        guard.close();
-        console.log('PASS HTTP guard rejected unauthenticated access and accepted eight simulated posts');
-    };
+function verifyQueue(lag) {
+    const groups = query('XINFO', 'GROUPS', topic);
+    return groups.length === 1 && groups[0].name === sender &&
+        groups[0].lag === lag && groups[0].pending === 0;
+}
+
+const mount = '/tmp/synthetic-sender';
+const session = mount + '/noweb/default';
+
+function seed() {
+    fs.mkdirSync(mount);
+    fs.mkdirSync(mount + '/noweb');
+    fs.mkdirSync(session);
+    fs.writeFileSync(session + '/.waha.session.config.json', '{}', { flag: 'wx' });
+    fs.writeFileSync(session + '/creds.json', 'synthetic-marker', { flag: 'wx' });
+}
+
+function storedSession() {
+    assert.deepEqual(fs.readdirSync(mount), ['noweb']);
+    assert.deepEqual(fs.readdirSync(mount + '/noweb'), ['default']);
+    assert.deepEqual(fs.readdirSync(session).sort(), ['.waha.session.config.json', 'creds.json']);
+    return fs.readdirSync(session).sort().map(name => {
+        const file = session + '/' + name;
+        assert.ok(fs.lstatSync(file).isFile());
+        return [name, fs.statSync(file).ino, fs.readFileSync(file, 'utf8')];
+    });
+}
+
+async function dispatch(cycle, sessionFiles) {
+    const resumed = cycle === 'resumed';
+    const folder = '/tmp/' + cycle + '/';
+    fs.mkdirSync(folder);
+    stage = 'Dispatcher startup';
+    assert.deepEqual(storedSession(), sessionFiles);
+    const guard = start('/lab/node', ['/lab/relay-guard.cjs', cycle]);
+    await wait(guard, () => fs.existsSync(folder + 'guard.up'));
+    const app = test(resumed ? 'NextDispatch' : 'Dispatch');
+    await wait(app, () => fs.existsSync(folder + 'dispatch.up'));
+    stage = 'Dispatcher subscription';
+    const consumer = sidecar(sender);
+    await wait(consumer, () => ready(sender));
+    stage = 'receipts and broker settlement';
+    await wait(app, () => verifyQueue(0));
+    await stop(consumer);
+    assert.ok(verifyQueue(0));
+    const witness = fs.readFileSync(folder + 'witness', 'utf8');
+    assert.deepEqual(fs.readdirSync(mount + '/owner'), [witness]);
+    stage = 'sender shutdown';
+    assert.equal(await stop(guard), 0);
+    assert.deepEqual(storedSession(), sessionFiles);
+    fs.writeFileSync(folder + 'queue-drained', 'ok', { flag: 'wx' });
+    assert.equal(await app.done, 0);
+    assert.equal(fs.readFileSync(folder + 'dispatch.done', 'utf8'), resumed ? '2' : '8');
+    assert.equal(query('EXISTS', 'preprocesspostcommand'), 0);
+    return witness;
 }
 
 async function check() {
@@ -210,32 +226,36 @@ async function check() {
     }
     await stop(producer);
     stage = 'broker snapshot';
-    verifyBacklog();
+    const backlog = verifyBacklog();
     console.log('PASS all Edge processes stopped, three distinct CloudEvents waiting, no subscriber');
 
-    stage = 'Dispatcher startup';
-    const snapshot = await supervisor();
-    const app = test('Dispatch');
-    await wait(app, () => fs.existsSync('/tmp/dispatch.up'));
-    stage = 'Dispatcher subscription';
-    const consumer = sidecar(sender);
-    await wait(consumer, () => ready(sender));
-    stage = 'receipts and broker settlement';
-    await wait(app, () => {
-        const groups = query('XINFO', 'GROUPS', topic);
-        return groups.length === 1 && groups[0].name === sender &&
-            groups[0].lag === 0 && groups[0].pending === 0;
-    });
-    snapshot();
-    fs.writeFileSync('/tmp/queue-drained', 'ok');
-    assert.equal(await app.done, 0);
-    assert.equal(fs.readFileSync('/tmp/dispatch.done', 'utf8'), '8');
-    assert.equal(query('EXISTS', 'preprocesspostcommand'), 0);
-    await stop(consumer);
-    await stop(server);
+    seed();
+    const sessionFiles = storedSession();
+    const first = await dispatch('initial', sessionFiles);
+    assert.deepEqual([...children], [server]);
+    console.log('PASS HTTP guard rejected unauthenticated access and accepted eight simulated posts');
     console.log('PASS eight simulated calls across two destinations with exact text, photos and first-image captions');
+    console.log('PASS first Dispatcher and guard exited, ownership released and synthetic session unchanged');
+
+    stage = 'Pages restart';
+    const next = sidecar(edge);
+    await wait(next, () => ready(edge));
+    assert.equal(await test('NextPage').done, 0);
+    assert.equal(fs.readFileSync('/tmp/nextpage.done', 'utf8'), '1');
+    await stop(next);
+    stage = 'broker snapshot';
+    verifyBacklog(backlog);
+    assert.deepEqual([...children], [server]);
+    console.log('PASS restarted Pages advanced stored progress, skipped the known album and queued one fresh photo');
+
+    const second = await dispatch('resumed', sessionFiles);
+    assert.notEqual(second, first);
+    assert.deepEqual([...children], [server]);
+    assert.ok(verifyQueue(0));
+    console.log('PASS new Dispatcher claimed the same session and sent only the fresh photo to both simulated destinations');
+    await stop(server);
     console.log('PASS zero pending commands, zero lag and no preprocessing');
 }
 
-setTimeout(fail, 150_000).unref();
+setTimeout(fail, 210_000).unref();
 check().catch(fail);

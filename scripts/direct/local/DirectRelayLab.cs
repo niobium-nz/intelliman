@@ -1,5 +1,6 @@
 // IM-112 (#18). Opt-in synthetic processes under the isolated Mac and CI runners.
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Azure.Data.Tables;
 using Azure.Storage;
@@ -173,16 +174,95 @@ public sealed partial class PagePollingTests
         Assert.AreEqual(0, replay.Published);
         Assert.AreEqual(2, provider.Photos);
         await RelayLab.Count(4, 1, 3);
-        File.WriteAllText("/tmp/pages.done", "1");
+        var checkpoint = await app.Services.GetRequiredService<SourceTracking>().LastCompletedAsync(Selection.Source, deadline.Token);
+        Assert.IsNotNull(checkpoint);
+        File.WriteAllText("/tmp/pages.done", JsonSerializer.Serialize(checkpoint));
+    }
+
+    private sealed class NextPage : DelegatingHandler
+    {
+        public int Photos { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Uri uri = request.RequestUri!;
+            if (uri.Host == "photos.fbcdn.net")
+            {
+                // Fetching the previous album would indicate lost source observations.
+                Assert.AreEqual("/fresh", uri.AbsolutePath);
+                Photos++;
+                ByteArrayContent image = new([255, 216, 255, 3]);
+                image.Headers.ContentType = new("image/jpeg");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
+            }
+
+            Assert.AreEqual("api.scrapecreators.com", uri.Host);
+            var author = new { id = "125" };
+            object payload = uri.AbsolutePath.EndsWith("/profile", StringComparison.Ordinal)
+                ? new { success = true, id = "125", isBusinessPageActive = true, url = Page }
+                : new { success = true, posts = new[] {
+                    new { author, id = "fresh", parent_publication_time = "2025-01-02T00:00:00Z", url = Page,
+                        text = "after restart 🌿", images = new[] { "https://photos.fbcdn.net/fresh" } },
+                    new { author, id = "album", parent_publication_time = "2025-01-01T00:00:00Z", url = Page,
+                        text = "caption 🌿", images = new[] { "https://photos.fbcdn.net/a", "https://photos.fbcdn.net/b" } }
+                } };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(payload) });
+        }
+    }
+
+    [TestMethod]
+    public async Task IsolatedRelayNextPage()
+    {
+        RelayLab.RequireIsolation();
+        DateTimeOffset previous = JsonSerializer.Deserialize<DateTimeOffset>(File.ReadAllText("/tmp/pages.done"));
+        Assert.AreNotEqual(default, previous);
+        await RelayLab.Count(4, 1, 3);
+        var settings = Settings();
+        RelayLab.Profile(settings, "FacebookPage:pages");
+        using var provider = new NextPage();
+        await using var factory = new ScaffoldServerFactory("Production", settings);
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            RelayLab.Configure(s);
+            s.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
+        }));
+        app.UseKestrel(o => o.Listen(IPAddress.Loopback, 5740));
+        using var client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaReader>());
+        Assert.IsNull(app.Services.GetService<IWahaSender>());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(23));
+        while (true)
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            var tracking = scope.ServiceProvider.GetRequiredService<SourceTracking>();
+            var completed = await tracking.LastCompletedAsync(Selection.Source, deadline.Token);
+            Assert.IsTrue(completed >= previous);
+            if (completed > previous)
+            {
+                Assert.IsTrue(await tracking.WasObservedAsync(Selection.Source, "album", deadline.Token));
+                Assert.IsTrue(await tracking.WasObservedAsync(Selection.Source, "fresh", deadline.Token));
+                break;
+            }
+            await Task.Delay(150, deadline.Token);
+        }
+        Assert.AreEqual(1, provider.Photos);
+        await RelayLab.Count(5, 1, 4);
+        File.WriteAllText("/tmp/nextpage.done", "1");
     }
 }
 
 public sealed partial class DirectDispatchTests
 {
     [TestMethod]
-    public async Task IsolatedRelayDispatch()
+    public Task IsolatedRelayDispatch() => CheckRelayAsync(false);
+
+    [TestMethod]
+    public Task IsolatedRelayNextDispatch() => CheckRelayAsync(true);
+
+    private static async Task CheckRelayAsync(bool resumed)
     {
         RelayLab.RequireIsolation();
+        string folder = resumed ? "/tmp/resumed/" : "/tmp/initial/";
         var settings = Settings();
         RelayLab.Profile(settings, null);
         await using var factory = new ScaffoldServerFactory("Production", settings);
@@ -192,19 +272,28 @@ public sealed partial class DirectDispatchTests
         Assert.IsNull(app.Services.GetService<IWahaReader>());
         Assert.IsNull(app.Services.GetService<IFacebookPageReader>());
         Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/dapr/subscribe")).StatusCode);
-        File.WriteAllText("/tmp/dispatch.up", "1");
+        File.WriteAllText(folder + "dispatch.up", "1");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(32));
-        while (!File.Exists("/tmp/queue-drained"))
+        while (!File.Exists(folder + "queue-drained"))
         {
             await Task.Delay(150, deadline.Token);
         }
 
-        // The broker has acknowledged the three callbacks before the signal is written.
-        var receipts = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText("/tmp/receipts.json"))!;
-        Assert.HasCount(8, receipts);
+        // The controller requires this cycle's full settlement before writing the signal.
+        var receipts = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(folder + "receipts.json"))!;
+        Assert.HasCount(resumed ? 2 : 8, receipts);
         foreach (var group in new[] { "333@g.us", "444@g.us" })
         {
             var sends = receipts.Where(x => x.GetProperty("chatId").GetString() == group).ToList();
+            if (resumed)
+            {
+                var photo = sends.Single();
+                Assert.AreEqual("after restart 🌿", photo.GetProperty("caption").GetString());
+                CollectionAssert.AreEqual(new byte[] { 255, 216, 255, 3 },
+                    photo.GetProperty("file").GetProperty("data").GetBytesFromBase64());
+                continue;
+            }
+
             Assert.HasCount(4, sends);
             Assert.AreEqual("text 🌿", sends.Single(x => x.TryGetProperty("text", out _)).GetProperty("text").GetString());
             var photos = sends.Where(x => x.TryGetProperty("file", out _)).ToList();
@@ -221,7 +310,7 @@ public sealed partial class DirectDispatchTests
             CollectionAssert.AreEquivalent(new byte[] { 1, 2, 10 }, order);
             Assert.IsTrue(order.IndexOf(1) < order.IndexOf(2));
         }
-        await RelayLab.Count(4, 1, 3);
-        File.WriteAllText("/tmp/dispatch.done", "8");
+        await RelayLab.Count(resumed ? 5 : 4, 1, resumed ? 4 : 3);
+        File.WriteAllText(folder + "dispatch.done", resumed ? "2" : "8");
     }
 }

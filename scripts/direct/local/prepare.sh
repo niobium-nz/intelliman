@@ -16,7 +16,7 @@ dotnet restore "$project" --locked-mode --artifacts-path "$work/build" -m:1 > "$
 dotnet build "$project" --no-restore -c Release --artifacts-path "$work/build" \
     -p:DirectRelayLab=true -m:1 > "$work/build.log" 2>&1
 mv "$work/build/bin/Intelliman.Server.Tests/release" "$input/linux"
-cp Intelliman.slnx scripts/direct/local/{relay.cjs,guest.sh} "$input/"
+cp Intelliman.slnx scripts/direct/local/{relay.cjs,relay-guard.cjs,guest.sh} "$input/"
 mkdir "$input/direct" "$input/poc"
 cp scripts/direct/guard.cjs "$input/direct/"
 cp scripts/poc/sender-version.cjs "$input/poc/"
