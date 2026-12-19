@@ -36,11 +36,5 @@ check_relay_node() {
 }
 
 report_relay() {
-    if [[ $1 != 0 ]]; then
-        grep -E '^FAIL [a-zA-Z ]+$' "$work/result" >&2 || true
-        return 1
-    fi
-    [[ $(grep -c '^PASS [a-zA-Z ,.-]*$' "$work/result") -eq 6 ]] || return 1
-    grep -qx 'PASS zero pending commands, zero lag and no preprocessing' "$work/result"
-    grep '^PASS ' "$work/result"
+    python3 -I -B scripts/ci/check_relay_report.py "$1" < "$work/result"
 }

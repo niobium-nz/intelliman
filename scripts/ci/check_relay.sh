@@ -62,6 +62,6 @@ stage='isolated Direct rehearsal'
 guest=$(docker create "${isolated[@]}" --network "container:$storage" --env EMULATOR=127.0.0.1 \
     --volume "$ssl:/ssl:ro" --volume "$input:/input:ro" "$image" /input/guest.sh)
 docker start --attach "$guest" > "$work/result" 2>&1 && result=0 || result=$?
+if [[ $result == 0 ]]; then result=$(docker wait "$guest"); fi
 report_relay "$result"
-test "$(docker wait "$guest")" = 0
 echo "PASS isolated Direct relay on $image"
