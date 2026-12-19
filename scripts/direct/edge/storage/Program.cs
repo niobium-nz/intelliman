@@ -1,4 +1,5 @@
 // IM-111 (#17). Invoked only by the standalone TEST storage check.
+using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
 using Azure.Identity;
@@ -20,41 +21,48 @@ internal static class Program
             if (args is ["TEST", "sign-in", "storage" or "publisher"] && Console.IsInputRedirected)
             {
                 using CancellationTokenSource signInDeadline = new(TimeSpan.FromSeconds(45));
-                using var handler = new HttpClientHandler
-                {
-                    UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
-                };
+                using var handler = IdentityHandler();
                 await EdgeSignIn.CheckAsync(args[2], Console.OpenStandardInput(), handler, signInDeadline.Token);
                 Console.WriteLine("TEST " + args[2] + " sign-in verified");
                 return 0;
             }
 
-            if (args is not ["TEST", "verify" or "inspect", string run]
-                || !Guid.TryParseExact(run, "N", out Guid id) || id.Version != 4 || id.Variant is < 8 or > 11
-                || !OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("AZURE_FEDERATED_TOKEN_FILE") != Token
-                || Environment.GetEnvironmentVariable("AZURE_AUTHORITY_HOST") != "https://login.microsoftonline.com/"
-                || !File.Exists(Token))
+            bool piped = args is ["TEST", "mac-storage", "verify" or "inspect", _] && Console.IsInputRedirected;
+            if (!OperatingSystem.IsLinux()
+                || (!piped && args is not ["TEST", "verify" or "inspect", _])
+                || !Guid.TryParseExact(args[^1], "N", out Guid id) || id.Version != 4 || id.Variant is < 8 or > 11)
             {
                 return 2;
             }
 
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
             using HttpClientTransport transport = CreateTransport();
-            WorkloadIdentityCredential credential = new(new WorkloadIdentityCredentialOptions
+            TokenCredential credential;
+            if (piped)
             {
-                ClientId = RequiredId("AZURE_CLIENT_ID"),
-                TenantId = RequiredId("AZURE_TENANT_ID"),
-                AuthorityHost = AzureAuthorityHosts.AzurePublicCloud,
-                TokenFilePath = Token,
-                Retry = { MaxRetries = 0 },
-                Transport = transport
-            });
-            TableServiceClient tables = new(new Uri($"https://{Account}.table.core.windows.net"), credential,
-                new TableClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
-            BlobServiceClient blobs = new(new Uri($"https://{Account}.blob.core.windows.net"), credential,
-                new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
-            check = new StorageCheck(tables, blobs.GetBlobContainerClient(MediaReference.Container), id);
-            await check.RunAsync(args[1] == "inspect", Console.Out, deadline.Token);
+                using var handler = IdentityHandler();
+                credential = await EdgeSignIn.StorageAsync(Console.OpenStandardInput(), handler, deadline.Token);
+            }
+            else
+            {
+                if (Environment.GetEnvironmentVariable("AZURE_FEDERATED_TOKEN_FILE") != Token
+                    || Environment.GetEnvironmentVariable("AZURE_AUTHORITY_HOST") != "https://login.microsoftonline.com/"
+                    || !File.Exists(Token))
+                {
+                    return 2;
+                }
+                credential = new WorkloadIdentityCredential(new WorkloadIdentityCredentialOptions
+                {
+                    ClientId = RequiredId("AZURE_CLIENT_ID"),
+                    TenantId = RequiredId("AZURE_TENANT_ID"),
+                    AuthorityHost = AzureAuthorityHosts.AzurePublicCloud,
+                    TokenFilePath = Token,
+                    Retry = { MaxRetries = 0 },
+                    Transport = transport
+                });
+            }
+            check = CreateCheck(credential, transport, id);
+            await check.RunAsync(args[^2] == "inspect", Console.Out, deadline.Token);
             return 0;
         }
         catch (Exception)
@@ -63,6 +71,20 @@ internal static class Program
             Console.WriteLine("STOP " + (check?.Stage ?? "setup"));
             return 2;
         }
+    }
+
+    private static HttpClientHandler IdentityHandler() => new()
+    {
+        UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
+    };
+
+    internal static StorageCheck CreateCheck(TokenCredential credential, HttpClientTransport transport, Guid id)
+    {
+        TableServiceClient tables = new(new Uri($"https://{Account}.table.core.windows.net"), credential,
+            new TableClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+        BlobServiceClient blobs = new(new Uri($"https://{Account}.blob.core.windows.net"), credential,
+            new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
+        return new StorageCheck(tables, blobs.GetBlobContainerClient(MediaReference.Container), id);
     }
 
     internal static HttpClientTransport CreateTransport() => new(new SingleAttemptHandler());

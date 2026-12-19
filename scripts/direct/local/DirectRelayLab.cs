@@ -320,6 +320,75 @@ public sealed partial class ReaderCaptureTests
         }
     }
 
+    // Exercise the released storage clients with a synthetic bearer token and
+    // no network transport, including the read-only path after an interruption.
+    private sealed class StorageInspectionFixture(Guid id) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var target = Calls++ switch
+            {
+                0 => SourceObservation.Table,
+                1 => FacebookPollProgress.Table,
+                2 => MediaReference.Container,
+                _ => throw new InvalidDataException(),
+            };
+            bool blob = target == MediaReference.Container;
+            string service = blob ? "blob" : "table";
+            Assert.AreEqual(blob ? HttpMethod.Head : HttpMethod.Get, request.Method);
+            Assert.AreEqual("Bearer synthetic", request.Headers.Authorization?.ToString());
+            Assert.AreEqual($"https://intellimanstdtest.{service}.core.windows.net", request.RequestUri!.GetLeftPart(UriPartial.Authority));
+            string path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
+            Assert.StartsWith("/" + target, path);
+            Assert.Contains("TEST_EDGE_" + id.ToString("N"), path);
+            Assert.Contains("probe", path);
+            var response = new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (blob)
+            {
+                response.Headers.Add("x-ms-error-code", "BlobNotFound");
+            }
+            else
+            {
+                response.Content = new StringContent(
+                    """{"odata.error":{"code":"ResourceNotFound","message":{"lang":"en-US","value":"No synthetic row."}}}""",
+                    System.Text.Encoding.UTF8, "application/json");
+            }
+            return Task.FromResult(response);
+        }
+    }
+
+    private static async Task InspectWithStorageCredentialAsync(CancellationToken cancellation)
+    {
+        Guid tenant = Guid.NewGuid();
+        Guid client = Guid.NewGuid();
+        string assertion = $"opaque.{Guid.NewGuid():N}.fixture";
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        using var input = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(
+            $"{tenant:D}\n{client:D}\n{now - 1}\n{now + 120}\n{assertion}"));
+        using var shortInput = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(
+            $"{tenant:D}\n{client:D}\n{now - 1}\n{now + 30}\n{assertion}"));
+        using var shortIdentity = new ExchangeFixture(tenant, client, "https://storage.azure.com/.default", assertion, false);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            EdgeStorageCheck.EdgeSignIn.StorageAsync(shortInput, shortIdentity, cancellation));
+        Assert.AreEqual(1, shortIdentity.Calls);
+        using var identity = new ExchangeFixture(tenant, client, "https://storage.azure.com/.default", assertion, false);
+        var credential = await EdgeStorageCheck.EdgeSignIn.StorageAsync(input, identity, cancellation);
+        Guid id = Guid.NewGuid();
+        using var fixture = new StorageInspectionFixture(id);
+        using var transport = new Azure.Core.Pipeline.HttpClientTransport(fixture);
+        var check = EdgeStorageCheck.Program.CreateCheck(credential, transport, id);
+        using var output = new StringWriter();
+        await check.RunAsync(true, output, cancellation);
+        Assert.AreEqual("SourceObservations absent\nFacebookPollProgress absent\nmedia absent\n", output.ToString());
+        Assert.AreEqual(3, fixture.Calls);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            credential.GetToken(new Azure.Core.TokenRequestContext(["https://servicebus.azure.net/.default"]), cancellation));
+        Assert.IsTrue(identity.Matched);
+        Assert.AreEqual(1, identity.Calls);
+    }
+
     [TestMethod]
     public async Task IsolatedRelaySignIn()
     {
@@ -366,6 +435,7 @@ public sealed partial class ReaderCaptureTests
                 Assert.IsTrue(fixture.Matched);
             }
         }
+        await InspectWithStorageCredentialAsync(deadline.Token);
         File.WriteAllText("/tmp/exchange.done", "1");
     }
 

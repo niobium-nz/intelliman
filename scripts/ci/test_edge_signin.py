@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import check_edge_signin as login
+import check_mac_storage as mac
 from edge_assertion_fixture import DisposableIssuer
 
 
@@ -97,6 +98,7 @@ class EdgeSignInTests(unittest.TestCase):
             self.removed.append(self.name)
             return self.name.encode() if self.cleanup else b""
         self.assertEqual(args, ("start", "--attach", "--interactive", self.name))
+        self.before_start = self.output.getvalue()
         self.calls.append((self.created, data))
         if isinstance(self.result, BaseException):
             raise self.result
@@ -104,7 +106,7 @@ class EdgeSignInTests(unittest.TestCase):
             return self.result
         return f"TEST {self.created[-1]} sign-in verified\n".encode()
 
-    def call(self, assertion, role="storage", status=2):
+    def call(self, assertion, role="storage", status=2, command=None):
         before = set(self.parent.iterdir())
 
         def supply(fd):
@@ -115,7 +117,10 @@ class EdgeSignInTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=1) as workers:
             write = workers.submit(supply, target)
             with os.fdopen(source, "rb") as stream:
-                self.assertEqual(login.main(["TEST", role, self.digest], stream), status)
+                if command is None:
+                    self.assertEqual(login.main(["TEST", role, self.digest], stream), status)
+                else:
+                    self.assertEqual(mac.main(command, stream), status)
             try:
                 write.result()
             except BrokenPipeError:
@@ -232,6 +237,76 @@ class EdgeSignInTests(unittest.TestCase):
         self.variant["digest"] = "sha256:" + "0" * 64
         self.call(self.issuer.issue("storage"))
         self.scope.assert_not_called()
+
+    def test_storage_verify_announces_fresh_run_before_start_and_uses_only_storage(self):
+        self.result = b"SourceObservations verified\nFacebookPollProgress verified\nmedia verified\n"
+        for _ in range(2):
+            self.call(self.issuer.issue("storage"), status=0, command=["TEST", "verify", self.digest])
+            args, data = self.calls[-1]
+            self.assertEqual(args[-4:-1], ("TEST", "mac-storage", "verify"))
+            self.assertRegex(args[-1], "^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$")
+            self.assertIn("Run " + args[-1] + "\n", self.before_start)
+            self.assertEqual(data.splitlines()[1], self.records.clients["storage"].encode())
+            self.assertTrue(self.output.getvalue().endswith(self.result.decode()))
+        self.assertNotEqual(self.calls[0][0][-1], self.calls[1][0][-1])
+
+    def test_storage_inspection_preserves_id_without_verifying_writes(self):
+        run = uuid4().hex
+        command = ["TEST", "inspect", self.digest, run]
+        self.result = b"SourceObservations absent\nFacebookPollProgress present\nmedia absent\n"
+        self.call(self.issuer.issue("storage"), status=0, command=command)
+        self.assertEqual(self.calls[0][0][-4:], ("TEST", "mac-storage", "inspect", run))
+        self.assertEqual(self.output.getvalue(), "Run " + run + "\n" + self.result.decode())
+        self.result = b"SourceObservations verified\nFacebookPollProgress verified\nmedia verified\n"
+        self.call(self.issuer.issue("storage"), command=command)
+        self.assertNotIn("verified", self.output.getvalue())
+        self.assertEqual(len(self.calls), 2)
+
+    def test_storage_verify_rejects_supplied_ids_wrong_role_and_unconfirmed_bindings(self):
+        command = ["TEST", "verify", self.digest]
+        for args in ([], ["PROD", "verify", self.digest], command + [uuid4().hex],
+                     ["TEST", "inspect", self.digest], ["TEST", "inspect", self.digest, "x"],
+                     ["TEST", "publish", self.digest], ["TEST", "verify", "0" * 64]):
+            self.call(self.issuer.issue("storage"), command=args)
+        self.engine.assert_not_called()
+        self.call(self.issuer.issue("publisher"), command=command)
+        self.grants.return_value[login.access.ISOLATED] = False
+        self.call(self.issuer.issue("storage"), command=command)
+        self.assertFalse(self.calls)
+        self.assertNotIn("Run ", self.output.getvalue())
+
+    def test_short_storage_input_never_reaches_the_guest(self):
+        self.call(self.issuer.issue("storage", exp=int(time.time()) + 30), command=["TEST", "verify", self.digest])
+        self.assertFalse(self.calls)
+        self.assertNotIn("Run ", self.output.getvalue())
+        self.assertEqual(self.removed, [self.name])
+
+    def test_uncertain_storage_result_allows_only_sanitized_stages_no_replay(self):
+        command = ["TEST", "verify", self.digest]
+        for failure in (subprocess.CalledProcessError(2, "private-marker", output=b"private-marker\nSTOP media upload\n"),
+                        subprocess.TimeoutExpired("private-marker", 90), b"private-marker",
+                        b"SourceObservations absent\nFacebookPollProgress absent\nmedia absent\n"):
+            self.result = failure
+            self.call(self.issuer.issue("storage"), command=command)
+            self.assertEqual(len(self.calls), 1)
+            self.assertIn("Run " + self.calls[0][0][-1], self.output.getvalue())
+            self.assertEqual(self.removed[-1], self.name)
+            self.calls.clear()
+        self.assertIn("STOP media upload", self.error.getvalue())
+        self.assertEqual(self.error.getvalue().count("Do not repeat a write."), 4)
+        self.assertNotIn("absent", self.output.getvalue())
+
+    def test_storage_confirmation_requires_cleanup_and_stable_inventory(self):
+        self.result = b"SourceObservations verified\nFacebookPollProgress verified\nmedia verified\n"
+        command = ["TEST", "verify", self.digest]
+        self.cleanup = False
+        self.call(self.issuer.issue("storage"), command=command)
+        self.cleanup = True
+        self.scope.side_effect = ["test-scope"] * 4 + ["changed", "changed"]
+        self.call(self.issuer.issue("storage"), command=command)
+        self.assertNotIn("verified", self.output.getvalue())
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.error.getvalue().count("inspect only"), 2)
 
     def test_reject_regular_file_without_reading(self):
         with self.dll.open("rb") as f:

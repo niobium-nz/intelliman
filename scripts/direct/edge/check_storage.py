@@ -32,7 +32,7 @@ def verified_assembly(digest):
     return verified
 
 
-def check(args):
+def request(args):
     if len(args) == 2 and args[0] == "verify":
         run = uuid.uuid4().hex
         allowed = ("verified",)
@@ -42,6 +42,11 @@ def check(args):
     else:
         raise ValueError()
 
+    return run, allowed
+
+
+def check(args):
+    run, allowed = request(args)
     verified = verified_assembly(args[1])
     image, image_id = edge.release()
     edge.check_local_image(image, image_id)
@@ -57,11 +62,15 @@ def check(args):
             handle.write(verified)
         snapshot.chmod(0o444)
         result = run_check(snapshot, image, args[0], run)
+    print(report(result, allowed))
+
+
+def report(result, allowed):
     lines = result.splitlines()
     if len(lines) != len(TARGETS) or any(line not in [name + " " + state for state in allowed]
                                         for name, line in zip(TARGETS, lines)):
         raise ValueError()
-    print("\n".join(lines))
+    return "\n".join(lines)
 
 
 def run_check(snapshot, image, mode, run):
@@ -76,8 +85,10 @@ def run_check(snapshot, image, mode, run):
 
 
 def failed_stage(error):
-    if isinstance(error, subprocess.CalledProcessError) and error.returncode == 2 and isinstance(error.stdout, str):
-        lines = error.stdout.splitlines()
+    if (isinstance(error, subprocess.CalledProcessError) and error.returncode == 2
+            and isinstance(error.stdout, (str, bytes))):
+        text = error.stdout.decode("ascii", errors="replace") if isinstance(error.stdout, bytes) else error.stdout
+        lines = text.splitlines()
         if lines and re.fullmatch(
                 r"STOP (setup|(SourceObservations|FacebookPollProgress) (lookup|insert|readback|cleanup)"
                 r"|media (lookup|upload|readback|cleanup))", lines[-1]):

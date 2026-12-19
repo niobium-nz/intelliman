@@ -124,7 +124,7 @@ A verified sign-in establishes one exchange for that workload. Storage access, D
 
 ## Verify TEST Edge storage
 
-Use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
+On Linux, use the [storage command](../../scripts/direct/edge/check_storage.py) only after the [TEST access inspection](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) matches, the storage principal and projection have been independently checked, and the TEST storage writes are authorized. Keep all sources and the worker stopped. Use the same dedicated TEST host user, reviewed release image and separate identity directories as staging. Keep the release, token directories and Podman secrets under that user's control. Do not change the secret bindings during verification.
 
 Build the [standalone check](../../scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj) in a clean, reviewed checkout with the repository SDK and locked restore. Record the SHA-256 of this trusted build as `CHECK_SHA256`. On the host the DLL must be a regular file in that location, mode `0444` or `0644`. If copying from another machine, install just that DLL. Keep the expected digest from the trusted build.
 
@@ -154,6 +154,26 @@ python3 -I -B scripts/direct/edge/check_storage.py inspect "$CHECK_SHA256" "$RUN
 ```
 
 Inspection reports only presence or absence at those three keys. Even three absent results cannot prove a successful check. Keep the cutover blocked and reconcile any uncertainty or remaining records privately with the storage owner.
+
+### Check the same TEST storage from the operator Mac
+
+Use the [Mac storage command](../../scripts/ci/check_mac_storage.py) when the operator has Apple Container. This is a separate operation from [checking sign-in](#check-test-edge-sign-in-on-the-operator-mac). Use the same reviewed assembly digest, environment, bindings, pinned public keys and cached release. Keep sources and workers stopped. Verify the TEST access inventory, complete the storage sign-in check and confirm authorization for the synthetic writes before running `verify`. Use one host for the trial.
+
+Have the issuer invoke this command once through a private pipe with a fresh storage assertion. Allow time for the management checks and leave more than 60 seconds on the assertion and exchanged token for the guest operation. A publisher assertion cannot authorize storage.
+
+```sh
+python3 -B -E -s scripts/ci/check_mac_storage.py TEST verify "$CHECK_SHA256"
+```
+
+The command checks the stopped guest, prints a fresh run ID before starting it and uses one storage exchange for both tables and the media container. Save that ID. The guest runs the same conditional create, readback and cleanup checks as the Linux command. Require all three `verified` results after the final inventory and guest removal. No watcher, sender, queue or messaging client participates.
+
+If the result is uncertain, never repeat the write. Supply the printed ID and a fresh storage assertion to the following read-only command. A timeout during guest creation can leave a stopped guest with no assertion. Check any remaining `im111-signin-` guest privately and confirm ownership before cleanup.
+
+```sh
+python3 -B -E -s scripts/ci/check_mac_storage.py TEST inspect "$CHECK_SHA256" "$RUN_ID"
+```
+
+Inspection reports only `present` or `absent` for each key. It never deletes a record or confirms the earlier write. Keep any unexplained result for private reconciliation.
 
 ## Stage and check
 
