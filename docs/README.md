@@ -6,7 +6,7 @@ intelliman is a configurable C# application for capturing posts from ordinary Wh
 
 The owner accepted the architecture and smaller production MVP, with one clarification: the Podman Edge may retain WhatsApp authentication locally. WAHA's own persistent session files are the default. A minimal local SQLite authentication helper is permitted only if needed, without adding Niobium SQLite support. Ordinary application records remain in Azure Table, images remain in Blob, and the design does not restore local post journaling or offline media spooling.
 
-The [scaffold verification](development/verification.md) covers the local host, package integration and tests. The [TEST closeout](06_Decisions_and_Conversation_Context.md#13-test-closeout-on-18-december-2026-utc) records the completed deliveries and the state left for the next operator.
+The [scaffold verification](development/verification.md) covers the local host, package integration and tests. The [TEST closeout](06_Decisions_and_Conversation_Context.md#13-test-closeout-on-18-december-2026-utc) records the PoC deliveries. The [subsequent IM-106 client check](development/apphost.md#verify-the-published-waha-client-with-sender-a) and [Direct storage verification](development/direct-storage.md#verified-test-image) cover the published MVP components.
 
 ## Core PoC
 
