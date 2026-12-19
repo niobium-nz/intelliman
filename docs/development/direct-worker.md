@@ -98,10 +98,35 @@ python3 -I -B scripts/ci/check_worker_parameters.py standby "$SERVER_IMAGE" "$CO
 
 This checks structure and agreement with the supplied release references. Verify the destination, intended members, administrator control and posting rights separately. Nothing is saved, signed in or sent by this check.
 
+## Install and verify the first TEST standby
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds two manual operations to the [TEST services workflow](../../.github/workflows/azure-test-services.yml). Both use the reviewed Server release and the compiled TEST worker model. Use protected main and leave the queue run blank. Keep Edge publishers paused. Neither operation starts a session or publishes a command.
+
+**Before installation** run `inspect-standby`. With no deployment history it checks the original resolver, both queues and both previous consumers. `NOT INSTALLED` confirms the old state only. The check accepts attached or detached ingress and requires zero replicas. It needs no destination addresses or operator keys. Deployment history alone cannot resolve an interrupted request.
+
+**Prepare the TEST environment** only for an authorized cutover. Verify the exact private inputs offline and confirm the member list, posting rights, intended destinations and administrator control privately. Use nonidentifying aliases. The following settings belong only in the protected GitHub `test` environment.
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `DIRECT_CONFIGURATION_VERSION` | Variable | Exact configuration version shared with Edge |
+| `DIRECT_DESTINATION_ALIASES` | Variable | Ordered JSON array of logical destination IDs |
+| `DIRECT_DESTINATION_GROUPS` | Secret | Private JSON object mapping each alias to its approved group address |
+| `DIRECT_GUARD_KEY` and `DIRECT_OPERATOR_KEY` | Separate secrets | Independent credentials validated against the worker contract |
+| `EDGE_FEDERATION` | Secret | The reviewed [two-workload issuer bindings](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) |
+
+Never upload an operator destination file or ARM parameter file. The [deployment helper](../../scripts/ci/azure_direct_standby.py) constructs the private parameters only inside the install step. It takes the digest from the checked release and fixes mode to `standby`. The group map and both keys use [secure ARM parameters](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/parameters#secure-parameters). Keep diagnostics and deployment history private.
+
+1. Require successful main verification, the approved deployment window, actual workload access, completed account and foundation checks, and the [detachment checks](#remove-test-ingress-before-the-first-deployment). Confirm absent ingress, zero replicas and a fresh `MATCHED` access result. Stop if any check is incomplete.
+2. Run `install-standby` **once**. It verifies protected main, the detached resolver, both Edge trusts, the scoped grants and the existing Dapr component. It checks the actual proposed settings using provider validation and what-if, repeats the checks and submits one incremental deployment named `intelliman-test-direct-standby`. A previous attempt under that name blocks installation. The only planned changes are the existing sender app and its scoped Dapr component.
+3. Independently run `inspect-standby`. For a successful deployment it checks the desired application and active revision against the release, identity, storage endpoint, mounted share, ordered alias references and supervisor. It requires one active revision, no replicas or draining revisions, no ingress, no Dapr activation or queue rule, and both queues empty. It never retrieves secret values. [Standby deliberately has no activation source](https://learn.microsoft.com/en-us/azure/container-apps/scale-app).
+4. If installation or readback is uncertain, keep publishers stopped. Use only the inspection and private [deployment history](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deployment-history) to reconcile. Do not rerun installation, delete its history, start another owner or use the old resolver restore operation after replacement. Preserve the sender share and credentials.
+
+The first install replaces the original resolver configuration. A successful standby check establishes neither a working WhatsApp session nor delivery. Operator activation, queue consumption, real TEST messages and the production pilot remain separate.
+
 ## Activation boundary
 
 Standby is the default. It has no ingress, subscription, queue rule or minimum replica. Operator mode requests one private replica and keeps consumption disabled. Use protected local session access inside the replica. Worker mode enables private Dapr and queue activation from zero with one nominal replica, the reviewed supervisor and the shared key. Keep the Dapr callback inaccessible through HTTP ingress and external proxies. Check health, storage, queue state and ownership separately. An empty queue does not establish a successful send.
 
 For a stop, pause the intended Edge publisher, inspect pending and in-flight work privately and return the dedicated sender to standby after safe drain. Verify zero replicas and no competing owners before changing revisions. Keep the auth volume, application data and queue intact. Investigate uncertain sends privately. A rollback uses the previous verified image and its matching configuration with delivery disabled until reconciled.
 
-This model leaves workflow activation, protected environment bindings, deployment grants, live TEST verification and the production release decision open. Neither the template nor the offline CI check is a pilot release.
+Operator and worker activation, protected environment bindings, deployment grants, live TEST verification and the production release decision remain open. Neither the template nor the offline CI check is a pilot release.

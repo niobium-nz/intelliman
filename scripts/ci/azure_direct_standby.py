@@ -1,0 +1,161 @@
+"""IM-111 (#17). First Direct standby installation and read-only reconciliation in TEST."""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+import azure_direct_access as access
+import azure_direct_preview as preview
+import azure_resolver as resolver
+import azure_sender as sender
+import azure_test as host
+import azure_worker as worker
+import check_worker_parameters as bindings
+from azure_test import require
+
+NAME = "intelliman-test-direct-standby"
+INSTALL = "install-standby"
+INSPECT = "inspect-standby"
+
+
+def history():
+    # Names are case insensitive. Even an unsuccessful attempt blocks a replacement.
+    rows = host.az("deployment", "group", "list", "--resource-group", host.GROUP,
+                   "--query", "[].{name:name,state:properties.provisioningState}")
+    require(isinstance(rows, list), "Incomplete TEST deployment history.")
+    return [row["state"] for row in rows if row["name"].lower() == NAME]
+
+
+def settings():
+    version = os.environ["DIRECT_CONFIGURATION_VERSION"]
+    aliases = json.loads(os.environ["DIRECT_DESTINATION_ALIASES"])
+    require(bindings.matches("[0-9A-Za-z_.-]{1,128}", version), "Invalid configuration version.")
+    bindings.check_aliases(aliases)
+    return version, aliases
+
+
+def detached(scope, expected):
+    observed = access.baseline(scope, allow_detached=True)
+    require(observed[0] == worker.IDLE, "Detach and verify the resolver first.")
+    require(access.inspect_access(expected, allow_detached=True), "Missing TEST access.")
+    _, client = sender.context(scope)
+    host.check_hosting(scope)
+    require(worker.direct.component(scope, client), "Missing TEST queue component.")
+    require(observed == access.baseline(scope, allow_detached=True), "Resolver changed.")
+    return observed
+
+
+def verify_installed(scope, image, model, version, aliases):
+    require(history() == ["Succeeded"], "No confirmed standby deployment.")
+    _, client = sender.context(scope)
+    worker.guard(scope, client, activating=False)
+    require(worker.direct.component(scope, client), "Missing TEST queue component.")
+    require(access.state.inventory()[1], "Missing application tables.")
+    storage = host.read_resource(scope + host.STORAGE, sender.STORAGE_API)["properties"]["primaryEndpoints"]["blob"]
+    require(storage == "https://intellimanstdtest.blob.core.windows.net/", "Unexpected TEST media endpoint.")
+
+    def read():
+        path = scope + preview.APP
+        item = host.read_resource(path, host.APP_VERSION)
+        props = item["properties"]
+        name = props["latestReadyRevisionName"]
+        require(item["location"].lower().replace(" ", "") == host.REGION
+                and props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
+                and bindings.matches(sender.APP + "--[a-z0-9-]+", name)
+                and props["latestRevisionName"] == name, "Unready TEST application.")
+        revision = preview.snapshot(scope)
+        require(revision.lower() == (path + "/revisions/" + name).lower(), "Unexpected standby revision.")
+        active = host.read_resource(revision, host.APP_VERSION)["properties"]
+        require(active["active"] is True and type(active["replicas"]) is int and active["replicas"] == 0,
+                "Expected the active standby revision at zero.")
+        actual = deepcopy(item)
+        actual["properties"]["template"] = active["template"]
+        for app in (item, actual):
+            preview.check_application(app, scope, "standby", image, model["vendor"], model["script"],
+                                      version, aliases, client, storage, live=True)
+        return item.get("etag"), name, props["configuration"], props["template"], active["template"]
+
+    first = read()
+    worker.direct.isolation(scope)
+    require(read() == first, "Standby changed during inspection.")
+    print("PASS - Direct standby installed. Desired and active templates match the release at zero replicas.")
+    print("No ingress, Dapr subscription, queue scaler or live account operation. Secret values were not read.")
+
+
+def plan(options, scope, image, model, version, aliases):
+    validation = host.az("deployment", "group", "validate", *options)
+    require(not validation.get("error") and not validation["properties"].get("error")
+            and validation["properties"].get("provisioningState") in (None, "Succeeded"),
+            "Provider rejected standby.")
+    result = host.az("deployment", "group", "what-if", *options, "--no-pretty-print",
+                     "--no-prompt", "--result-format", "FullResourcePayloads")
+    require(not result.get("potentialChanges") and not result.get("diagnostics") and
+            all(not row.get("unsupportedReason") and row["changeType"] in ("Modify", "Ignore")
+                for row in result["changes"]), "Unexpected standby scope.")
+    preview.inspect_changes(result, scope)
+    preview.inspect_release(result, scope, "standby", image, model["vendor"], model["script"],
+                            version=version, aliases=aliases)
+
+
+def run(directory):
+    operation = os.environ.get("OPERATION")
+    require(operation in (INSPECT, INSTALL) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
+            "Use a fresh standby operation without a queue run.")
+    # Remove private deployment inputs before any child process, including read-only checks.
+    token = os.environ.pop("GH_TOKEN", "")
+    trust = os.environ.pop("EDGE_FEDERATION", "")
+    groups = os.environ.pop("DIRECT_DESTINATION_GROUPS", "")
+    guard = os.environ.pop("DIRECT_GUARD_KEY", "")
+    operator = os.environ.pop("DIRECT_OPERATOR_KEY", "")
+    image = preview.candidate()
+    path = host.template(directory, preview.TEMPLATE)
+    model = json.loads(Path(path).read_bytes())["variables"]
+    scope = host.checked_scope()
+    prior = history()
+    if operation == INSPECT:
+        require(not any((token, trust, groups, guard, operator)), "Unexpected secrets for standby check.")
+        if not prior:
+            access.baseline(scope, allow_detached=True)
+            print("NOT INSTALLED - no standby deployment found. Original resolver verified at zero.")
+            return
+        verify_installed(scope, image, model, *settings())
+        return
+
+    require(not prior, "Previous standby attempt. Inspect only.")
+    expected = access.expected_trust(trust)
+    require(expected and token, "Missing release or workload bindings.")
+    version, aliases = settings()
+    params = dict(mode="standby", configurationVersion=version, serverDigest=image.split(":")[-1],
+                  destinationAliases=aliases, destinationGroups=json.loads(groups, object_pairs_hook=bindings.unique),
+                  operatorKey=operator, guardKey=guard)
+    bindings.check(params, mode="standby", version=version, image=image)
+    resolver.release_gate(token)
+    before = detached(scope, expected)
+    with tempfile.TemporaryDirectory() as private:
+        file = Path(private) / "parameters.json"
+        data = json.dumps({key: {"value": value} for key, value in params.items()}).encode()
+        require(len(data) <= 65536, "Oversized worker input.")
+        with file.open("xb") as stream:
+            stream.write(data)
+        options = ["--resource-group", host.GROUP, "--mode", "Incremental", "--name", NAME,
+                   "--validation-level", "Provider", "--template-file", path, "--parameters", "@" + str(file)]
+        plan(options, scope, image, model, version, aliases)
+        require(host.checked_scope() == scope and detached(scope, expected) == before, "Changed TEST target.")
+        resolver.release_gate(token)
+        require(history() == [] and host.template(directory, preview.TEMPLATE) == path
+                and not file.is_symlink() and file.read_bytes() == data, "Standby inputs changed.")
+        print("Submitting the first TEST standby deployment once.", flush=True)
+        submitted = host.az("deployment", "group", "create", *options, "--no-prompt",
+                            "--query", "properties.provisioningState")
+        require(submitted == "Succeeded", "Unconfirmed standby deployment.")
+    verify_installed(scope, image, model, version, aliases)
+
+
+if __name__ == "__main__":
+    try:
+        os.umask(0o077)
+        run(Path(sys.argv[1]))
+    except Exception:
+        sys.exit("STOP - TEST standby unconfirmed. Use inspect-standby and check deployment history. Do not retry a write.")

@@ -24,6 +24,16 @@ def matches(pattern, value):
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
+def check_aliases(aliases):
+    require(isinstance(aliases, list) and aliases, "destination inventory")
+    for alias in aliases:
+        # The environment provider converts double underscores into nested paths
+        # and compares configuration names without regard to case.
+        require(matches("[0-9A-Za-z_.-]{1,128}", alias) and "__" not in alias
+                and not alias.endswith("_"), "destination key")
+    require(len({name.lower() for name in aliases}) == len(aliases), "destination keys")
+
+
 def check(parameters, *, mode, image, version):
     """Bind a private parameter set to an independently checked release and intended mode."""
     require(isinstance(parameters, dict) and parameters.keys() == FIELDS, "parameter inventory")
@@ -39,14 +49,8 @@ def check(parameters, *, mode, image, version):
 
     aliases = parameters["destinationAliases"]
     groups = parameters["destinationGroups"]
-    require(isinstance(aliases, list) and aliases and isinstance(groups, dict), "destination inventory")
-    for alias in aliases:
-        # The environment provider converts double underscores into nested paths
-        # and compares configuration names without regard to case.
-        require(matches("[0-9A-Za-z_.-]{1,128}", alias) and "__" not in alias
-                and not alias.endswith("_"), "destination key")
-    require(len({name.lower() for name in aliases}) == len(aliases)
-            and set(aliases) == groups.keys(), "destination keys")
+    check_aliases(aliases)
+    require(isinstance(groups, dict) and set(aliases) == groups.keys(), "destination keys")
     require(all(matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", v) for v in groups.values())
             and len(set(groups.values())) == len(aliases), "group bindings")
 

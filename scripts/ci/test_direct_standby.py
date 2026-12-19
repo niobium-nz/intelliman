@@ -1,0 +1,234 @@
+"""IM-111. Offline first-install and reconciliation tests. No Azure or operator connection."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+import azure_direct_standby as standby
+from azure_direct_standby import access, bindings, host, preview, sender, worker
+import test_direct_preview as fixture
+
+
+class StandbyTests(fixture.PreviewFixture):
+    def setUp(self):
+        super().setUp()
+        self.log = self.enterContext(redirect_stdout(StringIO()))
+        self.records = []
+        self.after_list = None
+        self.create_result = "Succeeded"
+        inputs = fixture.fixture()
+        self.params = dict(inputs, mode="standby", serverDigest=fixture.IMAGE.split(":")[-1])
+        self.settings = dict(ATTEMPT="1", OPERATION=standby.INSTALL, CHECKED_IMAGE=fixture.IMAGE,
+                             DIRECT_DESTINATION_ALIASES=json.dumps(inputs["destinationAliases"]),
+                             DIRECT_CONFIGURATION_VERSION=inputs["configurationVersion"])
+        self.private = dict(GH_TOKEN="private-token", DIRECT_OPERATOR_KEY=inputs["operatorKey"],
+                            DIRECT_GUARD_KEY=inputs["guardKey"],
+                            DIRECT_DESTINATION_GROUPS=json.dumps(inputs["destinationGroups"]),
+                            EDGE_FEDERATION=json.dumps({name: dict(issuer="https://issuer.invalid", subject=name)
+                                                        for name in ("storage", "publisher")}))
+        enter = self.enterContext
+        self.gate = enter(patch.object(standby.resolver, "release_gate"))
+        self.observe = enter(patch.object(access, "baseline", return_value=(worker.IDLE, "ready", "etag")))
+        self.grants = enter(patch.object(access, "inspect_access", return_value=True))
+        enter(patch.object(sender, "context", return_value=("host", "client")))
+        enter(patch.object(host, "check_hosting"))
+        self.component = enter(patch.object(worker.direct, "component", return_value=True))
+        enter(patch.object(worker.direct, "isolation"))
+        enter(patch.object(worker, "guard"))
+        enter(patch.object(sender, "get", side_effect=AssertionError("Never wake the sender")))
+        config, self.scale, self.server, self.supervisor = self.proposed("standby")
+        self.server["env"][-1]["name"] = "Intelliman__Destinations__north__GroupId"
+        self.server["env"].append(dict(name="Intelliman__Destinations__south-2__GroupId", secretRef="destination-1"))
+        config["secrets"].append(dict(name="destination-1"))
+        for row in self.server["env"]:
+            if row["name"] == "Intelliman__ConfigurationVersion":
+                row["value"] = inputs["configurationVersion"]
+
+        # ARM keeps unresolved reference expressions in what-if. Installed apps must contain actual values.
+        self.live = deepcopy(self.changes[0]["after"])
+        self.live["location"] = host.REGION
+        self.props = self.live["properties"]
+        self.config = self.props["configuration"]
+        self.config.pop("ingress")
+        name = sender.APP + "--standby"
+        self.props.update(latestRevisionName=name, latestReadyRevisionName=name,
+                          runningStatus="Running", provisioningState="Succeeded")
+        self.resources[self.scope + preview.APP] = self.live
+        media = "https://intellimanstdtest.blob.core.windows.net/"
+        self.resources[self.scope + host.STORAGE] = dict(properties=dict(primaryEndpoints=dict(blob=media)))
+        self.live_env = self.props["template"]["containers"][1]["env"]
+        for row in self.live_env:
+            if row["name"] == "AZURE_CLIENT_ID":
+                row["value"] = "client"
+            if row["name"] == "Intelliman__Storage__Media":
+                row["value"] = media
+        self.revision.update(name=name, id=self.app + "/" + name)
+        self.active = dict(active=True, replicas=0, template=deepcopy(self.props["template"]))
+        self.resources[self.revision["id"]] = dict(properties=self.active)
+
+    def invoke(self, *, inspect=False, **overrides):
+        inputs = {**self.settings, **self.private}
+        if inspect:
+            inputs.update({k: "" for k in self.private})
+            inputs["OPERATION"] = standby.INSPECT
+        with patch.dict(os.environ, {**inputs, **overrides}):
+            standby.run(self.root)
+
+    def cli(self, *args):
+        self.assertEqual(args[:2], ("deployment", "group"))
+        self.assertFalse(self.private.keys() & os.environ.keys())
+        self.assertEqual(args[args.index("--resource-group") + 1], host.GROUP)
+        operation = args[2]
+        self.calls.append(operation)
+        if operation == "list":
+            rows = self.records.copy()
+            if self.after_list:
+                self.after_list()
+            return rows
+        self.assertIn(operation, ("validate", "what-if", "create"))
+        self.assertEqual(args[args.index("--name") + 1], standby.NAME)
+        self.assertEqual(args[args.index("--mode") + 1], "Incremental")
+        self.assertEqual(args[args.index("--validation-level") + 1], "Provider")
+        self.assertEqual(args[args.index("--template-file") + 1], str(self.model))
+        file = Path(args[args.index("--parameters") + 1].removeprefix("@"))
+        self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
+        with file.open("rb") as stream:
+            self.assertEqual(bindings.read(stream), self.params)
+        self.files.append(file)
+        self.check_private(str(args))
+        if operation == "validate":
+            return self.result
+        if operation == "what-if":
+            return self.preview
+        self.assertIn("--no-prompt", args)
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+        if isinstance(self.create_result, Exception):
+            raise self.create_result
+        return self.create_result
+
+    def check_private(self, text):
+        for marker in [*self.private.values(), "@g.us", "issuer.invalid", "north", "south-2"]:
+            self.assertNotIn(marker, text)
+
+    def test_one_standby_write_and_readback(self):
+        self.invoke()
+        self.assertEqual(self.calls, ["list", "validate", "what-if", "list", "create", "list"])
+        self.assertEqual(self.gate.call_count, 2)
+        self.assertEqual(self.grants.call_count, 2)
+        self.assertTrue(all(not path.exists() for path in self.files))
+        self.assertIn("Direct standby installed", self.log.getvalue())
+        self.check_private(self.log.getvalue())
+
+    def test_read_only_inspection_without_secrets_works_before_and_after(self):
+        self.invoke(inspect=True, DIRECT_DESTINATION_ALIASES="", DIRECT_CONFIGURATION_VERSION="")
+        self.assertIn("NOT INSTALLED", self.log.getvalue())
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+        self.invoke(inspect=True)
+        self.assertIn("Direct standby installed", self.log.getvalue())
+        self.assertEqual(self.calls, ["list", "list", "list"])
+        self.check_private(self.log.getvalue())
+        self.gate.assert_not_called()
+
+    def test_untrusted_operation_or_release_never_reaches_azure(self):
+        for changes in [dict(ATTEMPT="2"), dict(OPERATION="worker"), dict(QUEUE_RUN="trial"),
+                        dict(CHECKED_IMAGE=""), dict(CHECKED_IMAGE=fixture.IMAGE + "0")]:
+            with self.subTest(case=list(changes)), self.assertRaises(RuntimeError):
+                self.invoke(**changes)
+        self.model.write_bytes(b"tampered")
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertFalse(self.calls)
+
+    def test_incomplete_approval_or_bindings_stop_before_provider_validation(self):
+        for changes in [{key: ""} for key in self.private] + [
+                dict(DIRECT_CONFIGURATION_VERSION=""), dict(DIRECT_DESTINATION_ALIASES='["north","North"]'),
+                dict(DIRECT_DESTINATION_GROUPS='{"north":"123@g.us","north":"124@g.us","south-2":"125@g.us"}'),
+                dict(DIRECT_OPERATOR_KEY=self.private["DIRECT_GUARD_KEY"])]:
+            with self.subTest(case=list(changes)), self.assertRaises((RuntimeError, ValueError)):
+                self.invoke(**changes)
+        self.assertEqual(set(self.calls), {"list"})
+        self.check_private(self.log.getvalue())
+
+    def test_prior_attempts_block_new_install_even_on_failure(self):
+        for state in ["Running", "Canceled", "Failed", "Succeeded"]:
+            self.records[:] = [dict(name=standby.NAME.upper(), state=state)]
+            with self.subTest(state=state), self.assertRaises(RuntimeError):
+                self.invoke()
+        self.assertEqual(self.calls, ["list"] * 4)
+
+    def test_no_install_without_current_main_and_detached_unchanged_resolver(self):
+        idle = self.observe.return_value
+        for mock, responses in [
+                (self.gate, [None, RuntimeError("stale branch")]),
+                (self.observe, [(worker.OBSERVER, "ready", "etag")]),
+                (self.observe, [idle, idle, (worker.IDLE, "ready", "drift"), (worker.IDLE, "ready", "drift")]),
+                (self.grants, [False]), (self.grants, [True, False]), (self.component, [True, False])]:
+            with self.subTest(mock=mock._mock_name), self.assertRaises(RuntimeError):
+                mock.side_effect = responses
+                self.invoke()
+            mock.side_effect = None
+            self.assertNotIn("create", self.calls)
+
+    def test_new_deployment_or_changed_file_blocks_submission(self):
+        def changed():
+            if self.files:
+                self.files[0].write_bytes(b"changed")
+        self.after_list = changed
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.after_list = lambda: self.records.append(dict(name=standby.NAME, state="Running"))
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertNotIn("create", self.calls)
+        self.assertTrue(all(not path.exists() for path in self.files))
+
+    def test_reject_extra_resources_changed_destination_and_activation(self):
+        for subject, changes in [
+                (self.preview, dict(changes=self.changes + [dict(changeType="NoChange")])),
+                (self.preview, dict(changes=self.changes + [dict(changeType="Delete")])),
+                (self.preview, dict(diagnostics=["incomplete"])), (self.result, dict(error="denied")),
+                (self.scale, dict(rules=[dict(name="other")])), (self.scale, dict(minReplicas=1)),
+                (self.server["env"][-1], dict(secretRef="destination-0")),
+                (self.supervisor["env"][0], dict(value="worker"))]:
+            with patch.dict(subject, changes), self.subTest(case=list(changes)), self.assertRaises(RuntimeError):
+                self.invoke()
+        self.assertNotIn("create", self.calls)
+        self.assertTrue(all(not path.exists() for path in self.files))
+
+    def test_live_ingress_or_stale_revision_is_never_treated_as_standby(self):
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+        for subject, changes in [
+                (self.config, dict(ingress=dict(external=False))), (self.config, dict(dapr=dict(enabled=True))),
+                (self.props, dict(latestRevisionName="other")), (self.props, dict(provisioningState="Updating")),
+                (self.live_env[2], dict(value="stale-client")), (self.active, dict(replicas=1)),
+                (self.active["template"]["scale"], dict(minReplicas=1)),
+                (self.active["template"]["containers"][0], dict(args=["--eval", "other"])),
+                (self.live_env[-1], dict(secretRef="other"))]:
+            with patch.dict(subject, changes), self.subTest(case=list(changes)), self.assertRaises(RuntimeError):
+                self.invoke(inspect=True)
+        self.assertEqual(set(self.calls), {"list"})
+        self.assertNotIn("Direct standby installed", self.log.getvalue())
+
+    def test_lost_or_uncertain_response_is_never_retried(self):
+        for result in (TimeoutError(), "Failed"):
+            self.calls.clear()
+            self.records.clear()
+            self.create_result = result
+            with self.assertRaises((TimeoutError, RuntimeError)):
+                self.invoke()
+            self.assertTrue(all(not file.exists() for file in self.files))
+            with self.assertRaises(RuntimeError):
+                self.invoke()
+            self.invoke(inspect=True)
+            self.assertEqual(self.calls.count("create"), 1)
+        self.check_private(self.log.getvalue())
+
+    def test_failed_readback_does_not_initiate_a_repair(self):
+        self.active["replicas"] = 1
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertEqual(self.calls.count("create"), 1)
+        self.assertNotIn("Direct standby installed", self.log.getvalue())
