@@ -58,6 +58,33 @@ python3 -B -E -s scripts/ci/check_edge_federation.py compare < "$PRIVATE_BINDING
 
 Exit 0 confirms only the requested operation. For `inventory` this means the metadata was read successfully, even if access is missing. For `compare`, exit 1 means a role or binding needs review. Exit 2 means the check was inconclusive. No local result replaces the protected inspection, workload sign-in, renewal or [data checks](edge-pod.md#verify-test-edge-storage).
 
+### Preview the two TEST Edge bindings
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), AppHost exports a separate [federation template](../../src/Intelliman.AppHost/EdgeFederation.bicep) for the two existing TEST identities. The [credential names](https://learn.microsoft.com/en-us/azure/templates/microsoft.managedidentity/2024-11-30/userassignedidentities/federatedidentitycredentials), parent identities and audience are fixed. The export has no role assignment, Dispatcher credential or application. CI [checks the compiled model](../../scripts/ci/check_federation_model.py) without using Azure.
+
+Use the [AppHost toolchain](apphost.md#toolchain), pinned Linux x64 Bicep 0.49.2, Python 3.11 or later and an administrator signed in to Azure CLI 2.76.0 or later. Supply the approved TEST tenant and subscription privately. `PRIVATE_BINDINGS` points to the same private file used by [the offline check](#check-private-edge-bindings). For a rehearsal use only synthetic subjects under an invalid example issuer. Keep rehearsal inputs out of GitHub settings and deployments.
+
+```sh
+(
+  set -eu
+  umask 077
+  export RESOURCE_GROUP=rg-intelliman-test LOCATION=westus2 AZURE_RESOURCE_PREFIX=intelliman
+  : "${EXPECTED_TENANT:?}" "${EXPECTED_SUBSCRIPTION:?}" "${PRIVATE_BINDINGS:?}"
+  export EXPECTED_TENANT EXPECTED_SUBSCRIPTION
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  dotnet run --project src/Intelliman.AppHost --configuration Release --no-restore -- \
+    --export-azure-model "$dir" --environment TEST --prefix intelliman \
+    --location westus2 --include-edge-federation
+  bicep build "$dir/intelliman-edge-federation.bicep" --no-restore
+  python3 -B -E -s scripts/ci/azure_federation_plan.py "$dir" < "$PRIVATE_BINDINGS"
+)
+```
+
+The [administrator preview](../../scripts/ci/azure_federation_plan.py) requires the pinned template, all six scoped assignments and no existing bindings. It checks inventory before and after two [provider previews](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if). Defaults must propose no changes. Opting in must propose exactly two creates. ARM can return references to [secure parameters](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/parameters#secure-parameters). Each issuer and subject must match its exact reference or the submitted value. Review any partial result, potential change, replacement or other queue access before proceeding. The command cannot apply a change.
+
+An actual deployment requires independent verification of the issuer, both workload subjects and their refresh mechanism, plus authorization to establish trust. Use only the reviewed TEST template in incremental mode, with `provision` set to true and the validated pair passed as the secure object `bindings` through a private parameter file. Do not put values on a command line. The operator must check both subjects even when using the template directly. The two creates can succeed independently. If either outcome is uncertain, inspect deployment history and run `inventory` and `compare` before any further action. Never resubmit to resolve uncertainty. Repeat the [protected inspection](#inspect-access-before-the-first-direct-cutover) and [workload checks](edge-pod.md#project-the-two-azure-identities) before switching.
+
 ### Preview the missing TEST role assignments
 
 Use the [administrator template](../../src/Intelliman.AppHost/DirectAccess.bicep) separately from the worker and identity exports. It has six switches. Each fixes one principal, one built-in role and one resource in the table above. All default to false. It cannot create identities, federation, queues, storage or applications. The [verification job](../../.github/workflows/verify.yml) compiles and checks both environments offline.

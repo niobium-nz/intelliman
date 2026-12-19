@@ -589,6 +589,69 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task TestFederationTargetsOnlyTheTwoExistingEdgeIdentitiesAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-federation-");
+        try
+        {
+            string[] args = ["--export-azure-model", folder.FullName, "--environment", "TEST", "--prefix",
+                "intelliman", "--location", "westus2", "--include-edge-federation"];
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            const string template = "intelliman-edge-federation.bicep";
+            CollectionAssert.AreEquivalent(new[] { template, "model.json" }, folder.GetFiles().Select(f => f.Name).ToArray());
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            Assert.AreEqual("TEST", model.RootElement.GetProperty("environment").GetString());
+            CollectionAssert.AreEqual(new[] { template }, model.RootElement.GetProperty("templates").Deserialize<string[]>());
+            string bicep = await File.ReadAllTextAsync(Path.Combine(folder.FullName, template));
+            StringAssert.Contains(bicep, "param provision bool = false");
+            StringAssert.Contains(bicep.ReplaceLineEndings("\n"), "@secure()\nparam bindings object = {}");
+            Assert.AreEqual(2, Regex.Matches(bicep, @"federatedIdentityCredentials@2024-11-30' = if \(provision\)").Count);
+            Assert.IsFalse(Regex.IsMatch(bicep, "(?m)^(output|module) |dispatcher|roleAssignments|https://"));
+            foreach (string purpose in new[] { "storage", "publisher" })
+            {
+                StringAssert.Contains(bicep, $"name: 'intelliman-edge-{purpose}-test-identity'");
+                StringAssert.Contains(bicep, $"subject: bindings.{purpose}.subject");
+                StringAssert.Contains(bicep, $"issuer: bindings.{purpose}.issuer");
+            }
+
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+            File.Move(Path.Combine(folder.FullName, template), Path.Combine(folder.FullName, "intelliman-edge-federation.json"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void FederationRequiresADedicatedTestExport()
+    {
+        const string flag = "--include-edge-federation";
+        string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2", flag];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([flag]));
+        foreach (string other in new[] { "--include-prod-hosting", "--include-direct-state", "--include-direct-worker",
+            "--include-preprocessor", "--include-test-files", "--include-test-hosting", "--include-test-sender",
+            "--include-edge-identities", "--include-direct-access", flag })
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
+        }
+
+        foreach ((int index, string value) in new[] { (3, "LOCAL"), (3, "PROD"), (5, "other"), (7, "eastus") })
+        {
+            string[] changed = [.. args];
+            changed[index] = value;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+        }
+    }
+
+    [TestMethod]
     public async Task ProdHostingExportIsSeparateFromWorkerAndApplicationStorageAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-prod-hosting-");

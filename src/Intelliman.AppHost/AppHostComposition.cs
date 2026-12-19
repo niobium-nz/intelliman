@@ -72,6 +72,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludeEdgeFederation)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("EdgeFederation.bicep")!);
+            builder.AddBicepTemplateString("intelliman-edge-federation", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeEdgeIdentities)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("EdgeIdentities.bicep")!);
