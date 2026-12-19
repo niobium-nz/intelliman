@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
+    <EmbeddedResource Include="ProdHosting.bicep" LogicalName="ProdHosting.bicep" />
     <EmbeddedResource Include="DirectAccess.bicep" LogicalName="DirectAccess.bicep" />
     <EmbeddedResource Include="EdgeIdentities.bicep" LogicalName="EdgeIdentities.bicep" />
     <EmbeddedResource Include="DirectState.bicep" LogicalName="DirectState.bicep" />

@@ -19,10 +19,22 @@ for stage in TEST PROD; do
     bicep build "$file" --no-restore
   done
 done
+dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+  --export-azure-model "$root/hosting" --environment PROD \
+  --prefix intelliman --location westus2 --include-prod-hosting
+bicep build "$root/hosting/intelliman-prod-hosting.bicep" --no-restore
 python3 -I -B scripts/ci/check_direct_model.py "$root"
 ```
 
 The export rejects the preprocessing and PoC switches. Each environment gets its own Basic namespace and `dispatchpostcommand` definition, private media container, scoped Dapr component and supervisor bundle. Use the compiled deployment definitions for inspection. The script checks the generated resources and the exact embedded supervisor bytes. It does not apply them.
+
+## Review the production hosting model
+
+The separate [hosting template](../../src/Intelliman.AppHost/ProdHosting.bicep) defines the prerequisites for a new production installation. Use `--include-prod-hosting` alone with PROD in a new empty directory. The export contains the template and a scope manifest. It has no workload, queue, data grant, federation, deployment identity or application settings. The existing TEST environment, Dispatcher identity and linked sender storage stay in place.
+
+All five resources are conditional on `provision`, which defaults to false. The model pairs the Consumption environment and Dispatcher identity with the names referenced by the production worker. The dedicated `intellimansendprod` account holds one 1 GiB SMB share called `sender`. The environment exposes it as `direct-sender-prod`. Only the [Azure Files registration](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-07-01/managedenvironments/storages) consumes the shared key. The [conditional lookup](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/conditional-resource-deployment) stays inside Resource Manager with no key parameter or output. The media account remains separate.
+
+The offline check compares the compiled names and mount with the production worker. It checks resource conditions, the storage policy and the key expression. A clean export does not establish name availability, access, mount readiness or approval to deploy. Before any production change, confirm the isolated scope, existing resources and sender storage privately. Preserve existing data. Use a separately reviewed incremental deployment plan and stop on any unexpected replacement or removal.
 
 ## Check one release image
 
@@ -44,7 +56,7 @@ Confirm the subscription, resource group, environment and service identities aga
 | Server image | Supply only the reviewed 64-character lowercase SHA-256 digest from the verified image record. Promotion keeps the tested digest. |
 | Sender settings | Supply a unique configuration version, ordered logical destination aliases and a private object keyed by those aliases. Only administrator-approved groups belong in the map. Use secret inputs for destination addresses, a dedicated supervisor key and a separate operator key. Never log deployment inputs or share raw deployment history. |
 
-TEST uses the existing `im102-sender` registration. Leave it and the original NOWEB data in place. The PROD model expects a separate `direct-sender-prod` registration on the PROD environment. Provision and verify that binding as part of the production infrastructure bootstrap before applying the worker. No production resources have been verified by the TEST checks.
+TEST uses the existing `im102-sender` registration. Leave it and the original NOWEB data in place. The PROD model expects a [separate sender registration](#review-the-production-hosting-model) on the PROD environment. Provision and verify that binding as part of the production infrastructure bootstrap before applying the worker. No production resources have been verified by the TEST checks.
 
 The worker template only references the environment mount. It never requests storage account keys, creates a second registration or changes the share. Reconcile the dedicated sender storage, environment, identity, quota and grants independently. The model references existing resources and does not create role assignments. The initial operator bootstrap is separate. An existing account must never be paired again as a deployment step.
 

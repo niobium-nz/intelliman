@@ -1,4 +1,4 @@
-"""IM-111. Inspect the two local Bicep exports without a deployment or credentials."""
+"""IM-111. Inspect the Direct Bicep exports without a deployment or credentials."""
 import json
 import sys
 from pathlib import Path
@@ -7,6 +7,49 @@ from pathlib import Path
 def require(matched, stage):
     if not matched:
         raise ValueError(f"Direct model rejected at {stage}")
+
+
+def check_hosting(model, worker):
+    """Check the compiled PROD prerequisites against the separately compiled worker."""
+    require(model["parameters"] == {"provision": {"type": "bool", "defaultValue": False}}
+            and not model.get("outputs") and model["variables"] == {"location": "westus2"}, "hosting defaults")
+    resources = model["resources"]
+    require(len(resources) == 5 and all(r["condition"] == "[parameters('provision')]" for r in resources),
+            "hosting opt-in")
+    env, identity, files, share, mount = resources
+    names = worker["resources"]
+    require(worker["variables"]["stage"] == "PROD"
+            and worker["variables"]["suffix"] == "[toLower(variables('stage'))]", "worker stage")
+    for key, resource, expected in (("environment", env, "intelliman-aca-{0}"),
+                                    ("identity", identity, "intelliman-dispatcher-{0}-identity")):
+        ref = names[key]
+        require(ref["existing"] is True and ref["type"] == resource["type"]
+                and ref["name"] == f"[format('{expected}', variables('suffix'))]"
+                and resource["name"] == expected.format("prod"), "worker " + key)
+    require(all(r["location"] == "[variables('location')]" for r in (env, identity, files))
+            and env["type"] == "Microsoft.App/managedEnvironments"
+            and env["properties"] == {"appLogsConfiguration": {}, "workloadProfiles": [
+                {"name": "Consumption", "workloadProfileType": "Consumption"}]}
+            and identity["type"] == "Microsoft.ManagedIdentity/userAssignedIdentities", "private hosting")
+    account = "intellimansendprod"
+    require(files["type"] == "Microsoft.Storage/storageAccounts" and files["name"] == account
+            and files["kind"] == "StorageV2" and files["sku"]["name"] == "Standard_LRS"
+            and files["properties"] == {"allowSharedKeyAccess": True, "allowBlobPublicAccess": False,
+                                        "allowCrossTenantReplication": False, "minimumTlsVersion": "TLS1_2",
+                                        "supportsHttpsTrafficOnly": True}, "dedicated sender account")
+    require(share["type"] == files["type"] + "/fileServices/shares"
+            and share["name"] == "[format('{0}/{1}/{2}', 'intellimansendprod', 'default', 'sender')]"
+            and share["properties"] == {"enabledProtocols": "SMB", "shareQuota": 1,
+                                        "accessTier": "TransactionOptimized"}, "sender share")
+    binding = names["sender"]["properties"]["template"]["volumes"][0]["storageName"]
+    key = "[if(parameters('provision'), listKeys(resourceId('Microsoft.Storage/storageAccounts', " \
+          "'intellimansendprod'), '2024-01-01').keys[0].value, '')]"
+    require(mount["type"] == "Microsoft.App/managedEnvironments/storages" and binding == "direct-sender-prod"
+            and names["mount"]["name"] == "[format('{0}/{1}', format('intelliman-aca-{0}', variables('suffix')), 'direct-sender-prod')]"
+            and mount["name"] == "[format('{0}/{1}', 'intelliman-aca-prod', 'direct-sender-prod')]"
+            and mount["properties"] == {"azureFile": {"accessMode": "ReadWrite", "accountName": account,
+                                                       "accountKey": key, "shareName": "sender"}}
+            and json.dumps(model).lower().count("listkeys(") == 1, "sender registration")
 
 
 def check(root, stage):
@@ -77,3 +120,6 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     require(check(folder, "TEST") == check(folder, "PROD"), "supervisor parity")
     print("Both private Direct models passed offline verification.")
+    check_hosting(json.loads((folder / "hosting/intelliman-prod-hosting.json").read_bytes()),
+                  json.loads((folder / "PROD/intelliman-direct.json").read_bytes()))
+    print("PASS - PROD hosting defaults off and matches the private Dispatcher model.")

@@ -11,6 +11,7 @@ namespace Intelliman.AppHost;
 
 internal static class AppHostComposition
 {
+    private const string ProductionSenderMount = "direct-sender-prod";
     internal const string DispatchQueue = "dispatchpostcommand";
     internal const string PreprocessQueue = "preprocesspostcommand";
     internal const string MediaContainer = "intelliman-media";
@@ -50,6 +51,14 @@ internal static class AppHostComposition
     private static void AddAzureModel(IDistributedApplicationBuilder builder, AppHostOptions options)
     {
         string environmentSuffix = options.Environment.ToLowerInvariant();
+
+        if (options.IncludeProdHosting)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("ProdHosting.bicep")!);
+            builder.AddBicepTemplateString("intelliman-prod-hosting", template.ReadToEnd()
+                .Replace("__SENDER_MOUNT__", ProductionSenderMount, StringComparison.Ordinal));
+            return;
+        }
 
         if (options.IncludeDirectAccess)
         {
@@ -133,7 +142,7 @@ internal static class AppHostComposition
         if (options.IncludeDirectWorker)
         {
             using StreamReader worker = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectWorker.bicep")!);
-            string mount = options.Environment == "TEST" ? "im102-sender" : "direct-sender-prod";
+            string mount = options.Environment == "TEST" ? "im102-sender" : ProductionSenderMount;
             string template = worker.ReadToEnd()
                 .Replace("__STAGE__", options.Environment, StringComparison.Ordinal)
                 .Replace("__SENDER_MOUNT__", mount, StringComparison.Ordinal);
