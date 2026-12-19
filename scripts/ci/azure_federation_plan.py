@@ -25,18 +25,22 @@ def check_changes(result, scope, bindings):
     require(result.get("status") == "Succeeded" and not result.get("error")
             and not result.get("potentialChanges") and not result.get("diagnostics")
             and isinstance(result.get("changes"), list), "Incomplete federation preview.")
+    parents = access.identity_paths(scope)
+    credentials = tuple(p.lower() + "/federatedidentitycredentials/" for p in parents.values())
     remaining = {}
     for purpose in bindings:
-        parent = access.identity_paths(scope)[purpose]
+        parent = parents[purpose]
         name = parent.split("/")[-1].removesuffix("-identity")
         path = f"{parent}/federatedIdentityCredentials/{name}"
         remaining[path.lower()] = (purpose, name)
     for item in result["changes"]:
         require(not item.get("unsupportedReason"), "Unsupported preview entry.")
+        path = item["resourceId"].lower()
         if item["changeType"] == "Ignore":
+            # Ignore denotes an existing resource. Our three inventories were empty.
+            require(path and not path.startswith(credentials), "Credential inventory disagrees with preview.")
             continue
         require(item["changeType"] == "Create" and item.get("before") is None, "Unexpected change.")
-        path = item["resourceId"].lower()
         require(path in remaining, "Unexpected or repeated credential.")
         purpose, name = remaining.pop(path)
         after = item["after"]
@@ -53,16 +57,20 @@ def check_changes(result, scope, bindings):
 
 
 def preview(directory, bindings):
-    host.template(directory, model.TEST)
-    scope = host.checked_scope()
-    before = inventory(scope)
-    for selected in ({}, bindings):
-        with TemporaryDirectory() as folder:
+    source = Path(host.template(directory, model.TEST))
+    with TemporaryDirectory() as folder:
+        # Never hand the CLI a caller-controlled path after checking its contents.
+        private = Path(folder)
+        (private / source.name).write_bytes(source.read_bytes())
+        host.template(private, model.TEST)
+        scope = host.checked_scope()
+        before = inventory(scope)
+        for selected in ({}, bindings):
             args = ["--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--resource-group", host.GROUP,
                     "--name", "intelliman-test-edge-federation", "--mode", "Incremental",
-                    "--validation-level", "Provider", "--template-file", host.template(directory, model.TEST)]
+                    "--validation-level", "Provider", "--template-file", host.template(private, model.TEST)]
             if selected:
-                path = Path(folder) / "parameters.json"
+                path = private / "parameters.json"
                 with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
                     json.dump({"provision": {"value": True}, "bindings": {"value": selected}}, file)
                 args += ["--parameters", "@" + str(path)]
