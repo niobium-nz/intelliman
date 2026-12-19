@@ -78,7 +78,7 @@ Confirm that the containers are stopped. A timeout or error can leave partial st
 
 ## Native staging verification
 
-The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises the shipping staging command on a disposable Linux amd64 GitHub runner. It runs on changes to the staging code, tests or workflow on feature branches and main. A manual run checks the pinned [TEST candidate](https://github.com/niobium-nz/intelliman/actions/runs/50388339594) again. The [inspection script](../../scripts/ci/native_edge.py) records the release digest and configuration IDs. Update those pins together after verifying the next public image.
+The [Edge staging workflow](../../.github/workflows/edge-staging.yml) exercises the shipping staging command on a disposable Linux amd64 GitHub runner. It runs on changes to the staging code, tests or workflow on feature branches and main. A manual run checks the pinned [TEST candidate](https://github.com/niobium-nz/intelliman/actions/runs/50478798206) again. The [inspection script](../../scripts/ci/native_edge.py) records the release digest and configuration IDs. Update those pins together after verifying the next public image.
 
 The first step requires a GitHub-hosted runner before checkout or installation. The runner builds [Podman 6.2.1](https://github.com/podman-container-tools/podman/tree/3471162efb28760529d852706c493c29245def6d) using the upstream vendored dependencies. It installs the binary at the packaged Podman path on the disposable VM, leaves the host security policy in force and runs all Podman commands as the unprivileged runner. Keep the `nocreate` protection on the reader volume. A missing volume must stop staging before any attempt to use new authentication storage.
 
@@ -90,7 +90,7 @@ The second phase builds separate TEST pods with Podman networking set to `none`.
 
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version and an empty session list. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
-3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable because the empty runtime has no session.
+3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable because the empty runtime has no session. In each, run the [private status command](reader-capture.md#control-an-existing-reader-session) inside Server and require `Missing`. Confirm WAHA still has no sessions. The rehearsal never requests a session change.
 4. Replace the two synthetic files independently. Confirm both processes can read each new marker and neither can write its file. This verifies file visibility during rotation. It does not test token exchange or SDK cache refresh.
 5. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
 

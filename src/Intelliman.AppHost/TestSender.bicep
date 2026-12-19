@@ -11,10 +11,10 @@ param mode string = 'observer'
 param queueRun string = ''
 
 var deliveryTrial = mode == 'delivery'
-// IM-106 #12. Protected main c313316, verified anonymous Docker Hub pull in 50351185017.
+// IM-106 #12. Protected main 21558da, verified anonymous Docker Hub pull in 50478798206.
 var adapter = mode == 'adapter'
 var adapterScript = loadTextContent('sender-adapter.cjs')
-var adapterServer = 'docker.io/niobiumnz/intelliman@sha256:900a96bb836aed94e1d2f897c35fd9e2db15027f796f3fb5c9cdde0cf1cb5307'
+var adapterServer = 'docker.io/niobiumnz/intelliman@sha256:6f6232ebb098ee485eb08822a832bf9daedd984639d97f677dd153e3cc5ad0b1'
 var consent = mode == 'consent'
 var direct = mode == 'direct'
 var queue = consent || direct
