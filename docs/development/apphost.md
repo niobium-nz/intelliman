@@ -271,7 +271,7 @@ The operator used the original Sender A phone independently of Reader B. Keep QR
 
 ### Verify the published WAHA client with Sender A
 
-[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses the [published image from protected main 21558da](https://github.com/niobium-nz/intelliman/actions/runs/50478798206) with Niobium.WhatsApp.Waha 5.0.104 and its [separate supervisor](../../scripts/poc/sender-adapter.cjs). The image passed an anonymous pull by digest. The [AppHost template](../../src/Intelliman.AppHost/TestSender.bicep) still defaults to the observer.
+[IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12) uses the [published image from protected main a176b1a](https://github.com/niobium-nz/intelliman/actions/runs/50485661620) with Niobium.WhatsApp.Waha 5.0.104 and its [separate supervisor](../../scripts/poc/sender-adapter.cjs). The image passed an anonymous pull by digest. The [AppHost template](../../src/Intelliman.AppHost/TestSender.bicep) still defaults to the observer.
 
 1. Keep Reader B paused and the operator page closed. [Inspect replicas](#check-sender-a-replicas-without-waking-the-app). Require the destination resolver at zero. Keep the queue run blank for every operation below.
 2. Run `prepare-adapter-sender` once in [Azure TEST services](../../.github/workflows/azure-test-services.yml) on protected main. It rechecks the source, storage and idle revision before patching the containers. It uses the pinned image and script, checks anonymous denials and verifies the sign-in challenge. It neither submits a post nor enables a queue subscriber.

@@ -147,6 +147,8 @@ public sealed class AppHostModelTests
             string adapter = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-adapter.cjs"));
             StringAssert.Contains(adapter, "const queueAccess = adapterTrial;");
             StringAssert.Contains(adapter, "adapter-reserve");
+            StringAssert.Contains(adapter, "const previewMs = 10 * 60 * 1000;");
+            StringAssert.Contains(adapter, "body.previewMs !== previewMs");
             StringAssert.Contains(adapter, "im106-client-v1");
             Assert.IsFalse(adapter.Contains("f02-v1") || adapter.Contains("INTELLIMAN_QUEUE_RUN"));
             string trial = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-trial.cjs"));
