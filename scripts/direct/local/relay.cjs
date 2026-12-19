@@ -206,6 +206,11 @@ async function dispatch(cycle, sessionFiles) {
 
 async function check() {
     assert.equal(process.getuid(), 1654);
+    stage = 'Edge sign-in';
+    assert.equal(await test('SignIn').done, 0);
+    assert.equal(fs.readFileSync('/tmp/exchange.done', 'utf8'), '1');
+    console.log('PASS Edge SDK used each TEST assertion and scope once against the isolated identity fixture');
+
     stage = 'Edge storage';
     // The standalone tool must stop before accessing Azure without a projected identity.
     assert.equal(await start('/usr/bin/dotnet', [

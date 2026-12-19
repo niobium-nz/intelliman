@@ -291,6 +291,84 @@ internal static class RelayLab
 
 public sealed partial class ReaderCaptureTests
 {
+    // The real Azure.Identity library reads the temporary file and builds the token request.
+    // The innermost handler is a fixture with no network transport.
+    private sealed class ExchangeFixture(Guid tenant, Guid client, string scope, string assertion, bool declined)
+        : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        public bool Matched { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            string data = await request.Content!.ReadAsStringAsync(token);
+            var form = data.Split('&').Select(part => part.Split('=', 2))
+                .ToDictionary(parts => WebUtility.UrlDecode(parts[0]), parts => WebUtility.UrlDecode(parts[1]));
+            Matched = request.Method == HttpMethod.Post
+                && request.RequestUri?.GetLeftPart(UriPartial.Path) == $"https://login.microsoftonline.com/{tenant:D}/oauth2/v2.0/token"
+                && form["client_id"] == client.ToString("D") && form["client_assertion"] == assertion
+                && form["scope"] == scope && form["grant_type"] == "client_credentials"
+                && form["client_assertion_type"] == "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                && !form.ContainsKey("client_secret");
+            return declined
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_client" }) }
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { token_type = "Bearer", expires_in = 3600, access_token = "synthetic" }),
+                };
+        }
+    }
+
+    [TestMethod]
+    public async Task IsolatedRelaySignIn()
+    {
+        RelayLab.RequireIsolation();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        foreach (var (role, scope) in new[] { ("storage", "https://storage.azure.com/.default"),
+                                              ("publisher", "https://servicebus.azure.net/.default") })
+        {
+            Guid tenant = Guid.NewGuid();
+            Guid client = Guid.NewGuid();
+            long clock = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (string invalid in new[]
+            {
+                $"{clock - 60}\n{clock}\na.b.c",
+                $"{clock + 60}\n{clock + 120}\na.b.c",
+                $"{clock}\n{clock + 60}\na.b.c\nextra",
+                $"{clock}\n{clock + 60}\na.b.{new string('x', 32765)}",
+            })
+            {
+                using var input = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(
+                    $"{tenant:D}\n{client:D}\n{invalid}"));
+                using var fixture = new ExchangeFixture(tenant, client, scope, "a.b.c", false);
+                await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                    EdgeStorageCheck.EdgeSignIn.CheckAsync(role, input, fixture, deadline.Token));
+                Assert.AreEqual(0, fixture.Calls);
+            }
+            foreach (bool declined in new[] { false, true })
+            {
+                string assertion = $"opaque.{Guid.NewGuid():N}.fixture";
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                using var input = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(
+                    $"{tenant:D}\n{client:D}\n{now - 1}\n{now + 60}\n{assertion}"));
+                using var fixture = new ExchangeFixture(tenant, client, scope, assertion, declined);
+                Task Exchange() => EdgeStorageCheck.EdgeSignIn.CheckAsync(role, input, fixture, deadline.Token);
+                if (declined)
+                {
+                    await Assert.ThrowsAsync<Azure.Identity.AuthenticationFailedException>(Exchange);
+                }
+                else
+                {
+                    await Exchange();
+                }
+                Assert.AreEqual(1, fixture.Calls);
+                Assert.IsTrue(fixture.Matched);
+            }
+        }
+        File.WriteAllText("/tmp/exchange.done", "1");
+    }
+
     [TestMethod]
     public async Task IsolatedRelayStorage()
     {

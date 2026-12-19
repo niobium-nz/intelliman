@@ -17,6 +17,18 @@ internal static class Program
         StorageCheck? check = null;
         try
         {
+            if (args is ["TEST", "sign-in", "storage" or "publisher"] && Console.IsInputRedirected)
+            {
+                using CancellationTokenSource signInDeadline = new(TimeSpan.FromSeconds(45));
+                using var handler = new HttpClientHandler
+                {
+                    UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
+                };
+                await EdgeSignIn.CheckAsync(args[2], Console.OpenStandardInput(), handler, signInDeadline.Token);
+                Console.WriteLine("TEST " + args[2] + " sign-in verified");
+                return 0;
+            }
+
             if (args is not ["TEST", "verify" or "inspect", string run]
                 || !Guid.TryParseExact(run, "N", out Guid id) || id.Version != 4 || id.Variant is < 8 or > 11
                 || !OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("AZURE_FEDERATED_TOKEN_FILE") != Token
