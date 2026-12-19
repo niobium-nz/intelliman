@@ -10,7 +10,7 @@ Read this with the [architecture](../01_Architecture.md), [implementation design
 
 On 18 December 2026 UTC, [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) reached the [table bootstrap](apphost.md#direct-application-tables) step on [c6a242c](https://github.com/niobium-nz/intelliman/commit/c6a242c71ced7a9a2e35405f660094a6f5a398d5). [Validation](https://github.com/niobium-nz/intelliman/actions/runs/50383339705) identified only two missing tables. [One incremental deployment](https://github.com/niobium-nz/intelliman/actions/runs/50383621784) created `SourceObservations` and `FacebookPollProgress`. An [independent check](https://github.com/niobium-nz/intelliman/actions/runs/50384371425) verified both under the existing storage account.
 
-Before enabling [Edge](edge-pod.md) or the [private worker](direct-worker.md), verify the actual identities and data access. Management reads found the Dispatcher's queue receiver assignment but no direct or inherited assignment for that identity at the private media container. The table deployment did not change role assignments. The deployed PoC sender keeps its own pinned configuration until an explicit switch.
+Before enabling [Edge](edge-pod.md) or the [private worker](direct-worker.md), verify the actual identities and data access. The [19 December TEST inspection](https://github.com/niobium-nz/intelliman/actions/runs/50534434931/job/155928009499) confirmed all six scoped assignments, including Dispatcher media read access. The two Edge trusts and overlapping queue access still require attention. The deployed PoC sender keeps its own pinned configuration until an explicit switch.
 
 ### Inspect access before the first Direct cutover
 
@@ -37,6 +37,26 @@ A successful inspection reports either `MATCHED` or `BLOCKED` in the summary and
 This comparison covers named principals and the [visible role assignments](https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-resource-group?view=rest-authorization-2022-04-01) in and above the TEST group. It does not calculate effective access through group membership, custom roles or deny assignments. Verify actual workload sign-in, refresh, scoped data operations and delivery separately. No inspection authorizes a cutover or a live post.
 
 On 19 December 2026 UTC the [TEST inventory](https://github.com/niobium-nz/intelliman/actions/runs/50487110170) reported **BLOCKED**. Dispatcher receive matched. Edge federation, queue publishing, the two Table grants, Edge media writes, Dispatcher media reads and the check for additional bus roles did not pass. Both snapshots found the attached resolver at zero, both PoC consumers stopped and both queues empty. Recheck the live assignments before a cutover.
+
+At 20:14 UTC on 19 December the [next inspection](https://github.com/niobium-nz/intelliman/actions/runs/50534434931) matched all six assignments. The administrator preview identified exactly five creates. One incremental deployment applied only those five. Individual readbacks confirmed each resource, principal and role. The existing queue receiver remained in place. A second preview proposed no changes. Both queues remained empty and the resolver stayed at zero. The two federation checks and the check for other queue access still failed. Leave the original resolver attached.
+
+### Check private Edge bindings
+
+Before setting `EDGE_FEDERATION`, use the [local check](../../scripts/ci/check_edge_federation.py) with the same two issuer and subject pairs described above. Keep the file private and outside the repository. Use the reviewed TEST issuer and workload subjects from the host administrator. Never supply assertions, bearer tokens, client secrets or a destination file. The command has no write operation.
+
+1. Use `validate` offline. This checks the JSON structure and the [Microsoft Entra limits](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity) for issuer and subject. Preserve the original spelling, case and trailing slash. Successful validation cannot establish who controls the issuer.
+2. Use `inventory` with the signed-in operator to check existing TEST identities without a settings file. For both Azure commands, set `EXPECTED_TENANT`, `EXPECTED_SUBSCRIPTION`, `RESOURCE_GROUP`, `LOCATION` and `AZURE_RESOURCE_PREFIX` as in the [role preview](#preview-the-missing-test-role-assignments).
+3. Use `compare` before and after a separately authorized identity change. Only Azure management metadata is read. The issuer receives no request. The command compares principal IDs, client IDs and federation records before and after reading role assignments.
+
+```sh
+python3 -B -E -s scripts/ci/check_edge_federation.py validate < "$PRIVATE_BINDINGS"
+python3 -B -E -s scripts/ci/check_edge_federation.py inventory
+python3 -B -E -s scripts/ci/check_edge_federation.py compare < "$PRIVATE_BINDINGS"
+```
+
+`ABSENT` identifies a missing binding. `UNVERIFIED` means there is one binding with no private comparison. For `MULTIPLE`, `MISMATCH` or an unexpected Dispatcher binding, inspect existing access privately. Do not replace or delete a credential on the strength of this check.
+
+Exit 0 confirms only the requested operation. For `inventory` this means the metadata was read successfully, even if access is missing. For `compare`, exit 1 means a role or binding needs review. Exit 2 means the check was inconclusive. No local result replaces the protected inspection, workload sign-in, renewal or [data checks](edge-pod.md#verify-test-edge-storage).
 
 ### Preview the missing TEST role assignments
 
