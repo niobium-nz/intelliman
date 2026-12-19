@@ -545,15 +545,61 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
-    public void EdgeIdentitiesRequireDedicatedExport()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task DirectAccessIsIsolatedAndDefaultsToNoAssignmentsAsync(string stage)
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-access-");
+        try
+        {
+            string[] args = ["--export-azure-model", folder.FullName, "--environment", stage, "--prefix",
+                "intelliman", "--location", "westus2", "--include-direct-access"];
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+
+            const string template = "intelliman-direct-access.bicep";
+            CollectionAssert.AreEquivalent(new[] { template, "model.json" }, folder.GetFiles().Select(f => f.Name).ToArray());
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            Assert.AreEqual(stage, model.RootElement.GetProperty("environment").GetString());
+            CollectionAssert.AreEqual(new[] { template }, model.RootElement.GetProperty("templates").Deserialize<string[]>());
+
+            string bicep = await File.ReadAllTextAsync(Path.Combine(folder.FullName, template));
+            Assert.AreEqual(6, Regex.Matches(bicep, "(?m)^param ").Count);
+            Assert.AreEqual(6, Regex.Matches(bicep, @"(?m)^param \w+ bool = false\r?$").Count);
+            Assert.AreEqual(6, Regex.Matches(bicep, @"roleAssignments@2022-04-01' = if \(").Count);
+            Assert.AreEqual(6, Regex.Matches(bicep, "principalType: 'ServicePrincipal'").Count);
+            Assert.IsFalse(Regex.IsMatch(bicep, "(?m)^(output|module) |__|federatedIdentityCredentials"));
+            foreach (string name in new[] { "dispatchpostcommand", "intelliman-media", SourceObservation.Table,
+                FacebookPollProgress.Table, $"intelliman-sb-{stage.ToLowerInvariant()}", $"intellimanstd{stage.ToLowerInvariant()}" })
+            {
+                StringAssert.Contains(bicep, $"name: '{name}'");
+            }
+
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+            File.Move(Path.Combine(folder.FullName, template), Path.Combine(folder.FullName, "intelliman-direct-access.json"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("--include-edge-identities", "--include-direct-access")]
+    [DataRow("--include-direct-access", "--include-edge-identities")]
+    public void AccessAndIdentitiesRequireDedicatedExport(string option, string conflict)
     {
         string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
-            "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2", "--include-edge-identities"];
-        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-edge-identities"]));
-        foreach (string option in new[] { "--include-direct-state", "--include-direct-worker", "--include-preprocessor",
+            "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2", option];
+        Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([option]));
+        foreach (string other in new[] { conflict, "--include-direct-state", "--include-direct-worker", "--include-preprocessor",
             "--include-test-files", "--include-test-hosting", "--include-test-sender" })
         {
-            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, option]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
         }
 
         foreach ((int index, string value) in new[] { (3, "LOCAL"), (5, "other"), (7, "eastus") })

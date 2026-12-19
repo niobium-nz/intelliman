@@ -8,11 +8,12 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+import azure_access_plan as plan
 import azure_direct_access as access
 from azure_direct_access import activation, edge, host, sender, state, worker
 
 
-class DirectAccessTests(unittest.TestCase):
+class DirectAccessFixture(unittest.TestCase):
     def setUp(self):
         enter = self.enterContext
         self.log = enter(redirect_stdout(StringIO()))
@@ -81,6 +82,8 @@ class DirectAccessTests(unittest.TestCase):
         self.assertEqual(version, edge.VERSION)
         return self.federation[path.removesuffix("/federatedIdentityCredentials")]
 
+
+class DirectAccessTests(DirectAccessFixture):
     def test_matches_exact_bindings_without_revealing_values(self):
         self.assertTrue(access.inspect())
         self.cli.assert_called_once_with("role", "assignment", "list", "--scope", self.group, "--include-inherited",
@@ -243,3 +246,126 @@ class DirectAccessTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 access.inspect()
             call.return_value = old
+
+
+class AccessPlanTests(DirectAccessFixture):
+    def setUp(self):
+        super().setUp()
+        self.owners = dict(zip(("storage", "publisher", "dispatcher"), self.principals))
+        self.grants = access.grants(self.scope)
+        self.template = self.enterContext(patch.object(host, "template", return_value="pinned.json"))
+        self.requests = []
+        self.actor = "user"
+        self.creates = [self.create(row["properties"]) for row in self.roles]
+        self.cli.side_effect = self.execute
+
+    def create(self, grant):
+        name = str(uuid4())
+        kind = "Microsoft.Authorization/roleAssignments"
+        resource = f"{grant['scope']}/providers/{kind}/{name}"
+        index = self.principals.index(grant["principalId"])
+        principal = f"[reference('{self.paths[index]}', '2024-11-30').principalId]"
+        props = dict(roleDefinitionId=grant["roleDefinitionId"], principalId=principal)
+        after = dict(id=resource, name=name, resourceGroup=host.GROUP, type=kind, apiVersion="2022-04-01",
+                     properties=props)
+        return dict(resourceId=resource, changeType="Create", before=None, after=after)
+
+    def execute(self, *args):
+        if args == ("account", "show"):
+            return {"user": {"type": self.actor}}
+        if args[:3] == ("role", "assignment", "list"):
+            return self.inherited
+        self.assertEqual(args[:3], ("deployment", "group", "what-if"))
+        for key, value in [("--subscription", self.sub), ("--resource-group", host.GROUP),
+                           ("--validation-level", "Provider"), ("--mode", "Incremental"),
+                           ("--template-file", "pinned.json"), ("--result-format", "FullResourcePayloads")]:
+            self.assertEqual(args[args.index(key) + 1], value)
+        self.requests.append(args)
+        changes = [dict(changeType="Ignore"), dict(changeType="NoChange")]
+        if "--parameters" in args:
+            changes.extend(self.creates)
+        return dict(status="Succeeded", changes=changes)
+
+    def test_what_if_selects_only_missing_grants_and_preserves_bus_blocker(self):
+        self.roles = self.roles[1:2]
+        self.creates.pop(1)
+        self.inherited.append(dict(principalId=str(uuid4()), roleDefinitionId=access.BUS_OWNER))
+        plan.preview("test")
+        self.assertEqual(len(self.requests), 2)
+        self.assertNotIn("--parameters", self.requests[0])
+        params = self.requests[1]
+        self.assertCountEqual(params[params.index("--parameters") + 1:params.index("--no-pretty-print")],
+                              ["edgePublish=true", "edgeMedia=true", "dispatcherMedia=true",
+                               "edgeObservations=true", "edgeProgress=true"])
+        self.template.assert_called_with("test", plan.model.TEST)
+        log = self.log.getvalue()
+        self.assertIn("BLOCKED - additional visible", log)
+        self.assertIn("PRESENT - Dispatcher receive", log)
+        self.assertEqual(log.count("PROPOSED - "), 5)
+        for private in [self.sub, self.tenant, *self.principals, *self.paths, "issuer.invalid"]:
+            self.assertNotIn(private, log)
+
+    def test_complete_inventory_uses_only_empty_defaults(self):
+        plan.preview("test")
+        self.assertEqual(len(self.requests), 1)
+        self.assertNotIn("--parameters", self.requests[0])
+        self.assertEqual(self.log.getvalue().count("PRESENT - "), 6)
+
+    def test_identity_or_grant_drift_invalidates_result(self):
+        original = plan.inventory(self.scope)
+        for changed in [({**original[0], "publisher": str(uuid4())}, original[1]),
+                        (original[0], {**original[1], access.ISOLATED: False})]:
+            with patch.object(plan, "inventory", side_effect=[original, changed]), self.assertRaises(RuntimeError):
+                plan.preview("test")
+        self.assertNotIn("PRESENT", self.log.getvalue())
+
+    def test_reject_workflow_user_excess_access_or_unpinned_model_before_what_if(self):
+        self.actor = "servicePrincipal"
+        with self.assertRaises(RuntimeError):
+            plan.preview("test")
+        self.actor = "user"
+        self.roles.append(self.roles[0])
+        with self.assertRaises(RuntimeError):
+            plan.preview("test")
+        self.template.side_effect = RuntimeError()
+        with self.assertRaises(RuntimeError):
+            plan.preview("test")
+        self.assertFalse(self.requests)
+
+    def check(self, **changes):
+        result = {"status": "Succeeded", "changes": self.creates, **changes}
+        plan.check_changes(result, self.scope, self.owners, self.grants)
+
+    def test_accepts_resolved_and_exact_unresolved_managed_identity(self):
+        self.check()
+        for row, role in zip(self.creates, self.roles, strict=True):
+            row["after"]["properties"].update(principalId=role["properties"]["principalId"],
+                                               principalType="ServicePrincipal")
+        self.check()
+
+    def test_incomplete_or_unexpected_plan_fails(self):
+        for case in [dict(status="Failed"), dict(error="test"), dict(potentialChanges=["unresolved"]),
+                     dict(diagnostics=["incomplete"]), dict(changes=self.creates[1:]),
+                     dict(changes=self.creates * 2), dict(changes=None)]:
+            with self.subTest(case=list(case)), self.assertRaises(RuntimeError):
+                self.check(**case)
+        for kind in ["Create", "Modify", "Delete", "Unsupported", "Deploy"]:
+            with self.subTest(kind=kind), self.assertRaises(RuntimeError):
+                self.check(changes=[*self.creates, {**self.creates[0], "changeType": kind}])
+
+    def test_reject_other_owner_scope_role_or_condition(self):
+        row = self.creates[0]
+        props = row["after"]["properties"]
+        for change in [dict(principalId=self.principals[0]),
+                       dict(principalId=props["principalId"].replace("publisher", "storage")),
+                       dict(principalType="User"), dict(condition="restricted"),
+                       dict(roleDefinitionId=props["roleDefinitionId"].replace(self.sub, str(uuid4()))),
+                       dict(roleDefinitionId=props["roleDefinitionId"].replace(activation.SENDER, access.BUS_OWNER))]:
+            with self.subTest(field=list(change)), patch.dict(props, change), self.assertRaises(RuntimeError):
+                self.check()
+        for target in [self.group, self.scope + host.BUS, self.scope + host.BUS + "/queues/preprocesspostcommand"]:
+            broader = self.create(self.role(1, target, activation.SENDER)["properties"])
+            with patch.dict(row, broader), self.assertRaises(RuntimeError):
+                self.check()
+        with patch.dict(row["after"], id=self.creates[1]["resourceId"]), self.assertRaises(RuntimeError):
+            self.check()

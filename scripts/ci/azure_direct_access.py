@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from typing import NamedTuple
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -22,6 +23,31 @@ BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
 BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
 AUDIENCE = "api://AzureADTokenExchange"
 PURPOSES = ("storage", "publisher")
+ISOLATED = "No other visible built-in bus data grants on dispatch queue"
+RESTRICTED = "Named principals restricted to expected TEST assignments"
+
+
+class Grant(NamedTuple):
+    purpose: str
+    path: str
+    role: str
+    label: str
+
+
+def grants(scope):
+    """The six fixed AppHost switches, shared by inspection and administrator preview."""
+    media = scope + host.STORAGE + "/blobServices/default/containers/intelliman-media"
+    tables = scope + host.STORAGE + "/tableServices/default/tables/"
+    observations, progress = state.TABLES
+    queue = scope + preview.QUEUE
+    return {
+        "edgePublish": Grant("publisher", queue, activation.SENDER, "Edge publish on dispatch queue"),
+        "dispatcherReceive": Grant("dispatcher", queue, activation.RECEIVER, "Dispatcher receive on dispatch queue"),
+        "dispatcherMedia": Grant("dispatcher", media, activation.BLOB_READER, "Dispatcher read on private media"),
+        "edgeMedia": Grant("storage", media, BLOB_WRITER, "Edge write on private media"),
+        "edgeObservations": Grant("storage", tables + observations, TABLE_WRITER, f"Edge access on {observations}"),
+        "edgeProgress": Grant("storage", tables + progress, TABLE_WRITER, f"Edge access on {progress}"),
+    }
 
 
 def expected_trust(raw):
@@ -41,12 +67,16 @@ def expected_trust(raw):
     return settings
 
 
+def identity_paths(scope):
+    paths = {purpose: f"{scope}{edge.TYPE}/{name}" for purpose, name in zip(PURPOSES, edge.NAMES, strict=True)}
+    paths["dispatcher"] = scope + host.hosting_ids("Dispatcher")[2]
+    return paths
+
+
 def identities(scope, expected):
     owners, trust, seen = {}, {}, set()
-    targets = dict(zip(PURPOSES, edge.NAMES, strict=True))
-    targets["dispatcher"] = host.hosting_ids("Dispatcher")[2].split("/")[-1]
-    for purpose, name in targets.items():
-        path = f"{scope}{edge.TYPE}/{name}"
+    for purpose, path in identity_paths(scope).items():
+        name = path.split("/")[-1]
         item = host.read_resource(path, edge.VERSION)
         props = item["properties"]
         require(item["type"].lower() == edge.TYPE.lower() and item["name"] == name
@@ -76,17 +106,8 @@ def assignments(scope, owners):
     # at the group separately. Neither read requires Graph, names or data-plane tokens.
     group = scope.removesuffix("/providers/")
     prefix = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}/providers/Microsoft.Authorization/roleDefinitions/"
-    media = (scope + host.STORAGE + "/blobServices/default/containers/intelliman-media").lower()
     queue = (scope + preview.QUEUE).lower()
-    required = {
-        (owners["publisher"], queue, activation.SENDER): "Edge publish on dispatch queue",
-        (owners["dispatcher"], queue, activation.RECEIVER): "Dispatcher receive on dispatch queue",
-        (owners["dispatcher"], media, activation.BLOB_READER): "Dispatcher read on private media",
-        (owners["storage"], media, BLOB_WRITER): "Edge write on private media",
-    }
-    for table in state.TABLES:
-        path = (scope + host.STORAGE + "/tableServices/default/tables/" + table).lower()
-        required[owners["storage"], path, TABLE_WRITER] = f"Edge access on {table}"
+    required = {(owners[g.purpose], g.path.lower(), g.role): g.label for g in grants(scope).values()}
 
     inherited = host.az("role", "assignment", "list", "--scope", group, "--include-inherited",
                         "--fill-principal-name", "false", "--fill-role-definition-name", "false")
@@ -112,8 +133,7 @@ def assignments(scope, owners):
             continue
         seen.add(key)
     return {**{label: key in seen for key, label in required.items()},
-            "No other visible built-in bus data grants on dispatch queue": isolated,
-            "Named principals restricted to expected TEST assignments": restricted}
+            ISOLATED: isolated, RESTRICTED: restricted}
 
 
 def observe_resolver(scope, domain, identity):

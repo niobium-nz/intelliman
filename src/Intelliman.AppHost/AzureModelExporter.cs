@@ -37,18 +37,20 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
-        if (options.IncludeEdgeIdentities)
+        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess)
         {
-            var identities = new
+            var modelInfo = new
             {
-                Scope = "Edge storage and publisher identities only. No issuer trust or data permissions.",
+                Scope = options.IncludeDirectAccess
+                    ? "Opt-in data assignments only. All disabled by default. No issuer trust or workload changes."
+                    : "Edge storage and publisher identities only. No issuer trust or data permissions.",
                 options.Environment,
                 options.Prefix,
                 AzureLocation = options.Location,
                 Templates = templates.Select(template => template.FileName).ToArray()
             };
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "model.json"),
-                JsonSerializer.Serialize(identities, SerializerOptions));
+                JsonSerializer.Serialize(modelInfo, SerializerOptions));
             return;
         }
 
