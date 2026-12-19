@@ -46,7 +46,7 @@ Application readiness at `/health` remains independent of sender state. Operator
 
 ### Check an existing private operator replica
 
-For [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16), first verify the [release](../../scripts/ci/direct-release.json), stage and running revision. Use the private console of the existing `dispatcher` container in operator mode. Keep ingress disabled and publishers stopped. Only run this check in an authorized sender window. An authenticated request can start the supervisor, claim the mounted session and reconnect the existing account.
+For [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16), first verify the [release](../../scripts/ci/direct-release.json), stage and running revision. Check the matching Linux image verification included `--sender-session`. Older images can start a second Server on an unknown command. Never use this command to identify a release. Use the private console of the existing `dispatcher` container in operator mode. Keep ingress disabled and publishers stopped. Only run this check in an authorized sender window. An authenticated request can start the supervisor, claim the mounted session and reconnect the existing account.
 
 ```sh
 dotnet /app/Intelliman.Server.dll --sender-session TEST status

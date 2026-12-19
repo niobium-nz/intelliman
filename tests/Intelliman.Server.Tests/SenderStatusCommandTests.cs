@@ -12,7 +12,9 @@ public sealed partial class DirectDispatchTests
     {
         var settings = Settings(false);
         settings["Intelliman:Environment"] = stage;
-        settings["Intelliman:Dispatch:Enabled"] = "false";
+        // DirectWorker.bicep uses ARM string(bool) for these two environment values.
+        settings["Intelliman:WhatsApp:Runtime:Enabled"] = bool.TrueString;
+        settings["Intelliman:Dispatch:Enabled"] = bool.FalseString;
         settings["Intelliman:Dapr:PubSubName"] = $"intelliman-sender-{stage.ToLowerInvariant()}-bus";
         return settings;
     }
@@ -119,6 +121,23 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
+    [DataRow(null, "False")]
+    [DataRow("True", null)]
+    [DataRow("True", " FALSE ")]
+    [DataRow("False", "False")]
+    [DataRow("True", "True")]
+    public async Task SenderStatusRequiresExplicitOperatorFlags(string? runtime, string? dispatch)
+    {
+        using LocalStatus handler = new("{}");
+        using HttpClient client = new(handler);
+        var settings = OperatorProfile();
+        settings["Intelliman:WhatsApp:Runtime:Enabled"] = runtime;
+        settings["Intelliman:Dispatch:Enabled"] = dispatch;
+        Assert.AreEqual(2, (await StatusAsync(client, settings, "--sender-session", "TEST", "status")).Item1);
+        Assert.AreEqual(0, handler.Calls);
+    }
+
+    [TestMethod]
     public async Task SenderStatusNeverPrintsRawResponsesOrErrors()
     {
         const string working = """{"status":"Working"}""";
@@ -140,12 +159,16 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
-    public async Task SenderStatusAcceptsOnlyTheMatchingEnvironment()
+    [DataRow("true", "false")]
+    [DataRow("True", "False")]
+    public async Task SenderStatusAcceptsOnlyTheMatchingEnvironment(string runtime, string dispatch)
     {
         using LocalStatus handler = new("""{"status":"Working"}""");
         using HttpClient client = new(handler);
         var settings = OperatorProfile("PROD");
         settings["Intelliman:PipelineMode"] = "Direct";
+        settings["Intelliman:WhatsApp:Runtime:Enabled"] = runtime;
+        settings["Intelliman:Dispatch:Enabled"] = dispatch;
         Assert.AreEqual((0, "Sender status Working."),
             await StatusAsync(client, settings, "--sender-session", "PROD", "status"));
         Assert.AreEqual(1, handler.Calls);

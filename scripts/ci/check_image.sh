@@ -86,10 +86,11 @@ done
 for suffix in test prod; do
     environment=$(printf '%s' "$suffix" | tr '[:lower:]' '[:upper:]')
     for mode in standby operator worker; do
-        runtime=false
-        worker=false
-        if [[ "$mode" != standby ]]; then runtime=true; fi
-        if [[ "$mode" == worker ]]; then worker=true; fi
+        # Match the ARM string(bool) values in DirectWorker.bicep.
+        runtime=False
+        worker=False
+        if [[ "$mode" != standby ]]; then runtime=True; fi
+        if [[ "$mode" == worker ]]; then worker=True; fi
         bus="intelliman-sender-$suffix-bus"
         container=$(docker run --detach --rm --pull=never --network none --read-only \
             --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \

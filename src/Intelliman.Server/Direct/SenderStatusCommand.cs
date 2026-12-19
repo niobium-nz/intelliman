@@ -24,8 +24,9 @@ internal static class SenderStatusCommand
         if (args is not ["--sender-session", "TEST" or "PROD", "status"]
             || root["Environment"] != args[1] || root["Role"] != "Dispatcher"
             || root["Direct:Enabled"] != "true" || root["PipelineMode"] is not (null or "Direct")
-            || root["WhatsApp:AccountAlias"] != "sender" || root["WhatsApp:Runtime:Enabled"] != "true"
-            || root["Dispatch:Enabled"] != "false"
+            || root["WhatsApp:AccountAlias"] != "sender"
+            || !string.Equals(root["WhatsApp:Runtime:Enabled"], bool.TrueString, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(root["Dispatch:Enabled"], bool.FalseString, StringComparison.OrdinalIgnoreCase)
             || root["Dapr:PubSubName"] != $"intelliman-sender-{args[1].ToLowerInvariant()}-bus"
             || settings["WHATSAPP_SENDER_OPERATOR_KEY"] is not string key
             || !SenderRuntime.ValidCredentials(settings["WHATSAPP_SENDER_GUARD_KEY"] ?? "", key))
