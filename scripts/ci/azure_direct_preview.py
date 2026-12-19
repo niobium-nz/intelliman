@@ -20,7 +20,7 @@ QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
 
 
-def snapshot(scope):
+def snapshot(scope, *, application=None):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
     counts = props["countDetails"]
     require(props["status"] == "Active" and type(props["messageCount"]) is int
@@ -28,7 +28,9 @@ def snapshot(scope):
             and {"activeMessageCount", "scheduledMessageCount", "deadLetterMessageCount"} <= counts.keys()
             and all(type(v) is int and v == 0 for v in counts.values()), "Expected an empty active dispatch queue.")
     sender.check_storage(scope)
-    current = host.read_resource(scope + APP, host.APP_VERSION)["properties"]
+    if application is None:
+        application = host.read_resource(scope + APP, host.APP_VERSION)
+    current = application["properties"]
     require(current["environmentId"].lower() == (scope + host.ENVIRONMENT).lower(),
             "Unexpected sender environment.")
     sender.check_sender_volume(current["template"])

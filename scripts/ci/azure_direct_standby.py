@@ -1,10 +1,13 @@
 """IM-111 (#17). First Direct standby installation and read-only reconciliation in TEST."""
 from copy import deepcopy
+import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 import azure_direct_access as access
 import azure_direct_preview as preview
@@ -65,7 +68,8 @@ def verify_installed(scope, image, model, version, aliases):
                 and props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
                 and bindings.matches(sender.APP + "--[a-z0-9-]+", name)
                 and props["latestRevisionName"] == name, "Unready TEST application.")
-        revision = preview.snapshot(scope)
+        # Check the full configuration of the same response used for the revision snapshot.
+        revision = preview.snapshot(scope, application=item)
         require(revision.lower() == (path + "/revisions/" + name).lower(), "Unexpected standby revision.")
         active = host.read_resource(revision, host.APP_VERSION)["properties"]
         require(active["active"] is True and type(active["replicas"]) is int and active["replicas"] == 0,
@@ -99,6 +103,37 @@ def plan(options, scope, image, model, version, aliases):
                             version=version, aliases=aliases)
 
 
+def submit_once(scope, template, parameters):
+    # Use one direct request. The CLI deployment client can repeat PUT after a lost response.
+    arm = "management.azure.com"
+    deployment = scope + "Microsoft.Resources/deployments/" + NAME
+    version = "2025-04-01"
+    token = host.az("account", "get-access-token", "--resource", f"https://{arm}/",
+                    "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
+    require(isinstance(token, str) and token, "Missing TEST deployment credential.")
+    body = json.dumps({"properties": {"mode": "Incremental", "template": template,
+                                      "parameters": parameters}}).encode()
+    connection = http.client.HTTPSConnection(arm, timeout=60)
+    try:
+        print("Submitting the first TEST standby deployment once.", flush=True)
+        connection.request("PUT", f"{deployment}?api-version={version}", body,
+                           {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+        with connection.getresponse() as response:
+            # 200 means an update. Only a new deployment is expected here.
+            require(response.status == 201, "Unconfirmed first standby request.")
+    finally:
+        connection.close()
+
+    # Only read the fixed deployment's status. Never follow a redirect or a polling URL.
+    for _ in range(60):
+        state = host.read_resource(deployment, version)["properties"]["provisioningState"]
+        if state == "Succeeded":
+            return
+        require(state in ("Accepted", "Running", "Creating"), "Unconfirmed standby deployment.")
+        time.sleep(10)
+    raise RuntimeError("Standby deployment still pending.")
+
+
 def run(directory):
     operation = os.environ.get("OPERATION")
     require(operation in (INSPECT, INSTALL) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
@@ -111,7 +146,10 @@ def run(directory):
     operator = os.environ.pop("DIRECT_OPERATOR_KEY", "")
     image = preview.candidate()
     path = host.template(directory, preview.TEMPLATE)
-    model = json.loads(Path(path).read_bytes())["variables"]
+    raw = Path(path).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == preview.TEMPLATE[1], "Standby template changed.")
+    template = json.loads(raw)
+    model = template["variables"]
     scope = host.checked_scope()
     prior = history()
     if operation == INSPECT:
@@ -146,10 +184,7 @@ def run(directory):
         resolver.release_gate(token)
         require(history() == [] and host.template(directory, preview.TEMPLATE) == path
                 and not file.is_symlink() and file.read_bytes() == data, "Standby inputs changed.")
-        print("Submitting the first TEST standby deployment once.", flush=True)
-        submitted = host.az("deployment", "group", "create", *options, "--no-prompt",
-                            "--query", "properties.provisioningState")
-        require(submitted == "Succeeded", "Unconfirmed standby deployment.")
+        submit_once(scope, template, json.loads(data))
     verify_installed(scope, image, model, version, aliases)
 
 

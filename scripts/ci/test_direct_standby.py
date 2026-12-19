@@ -1,11 +1,11 @@
 """IM-111. Offline first-install and reconciliation tests. No Azure or operator connection."""
 from contextlib import redirect_stdout
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import azure_direct_standby as standby
 from azure_direct_standby import access, bindings, host, preview, sender, worker
@@ -19,9 +19,17 @@ class StandbyTests(fixture.PreviewFixture):
         self.records = []
         self.after_list = None
         self.create_result = "Succeeded"
+        self.status = 201
+        self.wires = []
+        self.pending = []
+        self.deployment = self.scope + "Microsoft.Resources/deployments/intelliman-test-direct-standby"
+        self.enterContext(patch.object(standby.http.client.HTTPSConnection, "connect", autospec=True, side_effect=self.connect))
+        self.enterContext(patch.object(standby.time, "sleep"))
+        host.read_resource.side_effect = self.read
         inputs = fixture.fixture()
         self.params = dict(inputs, mode="standby", serverDigest=fixture.IMAGE.split(":")[-1])
-        self.settings = dict(ATTEMPT="1", OPERATION=standby.INSTALL, CHECKED_IMAGE=fixture.IMAGE,
+        self.settings = dict(ATTEMPT="1", EXPECTED_SUBSCRIPTION="test", OPERATION=standby.INSTALL,
+                             CHECKED_IMAGE=fixture.IMAGE,
                              DIRECT_DESTINATION_ALIASES=json.dumps(inputs["destinationAliases"]),
                              DIRECT_CONFIGURATION_VERSION=inputs["configurationVersion"])
         self.private = dict(GH_TOKEN="private-token", DIRECT_OPERATOR_KEY=inputs["operatorKey"],
@@ -77,9 +85,41 @@ class StandbyTests(fixture.PreviewFixture):
         with patch.dict(os.environ, {**inputs, **overrides}):
             standby.run(self.root)
 
+    def connect(self, connection):
+        # Use the real http.client encoder and parser against an in-memory socket.
+        self.assertEqual((connection.host, connection.port), ("management.azure.com", 443))
+        wire = bytearray()
+        self.wires.append(wire)
+        connection.sock = Mock()
+        connection.sock.sendall.side_effect = wire.extend
+
+        def response(*args):
+            self.calls.append("create")
+            self.records.append(dict(name=standby.NAME, state="Succeeded"))
+            if isinstance(self.create_result, Exception):
+                stream = Mock()
+                stream.readline.side_effect = self.create_result
+                return stream
+            return BytesIO(f"HTTP/1.1 {self.status} Test\r\nLocation: https://other.invalid/\r\n"
+                           "Content-Length: 0\r\n\r\n".encode())
+
+        connection.sock.makefile.side_effect = response
+
+    def read(self, path, version):
+        if path == self.deployment:
+            self.assertEqual(version, "2025-04-01")
+            self.calls.append("status")
+            state = self.pending.pop(0) if self.pending else self.create_result
+            return dict(properties=dict(provisioningState=state))
+        return self.resources[path]
+
     def cli(self, *args):
-        self.assertEqual(args[:2], ("deployment", "group"))
         self.assertFalse(self.private.keys() & os.environ.keys())
+        if args[:2] == ("account", "get-access-token"):
+            self.assertEqual(args[2:], ("--resource", "https://management.azure.com/",
+                                        "--subscription", "test", "--query", "accessToken"))
+            return "synthetic-arm-token"
+        self.assertEqual(args[:2], ("deployment", "group"))
         self.assertEqual(args[args.index("--resource-group") + 1], host.GROUP)
         operation = args[2]
         self.calls.append(operation)
@@ -88,7 +128,7 @@ class StandbyTests(fixture.PreviewFixture):
             if self.after_list:
                 self.after_list()
             return rows
-        self.assertIn(operation, ("validate", "what-if", "create"))
+        self.assertIn(operation, ("validate", "what-if"))
         self.assertEqual(args[args.index("--name") + 1], standby.NAME)
         self.assertEqual(args[args.index("--mode") + 1], "Incremental")
         self.assertEqual(args[args.index("--validation-level") + 1], "Provider")
@@ -101,21 +141,25 @@ class StandbyTests(fixture.PreviewFixture):
         self.check_private(str(args))
         if operation == "validate":
             return self.result
-        if operation == "what-if":
-            return self.preview
-        self.assertIn("--no-prompt", args)
-        self.records.append(dict(name=standby.NAME, state="Succeeded"))
-        if isinstance(self.create_result, Exception):
-            raise self.create_result
-        return self.create_result
+        return self.preview
 
     def check_private(self, text):
-        for marker in [*self.private.values(), "@g.us", "issuer.invalid", "north", "south-2"]:
+        for marker in [*self.private.values(), "synthetic-arm-token", "@g.us", "issuer.invalid", "north", "south-2"]:
             self.assertNotIn(marker, text)
 
     def test_one_standby_write_and_readback(self):
+        self.pending = ["Accepted", "Running"]
         self.invoke()
-        self.assertEqual(self.calls, ["list", "validate", "what-if", "list", "create", "list"])
+        self.assertEqual(self.calls, ["list", "validate", "what-if", "list", "create",
+                                      "status", "status", "status", "list"])
+        self.assertEqual(len(self.wires), 1)
+        headers, body = self.wires[0].split(b"\r\n\r\n", 1)
+        self.assertEqual(headers.splitlines()[0], f"PUT {self.deployment}?api-version=2025-04-01 HTTP/1.1".encode())
+        self.assertIn(b"Authorization: Bearer synthetic-arm-token", headers.splitlines())
+        self.assertIn(b"Content-Type: application/json", headers.splitlines())
+        self.assertEqual(json.loads(body), {"properties": {
+            "mode": "Incremental", "template": json.loads(self.model.read_bytes()),
+            "parameters": {key: {"value": value} for key, value in self.params.items()}}})
         self.assertEqual(self.gate.call_count, 2)
         self.assertEqual(self.grants.call_count, 2)
         self.assertTrue(all(not path.exists() for path in self.files))
@@ -212,10 +256,55 @@ class StandbyTests(fixture.PreviewFixture):
         self.assertEqual(set(self.calls), {"list"})
         self.assertNotIn("Direct standby installed", self.log.getvalue())
 
+    def test_same_revision_ingress_drift_in_last_application_response(self):
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+        original = host.read_resource.side_effect
+        calls = 0
+
+        def drift(path, version):
+            nonlocal calls
+            item = deepcopy(original(path, version))
+            if path == self.scope + preview.APP:
+                calls += 1
+                # Alternate complete and changed responses without touching revision metadata.
+                if calls % 2 == 0:
+                    item["properties"]["configuration"]["ingress"] = {"external": True}
+            return item
+
+        host.read_resource.side_effect = drift
+        with self.assertRaisesRegex(RuntimeError, "ingress"):
+            self.invoke(inspect=True)
+        self.assertEqual(calls, 2)
+        self.assertNotIn("Direct standby installed", self.log.getvalue())
+
+    def test_transport_failures_and_redirects_cannot_repeat_the_put(self):
+        for status in [200, 202, 302, 307, 408, 429, 500, 502, 503, 504]:
+            with self.subTest(status=status), self.assertRaises(RuntimeError):
+                self.status = status
+                self.calls.clear()
+                self.wires.clear()
+                self.records.clear()
+                self.invoke()
+            self.assertEqual(len(self.wires), 1)
+            self.assertEqual(self.calls[-1], "create")
+            self.assertNotIn("status", self.calls)
+        self.check_private(self.log.getvalue())
+
+    def test_accepted_request_only_polls_the_same_deployment_and_times_out(self):
+        self.create_result = "Running"
+        with self.assertRaisesRegex(RuntimeError, "pending"):
+            self.invoke()
+        self.assertEqual(len(self.wires), 1)
+        self.assertEqual(self.calls.count("status"), 60)
+        self.assertEqual(self.calls.count("create"), 1)
+        self.assertTrue(all(not path.exists() for path in self.files))
+        self.assertNotIn("Direct standby installed", self.log.getvalue())
+
     def test_lost_or_uncertain_response_is_never_retried(self):
         for result in (TimeoutError(), "Failed"):
             self.calls.clear()
             self.records.clear()
+            self.wires.clear()
             self.create_result = result
             with self.assertRaises((TimeoutError, RuntimeError)):
                 self.invoke()
@@ -224,6 +313,7 @@ class StandbyTests(fixture.PreviewFixture):
                 self.invoke()
             self.invoke(inspect=True)
             self.assertEqual(self.calls.count("create"), 1)
+            self.assertEqual(len(self.wires), 1)
         self.check_private(self.log.getvalue())
 
     def test_failed_readback_does_not_initiate_a_repair(self):
