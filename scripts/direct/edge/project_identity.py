@@ -64,8 +64,8 @@ def verify(token, binding, public_key, scratch):
             "Wrong workload.")
     issued, start, expires = claims.get("iat"), claims.get("nbf", 0), claims.get("exp")
     require(all(type(v) is int for v in (issued, start, expires))
-            and 0 < issued <= time.time() < expires and 0 <= start <= time.time(), "Invalid lifetime.")
-    return issued, expires
+            and issued > 0 and start >= 0 and max(issued, start) <= time.time() < expires, "Invalid lifetime.")
+    return issued, max(issued, start), expires
 
 
 def mapped(path):
@@ -114,7 +114,7 @@ def project(purpose, operation, token):
         # Never stage a partial assertion inside a mounted directory.
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             scratch = Path(tmp)
-            issued, expires = verify(token, expected[purpose], public_key, scratch)
+            issued, valid_from, expires = verify(token, expected[purpose], public_key, scratch)
             # Preserve issuance time as mtime. A delayed refresh must not undo a newer assertion.
             require(previous is None or issued * 10**9 > previous[2], "Stale refresh.")
             candidate = scratch / "assertion"
@@ -122,25 +122,31 @@ def project(purpose, operation, token):
                 stream.write(token)
                 stream.flush()
                 os.fchmod(stream.fileno(), 0o400)
-                os.utime(stream.fileno(), times=(issued, issued))
+                os.utime(stream.fileno(), ns=(issued * 10**9, issued * 10**9))
                 os.fsync(stream.fileno())
             edge.podman("unshare", "chown", "1654:1654", str(candidate))
             mapped(candidate)
-            require(folder in edge.identity_directories(POD) and os.path.samestat(original, folder.stat())
+            prepared = candidate.lstat()
+            require(prepared.st_mtime_ns == issued * 10**9
+                    and folder in edge.identity_directories(POD) and os.path.samestat(original, folder.stat())
                     and private_input(parent / "bindings.json") == bindings
                     and private_input(parent / (purpose + ".pem")) == public_key
-                    and current(folder, operation) == previous and issued <= time.time() < expires,
+                    and current(folder, operation) == previous and valid_from <= time.time() < expires,
                     "Projection changed or expired during preparation.")
             if previous is None:
                 install(candidate, target)
             else:
                 os.replace(candidate, target)
             mapped(target)
+            installed = target.lstat()
+            require(os.path.samestat(prepared, installed) and installed.st_mtime_ns == issued * 10**9
+                    and valid_from <= time.time() < expires, "Cannot confirm installed assertion.")
     finally:
         os.close(lock)
 
 
 def main(args, stream):
+    os.environ.pop("EDGE_FEDERATION", None)
     try:
         require(len(args) == 3 and args[0] == "TEST" and args[1] in edge.bindings.PURPOSES
                 and args[2] in ("install", "refresh") and not stream.isatty(), "Invalid request.")

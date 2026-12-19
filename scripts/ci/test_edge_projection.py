@@ -128,6 +128,50 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(set(self.parent.iterdir()), files)
         self.assertEqual(list(self.storage.parent.iterdir()), [self.storage])
 
+    def test_recheck_time_after_podman_without_retrying_a_completed_write(self):
+        self.call(self.signer.issue("storage"))
+        now = int(time.time())
+        for final in (now + 30, now - 1):
+            with self.subTest(clock=final):
+                fresh = self.signer.issue("storage", nbf=now, exp=now + 30)
+                with patch.object(project, "time") as clock, \
+                        patch.object(project.os, "replace", wraps=os.replace) as replace:
+                    clock.time.side_effect = [now, now, final]
+                    self.call(fresh, operation="refresh", status=2)
+                    replace.assert_called_once()
+                    self.assertEqual(clock.time.call_count, 3)
+                self.assertEqual(self.storage.read_bytes(), fresh)
+        self.assertIn("Inspect file metadata privately", self.err.getvalue())
+
+    def test_refuse_wrong_file_time_before_replacing_current_assertion(self):
+        first = self.signer.issue("storage")
+        self.call(first)
+        with patch.object(project.os, "utime"):
+            self.call(self.signer.issue("storage"), operation="refresh", status=2)
+        self.assertEqual(self.storage.read_bytes(), first)
+
+    def test_unrelated_private_binding_input_never_reaches_child_processes(self):
+        token = self.signer.issue("storage")
+        run = subprocess.run
+        seen = []
+
+        def record(tool):
+            seen.append((tool, "EDGE_FEDERATION" in os.environ))
+
+        def child(cmd, **kwargs):
+            record(cmd[0])
+            return run(cmd, **kwargs)
+
+        def podman(*args):
+            record("podman")
+            return self.mapped(*args)
+
+        with patch.dict(os.environ, EDGE_FEDERATION="private-marker"), \
+                patch.object(project.subprocess, "run", side_effect=child):
+            self.podman.side_effect = podman
+            self.call(token)
+        self.assertEqual(set(seen), {("podman", False), ("openssl", False)})
+
     def test_after_rename_an_uncertain_result_stops_without_a_second_write(self):
         self.call(self.signer.issue("storage"))
         fresh = self.signer.issue("storage")
