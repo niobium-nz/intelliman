@@ -13,6 +13,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
     private const string Sender = "/operator/whatsapp/sender";
     private const string DisplayedFixture = "X-Intelliman-Fixture";
     private const string Digest = "621cd2ed538a3166dc017c463c98c9cacccb8dbc1471e151b514ca47a4f89f1a";
+    internal const string CurrentFixture = "im106-v2-600000-" + Digest;
     private const string PreviousDigest = "7f9b4696305c317e8ee9e647bf8e8c92a0f80794107814574b7d4a58b1566829";
     private const string Operation = "X-Intelliman-Operation";
     private const string DisplayedRun = "X-Intelliman-Queue-Run";
@@ -31,6 +32,7 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         if (queueRun is Guid run)
         {
             StringAssert.Contains(html, "Authorize one queued text");
+            StringAssert.Contains(html, "const previewMs = 120000;");
             StringAssert.Contains(html, $"const displayedRun = '{run:D}'");
             StringAssert.Contains(html, "'X-Intelliman-Queue-Run':displayedRun");
             StringAssert.Contains(WebUtility.HtmlDecode(html), $"Intelliman TEST · {run:D}\nKia ora 🌿");
@@ -39,6 +41,10 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         else
         {
             StringAssert.Contains(html, "Send both IM-106 posts");
+            StringAssert.Contains(html, "const previewMs = 600000;");
+            StringAssert.Contains(html, "both posts. The preview expires in 10 minutes.");
+            StringAssert.Contains(html, "if (!queue) heartbeat = setInterval(checkLink, 60000);");
+            StringAssert.Contains(html, "clearInterval(heartbeat);");
             StringAssert.Contains(html, "Kia ora from Sender A 🌿");
             StringAssert.Contains(html, "IM-106 · Blue, green and gold");
             Assert.IsFalse(html.Contains("confirmQueuePost"));
@@ -112,10 +118,13 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         else
         {
             await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
-            browser.DefaultRequestHeaders.Add(DisplayedFixture, PreviousDigest);
-            await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
-            browser.DefaultRequestHeaders.Remove(DisplayedFixture);
-            browser.DefaultRequestHeaders.Add(DisplayedFixture, Digest);
+            foreach (string stale in new[] { PreviousDigest, Digest, "im106-v2-120000-" + Digest })
+            {
+                browser.DefaultRequestHeaders.Add(DisplayedFixture, stale);
+                await Check(browser, "preview", preview, HttpStatusCode.Forbidden);
+                browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+            }
+            browser.DefaultRequestHeaders.Add(DisplayedFixture, CurrentFixture);
         }
         await Check(browser, action, delivery, HttpStatusCode.Forbidden);
         await Check(browser, "preview", new { reference = "invalid" }, HttpStatusCode.BadRequest);
@@ -152,12 +161,15 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         browser.DefaultRequestHeaders.Add(Operation, "deliver");
         browser.DefaultRequestHeaders.Remove(DisplayedFixture);
         await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
-        browser.DefaultRequestHeaders.Add(DisplayedFixture, PreviousDigest);
-        await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
+        foreach (string stale in new[] { PreviousDigest, Digest, "im106-v2-120000-" + Digest })
+        {
+            browser.DefaultRequestHeaders.Add(DisplayedFixture, stale);
+            await Check(browser, "deliver", delivery, HttpStatusCode.Forbidden);
+            browser.DefaultRequestHeaders.Remove(DisplayedFixture);
+        }
         Assert.AreEqual(2, this.requests);
-        browser.DefaultRequestHeaders.Remove(DisplayedFixture);
-        browser.DefaultRequestHeaders.Add(DisplayedFixture, Digest);
-        StringAssert.Contains(html, $"const displayedFixture = '{Digest}'");
+        browser.DefaultRequestHeaders.Add(DisplayedFixture, CurrentFixture);
+        StringAssert.Contains(html, $"const displayedFixture = '{CurrentFixture}'");
         StringAssert.Contains(html, "'X-Intelliman-Fixture':displayedFixture");
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = false }, HttpStatusCode.BadRequest);
         await Check(browser, "deliver", new { this.ticket, confirmBothPosts = true, text = "other" }, HttpStatusCode.BadRequest);
@@ -268,7 +280,8 @@ internal sealed class DeliveryFixture(string key, Guid? queueRun) : DelegatingHa
         }
         else if (request.RequestUri!.AbsoluteUri == "http://127.0.0.1:3000/api/intelliman/adapter-preview")
         {
-            Assert.AreEqual(2, data.EnumerateObject().Count());
+            Assert.AreEqual(3, data.EnumerateObject().Count());
+            Assert.AreEqual(600000, data.GetProperty("previewMs").GetInt32());
             Assert.AreEqual(this.reference, data.GetProperty("reference").GetString());
         }
         else

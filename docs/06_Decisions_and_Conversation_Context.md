@@ -176,3 +176,9 @@ The original local reader on A stays stopped. The operator [linked Sender A inde
 The operator confirmed [one text and one captioned photo](evidence/core-poc.md#controlled-delivery-and-credential-update), then [one queued text](evidence/core-poc.md#f05-live-queue-delivery) in a separate trial. All three were received once. Do not replay any attempt or reuse an approval. Any further delivery needs fresh authorization.
 
 The operator Mac removed the temporary dispatch grant and verified its absence. The final management check found the read-only observer at zero replicas. Both F06 apps were stopped. Leave Reader B paused and the operator page closed.
+
+## 14. Private review time on 20 December 2026 NZDT
+
+The owner requires **at least ten minutes** for the [IM-106 private comparison](https://github.com/niobium-nz/intelliman/issues/12). A two-minute preview expired while the operator was comparing the group on a receiving phone. Use a ten-minute window for the two proposed client posts. The browser and supervisor must agree on the duration. Checking the link must never renew the deadline.
+
+Keep the login, destination, group membership, posting rights, administrator checks and one-time reservation requirements. Expiry or closure cancels the comparison. Never transfer a decision to another preview, retry a submission or replay a previous test. This change does not reopen F05, change its separate queue permit or authorize a production send.
