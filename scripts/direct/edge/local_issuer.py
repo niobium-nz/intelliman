@@ -22,6 +22,8 @@ require = bindings.require
 ROLES = bindings.PURPOSES
 POD = projection.POD
 LIFETIME = 600
+INTERVAL = 180
+CYCLE_BUDGET = 60
 
 
 def private_directory(path):
@@ -151,12 +153,53 @@ def deliver(command, token):
     return subprocess.run([sys.executable, *command], input=token).returncode
 
 
+def maintain():
+    projection.require_host()
+    with projection.exclusive() as directories:
+        inputs = load()
+        due = time.monotonic()
+        offset = time.time() - due
+
+        def checked():
+            paths = directories()
+            now = time.monotonic()
+            require(0 <= now - due < CYCLE_BUDGET and abs(time.time() - now - offset) < 5,
+                    "Renewal deadline missed or clock changed.")
+            return paths
+
+        def snapshot():
+            return {role: projection.current(path, "refresh") for role, path in checked().items()}
+
+        previous = snapshot()
+        while True:
+            require(snapshot() == previous and load() == inputs, "Projection or issuer changed.")
+            checked()
+            # Sign and verify both before changing either mount. Each rename is individually atomic.
+            tokens = {role: assertion(inputs, role) for role in ROLES}
+            updated = {}
+            for role in ROLES:
+                updated[role] = projection.project(checked, role, "refresh", tokens.pop(role), prior=previous[role])
+            require(snapshot() == updated and load() == inputs, "Cannot confirm both renewals.")
+            checked()
+            print("PASS - both TEST assertions refreshed locally. Azure exchange unverified.", flush=True)
+            previous = updated
+            due += INTERVAL
+            time.sleep(max(0, due - time.monotonic()))
+
+
 def main(args):
     os.umask(0o077)
     os.environ.pop("EDGE_FEDERATION", None)
     try:
         require(len(args) >= 2 and args[0] == "TEST" and os.getuid() != 0, "Expected TEST host user.")
-        if len(args) == 3 and args[1] in ("prepare", "compare"):
+        if args == ["TEST", "maintain"]:
+            try:
+                maintain()
+            except (Exception, KeyboardInterrupt):
+                print("STOP - TEST renewal stopped. Keep workloads stopped and inspect both projections privately.",
+                      file=sys.stderr)
+                return 2
+        elif len(args) == 3 and args[1] in ("prepare", "compare"):
             bundle(load(), Path(args[2]), args[1] == "prepare")
             print("PASS - four TEST issuer documents match the private configuration. Nothing published.")
         elif args == ["TEST", "check"]:

@@ -101,16 +101,31 @@ Use this option only on an approved signing host. Keep one dedicated operator-ow
 python3 -I -B scripts/direct/edge/local_issuer.py TEST check
 ```
 
-This offline check signs and discards a fresh ten-minute assertion for each role. The host verifies the [RS256 signature](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations), audience, lifetime, issuer and subject. The tool supplies assertions only to the following existing commands over private standard input. Use one operation at a time after satisfying the linked prerequisites. No command schedules renewal.
+This offline check signs and discards a fresh ten-minute assertion for each role. The host verifies the [RS256 signature](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations), audience, lifetime, issuer and subject. The tool passes assertions directly to the projection code or through private standard input to the listed helpers. Use one operation at a time after satisfying the linked prerequisites.
 
 | Arguments after `local_issuer.py TEST` | Existing operation |
 | --- | --- |
-| `project ROLE install` or `project ROLE refresh` | [Linux projection](#install-or-refresh-a-test-assertion) for `storage` or `publisher`. Serialize refreshes and schedule them before expiry. |
+| `project ROLE install` or `project ROLE refresh` | [Linux projection](#install-or-refresh-a-test-assertion) for `storage` or `publisher`. Run one projection at a time. |
+| `maintain` | [Foreground renewal on Linux](#renew-both-test-assertions-on-linux) for two installed assertions |
 | `signin ROLE CHECK_SHA256` | [Mac sign-in](#check-test-edge-sign-in-on-the-operator-mac) for one role after verified trust and access |
 | `verify-storage CHECK_SHA256` | [Mac storage trial](#check-the-same-test-storage-from-the-operator-mac) with conditional writes, only in the approved window |
 | `inspect-storage CHECK_SHA256 RUN_ID` | Read-only reconciliation of a prior storage trial. Preserve the original ID and never repeat an uncertain write. |
 
 The local profile trusts one key per role. Plan a separate coordinated rollover before changing pins, public files or bindings. Offline success provides no evidence of Azure sign-in, SDK renewal or message delivery.
+
+### Renew both TEST assertions on Linux
+
+Use this optional command with the local TEST signing keys on the same [rootless Linux host](#install-or-refresh-a-test-assertion). Keep both workloads stopped while starting renewal. Install both assertions first with `project storage install` and `project publisher install`. Allow at least one second after the later issuance so each replacement has a newer timestamp.
+
+```sh
+python3 -I -B scripts/direct/edge/local_issuer.py TEST maintain
+```
+
+Wait for `PASS - both TEST assertions refreshed locally. Azure exchange unverified.` before any separately authorized startup. Keep the command running in the foreground under observation. It holds the projection lock, signs both assertions immediately and repeats every three minutes on a fixed schedule. It starts no workloads and contacts no cloud service. Each cycle has a one-minute budget. A change of five seconds or more between wall and monotonic clocks, a missed deadline, changes to the bindings or mounts, or an unconfirmed replacement stop renewal. The command checks deadlines during the cycle. A slow system call can delay detection.
+
+**Stop both workloads if the command exits or a cycle misses its deadline.** Each file replacement is atomic, but the pair can be partially updated. Inspect both files' metadata and the signing configuration privately before further action. Never automatically restart after a failure. For planned shutdown, stop both workloads first and then interrupt the command. An interruption exits unsuccessfully and preserves the projected files.
+
+The three-minute schedule leaves time for cached assertions. In a disconnected rehearsal of the pinned Server image, two long-lived .NET workload credentials used the original assertions at 5 and 155 seconds after replacement and the new ones by 310 seconds. The test forced exchanges through an in-memory handler using disposable assertions and short-lived synthetic access tokens. These samples give no maximum cache duration. Verify renewal separately with actual storage access and the Dapr queue client before relying on the issuer.
 
 ### Install or refresh a TEST assertion
 
@@ -130,7 +145,7 @@ python3 -I -B scripts/direct/edge/project_identity.py TEST publisher install
 
 The command drops any inherited `EDGE_FEDERATION` setting before running Podman or OpenSSL. It verifies the signature, exact issuer and subject, single Azure exchange audience, integer issuance and expiry times, and any not-before time. It installs `storage/token` for Server or `bus/token` for Dapr with namespace ownership `1654:1654` and mode `0400`. Installation requires an empty leaf. The host keeps the issuance time as the file modification time.
 
-Schedule the same invocations with `refresh` in place of `install` well before expiry. Serialize both roles. The command takes a nonblocking lock on the private parent and swaps only the selected file after checking that its issuance time is strictly newer, by at least one second. Preserve the modification times and mount directories. On failure, inspect ownership, mode and modification time privately before taking further action. After rename, the command rechecks ownership, file identity, issuance time and validity, including any not-before time. A failure at that point can leave the new file installed. Stop the affected workload if renewal cannot be confirmed in time. The issuer owns scheduling and key rollover. The command works offline and cannot confirm Azure exchange or SDK renewal.
+For an external issuer, schedule the same invocations with `refresh` in place of `install` well before expiry, allowing for client caches. Serialize both roles. The command takes a nonblocking lock on the private parent and swaps only the selected file after checking that its issuance time is strictly newer, by at least one second. Preserve the modification times and mount directories. On failure, inspect ownership, mode and modification time privately before taking further action. After rename, the command rechecks ownership, file identity, issuance time and validity, including any not-before time. A failure at that point can leave the new file installed. Stop the affected workload if renewal cannot be confirmed in time. The issuer owns scheduling and key rollover. The command works offline and cannot confirm Azure exchange or SDK renewal.
 
 ## Check TEST Edge sign-in on the operator Mac
 
@@ -242,7 +257,7 @@ The second phase builds separate TEST pods with Podman networking set to `none`.
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version. The blank job expects an empty list. The prepared job requires exactly one stopped default session with the NOWEB store disabled. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
 3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable. Check the [private status command](reader-capture.md#control-an-existing-reader-session) inside Server before and after container recreation. Require `Missing` in the blank job and `Stopped` in the prepared job. Confirm the same state through WAHA. Check the prepared volume for the configuration and absence of credentials.
-4. Refresh each signed assertion twice through the host command. After every refresh, reject an assertion from the wrong workload. Confirm both processes can read their latest assertion and neither can write its file. This verifies file visibility during rotation. The final combined pod also receives a refresh through the local TEST issuer. An [independent check](../../scripts/ci/check_issuer_assertion.cjs) verifies the mounted assertions against the two disposable public key sets. Token exchange and SDK cache refresh require separate evidence.
+4. Refresh each signed assertion twice through the host command. After every refresh, reject an assertion from the wrong workload. Confirm both processes can read their latest assertion and neither can write its file. This verifies file visibility during rotation. The final combined pod receives a one-time refresh through the local TEST issuer and two rounds of foreground renewal three minutes apart. An [independent check](../../scripts/ci/check_issuer_assertion.cjs) verifies the mounted assertions against the two disposable public key sets. Token exchange and SDK cache refresh require separate evidence.
 5. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
 
 Only the isolated initialization step creates a stopped configuration. No rehearsal starts a WhatsApp session, requests a QR, contacts a provider or sends a message. The marker and the separate stopped configuration check verify volume reuse across recreation. Real login persistence, data access and delivery require separate evidence.
