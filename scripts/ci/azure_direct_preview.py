@@ -119,11 +119,12 @@ def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSI
     # ARM what-if preserves these reference() expressions. Bind both to their TEST resource IDs.
     client = f"[reference('{identity}', '2024-11-30').clientId]"
     storage = f"[reference('{scope}{host.STORAGE}', '2024-01-01').primaryEndpoints.blob]"
+    # Reject drift visible only during a preview, even if ARM proposes to correct it.
+    if installed_client and bus.get("before") is not None:
+        azure_direct.check_component(bus["before"]["properties"], installed_client)
     if installed_client and bus["changeType"] == "NoChange":
-        # The installed path also verifies this live component around the whole preview.
-        for side in ("before", "after"):
-            if bus.get(side) is not None:
-                azure_direct.check_component(bus[side]["properties"], installed_client)
+        if bus.get("after") is not None:
+            azure_direct.check_component(bus["after"]["properties"], installed_client)
     else:
         azure_direct.check_component(bus["after"]["properties"], client)
     check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, live=False)

@@ -92,6 +92,18 @@ class ReleaseInspectionTests(StandbyFixture):
             with self.assertRaises(RuntimeError):
                 release.inspect(self.root)
 
+    def test_modified_component_must_still_match_installed_state_before_change(self):
+        bus = self.changes[1]
+        bus["before"] = deepcopy(bus["after"])
+        props = bus["before"]["properties"]
+        identity = next(e for e in props["metadata"] if e["name"] == "azureClientId")
+        identity["value"] = "client"
+        self.assertEqual(release.inspect(self.root), "installed")
+        for item, change in ((props, dict(scopes=[])), (identity, dict(value="different"))):
+            with self.subTest(change=change), patch.dict(item, change), self.assertRaises(RuntimeError):
+                release.inspect(self.root)
+        self.assertFalse(self.wires)
+
     def test_no_change_still_checks_reported_identity_and_rejects_incomplete_plans(self):
         self.changes[1]["changeType"] = "NoChange"
         original = self.proposed
