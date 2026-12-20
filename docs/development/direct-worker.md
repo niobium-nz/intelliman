@@ -227,6 +227,27 @@ python3 -I -B scripts/ci/check_worker_parameters.py standby "$SERVER_IMAGE" "$CO
 
 This checks structure and agreement with the supplied release references. Verify the destination, intended members, administrator control and posting rights separately. Nothing is saved, signed in or sent by this check.
 
+## Rehearse the original TEST destination handoff
+
+[IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16) needs the private group address for one Direct destination alias. The original Sender A file identifies a selection without recording the address. Keep the original file on the operator Mac. Never paste it into chat, upload it to a workflow or enter it as a GitHub secret.
+
+Use the following commands from the repository root. Both use synthetic fixtures only.
+
+```bash
+node --test scripts/direct/test-selection.cjs
+node scripts/direct/rehearse-selection.cjs --github-no-store
+```
+
+The first command runs offline. The second uses the signed-in [GitHub CLI](https://cli.github.com/manual/gh_secret_set) to read the public key for this repository's `test` environment. It feeds a single synthetic map through standard input to `gh secret set` with `--no-store`, checks the encrypted response in memory and discards it. It accepts no destination, file, repository or environment arguments. Success proves that the synthetic map reached the encryption step. It leaves `DIRECT_DESTINATION_GROUPS` unchanged.
+
+The [transfer library](../../scripts/direct/selection.cjs) separates the Mac from the existing [Sender A inventory](../../scripts/poc/sender-destinations.cjs). Its host must authenticate the operator, issue a fresh private grant, verify exclusive sender ownership and restrict the reader to the fixed inventory GETs. The original selection by itself grants no access.
+
+1. The Mac derives a one-use lookup proof bound to a fresh public key. The sender checks for one unambiguous eligible match and records a private snapshot. The operator compares only the verified name, member count and creation date when available.
+2. In a live window the operator must compare Group Info on the receiving phone, check every member, confirm control of two administrators and verify Sender A can post. The rehearsal simulates this decision. The initial lookup has its own ten-minute limit. The sender gives the operator ten minutes from preview creation. The Mac also expires its copy ten minutes after verification. A missing, late or declined decision ends the attempt.
+3. The sender consumes the decision before reading the inventory again. A changed sender, group, title, restrictions, administrators, membership or creation date stops release. The sender encrypts the result for this Mac using [Node RSA-OAEP with SHA-256](https://nodejs.org/api/crypto.html#cryptopublicencryptkey-buffer). The Mac verifies the response against the preview and hands one alias map to its private consumer at most once. Treat a consumer failure as uncertain and reconcile privately before any further action.
+
+This rehearsal adds no operator route, file reader or secret writer. Live use still requires a reviewed private connection to the authenticated sender and a protected installation step before detaching the old resolver. Keep private proofs, group information, keys and responses out of logs and artifacts. The rehearsal cannot start a session, change membership or authorize delivery.
+
 ## Install and verify the first TEST standby
 
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds two manual operations to the [TEST services workflow](../../.github/workflows/azure-test-services.yml). Both use the reviewed Server release and the compiled TEST worker model. Use protected main and leave the queue run blank. Keep Edge publishers paused. Neither operation starts a session or publishes a command.

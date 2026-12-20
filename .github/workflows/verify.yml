@@ -35,7 +35,7 @@ jobs:
       - name: Check offline sender inventory, version selection, operator and Direct trials
         run: node --test scripts/poc/test-sender-destinations.cjs scripts/poc/test-sender-version.cjs scripts/poc/test-sender-trial.cjs scripts/poc/test-direct-attempt.cjs scripts/poc/test-direct-consent.cjs
       - name: Check the Direct sender supervisor without a live account
-        run: node --test scripts/direct/test-guard.cjs
+        run: node --test scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh
       - name: Check Direct telemetry and private values on loopback
