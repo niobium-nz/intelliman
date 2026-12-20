@@ -45,4 +45,14 @@ On a normal path, Edge stores images, publishes the command, records the observa
 
 The normal suite uses synthetic profiles, an in-memory Azure Table transport, private file doubles and a local command sink. It verifies filtered pagination, repeated polls, ordered photos, unsupported media, identity drift, incomplete albums, ambiguous publication and the hosted worker.
 
-The manual [public reader check](../../.github/workflows/page-reader-test.yml) runs from protected main in TEST. It reads at most two batches of the approved public Page and repeats the first batch with a fresh identity check. It bounds photo downloads to twelve. The test exercises the poller on the bounded sample and validates the output entirely in memory. It reports counts and a sanitized failure stage. This check has no WhatsApp destination or cloud queue and does not verify deployed Azure permissions.
+### Check public posts through a simulated sender
+
+For [IM-109 (#15)](https://github.com/niobium-nz/intelliman/issues/15), [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16) and [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18), run the manual [public reader check](../../.github/workflows/page-reader-test.yml) on protected main in TEST. It uses the approved public Page and provider credential. It reads two batches and repeats the first read with a new identity check. The sample must have one to twelve eligible photos. If it exceeds the budget the check stops before any photo download. Never truncate an album to make a sample fit.
+
+The [polling test](../../tests/Intelliman.Server.Tests/PagePollingTests.cs) records each downloaded image's type and SHA-256 against the original provider photo. Each eligible post must produce exactly one command with its original source, ID, publication time, permalink, text and ordered images. Reprocessing the same sample must produce no further commands or downloads.
+
+The [Dispatcher test](../../tests/Intelliman.Server.Tests/DirectDispatchTests.cs) submits those commands to the application's Dapr callback in memory. A simulated supervisor records the WAHA client's requests. The check compares the text, photo bytes, media types, order and first-image caption with the verified commands. Any attempted sender network connection fails the test.
+
+Check the sanitized totals in the job result. A text-only post accounts for one simulated request. Each photo accounts for one request, even when the post includes a caption. A largest album of one gives no live multi-photo evidence. A synthetic case checks an album and rejects two valid images in reverse order.
+
+The workflow uses in-memory Table and file services and a simulated queue handoff. It cannot demonstrate Azure access, broker settlement or WhatsApp delivery. Keep the actual workload and phone checks separate.
