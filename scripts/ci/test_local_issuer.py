@@ -125,6 +125,28 @@ class IssuerTests(unittest.TestCase):
         self.replace.assert_not_called()
         self.clock.sleep.assert_not_called()
 
+    def test_stale_publisher_prevents_both_writes(self):
+        self.rehearsal()
+        os.utime(self.files[1], (2000, 2000))
+        self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+        self.clock.sleep.assert_not_called()
+
+    def test_publisher_changed_during_signing_prevents_both_writes(self):
+        self.rehearsal()
+        signed = issuer.assertion
+
+        def change(inputs, role):
+            token = signed(inputs, role)
+            if role == "publisher":
+                os.utime(self.files[1], (1500, 1500))
+            return token
+
+        with patch.object(issuer, "assertion", side_effect=change):
+            self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+        self.clock.sleep.assert_not_called()
+
     def test_maintain_requires_rootless_linux_and_refuses_parallel_or_other_targets(self):
         self.rehearsal()
         self.run_local("maintain", "publisher", expected=2)

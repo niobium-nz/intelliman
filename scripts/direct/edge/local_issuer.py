@@ -176,6 +176,10 @@ def maintain():
             checked()
             # Sign and verify both before changing either mount. Each rename is individually atomic.
             tokens = {role: assertion(inputs, role) for role in ROLES}
+            for role, token in tokens.items():
+                claims = json.loads(projection.decode(token.split(b".")[1]))
+                require(claims["iat"] * 10**9 > previous[role][2], "Stale renewal.")
+            require(snapshot() == previous and load() == inputs, "Projection or issuer changed while signing.")
             updated = {}
             for role in ROLES:
                 updated[role] = projection.project(checked, role, "refresh", tokens.pop(role), prior=previous[role])
