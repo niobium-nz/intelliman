@@ -119,7 +119,7 @@ public sealed partial class PagePollingTests
     }
 
     private static WebApplicationFactory<Program> Create(ScaffoldServerFactory factory, Provider? provider,
-        DirectHostTests.TableTransport tables, MemoryFiles files, Sink? sink, bool background = false,
+        DirectHostTests.TableTransport tables, IFileService files, Sink? sink, bool background = false,
         Action<IServiceCollection>? configure = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -305,16 +305,7 @@ public sealed partial class PagePollingTests
     {
         string? resultPath = Environment.GetEnvironmentVariable("INTELLIMAN_TEST_PAGE_RESULT");
         bool live = resultPath != null;
-        if (live && (Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "niobium-nz/intelliman"
-            || Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main"
-            || Environment.GetEnvironmentVariable("GITHUB_REF_PROTECTED") != "true"
-            || Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_dispatch"
-            || Environment.GetEnvironmentVariable("GITHUB_RUN_ATTEMPT") != "1"
-            || Environment.GetEnvironmentVariable("GITHUB_WORKFLOW_REF")
-                != "niobium-nz/intelliman/.github/workflows/page-reader-test.yml@refs/heads/main"))
-        {
-            throw new InvalidOperationException("Manual TEST workflow required.");
-        }
+        RequireManualPageCheck(live);
 
         void Stage(string name)
         {
@@ -414,6 +405,163 @@ public sealed partial class PagePollingTests
         }
     }
 
+    private static void RequireManualPageCheck(bool live)
+    {
+        if (live && (Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "niobium-nz/intelliman"
+            || Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main"
+            || Environment.GetEnvironmentVariable("GITHUB_REF_PROTECTED") != "true"
+            || Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            || Environment.GetEnvironmentVariable("GITHUB_RUN_ATTEMPT") != "1"
+            || Environment.GetEnvironmentVariable("GITHUB_WORKFLOW_REF")
+                != "niobium-nz/intelliman/.github/workflows/page-reader-test.yml@refs/heads/main"))
+        {
+            throw new InvalidOperationException("Manual TEST workflow required.");
+        }
+    }
+
+    // IM-109 (#15). Only the explicit protected sample may open the provider transport.
+    [TestMethod]
+    public async Task CheckPublicAlbumAsync()
+    {
+        string? mode = Environment.GetEnvironmentVariable("INTELLIMAN_ALBUM_MODE");
+        Assert.IsTrue(mode is null or "fixture" or "live");
+        bool live = mode == "live";
+        RequireManualPageCheck(live);
+        void Stage(string name)
+        {
+            if (mode != null)
+            {
+                File.WriteAllText("/tmp/album-stage", name);
+            }
+        }
+        Stage("storage");
+        using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(4));
+        CancellationToken token = deadline.Token;
+        // In a dedicated test process the emulator registers the Blob module first.
+        await using var lab = mode == null ? null : await AzuriteLab.StartAsync(token);
+        IFileService files = lab?.GetRequiredService<IFileService>() ?? new MemoryFiles();
+        using Provider synthetic = new();
+        ServiceCollection services = new();
+        string key = "synthetic";
+        if (mode != null)
+        {
+            using StreamReader input = new(Console.OpenStandardInput());
+            key = await input.ReadToEndAsync(token);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(key));
+            if (!live)
+            {
+                Assert.AreEqual("synthetic", key);
+            }
+        }
+        services.AddScrapeCreatorsFacebook(key);
+        if (!live)
+        {
+            services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => synthetic)
+                .ConfigurePrimaryHttpMessageHandler((transport, _) =>
+                {
+                    var sockets = (SocketsHttpHandler)transport;
+                    sockets.ConnectCallback = (_, _) => throw new AssertFailedException("Unexpected provider connection.");
+                });
+        }
+
+        await using ServiceProvider host = services.BuildServiceProvider();
+        IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+        string address = live ? "https://www.facebook.com/CheckpointNZ/" : Page;
+        Stage("scan");
+        var (pageId, album, batches) = await FirstAlbumAsync(reader.ReadAsync(address, token), token);
+        var selection = new PageSelection("page", pageId, address, album.PublishedAt);
+        var sample = new Sample(reader, [album]);
+        // Only the complete selected publication enters the relay. No other media is downloaded.
+        var window = new Window(sample, new FacebookPostBatch(pageId, [album], false));
+        using DirectHostTests.TableTransport table = new();
+        using Sidecar sidecar = new();
+        Stage("transfer");
+        var poll = await PollOnceAsync(window, selection, table, files, sidecar, token);
+        Assert.AreEqual(1, poll.Result.Published);
+        RelayPost post = sidecar.Messages.Single().Command.Post;
+        Assert.AreEqual(selection.Source, post.Source);
+        Assert.AreEqual(album.Id, post.ProviderPostId);
+        Assert.AreEqual(album.Text, post.Text);
+        Assert.AreEqual(album.PublishedAt, post.CreatedAt);
+        Assert.AreEqual(album.Permalink, post.Permalink);
+        Stage("readback");
+        sample.CheckPhotos(album, post.Media);
+        Assert.IsTrue(post.Media.Select(m => m.Sha256).Distinct().Count() >= 2);
+        if (lab != null)
+        {
+            var readOnly = lab.GetRequiredService<Azure.Storage.Blobs.BlobContainerClient>();
+            foreach (var photo in post.Media)
+            {
+                var result = await readOnly.GetBlobClient(photo.BlobName).DownloadContentAsync(token);
+                photo.Verify(result.Value.Content.ToMemory().Span);
+            }
+        }
+
+        Stage("dispatch");
+        int sends = await DirectDispatchTests.CheckPageRequestsAsync(sidecar.Messages, files);
+        Assert.AreEqual(album.Photos.Count, sends);
+        if (!live)
+        {
+            Assert.AreEqual(2, batches);
+            Assert.AreEqual(2, synthetic.Photos);
+        }
+        if (mode != null)
+        {
+            int caption = string.IsNullOrEmpty(post.Text) ? 0 : 1;
+            await File.WriteAllTextAsync("/tmp/album-result",
+                $"PASS {mode} batches={batches} photos={sends} blobs={sends} simulatedRequests={sends} caption={caption}\n", token);
+        }
+    }
+
+    private static async Task<(string PageId, FacebookPublication Album, int Batches)> FirstAlbumAsync(
+        IAsyncEnumerable<FacebookPostBatch> timeline, CancellationToken token)
+    {
+        int batches = 0;
+        string? pageId = null;
+        await foreach (var batch in timeline.WithCancellation(token))
+        {
+            batches++;
+            pageId ??= batch.PageId;
+            Assert.AreEqual(pageId, batch.PageId);
+            var album = batch.Posts.FirstOrDefault(p => p.Photos.Count >= 2);
+            if (album != null)
+            {
+                Assert.IsTrue(album.Photos.Count <= 12, "Album exceeds the complete download budget.");
+                return (pageId, album, batches);
+            }
+            if (!batch.HasMore || batches == 8)
+            {
+                break;
+            }
+        }
+        throw new InvalidDataException("No eligible album in the bounded sample.");
+    }
+
+    [TestMethod]
+    public async Task AlbumScanStopsAtBudgetOrEndWithoutTruncatingPhotos()
+    {
+        using Provider provider = new();
+        await using var host = SyntheticReader(provider);
+        var reader = host.GetRequiredService<IFacebookPageReader>();
+        var album = (await reader.ReadAsync(Page).LastAsync()).Posts.Single(p => p.Photos.Count == 2);
+        var found = new FacebookPostBatch("125", [album], true);
+        var empty = new FacebookPostBatch("125", [], true);
+        var last = new FacebookPostBatch("125", [], false);
+        var allowed = Enumerable.Repeat(empty, 7).Append(found);
+        Assert.AreEqual(8, (await FirstAlbumAsync(allowed.ToAsyncEnumerable(), default)).Batches);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            FirstAlbumAsync(Enumerable.Repeat(empty, 8).Append(found).ToAsyncEnumerable(), default));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            FirstAlbumAsync(new[] { last, found }.ToAsyncEnumerable(), default));
+        var tooLarge = new FacebookPublication("big", album.PublishedAt, Page, "full",
+            Enumerable.Repeat(album.Photos[0], 13).ToArray(), false);
+        await Assert.ThrowsExactlyAsync<AssertFailedException>(() =>
+            FirstAlbumAsync(new[] { new FacebookPostBatch("125", [tooLarge], false) }.ToAsyncEnumerable(), default));
+        await Assert.ThrowsExactlyAsync<AssertFailedException>(() =>
+            FirstAlbumAsync(new[] { new FacebookPostBatch("126", [], true), found }.ToAsyncEnumerable(), default));
+        Assert.AreEqual(0, provider.Photos);
+    }
+
     private static bool Supported(FacebookPublication post)
         => post.Photos.Count > 0 || !string.IsNullOrWhiteSpace(post.Text);
 
@@ -434,7 +582,7 @@ public sealed partial class PagePollingTests
 
     // Rebuild the Edge host and all repositories. Only the simulated external services survive.
     private static async Task<(PagePollResult Result, DateTimeOffset? Before, DateTimeOffset After)> PollOnceAsync(
-        Window window, PageSelection selection, DirectHostTests.TableTransport table, MemoryFiles files,
+        Window window, PageSelection selection, DirectHostTests.TableTransport table, IFileService files,
         Sidecar sidecar, CancellationToken token)
     {
         await using ScaffoldServerFactory factory = new("Staging", Settings());

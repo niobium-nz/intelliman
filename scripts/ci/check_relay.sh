@@ -52,6 +52,11 @@ done
 isolated=(--platform linux/amd64 --pull never --security-opt no-new-privileges --entrypoint /bin/sh --user 0)
 docker run --rm "${isolated[@]}" --network none --volume "$input/redis:/out" "$redis" -ec "$redis_tools"
 
+if [[ ${CHECK_STORAGE_JOB:-} == true ]]; then
+    stage='isolated Page album'
+    bash scripts/ci/check_page_album.sh fixture "$image"
+fi
+
 stage='private storage'
 storage=$(docker create "${isolated[@]}" --network none --volume "$ssl:/ssl:ro" \
     "$azurite" /ssl/storage.sh 127.0.0.1)
