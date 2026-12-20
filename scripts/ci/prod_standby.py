@@ -6,6 +6,7 @@ import secrets
 import sys
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
+from uuid import UUID
 
 import azure_direct
 import azure_direct_preview as direct
@@ -86,7 +87,7 @@ def baseline(env, scope, release, *, installed):
     require([r["id"].lower() for r in apps] == expected, "Unexpected app inventory.")
     if not installed:
         require(not foundation.history(scope, NAME), "Previous deployment attempt.")
-    return str(versions[0][0]), (first, observed, tables, hosted, versions)
+    return versions[0], (first, observed, tables, hosted, versions)
 
 
 def check(release, scope, app, component, *, client=None):
@@ -126,7 +127,7 @@ def read(env, scope, release, previous):
     require(preview.checked_group(env) == scope, "Production target changed.")
     observed = baseline(env, scope, release, installed=True)
     require(previous is None or observed == previous, "Prerequisites changed.")
-    client, _ = observed
+    pair, _ = observed
     history = foundation.deployment(env, scope, release.worker)
     public = history[1]["parameters"]
     for name, value in (("mode", "standby"), ("serverDigest", release.image.removeprefix(standby.IMAGE)),
@@ -135,6 +136,9 @@ def read(env, scope, release, previous):
     component = host.read_resource(scope + hosting.COMPONENT, host.APP_VERSION)
     path = scope + hosting.APP
     app = host.read_resource(path, host.APP_VERSION)
+    assigned, = app["identity"]["userAssignedIdentities"].values()
+    require((UUID(assigned["clientId"]), UUID(assigned["principalId"])) == pair,
+            "Unexpected live Dispatcher identity.")
     props = app["properties"]
     name = props["latestRevisionName"]
     require(props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
@@ -145,11 +149,15 @@ def read(env, scope, release, previous):
     require(row["id"].lower() == revision.lower() and row["name"] == name, "Unexpected revision.")
     active = host.read_resource(revision, host.APP_VERSION)["properties"]
     for item in (row["properties"], active):
-        require(item["active"] is True and type(item["replicas"]) is int and item["replicas"] == 0,
-                "Running or inactive revision.")
+        # An activating or failed revision can report zero replicas too. Check both
+        # views against the idle state observed with the pinned TEST API.
+        require(item["active"] is True and type(item["replicas"]) is int and item["replicas"] == 0
+                and item["provisioningState"] == "Provisioned" and not item.get("provisioningError")
+                and item["runningState"] == "ScaledToZero" and item["healthState"] in ("Healthy", "None"),
+                "Unready or running revision.")
     require(host.get_list(revision + "/replicas") == [], "Unexpected replica.")
     for item in (app, dict(app, properties=dict(props, template=active["template"]))):
-        check(release, scope, item, component, client=client)
+        check(release, scope, item, component, client=str(pair[0]))
     return observed, history, app, component, active["template"]
 
 

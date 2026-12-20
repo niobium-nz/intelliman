@@ -83,15 +83,19 @@ class StandbyTests(HostingFixture):
         props.update(provisioningState="Succeeded", runningStatus="Running", latestRevisionName=self.rev_name,
                      latestReadyRevisionName=self.rev_name)
         bus = self.resources[self.component] = b["properties"]
-        client = self.resources[self.scope + hosting.IDENTITY]["clientId"]
+        identity = self.resources[self.scope + hosting.IDENTITY]
+        client = identity["clientId"]
+        self.identity["userAssignedIdentities"][self.scope + hosting.IDENTITY].update(
+            clientId=client, principalId=identity["principalId"])
         for entry in bus["metadata"] + props["template"]["containers"][1]["env"]:
             if entry["name"] in ("azureClientId", "AZURE_CLIENT_ID"):
                 entry["value"] = client
             if entry["name"] == "Intelliman__Storage__Media":
                 entry["value"] = self.blob
-        self.lists[self.app + "/revisions"] = [dict(name=self.rev_name, id=self.revision,
-                                                     properties=dict(active=True, replicas=0))]
-        self.resources[self.revision] = dict(active=True, replicas=0, template=deepcopy(props["template"]))
+        state = dict(active=True, replicas=0, provisioningState="Provisioned", healthState="Healthy",
+                     runningState="ScaledToZero")
+        self.lists[self.app + "/revisions"] = [dict(name=self.rev_name, id=self.revision, properties=state)]
+        self.resources[self.revision] = dict(state, template=deepcopy(props["template"]))
         self.lists[self.revision + "/replicas"] = []
         return 201
 
@@ -229,6 +233,31 @@ class StandbyTests(HostingFixture):
                 self.request("inspect", 1)
         self.lists[self.revision + "/replicas"].append({"id": "unexpected"})
         self.request("inspect", 1)
+        self.once.assert_called_once()
+
+    def test_zero_replicas_are_not_sufficient_for_readiness(self):
+        self.request("install")
+        self.env["OPERATION"] = preview.STANDBY_INSPECT
+        for state in (self.lists[self.app + "/revisions"][0]["properties"], self.resources[self.revision]):
+            for key, value in (("provisioningState", "Failed"), ("provisioningError", "synthetic"),
+                               ("runningState", "Failed"), ("runningState", "Activating"),
+                               ("healthState", "Unhealthy"), ("healthState", None)):
+                with self.subTest(key=key, value=value), patch.dict(state, {key: value}):
+                    self.request("inspect", 1)
+            state["healthState"] = "None"
+        self.request("inspect")
+        self.once.assert_called_once()
+
+    def test_live_identity_requires_both_verified_ids(self):
+        self.request("install")
+        self.env["OPERATION"] = preview.STANDBY_INSPECT
+        actual, = self.identity["userAssignedIdentities"].values()
+        for key in ("clientId", "principalId"):
+            with self.subTest(key=key), patch.dict(actual, {key: self.account["tenantId"]}):
+                self.request("inspect", 1)
+            with patch.dict(actual):
+                del actual[key]
+                self.request("inspect", 1)
         self.once.assert_called_once()
 
     def test_second_snapshot_must_still_be_idle(self):
