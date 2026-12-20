@@ -4,11 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Assemble only, or also preview the first three templates after production approval
+        description: Prepare offline or request a separately approved first production operation
         type: choice
-        options: [prepare, preview-foundation]
+        options: [prepare, preview-foundation, inspect-foundation, install-foundation]
         default: prepare
         required: true
+      release_revision:
+        description: Only for install-foundation, enter the complete owner-approved main SHA
+        type: string
+        required: false
       inspection_run:
         description: Successful inspect-release run on this protected main commit
         type: string
@@ -91,11 +95,12 @@ jobs:
           path: ${{ runner.temp }}/package/
           if-no-files-found: error
           retention-days: 7
-      - name: Read back the exact package and check any requested preview
+      - name: Read back the exact package and check the requested operation
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
+          RELEASE_REVISION: ${{ inputs.release_revision }}
           INSPECTION_RUN: ${{ inputs.inspection_run }}
           PACKAGE_ID: ${{ steps.upload.outputs.artifact-id }}
           PACKAGE_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
@@ -104,11 +109,12 @@ jobs:
           python3 -B -E -s scripts/ci/prod_preview.py verify "$RUNNER_TEMP/package" | tee -a "$GITHUB_STEP_SUMMARY"
 
   preview:
-    name: Preview the first PROD resources without deploying
+    name: Preview or inspect the first PROD resources without deploying
     needs: prepare
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
-      inputs.operation == 'preview-foundation' && github.run_attempt == '1' &&
+      (inputs.operation == 'preview-foundation' || inputs.operation == 'inspect-foundation') &&
+      github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     environment:
       name: prod
@@ -117,6 +123,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
+    concurrency: intelliman-prod-foundation
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -144,7 +151,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -B -E -s scripts/ci/prod_preview.py preflight
+          if [[ "$OPERATION" == inspect-foundation ]]; then
+            python3 -B -E -s scripts/ci/prod_foundation.py preflight
+          else
+            python3 -B -E -s scripts/ci/prod_preview.py preflight
+          fi
       - name: Sign in to PROD with GitHub OIDC
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -152,10 +163,72 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
-      - name: Check the empty group and preview only the reviewed creates
+      - name: Preview an empty group or inspect the installed foundation without deploying
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/prod_preview.py preview | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == inspect-foundation ]]; then
+            python3 -B -E -s scripts/ci/prod_foundation.py inspect | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python3 -B -E -s scripts/ci/prod_preview.py preview | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  install:
+    name: Install the first seven PROD resources once
+    needs: prepare
+    if: >-
+      needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
+      inputs.operation == 'install-foundation' && inputs.release_revision == github.sha &&
+      github.sha != '' && github.run_attempt == '1' &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: prod
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency: intelliman-prod-foundation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      OPERATION: ${{ inputs.operation }}
+      RELEASE_REVISION: ${{ inputs.release_revision }}
+      INSPECTION_RUN: ${{ inputs.inspection_run }}
+      PACKAGE_ID: ${{ needs.prepare.outputs.artifact }}
+      PACKAGE_DIGEST: ${{ needs.prepare.outputs.digest }}
+      APPROVAL_POLICY: ${{ needs.prepare.outputs.policy }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Recheck main, production protection and the inspection after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -E -s scripts/ci/prod_foundation.py preflight
+      - name: Sign in to PROD with GitHub OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Preview exactly seven creates, submit once and verify readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/prod_foundation.py install | tee -a "$GITHUB_STEP_SUMMARY"

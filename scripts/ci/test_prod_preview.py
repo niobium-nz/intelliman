@@ -14,7 +14,7 @@ import standby_candidate as standby
 from test_prod_package import PackageFixture
 
 
-class ProductionPreviewTests(PackageFixture):
+class PreviewFixture(PackageFixture):
     def setUp(self):
         super().setUp()
         self.assertEqual(pack.main([self.root, self.output_dir]), 0)
@@ -89,6 +89,8 @@ class ProductionPreviewTests(PackageFixture):
         self.assertEqual(preview.main(list(args)), 2)
         self.assertNotIn("private-marker", self.output.getvalue() + self.error.getvalue())
 
+
+class ProductionPreviewTests(PreviewFixture):
     def test_default_readback_never_references_environment(self):
         self.env["OPERATION"] = "prepare"
         self.assertEqual(preview.main(["verify", self.output_dir]), 0)

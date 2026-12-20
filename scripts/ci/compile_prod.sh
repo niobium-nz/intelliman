@@ -18,3 +18,4 @@ for group in direct-state edge-identities hosting; do
   done
 done
 python3 -B -E -s scripts/ci/prod_package.py "$root"
+python3 -B -E -s scripts/ci/prod_foundation.py check "$root"

@@ -26,12 +26,16 @@ def isolation(scope):
                                  for row in versions), "Cannot rule out draining F06 replicas.")
     for name in host.QUEUES:
         state = host.read_resource(activation.queue(scope, name), "2024-01-01")["properties"]
-        details = state.get("countDetails") or {}
-        require(state.get("status") == "Active" and type(state.get("messageCount")) is int and state["messageCount"] == 0
-                and {"activeMessageCount", "deadLetterMessageCount", "scheduledMessageCount"} <= details.keys()
-                and all(type(count) is int and count == 0 for count in details.values()),
-                "Cannot confirm empty TEST queues including delayed and dead-letter work.")
+        check_empty_queue(state)
     print("PASS — both F06 apps stopped, no draining replicas and empty Basic queues.")
+
+
+def check_empty_queue(state):
+    details = state.get("countDetails") or {}
+    require(state.get("status") == "Active" and type(state.get("messageCount")) is int and state["messageCount"] == 0
+            and {"activeMessageCount", "deadLetterMessageCount", "scheduledMessageCount"} <= details.keys()
+            and all(type(count) is int and count == 0 for count in details.values()),
+            "Cannot confirm empty queue including delayed and dead-letter work.")
 
 
 def check_broker(settings):
