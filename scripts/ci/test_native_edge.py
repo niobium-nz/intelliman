@@ -115,6 +115,27 @@ class NativeEdgeTests(unittest.TestCase):
             cli.return_value = "empty"
             self.assertTrue(probe.check_reader("fixture", "disposable-value"))
 
+    def test_prepared_status_requires_the_same_stopped_vendor_and_private_result(self):
+        with patch.object(probe, "podman", return_value="Reader status Stopped.") as cli:
+            probe.check_private_status("fixture", True)
+            for wrong in ("Reader status Missing.", "Reader status Working.", "Reader status Stopped.\nextra"):
+                cli.return_value = wrong
+                with self.assertRaises(RuntimeError):
+                    probe.check_private_status("fixture", True)
+            cli.return_value = "stopped"
+            self.assertTrue(probe.check_reader("fixture", "disposable-value", True))
+            cli.return_value = "empty"
+            with self.assertRaises(RuntimeError):
+                probe.check_reader("fixture", "disposable-value", True)
+
+    def test_prepared_run_stops_on_ambiguous_initialization(self):
+        with patch.object(probe.subprocess, "run") as action, patch.object(probe, "podman") as cli:
+            action.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
+            with self.assertRaisesRegex(RuntimeError, "Unconfirmed"):
+                probe.initialize()
+            action.assert_called_once()
+            cli.assert_not_called()
+
     def test_confirmed_stopped_pod(self):
         self.assertEqual(probe.check_profile("both"), self.pod)
 

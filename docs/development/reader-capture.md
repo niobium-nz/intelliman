@@ -58,6 +58,20 @@ Mount a dedicated, owner-only local Podman volume at `/app/.sessions` for the re
 
 The server checks the runtime and session for readiness at `/health`. A stopped or unlinked reader fails readiness while `/alive` stays independent. From inside the pod use an authenticated GET on `/operator/whatsapp/reader/status` or `/operator/whatsapp/reader/qr`, substituting the configured account alias. Supply the operator credential in the Authorization header only. QR reads return a no-store PNG only when the reader requests a scan. Neither endpoint starts or changes a session.
 
+## Prepare a new stopped reader
+
+Skip this procedure for an existing reader, including the paired TEST account. A Pages-only pod needs no reader volume. For a new installation, the operator first verifies the [host, approved image and dedicated empty volume](edge-pod.md#before-staging). Use the matching rootless Linux amd64 Podman account before staging any containers. Keep other processes away from the volume throughout preparation. Never use this command to recover a session.
+
+This example targets a new TEST installation. The only other argument is `PROD` for a separately approved production installation with its own host account and storage.
+
+```sh
+python3 -I -B scripts/direct/edge/prepare_reader.py TEST
+```
+
+The [preparation command](../../scripts/direct/edge/prepare_reader.py) requires an existing unused local named volume with no custom mount options. It runs the pinned WAHA image without networking, Edge, Dapr or operator secrets. The [initialization script](../../scripts/direct/edge/prepare-reader.cjs) creates a single stopped NOWEB configuration on temporary storage. It holds the original lock file open, checks its identity again before writing, and saves only the verified configuration. It never requests a start, QR or login.
+
+Expect `New reader configuration verified stopped.` An occupied volume, existing lock file, timeout or uncertain result requires private inspection. Preserve every file and do not repeat the command. Follow the [activation order](edge-pod.md#activation-and-recovery) separately. Confirm `Stopped` with the private status command before the first authorized resume.
+
 ## Control an existing reader session
 
 Use the [staged Edge pod](edge-pod.md) with the reader enabled. Only the local operator with permission to run commands inside the Server container can use this procedure. The command reads the pod's existing credentials. It does not start a second host, create or pair a session, log out, or expose a control endpoint. Use the exact environment of the pod. These examples apply to TEST.
@@ -79,6 +93,8 @@ podman --remote=false exec intelliman-edge-test-server dotnet /app/Intelliman.Se
 ```
 
 Resume checks loopback liveness, the webhook route, Dapr outbound health, the environment's app ID and the Service Bus queues component. It checks the stopped state again before requesting a start. Confirm `Working` and check `/health` separately. These checks cannot establish cloud permissions or delivery.
+
+For an independently authorized first pairing, a resume may instead report `ScanQrCode`. Check status privately without repeating resume. Only the authorized operator may read the private QR and scan it with the intended new reader account. Verify `Working` and `/health` before testing capture. If an existing account asks for a scan, stop and reconcile without pairing again.
 
 Before shutdown, leave Server and WAHA running and pause the session. Pause is also available if Dapr is down.
 

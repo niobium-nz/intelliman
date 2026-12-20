@@ -14,6 +14,7 @@ import sys
 
 DAPR_SHA256 = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
 WAHA = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+WAHA_ID = "1cc6e7c1937ff11eb3358d9eccfdabe25eacad4952117f16937bb21536a700a1"
 COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-only",
           "--cap-drop=ALL", "--security-opt=no-new-privileges"]
 
@@ -156,12 +157,12 @@ def checked_settings(pod, pages, reader):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
 
-def check_local_image(image, server_id):
+def check_local_image(image, image_id):
     if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
         raise ValueError("Use a local rootless Linux amd64 Podman engine.")
     details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
-    if details.removeprefix("sha256:") != server_id + " linux amd64":
-        raise ValueError("Local Server image differs from the reviewed Linux amd64 release.")
+    if details.removeprefix("sha256:") != image_id + " linux amd64":
+        raise ValueError("Local image differs from the reviewed Linux amd64 release.")
 
 
 def secret(pod, name, target):

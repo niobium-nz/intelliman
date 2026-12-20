@@ -14,13 +14,18 @@ on:
       - scripts/ci/test_edge_projection.py
       - scripts/ci/test_edge_staging.py
       - scripts/ci/test_native_edge.py
+      - scripts/ci/test_prepare_reader.py
 
 permissions:
   contents: read
 
 jobs:
   stage:
-    name: Verify TEST staging and offline startup on native Linux
+    name: Verify TEST staging with a ${{ matrix.reader }} reader volume
+    strategy:
+      fail-fast: false
+      matrix:
+        reader: [blank, prepared]
     if: github.repository == 'niobium-nz/intelliman'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -32,6 +37,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check exclusive reader initialization on temporary Linux directories
+        run: node --test scripts/direct/edge/test-prepare-reader.cjs
       - name: Check out Podman 6.2.1 with vendored dependencies
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -79,4 +86,4 @@ jobs:
           echo "9ed36fcfae7af236d8a1a2903f53008cf88f50781669d72877882478e1feceb6  $tool/daprd.tar.gz" | sha256sum --check
           tar -xzf "$tool/daprd.tar.gz" -C "$tool" daprd
           chmod 755 "$tool/daprd"
-          python3 -I -B scripts/ci/native_edge.py "$tool/daprd"
+          python3 -I -B scripts/ci/native_edge.py "$tool/daprd" "${{ matrix.reader }}"

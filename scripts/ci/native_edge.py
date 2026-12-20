@@ -24,7 +24,7 @@ issuer = importlib.util.module_from_spec(FIXTURE)
 FIXTURE.loader.exec_module(issuer)
 
 IMAGE, SERVER_ID = edge.release()
-READER_ID = "1cc6e7c1937ff11eb3358d9eccfdabe25eacad4952117f16937bb21536a700a1"
+READER_ID = edge.WAHA_ID
 POD = "intelliman-edge-test"
 VOLUME = POD + "-reader-auth"
 
@@ -176,7 +176,7 @@ def check_dapr(container):
             and get(container, 3500, "v1.0/healthz/outbound")[0] == 204)
 
 
-def check_reader(container, key):
+def check_reader(container, key, prepared=False):
     # No session creation, sign-in, QR or send API. Supply the disposable key on stdin.
     result = podman("exec", "-i", container, "node", "-e", """
         const key = require('node:fs').readFileSync(0, 'utf8');
@@ -189,19 +189,22 @@ def check_reader(container, key):
         (async () => {
             const info = await get('server/version');
             const sessions = await get('sessions?all=true');
-            console.log(info.engine === 'NOWEB' && info.version === '2026.11.1'
-                        && Array.isArray(sessions) && sessions.length === 0 ? 'empty' : 'unexpected');
+            if (info.engine !== 'NOWEB' || info.version !== '2026.11.1' || !Array.isArray(sessions)) throw Error();
+            const stopped = sessions.length === 1 && sessions[0].name === 'default'
+                && sessions[0].status === 'STOPPED' && sessions[0].config.noweb.store.enabled === false;
+            console.log(stopped ? 'stopped' : sessions.length === 0 ? 'empty' : 'unexpected');
         })().catch(() => process.exit(1));
     """, data=key)
-    require(result == "empty", "Unexpected reader runtime or session.")
+    require(result == ("stopped" if prepared else "empty"), "Unexpected reader runtime or session.")
     return True
 
 
-def check_private_status(server):
+def check_private_status(server, prepared=False):
     # Exercise the release entry point and injected credential without pairing or starting a session.
     status = podman("exec", server, "timeout", "15", "dotnet", "/app/Intelliman.Server.dll",
                     "--reader-session", "TEST", "status")
-    require(status == "Reader status Missing.", "Unexpected private reader status.")
+    expected = "Stopped" if prepared else "Missing"
+    require(status == f"Reader status {expected}.", "Unexpected private reader status.")
 
 
 def check_volume(container, marker, first):
@@ -242,7 +245,7 @@ def check_rotation(ids, signer):
     print("PASS - signed TEST assertions rotated for Dapr and Server, swapped inputs rejected.", flush=True)
 
 
-def exercise(binary, profile, created, key, marker, signer):
+def exercise(binary, profile, created, key, marker, signer, prepared=False):
     print(f"Checking offline TEST {profile} startup.", flush=True)
     edge.stage("TEST", profile, IMAGE, binary, offline=True)
     owner = check_profile(profile)
@@ -254,7 +257,7 @@ def exercise(binary, profile, created, key, marker, signer):
         if role == "dapr":
             wait_ready(container, role, lambda: check_dapr(container))
         elif role == "reader":
-            wait_ready(container, role, lambda: check_reader(container, key))
+            wait_ready(container, role, lambda: check_reader(container, key, prepared))
             check_volume(container, marker, profile == "reader")
         else:
             wait_ready(container, role, lambda: get(container, 8080, "alive")[0] == 200)
@@ -265,9 +268,14 @@ def exercise(binary, profile, created, key, marker, signer):
             and get(server, 8080, "events/whatsapp/reader")[0] == (405 if reader else 404)
             and check_dapr(server), "Unexpected Edge or Dapr state.")
     if reader:
-        check_private_status(server)
-        check_reader(ids["reader"], key)
-        print("PASS - private reader status confirmed an empty session store.", flush=True)
+        check_private_status(server, prepared)
+        check_reader(ids["reader"], key, prepared)
+        if prepared:
+            podman("exec", ids["reader"], "sh", "-ec",
+                   "cd /app/.sessions/noweb/default && test -s .waha.session.config.json && test ! -e creds.json")
+            print("PASS - private reader and NOWEB confirmed one stopped configuration without credentials.", flush=True)
+        else:
+            print("PASS - private reader status confirmed an empty session store.", flush=True)
     for role in ("reader", "server", "dapr"):
         if role in ids:
             podman("stop", "--time", "15", ids[role])
@@ -285,7 +293,8 @@ def install_secrets(names, **fixed):
         podman("secret", "create", POD + "-" + name, "-", data=value)
 
 
-def run(binary):
+def run(binary, setup="blank"):
+    require(setup in ("blank", "prepared"), "Unknown reader setup.")
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("EDGE_RUNNER") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "niobium-nz/intelliman"
             and platform.machine() == "x86_64" and platform.system() == "Linux",
@@ -298,10 +307,21 @@ def run(binary):
     edge.checked_binary(binary)
     with tempfile.TemporaryDirectory() as root:
         os.environ["INTELLIMAN_EDGE_IDENTITY_ROOT"] = str(Path(root).resolve())
-        fixtures(binary)
+        fixtures(binary, setup == "prepared")
 
 
-def fixtures(binary):
+def initialize():
+    # Only on this job's newly created synthetic volume, before there are any reader containers.
+    command = [sys.executable, "-I", "-B", str(SOURCE.with_name("prepare_reader.py")), "TEST"]
+    result = subprocess.run(command, capture_output=True, timeout=120)
+    require(result.returncode == 0 and result.stdout.strip() == b"New reader configuration verified stopped.",
+            "Unconfirmed offline reader initialization.")
+    require(not podman("ps", "--all", "--filter", "volume=" + VOLUME, "--quiet"),
+            "Reader preparation container was not removed.")
+    print("PASS - new reader configuration prepared offline without a session start.", flush=True)
+
+
+def fixtures(binary, prepared):
     parent = edge.identity_dir(POD, "bus").parent
     parent.mkdir(mode=0o700)
     for purpose in ("storage", "bus"):
@@ -342,6 +362,8 @@ def fixtures(binary):
                     **{"reader-key": key, "reader-key-hash": "sha512:" + hashlib.sha512(key.encode()).hexdigest()})
     podman("volume", "create", VOLUME)
     created = inspect("volume", VOLUME)["CreatedAt"]
+    if prepared:
+        initialize()
     for profile in ("reader", "both"):
         edge.stage("TEST", profile, IMAGE, binary)
         current = check_profile(profile)
@@ -352,13 +374,13 @@ def fixtures(binary):
     print("PASS - no service started in any staged networked pod.", flush=True)
     marker = secrets.token_hex(16)
     for profile in ("pages", "reader", "both"):
-        exercise(binary, profile, created, key, marker, signer)
+        exercise(binary, profile, created, key, marker, signer, prepared)
     print("PASS - isolated volume reuse and exclusive ownership. No account or external connection.")
 
 
 if __name__ == "__main__":
     try:
-        run(Path(sys.argv[1]))
+        run(Path(sys.argv[1]), sys.argv[2])
     except subprocess.CalledProcessError as error:
         action = error.cmd[2]
         if re.fullmatch("[a-z-]+", action):
