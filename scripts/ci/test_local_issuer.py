@@ -89,9 +89,9 @@ class IssuerTests(unittest.TestCase):
         waited = []
         signed = issuer.assertion
 
-        def sign(inputs, role):
+        def sign(inputs, role, *, renewing):
             self.elapsed += 2
-            return signed(inputs, role)
+            return signed(inputs, role, renewing=renewing)
 
         def observe(delay):
             with self.assertRaises(BlockingIOError), issuer.projection.exclusive():
@@ -112,6 +112,7 @@ class IssuerTests(unittest.TestCase):
                 path = directories()[role] / "token"
                 claims = json.loads(issuer.projection.decode(path.read_bytes().split(b".")[1]))
                 self.assertEqual(claims["iat"], 2362 + index * 2)
+                self.assertEqual(claims["exp"] - claims["iat"], 900 if role == "publisher" else 600)
                 self.assertEqual(claims["sub"], self.pair[role]["subject"])
                 self.assertEqual(path.stat().st_mtime, claims["iat"])
 
@@ -136,8 +137,8 @@ class IssuerTests(unittest.TestCase):
         self.rehearsal()
         signed = issuer.assertion
 
-        def change(inputs, role):
-            token = signed(inputs, role)
+        def change(inputs, role, *, renewing):
+            token = signed(inputs, role, renewing=renewing)
             if role == "publisher":
                 os.utime(self.files[1], (1500, 1500))
             return token
@@ -194,9 +195,9 @@ class IssuerTests(unittest.TestCase):
         self.rehearsal()
         signed = issuer.assertion
 
-        def slow(inputs, role):
+        def slow(inputs, role, *, renewing):
             self.elapsed += 31
-            return signed(inputs, role)
+            return signed(inputs, role, renewing=renewing)
 
         with patch.object(issuer, "assertion", side_effect=slow):
             self.run_local("maintain", expected=2)
@@ -384,11 +385,17 @@ class IssuerTests(unittest.TestCase):
         for role in issuer.ROLES:
             path = self.output / role
             request = dict(token=issuer.assertion(inputs, role).decode("ascii"), binding=self.pair[role],
+                           operation="project", role=role,
                            discovery=json.loads((path / ".well-known/openid-configuration").read_bytes()),
                            jwks=json.loads((path / "openid/v1/jwks").read_bytes()))
             other = "storage" if role == "publisher" else "publisher"
             wrong = json.loads((self.output / other / "openid/v1/jwks").read_bytes())
-            for changes, expected in (({}, 0), (dict(jwks=wrong), 2), (dict(binding=self.pair[other]), 2)):
+            renewed = issuer.assertion(inputs, role, renewing=True).decode("ascii")
+            mismatch = 2 if role == "publisher" else 0
+            for changes, expected in (({}, 0), (dict(jwks=wrong), 2), (dict(binding=self.pair[other]), 2),
+                                      (dict(role=other), 2), (dict(operation="unknown"), 2),
+                                      (dict(token=renewed, operation="maintain"), 0),
+                                      (dict(token=renewed), mismatch), (dict(operation="maintain"), mismatch)):
                 payload = json.dumps(dict(request, **changes)).encode()
                 result = subprocess.run(["node", str(Path(__file__).with_name("check_issuer_assertion.cjs"))],
                                         input=payload, capture_output=True, timeout=15)
