@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {Readable} = require('node:stream');
 const {EventEmitter} = require('node:events');
 const fs = require('node:fs/promises');
+const {mkdirSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const {ownership, handler, configure, validate} = require('./guard.cjs');
@@ -23,12 +24,54 @@ test('requires a mounted share and an existing session unless bootstrapping', as
     assert.deepEqual(await fs.readdir(root), ['owner']);
 });
 
+test('first pairing never claims a populated, interrupted or worker share', async t => {
+    const {root, fresh} = await fixture(t);
+    const active = () => true;
+    await assert.rejects(fresh(true).acquire(true, active));
+    assert.deepEqual(await fs.readdir(root), []);
+    const sentinel = join(root, 'unrelated');
+    await fs.writeFile(sentinel, 'unchanged');
+    await assert.rejects(fresh().acquire(true, active));
+    assert.deepEqual(await fs.readdir(root), ['unrelated']);
+    assert.equal(await fs.readFile(sentinel, 'utf8'), 'unchanged');
+    await fs.unlink(sentinel);
+
+    const first = fresh();
+    await first.acquire(true, active);
+    await first.release();
+    // A clean shutdown after the claim but before setup is still an earlier attempt.
+    await assert.rejects(fresh().acquire(true, active));
+    const session = join(first.directory, 'default');
+    await fs.mkdir(session);
+    await fs.writeFile(join(session, '.waha.session.config.json'), '{}');
+    await fs.writeFile(join(session, 'creds.json'), 'unchanged');
+    await assert.rejects(fresh().acquire(true, active));
+    assert.deepEqual(await fs.readdir(root), ['noweb']);
+    assert.equal(await fs.readFile(join(session, 'creds.json'), 'utf8'), 'unchanged');
+    const existing = fresh();
+    await existing.acquire(false, active);
+    assert.equal(existing.configured, true);
+    await existing.release();
+});
+
+test('an interrupted first claim cannot cross a newly occupied share', async t => {
+    const {root, fresh} = await fixture(t);
+    // Simulate pre-existing session state arriving after the initial inventory.
+    await assert.rejects(fresh().acquire(true, () => {
+        mkdirSync(join(root, 'noweb'));
+        return true;
+    }));
+    assert.deepEqual(await fs.readdir(join(root, 'noweb')), []);
+    assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
+});
+
 test('excludes a concurrent owner and retains the claim on lost ownership', async t => {
     const {root, fresh} = await fixture(t);
     const first = fresh();
     await first.acquire(true, () => true);
     let checks = 0;
-    await assert.rejects(fresh().acquire(true, () => ++checks === 1));
+    await assert.rejects(fresh().acquire(false, () => ++checks === 1));
+    assert.equal(checks, 2);
     await first.verify();
     const path = join(root, 'owner');
     const [file] = await fs.readdir(path);
@@ -54,6 +97,30 @@ test('every worker verification requires the same regular nonempty credential fi
     await assert.rejects(worker.verify());
     await fs.symlink(join(folder, '.waha.session.config.json'), file);
     await assert.rejects(worker.release());
+    assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
+});
+
+test('a partial session during child startup stops creation even if the vendor sees no sessions', async t => {
+    const {root, fresh} = await fixture(t);
+    const claim = fresh();
+    const active = () => true;
+    await claim.acquire(true, active);
+    const session = join(claim.directory, 'default');
+    const writes = [];
+    const vendor = async (path, method) => {
+        if (path === '/api/server/version') return Response.json({version: '2026.11.1', engine: 'NOWEB'});
+        if (path === '/api/sessions?all=true') {
+            await fs.mkdir(session);
+            await fs.writeFile(join(session, 'creds.json'), 'unexpected');
+            return Response.json([]);
+        }
+        if (method === 'POST') writes.push(path);
+        return Response.json({status: 'STOPPED'});
+    };
+    await assert.rejects(configure(claim, vendor, active));
+    assert.deepEqual(writes, []);
+    assert.equal(await fs.readFile(join(session, 'creds.json'), 'utf8'), 'unexpected');
+    await assert.rejects(claim.release());
     assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
 });
 

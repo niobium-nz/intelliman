@@ -113,6 +113,8 @@ internal static class AzureModelExporter
         {
             Scope = options.IncludeProdStandby
                 ? "PROD standby only with the reviewed image. No deployment or activation."
+                : options.IncludeProdPairing
+                ? "PROD first pairing only with the reviewed image. Defaults to standby. No delivery."
                 : options.IncludeDirectWorker
                 ? "Direct worker resource definitions only. No deployment or activation."
                 : "Resource definitions only; no deployment or runtime providers are implemented by this scaffold.",

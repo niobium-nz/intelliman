@@ -16,6 +16,7 @@ internal sealed record AppHostOptions(
     bool IncludeEdgeFederation = false,
     bool IncludeProdHosting = false,
     bool IncludeProdStandby = false,
+    bool IncludeProdPairing = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -37,6 +38,7 @@ internal sealed record AppHostOptions(
         bool includeEdgeFederation = false;
         bool includeProdHosting = false;
         bool includeProdStandby = false;
+        bool includeProdPairing = false;
 
         if (arguments is ["--help"])
         {
@@ -94,6 +96,10 @@ internal sealed record AppHostOptions(
                 case "--include-edge-identities":
                     includeEdgeIdentities = true;
                     break;
+                case "--include-prod-pairing":
+                    includeProdPairing = true;
+                    includeDirectWorker = true;
+                    break;
                 case "--include-prod-standby":
                     includeProdStandby = true;
                     includeDirectWorker = true;
@@ -106,9 +112,9 @@ internal sealed record AppHostOptions(
             }
         }
 
-        if (includeProdStandby && (environment != "PROD" || suppliedOptions.Count != 5))
+        if ((includeProdStandby || includeProdPairing) && (environment != "PROD" || suppliedOptions.Count != 5))
         {
-            throw new ArgumentException("Use --include-prod-standby alone for a dedicated intelliman PROD export in westus2.");
+            throw new ArgumentException("Use --include-prod-standby or --include-prod-pairing alone for a dedicated intelliman PROD export in westus2.");
         }
 
         if (includeEdgeFederation && (exportDirectory is null || environment != "TEST" || prefix != "intelliman"
@@ -232,7 +238,7 @@ internal sealed record AppHostOptions(
 
         return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting,
             includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker, includeEdgeIdentities, includeDirectAccess,
-            includeEdgeFederation, includeProdHosting, includeProdStandby);
+            includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

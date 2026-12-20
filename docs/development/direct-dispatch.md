@@ -32,7 +32,7 @@ Choose exactly one `INTELLIMAN_SENDER_MODE` in the supervisor environment.
 
 | Mode | Session policy | Sends |
 | --- | --- | --- |
-| `bootstrap` | Explicit initial pairing on an empty approved share, or inspect an existing configuration | Denied |
+| `bootstrap` | [First pairing](direct-worker.md#model-the-first-production-pairing) on an approved empty share only | Denied |
 | `operator` | Requires the existing session configuration | Denied |
 | `worker` | Requires the existing configuration and nonempty credentials | Allowed only after ownership and working status |
 

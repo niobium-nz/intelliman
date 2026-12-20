@@ -1,4 +1,5 @@
 """IM-111. Inspect the Direct Bicep exports without a deployment or credentials."""
+from copy import deepcopy
 import json
 import sys
 from pathlib import Path
@@ -79,6 +80,23 @@ def check_hosting(model, worker):
             and json.dumps(model).lower().count("listkeys(") == 1, "sender registration")
 
 
+def check_pairing(standby, pairing):
+    """Allow only four changes from the already verified PROD standby, plus Bicep's hash."""
+    expected = deepcopy(standby)
+    require(expected["variables"]["stage"] == "PROD"
+            and expected["parameters"]["mode"] == {"type": "string", "defaultValue": "standby",
+                                                    "allowedValues": ["standby"]}, "pairing baseline")
+    expected["metadata"]["_generator"]["templateHash"] = pairing["metadata"]["_generator"]["templateHash"]
+    expected["parameters"]["mode"]["allowedValues"].append("bootstrap")
+    expected["variables"]["consuming"] = False
+    template = expected["resources"]["sender"]["properties"]["template"]
+    template["scale"]["minReplicas"] = "[if(equals(parameters('mode'), 'bootstrap'), 1, 0)]"
+    supervisor, = [c for c in template["containers"] if c["name"] == "supervisor"]
+    mode, = [e for e in supervisor["env"] if e["name"] == "INTELLIMAN_SENDER_MODE"]
+    mode["value"] = "[if(equals(parameters('mode'), 'bootstrap'), 'bootstrap', 'operator')]"
+    require(json.dumps(expected, sort_keys=True) == json.dumps(pairing, sort_keys=True), "pairing drift")
+
+
 def check(root, stage):
     path = root / stage
 
@@ -150,3 +168,6 @@ if __name__ == "__main__":
     check_hosting(json.loads((folder / "hosting/intelliman-prod-hosting.json").read_bytes()),
                   json.loads((folder / "PROD/intelliman-direct.json").read_bytes()))
     print("PASS - PROD hosting defaults off and matches the private Dispatcher model.")
+    check_pairing(json.loads((folder / "standby/intelliman-direct.json").read_bytes()),
+                  json.loads((folder / "pairing/intelliman-direct.json").read_bytes()))
+    print("PASS - separate PROD first pairing defaults to standby and disables consumption.")

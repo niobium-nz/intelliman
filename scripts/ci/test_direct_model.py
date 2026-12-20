@@ -1,7 +1,9 @@
 """IM-111 (#17). A declared identity does not establish which identity the worker uses."""
+from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
-from check_direct_model import check_bindings
+from check_direct_model import check_bindings, check_pairing
 
 
 class DirectBindingTests(unittest.TestCase):
@@ -50,3 +52,43 @@ class DirectBindingTests(unittest.TestCase):
         self.metadata.append({"name": "azureClientId", "value": "other"})
         with self.assertRaisesRegex(ValueError, "Dapr identity"):
             check_bindings(self.resources)
+
+
+class FirstPairingTests(unittest.TestCase):
+    def setUp(self):
+        self.standby = {
+            "metadata": {"_generator": {"templateHash": "1"}},
+            "variables": {"stage": "PROD", "consuming": "[equals(parameters('mode'), 'worker')]"},
+            "parameters": {"mode": {"type": "string", "allowedValues": ["standby"], "defaultValue": "standby"}},
+            "resources": {"sender": {"properties": {"configuration": {"ingress": None}, "template": {
+                "containers": [{"name": "dispatcher", "image": "approved"}, {"name": "supervisor", "env": [
+                    {"name": "INTELLIMAN_SENDER_MODE", "value": "operator"}]}],
+                "scale": {"minReplicas": "operator", "maxReplicas": 1}}}}},
+        }
+        self.pairing = deepcopy(self.standby)
+        self.pairing["metadata"]["_generator"]["templateHash"] = "2"
+        self.pairing["parameters"]["mode"]["allowedValues"].append("bootstrap")
+        self.pairing["variables"]["consuming"] = False
+        self.props = self.pairing["resources"]["sender"]["properties"]
+        self.template = self.props["template"]
+        self.template["scale"]["minReplicas"] = "[if(equals(parameters('mode'), 'bootstrap'), 1, 0)]"
+        self.mode = self.template["containers"][1]["env"][0]
+        self.mode["value"] = "[if(equals(parameters('mode'), 'bootstrap'), 'bootstrap', 'operator')]"
+
+    def test_only_reviewed_changes_are_allowed(self):
+        check_pairing(self.standby, self.pairing)
+        self.assertEqual(self.standby["parameters"]["mode"]["allowedValues"], ["standby"])
+
+    def test_reject_drift_even_when_default_mode_is_unchanged(self):
+        for target, changes in (
+            (self.pairing["parameters"]["mode"], dict(defaultValue="bootstrap")),
+            (self.pairing["parameters"]["mode"], dict(allowedValues=["standby", "bootstrap", "worker"])),
+            (self.pairing["variables"], dict(consuming=True)), (self.pairing["variables"], dict(consuming=0)),
+            (self.props["configuration"], dict(ingress={})), (self.props["configuration"], dict(dapr={})),
+            (self.template["containers"][0], dict(image="other")), (self.mode, dict(value="bootstrap")),
+            (self.template["scale"], dict(minReplicas=1)), (self.template["scale"], dict(maxReplicas=2)),
+            (self.standby["variables"], dict(stage="TEST")),
+        ):
+            with self.subTest(changes=changes), patch.dict(target, changes):
+                with self.assertRaises(ValueError):
+                    check_pairing(self.standby, self.pairing)

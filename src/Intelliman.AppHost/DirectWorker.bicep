@@ -33,7 +33,7 @@ var location = 'westus2'
 var senderName = 'intelliman-sender-${suffix}'
 var bus = 'intelliman-sb-${suffix}'
 var queue = 'dispatchpostcommand'
-var consuming = mode == 'worker'
+var consuming = __CONSUMING__
 var script = loadTextContent('direct-guard.cjs')
 var vendor = 'docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
 
@@ -113,7 +113,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
     template: {
       terminationGracePeriodSeconds: 30
       scale: {
-        minReplicas: mode == 'operator' ? 1 : 0
+        minReplicas: mode == '__INTERACTIVE_MODE__' ? 1 : 0
         maxReplicas: 1
         rules: consuming ? [
           {
@@ -166,7 +166,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
           args: ['--eval', script]
           env: [
             { name: 'WHATSAPP_SENDER_GUARD_KEY', secretRef: 'guard-key' }
-            { name: 'INTELLIMAN_SENDER_MODE', value: consuming ? 'worker' : 'operator' }
+            { name: 'INTELLIMAN_SENDER_MODE', value: __SUPERVISOR_MODE__ }
           ]
           resources: {
             cpu: 1

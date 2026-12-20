@@ -166,16 +166,23 @@ internal static class AppHostComposition
             using StreamReader worker = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("DirectWorker.bicep")!);
             string mount = options.Environment == "TEST" ? "im102-sender" : ProductionSenderMount;
             string digestParameter = "param serverDigest string";
-            if (options.IncludeProdStandby)
+            bool pairing = options.IncludeProdPairing;
+            if (options.IncludeProdStandby || pairing)
             {
                 using Stream record = typeof(AppHostComposition).Assembly.GetManifestResourceStream("direct-release.json")!;
                 string digest = ReleaseDigest(record);
                 digestParameter = $"@allowed(['{digest}'])\nparam serverDigest string = '{digest}'";
             }
 
+            string modes = options.IncludeProdStandby ? "['standby']"
+                : pairing ? "['standby', 'bootstrap']" : "['standby', 'operator', 'worker']";
             string template = worker.ReadToEnd()
                 .Replace("__SERVER_DIGEST_PARAMETER__", digestParameter, StringComparison.Ordinal)
-                .Replace("__MODES__", options.IncludeProdStandby ? "['standby']" : "['standby', 'operator', 'worker']", StringComparison.Ordinal)
+                .Replace("__MODES__", modes, StringComparison.Ordinal)
+                .Replace("__CONSUMING__", pairing ? "false" : "mode == 'worker'", StringComparison.Ordinal)
+                .Replace("__INTERACTIVE_MODE__", pairing ? "bootstrap" : "operator", StringComparison.Ordinal)
+                .Replace("__SUPERVISOR_MODE__", pairing ? "mode == 'bootstrap' ? 'bootstrap' : 'operator'"
+                    : "consuming ? 'worker' : 'operator'", StringComparison.Ordinal)
                 .Replace("__STAGE__", options.Environment, StringComparison.Ordinal)
                 .Replace("__SENDER_MOUNT__", mount, StringComparison.Ordinal);
             builder.AddBicepTemplateString("intelliman-direct", template);
