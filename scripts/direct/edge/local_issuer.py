@@ -13,6 +13,7 @@ import time
 from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
+CHECKOUT = HERE.parents[2]
 SPEC = importlib.util.spec_from_file_location("project_identity", HERE / "project_identity.py")
 projection = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(projection)
@@ -74,17 +75,21 @@ def bundle(inputs, directory, create):
     root, pair, _, keys = inputs
     private_directory(directory)
     separate(directory, root)
-    separate(directory, Path.home() / ".intelliman-test-issuer")
+    separate(directory, CHECKOUT)
+    for private in (".intelliman-test-issuer", ".intelliman-test-federation"):
+        separate(directory, (Path.home() / private).resolve())
     output = directory / POD
     expected = {name: (json.dumps(body, sort_keys=True, indent=2) + "\n").encode("ascii")
                 for name, body in documents(pair, keys)}
     if create:
+        require(not list(directory.iterdir()), "Expected an empty export directory.")
         output.mkdir(mode=0o700)
         for name, data in expected.items():
             target = output / name
             target.parent.mkdir(parents=True, mode=0o700)
             with target.open("xb") as file:
                 file.write(data)
+    require(list(directory.iterdir()) == [output], "Unexpected files alongside the public tree.")
     private_directory(output)
     entries = set(expected) | {p for name in expected for p in name.parents if p != Path(".")}
     require({p.relative_to(output) for p in output.rglob("*")} == entries, "Unexpected document set.")
@@ -95,7 +100,8 @@ def bundle(inputs, directory, create):
             require(projection.private_input(item) == expected[name], "Unexpected issuer metadata.")
         else:
             private_directory(item)
-    require(inputs == load(), "Configuration changed.")
+    require(inputs == load() and list(directory.iterdir()) == [output]
+            and {p.relative_to(output) for p in output.rglob("*")} == entries, "Configuration changed.")
 
 
 def encode(value):

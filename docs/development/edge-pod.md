@@ -82,7 +82,7 @@ For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [loc
 
 1. Set up the private parent with `bindings.json`, `storage.pem` and `publisher.pem` as described under [assertion installation](#install-or-refresh-a-test-assertion). Choose separate subjects. For this option use a single controlled HTTPS origin with two distinct paths ending in `/intelliman-edge-test/storage/` and `/intelliman-edge-test/publisher/`. Keep the trailing slash in each binding. For an offline rehearsal use `https://issuer.invalid/intelliman-edge-test/storage/` and its publisher counterpart with disposable keys.
 2. Use two different RSA public keys in canonical SPKI PEM form with LF endings. The [key helper](../../scripts/direct/edge/issuer-key.cjs) accepts 2048, 3072 or 4096 bits. Confirm both pins independently. The public document step can run without access to either private key.
-3. Set `METADATA_DIR` to a new, absolute, canonical, operator-owned directory with mode `0700` outside the checkout, credential directories and runtime mounts. Run the following commands from the repository root.
+3. Set `METADATA_DIR` to a new, empty, absolute, canonical, operator-owned directory with mode `0700` outside the checkout, credential directories, federation receipts and runtime mounts. Keep its root dedicated to the single public tree. Even a hidden sibling file fails comparison. Run the following commands from the repository root.
 
 ```sh
 python3 -I -B scripts/direct/edge/local_issuer.py TEST prepare "$METADATA_DIR"

@@ -83,14 +83,37 @@ class IssuerTests(unittest.TestCase):
         self.run_local("compare", self.path, expected=2)
         target.unlink()
         self.run_local("compare", self.path, expected=2)
-        outside = self.path / "saved"
+        outside = self.path.parent / "saved"
         outside.write_bytes(data)
         target.symlink_to(outside)
         self.run_local("compare", self.path, expected=2)
         target.unlink()
         target.write_bytes(data)
+        outside.unlink()
         (self.output / "extra").touch()
         self.run_local("compare", self.path, expected=2)
+
+    def test_private_siblings_refused_on_prepare_and_compare_without_touching_them(self):
+        sibling = self.path / "bindings.json"
+        sentinel = b"private-marker"
+        sibling.write_bytes(sentinel)
+        self.run_local("prepare", self.path, expected=2)
+        self.assertEqual(sibling.read_bytes(), sentinel)
+        self.assertFalse(self.output.exists())
+        sibling.unlink()
+        self.run_local("prepare", self.path)
+        sibling.write_bytes(sentinel)
+        self.run_local("compare", self.path, expected=2)
+        self.assertEqual(sibling.read_bytes(), sentinel)
+
+    def test_checkout_and_empty_federation_directory_refused(self):
+        receipts = Path.home() / ".intelliman-test-federation"
+        receipts.mkdir(mode=0o700)
+        self.run_local("prepare", receipts, expected=2)
+        self.assertEqual(list(receipts.iterdir()), [])
+        with patch.object(issuer, "CHECKOUT", self.path):
+            self.run_local("prepare", self.path, expected=2)
+        self.assertFalse(self.output.exists())
 
     def test_crossed_shared_or_malformed_issuer_rejected(self):
         for alternative in [self.pair["storage"]["issuer"], "https://other.invalid/intelliman-edge-test/publisher/",
