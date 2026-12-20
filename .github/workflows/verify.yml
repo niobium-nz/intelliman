@@ -51,6 +51,8 @@ jobs:
             --output "$root/bicep"
           echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $root/bicep" | sha256sum --check
           chmod +x "$root/bicep"
+          bash scripts/ci/prepare_storage_job.sh "$RUNNER_TEMP/storage-job"
+          "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
           for stage in TEST PROD; do
             dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
               --export-azure-model "$root/$stage" --environment "$stage" \
@@ -85,6 +87,7 @@ jobs:
         id: image
         env:
           IMAGE: docker.io/niobiumnz/intelliman
+          CHECK_STORAGE_JOB: "true"
           TAG: verify-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/ci/ci_image.sh
       - name: Retain test and coverage reports

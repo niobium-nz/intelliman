@@ -3,7 +3,12 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StorageJob)' == 'true'">
+    <StartupObject>Intelliman.EdgeStorageCheck.HostedStorage</StartupObject>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="HostedStorage.cs" />
+    <Compile Include="HostedStorage.cs" Condition="'$(StorageJob)' == 'true'" />
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <!-- Only the verification DLL runs alongside the released Server dependencies. -->
     <ProjectReference Include="../../../../src/Intelliman.Contracts/Intelliman.Contracts.csproj" />
