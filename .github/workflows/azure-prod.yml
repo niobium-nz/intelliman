@@ -6,7 +6,7 @@ on:
       operation:
         description: Prepare offline or request a separately approved production operation
         type: choice
-        options: [prepare, preview-foundation, inspect-foundation, install-foundation, preview-tables, inspect-tables, install-tables]
+        options: [prepare, preview-foundation, inspect-foundation, install-foundation, preview-tables, inspect-tables, install-tables, preview-hosting, inspect-hosting, install-hosting]
         default: prepare
         required: true
       release_revision:
@@ -114,7 +114,8 @@ jobs:
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
       (inputs.operation == 'preview-foundation' || inputs.operation == 'inspect-foundation' ||
-       inputs.operation == 'preview-tables' || inputs.operation == 'inspect-tables') &&
+       inputs.operation == 'preview-tables' || inputs.operation == 'inspect-tables' ||
+       inputs.operation == 'preview-hosting' || inputs.operation == 'inspect-hosting') &&
       github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     environment:
@@ -170,9 +171,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$OPERATION" == preview-tables ]]; then
+          if [[ "$OPERATION" == preview-tables || "$OPERATION" == preview-hosting ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py preview | tee -a "$GITHUB_STEP_SUMMARY"
-          elif [[ "$OPERATION" == inspect-foundation || "$OPERATION" == inspect-tables ]]; then
+          elif [[ "$OPERATION" == inspect-foundation || "$OPERATION" == inspect-tables || "$OPERATION" == inspect-hosting ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py inspect | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 -B -E -s scripts/ci/prod_preview.py preview | tee -a "$GITHUB_STEP_SUMMARY"
@@ -183,7 +184,7 @@ jobs:
     needs: prepare
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
-      (inputs.operation == 'install-foundation' || inputs.operation == 'install-tables') &&
+      (inputs.operation == 'install-foundation' || inputs.operation == 'install-tables' || inputs.operation == 'install-hosting') &&
       inputs.release_revision == github.sha &&
       github.sha != '' && github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
