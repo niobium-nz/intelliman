@@ -36,6 +36,8 @@ internal static class AppHostEntryPoint
         for separate storage and publishing identities in westus2. No role or trust is included.
         Add --include-prod-standby alone in an empty intelliman PROD export directory
         for a standby candidate restricted to the reviewed Direct release in westus2.
+        Use --include-prod-pairing instead for the separate first-link definition.
+        It defaults to standby and cannot enable the queue worker.
         Add --include-direct-worker alone to an empty TEST or PROD export directory for the
         private Direct Dispatcher model. Activation and permissions are separate operations.
         Export alone never deploys hosting or grants access.

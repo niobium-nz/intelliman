@@ -14,13 +14,15 @@ namespace Intelliman.AppHost.Tests;
 public sealed class AppHostModelTests
 {
     [TestMethod]
-    public async Task ProductionStandbyFixesTheReviewedImageAndOnlyAllowsStandbyAsync()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RestrictedProductionExportsPinImageAndDefaultToStandbyAsync(bool pairing)
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-standby-");
         try
         {
             string[] args = ["--export-azure-model", folder.FullName, "--environment", "PROD", "--prefix",
-                "intelliman", "--location", "westus2", "--include-prod-standby"];
+                "intelliman", "--location", "westus2", pairing ? "--include-prod-pairing" : "--include-prod-standby"];
             AppHostOptions options = AppHostOptions.Parse(args);
             IDistributedApplicationBuilder builder = CreateBuilder();
             AppHostComposition.Configure(builder, options);
@@ -31,12 +33,25 @@ public sealed class AppHostModelTests
             string worker = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "intelliman-direct.bicep"));
             string source = worker.ReplaceLineEndings("\n");
             StringAssert.Contains(source, $"@allowed(['{digest}'])\nparam serverDigest string = '{digest}'");
-            StringAssert.Contains(source, "@allowed(['standby'])\nparam mode string = 'standby'");
+            if (pairing)
+            {
+                StringAssert.Contains(source, "@allowed(['standby', 'bootstrap'])\nparam mode string = 'standby'");
+                StringAssert.Contains(source, "var consuming = false");
+                StringAssert.Contains(source, "minReplicas: mode == 'bootstrap' ? 1 : 0");
+                StringAssert.Contains(source, "value: mode == 'bootstrap' ? 'bootstrap' : 'operator'");
+                Assert.IsFalse(source.Contains("'worker'", StringComparison.Ordinal));
+            }
+            else
+            {
+                StringAssert.Contains(source, "@allowed(['standby'])\nparam mode string = 'standby'");
+                Assert.IsFalse(source.Contains("bootstrap", StringComparison.Ordinal));
+            }
             StringAssert.Contains(source, "var stage = 'PROD'");
             StringAssert.Contains(source, "name: 'direct-sender-prod'");
             Assert.IsFalse(source.Contains("__MODES__") || source.Contains("__SERVER_DIGEST_PARAMETER__"));
             using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
-            StringAssert.Contains(model.RootElement.GetProperty("scope").GetString(), "PROD standby only");
+            StringAssert.Contains(model.RootElement.GetProperty("scope").GetString(),
+                pairing ? "PROD first pairing only" : "PROD standby only");
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
         }
@@ -47,15 +62,17 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
-    public void ProductionStandbyRequiresADedicatedProductionExport()
+    [DataRow("--include-prod-standby")]
+    [DataRow("--include-prod-pairing")]
+    public void RestrictedProductionModesRequireADedicatedProductionExport(string flag)
     {
-        const string flag = "--include-prod-standby";
         string[] args = ["--export-azure-model", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
             "--environment", "PROD", "--prefix", "intelliman", "--location", "westus2", flag];
         Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([flag]));
         foreach (string other in new[] { "--include-direct-worker", "--include-prod-hosting", "--include-direct-state",
             "--include-preprocessor", "--include-test-files", "--include-test-hosting", "--include-test-sender",
-            "--include-edge-identities", "--include-direct-access", "--include-edge-federation", flag })
+            "--include-edge-identities", "--include-direct-access", "--include-edge-federation",
+            "--include-prod-standby", "--include-prod-pairing" })
         {
             Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, other]));
         }

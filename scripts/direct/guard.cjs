@@ -59,6 +59,11 @@ function ownership(root, mounts, worker = false) {
     async function acquire(bootstrap, active) {
         const lines = (await mounts()).split('\n');
         assert.ok(lines.some(line => line.split(' ')[4] === root && line.includes(' - cifs ')));
+        if (bootstrap) {
+            assert.ok(!worker);
+            // Never claim an existing share for first pairing, even after an interrupted attempt.
+            assert.deepEqual(await fs.readdir(root), []);
+        }
         for (let i = 0; ; i++) {
             assert.ok(active());
             try {
@@ -72,15 +77,13 @@ function ownership(root, mounts, worker = false) {
         await exclusive(witness, token);
         held = true;
         if (bootstrap) {
-            try {
-                await fs.mkdir(directory);
-            } catch (error) {
-                if (error.code !== 'EEXIST') throw error;
-            }
+            assert.deepEqual(await fs.readdir(root), ['owner']);
+            await fs.mkdir(directory);
         }
         assert.ok((await fs.lstat(directory)).isDirectory());
         const entries = await fs.readdir(directory);
         if (entries.length) {
+            assert.ok(!bootstrap);
             assert.deepEqual(entries, ['default']);
             configured = true;
         }

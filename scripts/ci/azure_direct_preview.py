@@ -13,7 +13,7 @@ import azure_test as host
 from azure_test import require
 import check_worker_parameters as bindings
 
-TEMPLATE = ("direct", "918f8ce4766812631b27bd89508b87d4b2764efbf1092d8c1a57ece19b888e20")
+TEMPLATE = ("direct", "2dd8118185b40a819b8551ba7564f61ad8f1cbd86719d8e4c100b4f555a86363")
 APP = sender.RESOURCE
 COMPONENT = host.ENVIRONMENT + "/daprComponents/intelliman-sender-test-bus"
 QUEUE = host.BUS + "/queues/dispatchpostcommand"

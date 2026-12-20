@@ -23,6 +23,13 @@ dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
   --export-azure-model "$root/hosting" --environment PROD \
   --prefix intelliman --location westus2 --include-prod-hosting
 bicep build "$root/hosting/intelliman-prod-hosting.bicep" --no-restore
+for purpose in standby pairing; do
+  dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+    --export-azure-model "$root/$purpose" --environment PROD \
+    --prefix intelliman --location westus2 "--include-prod-$purpose"
+  bicep build "$root/$purpose/intelliman-direct.bicep" --no-restore
+done
+python3 -B -E -s scripts/ci/standby_candidate.py "$root/TEST" "$root/standby"
 python3 -I -B scripts/ci/check_direct_model.py "$root"
 ```
 
@@ -128,6 +135,14 @@ This optional [preview](../../scripts/ci/prod_preview.py) is inactive until the 
 2. Before approving that job, compare the source inspection, release digest, package and intended empty resource group with the private rollout inventory. Reject unexpected values. After approval the job checks the same protection rules, current main, unexpired TEST candidate and exact uploaded package again before requesting an Azure login.
 3. Require the preview job to pass. It checks the signed-in service principal, tenant, subscription, group and region. The group must be empty both before and after three [ARM what-if operations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if). The only expected changes are creates for the Basic namespace and dispatch queue, storage account and default Blob service with the private media container, and two Edge identities.
 4. Stop on missing, extra or unsupported changes. Inspect failures privately and start a new dispatch after reconciliation. A skipped job gives no provider evidence. The two tables depend on the storage account. They, hosting, sender storage, trust, grants and the worker are outside this preview. Record the run and inspection links separately from any deployment decision.
+
+## Model the first production pairing
+
+Use `--include-prod-pairing` separately for `intelliman` in PROD, West US 2. This offline export is outside the standby package and has no deployment workflow. It pins the same release image as standby. Verification compares the compiled templates and permits only the additional `bootstrap` mode, disabled consumption, the minimum replica count and the supervisor mode to differ, apart from the generated hash.
+
+The default `standby` stays at zero. Only an explicit `bootstrap` requests one replica. Neither mode enables ingress, Dapr consumption, queue scaling or sending. Before any future use, obtain the production release decision and separate operator authorization for a new account. Verify the dedicated PROD mount, exclusive ownership and zero replicas of any previous revision. Never use the TEST share or re-pair an existing account.
+
+The [private operator connection](direct-dispatch.md#operator-access) can initiate setup. Keep the QR and credentials private. The supervisor requires an empty share before claiming it, then checks that only its claim is present before creating the session directory. An existing session, abandoned claim or interrupted setup stops first pairing. Preserve the contents and reconcile privately. Never clear the directory to repeat an attempt. After pairing, return to standby and verify zero replicas before switching revisions. Inspect a reconciled existing configuration in `operator` mode.
 
 ## Remove TEST ingress before the first deployment
 
