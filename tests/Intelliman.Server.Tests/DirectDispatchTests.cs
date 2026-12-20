@@ -84,6 +84,7 @@ public sealed partial class DirectDispatchTests
             {
                 Assert.IsTrue(path is "/api/sendText" or "/api/sendImage");
                 var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+                Assert.AreEqual(path == "/api/sendImage", body.TryGetProperty("file", out _));
                 lock (gate)
                 {
                     sends.Add(body);
@@ -135,7 +136,14 @@ public sealed partial class DirectDispatchTests
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PeerAddress(IPAddress.Loopback));
-            services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => guard);
+            services.AddHttpClient(typeof(IWahaSender).FullName!)
+                .AddHttpMessageHandler(() => guard)
+                .ConfigurePrimaryHttpMessageHandler((transport, _) =>
+                {
+                    // A broken mock must fail before making a real loopback connection.
+                    var sockets = (SocketsHttpHandler)transport;
+                    sockets.ConnectCallback = (_, _) => throw new AssertFailedException("Unexpected sender connection.");
+                });
             services.AddSingleton<IFileService>(files ?? new MemoryFiles());
             services.AddSingleton(clock ?? TimeProvider.System);
         }));
@@ -152,11 +160,54 @@ public sealed partial class DirectDispatchTests
     {
         using HttpResponseMessage reply = await client.PostAsJsonAsync("/dapr/receive", new
         {
-            specversion = "1.0", type = "com.dapr.event.sent", id = "synthetic", source = producer,
+            specversion = "1.0", type = "com.dapr.event.sent", id = command.JobId, source = producer,
             pubsubname = "publisher", topic = "dispatchpostcommand", data = command
         });
         Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
         return (await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
+    }
+
+    // IM-109, IM-110. TestServer handles the callback. The sender transport ends at Supervisor.
+    internal static async Task<int> CheckPageRequestsAsync(IEnumerable<DispatchPostCommand> messages, MemoryFiles files)
+    {
+        var settings = Settings();
+        settings.Remove("Intelliman:Destinations:north:GroupId");
+        settings.Remove("Intelliman:Destinations:south:GroupId");
+        settings["Intelliman:Destinations:no-send:GroupId"] = "222@g.us";
+        settings["Intelliman:ConfigurationVersion"] = "v1";
+        using Supervisor guard = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard, files);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaReader>());
+
+        int total = 0;
+        foreach (DispatchPostCommand command in messages)
+        {
+            Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
+            Assert.AreEqual("SUCCESS", await Deliver(client, command));
+            RelayPost post = command.Post;
+            var sends = guard.Sends.Skip(total).ToArray();
+            Assert.HasCount(Math.Max(1, post.Media.Count), sends);
+            Assert.IsTrue(sends.All(body => body.GetProperty("chatId").GetString() == "222@g.us"));
+            if (post.Media.Count == 0)
+            {
+                Assert.IsFalse(sends[0].TryGetProperty("file", out _));
+                Assert.AreEqual(post.Text, sends[0].GetProperty("text").GetString());
+                Assert.IsFalse(sends[0].GetProperty("linkPreview").GetBoolean());
+            }
+
+            for (int i = 0; i < post.Media.Count; i++)
+            {
+                Assert.AreEqual(i == 0 ? post.Text : "", sends[i].GetProperty("caption").GetString());
+                var image = sends[i].GetProperty("file");
+                Assert.AreEqual(post.Media[i].ContentType, image.GetProperty("mimetype").GetString());
+                post.Media[i].Verify(image.GetProperty("data").GetBytesFromBase64());
+            }
+            total += sends.Length;
+        }
+
+        return total;
     }
 
     [TestMethod]

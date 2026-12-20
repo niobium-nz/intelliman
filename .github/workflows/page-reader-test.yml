@@ -46,7 +46,7 @@ jobs:
               --filter 'FullyQualifiedName~PagePollingTests.CheckPublicReaderAsync' \
               --results-directory "$work" >"$work/test-output" 2>&1; then
             echo "The isolated public reader check failed."
-            if [[ -s "$work/result" ]]; then grep -Ex 'Stage (identity|pagination|repeat|media|handoff|verification)' "$work/result" || true; fi
+            if [[ -s "$work/result" ]]; then grep -Ex 'Stage (identity|pagination|repeat|media|handoff|verification|dispatch)' "$work/result" || true; fi
             exit 1
           fi
-          grep -Ex 'PASS batches=[0-9]+ posts=[0-9]+ photos=[0-9]+ largestAlbum=[0-9]+ unverified=[0-9]+' "$work/result"
+          grep -Ex 'PASS batches=[0-9]+ posts=[0-9]+ photos=[0-9]+ largestAlbum=[0-9]+ unverified=[0-9]+ simulatedRequests=[0-9]+' "$work/result"

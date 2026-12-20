@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
@@ -278,7 +279,10 @@ public sealed partial class PagePollingTests
         if (live && (Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "niobium-nz/intelliman"
             || Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/main"
             || Environment.GetEnvironmentVariable("GITHUB_REF_PROTECTED") != "true"
-            || Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_dispatch"))
+            || Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            || Environment.GetEnvironmentVariable("GITHUB_RUN_ATTEMPT") != "1"
+            || Environment.GetEnvironmentVariable("GITHUB_WORKFLOW_REF")
+                != "niobium-nz/intelliman/.github/workflows/page-reader-test.yml@refs/heads/main"))
         {
             throw new InvalidOperationException("Manual TEST workflow required.");
         }
@@ -321,10 +325,16 @@ public sealed partial class PagePollingTests
         {
             Assert.IsTrue(first.Posts.Any(p => repeat.Posts.Any(candidate => candidate.Id == p.Id)));
         }
+        else
+        {
+            // Exercise both request shapes even if the live feed has only one of them.
+            first = new FacebookPostBatch(first.PageId, [new FacebookPublication(
+                "text", Selection.StartUtc, Page, "One 🌿\nTwo", [], false)], true);
+        }
 
         Stage("media");
         // Bound the TEST sample to these two public batches. Cursor ownership stays
-        // with the actual adapter. No cloud queue, storage account or WAHA client.
+        // with the actual adapter. The storage and sender transports stay in memory.
         FacebookPublication[] eligible = first.Posts.Concat(next.Posts)
             .Where(p => p.Photos.Count > 0 || !string.IsNullOrWhiteSpace(p.Text)).DistinctBy(p => p.Id).ToArray();
         int count = eligible.Sum(p => p.Photos.Count);
@@ -337,7 +347,7 @@ public sealed partial class PagePollingTests
         await using var app = Create(factory, unused, table, files, sink);
         IServiceProvider dependencies = app.Services;
         PageSelection selection = new("page", first.PageId, address, eligible.Min(p => p.PublishedAt));
-        Sample sample = new(reader, first, next);
+        Sample sample = new(reader, first, next, eligible);
         PagePoller poller = new(sample, dependencies.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
             dependencies.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
         Stage("handoff");
@@ -346,34 +356,81 @@ public sealed partial class PagePollingTests
         PagePollResult repeated = await poller.PollAsync(selection, 2, token);
         Assert.AreEqual(0, repeated.Published);
         Stage("verification");
-        Assert.AreEqual(eligible.Length, sink.Messages.Count);
+        var originals = eligible.ToDictionary(post => post.Id);
         foreach (DispatchPostCommand command in sink.Messages)
         {
-            FacebookPublication original = eligible.Single(p => p.Id == command.Post.ProviderPostId);
+            Assert.IsTrue(originals.Remove(command.Post.ProviderPostId, out var original));
+            Assert.AreEqual(selection.Source, command.Post.Source);
             Assert.AreEqual(original.Text, command.Post.Text);
             Assert.AreEqual(original.PublishedAt, command.Post.CreatedAt);
-            Assert.AreEqual(original.Photos.Count, command.Post.Media.Count);
-            Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
-            foreach (MediaReference media in command.Post.Media)
-            {
-                await new ImageReader(files).ReadAsync(media, token);
-            }
+            Assert.AreEqual(original.Permalink, command.Post.Permalink);
+            sample.CheckPhotos(original, command.Post.Media);
         }
+        Assert.IsEmpty(originals);
 
+        Stage("dispatch");
+        int requests = await DirectDispatchTests.CheckPageRequestsAsync(sink.Messages, files);
+        Assert.AreEqual(eligible.Sum(p => Math.Max(1, p.Photos.Count)), requests);
         if (resultPath != null)
         {
-            File.WriteAllText(resultPath, $"PASS batches=2 posts={eligible.Length} photos={count} largestAlbum={eligible.Max(p => p.Photos.Count)} unverified={initial.UnverifiedTimes}");
+            File.WriteAllText(resultPath, $"PASS batches=2 posts={eligible.Length} photos={count} largestAlbum={eligible.Max(p => p.Photos.Count)} unverified={initial.UnverifiedTimes} simulatedRequests={requests}");
         }
     }
 
-    private sealed class Sample(IFacebookPageReader reader, FacebookPostBatch first, FacebookPostBatch next)
-        : IFacebookPageReader
+    private sealed class Sample(IFacebookPageReader reader, FacebookPostBatch first, FacebookPostBatch next,
+        IEnumerable<FacebookPublication> eligible) : IFacebookPageReader
     {
+        // Use the provider's opaque photo objects, independently of Edge order and Blob names.
+        private readonly HashSet<FacebookPhoto> pending = eligible.SelectMany(p => p.Photos).ToHashSet();
+        private readonly Dictionary<FacebookPhoto, (string Type, string Digest)> receipts = [];
+
         public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
             => new[] { first, new FacebookPostBatch(next.PageId, next.Posts, false, next.UnverifiedTimes) }.ToAsyncEnumerable();
 
-        public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
-            => reader.DownloadAsync(photo, cancellationToken);
+        public async Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
+        {
+            Assert.IsTrue(pending.Remove(photo));
+            FacebookImage image = await reader.DownloadAsync(photo, cancellationToken);
+            receipts.Add(photo, (image.ContentType, Convert.ToHexStringLower(SHA256.HashData(image.Bytes.Span))));
+            return image;
+        }
+
+        public void CheckPhotos(FacebookPublication original, IReadOnlyList<MediaReference> media)
+        {
+            Assert.HasCount(original.Photos.Count, media);
+            for (int i = 0; i < media.Count; i++)
+            {
+                var expected = receipts[original.Photos[i]];
+                Assert.AreEqual(expected.Type, media[i].ContentType);
+                Assert.AreEqual(expected.Digest, media[i].Sha256);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task TwoValidImagesInTheWrongOrderFailThePublicPageCheck()
+    {
+        using Provider provider = new();
+        ServiceCollection services = new();
+        services.AddScrapeCreatorsFacebook("synthetic");
+        services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
+        await using var host = services.BuildServiceProvider();
+        var reader = host.GetRequiredService<IFacebookPageReader>();
+        var batches = await reader.ReadAsync(Page).ToArrayAsync();
+        var album = batches[1].Posts.Single(p => p.Photos.Count == 2);
+        Sample sample = new(reader, batches[0], batches[1], [album]);
+        List<MediaReference> media = [];
+        foreach (FacebookPhoto photo in album.Photos)
+        {
+            FacebookImage image = await sample.DownloadAsync(photo);
+            media.Add(MediaReference.Create(image.ContentType, image.Bytes.Span));
+        }
+
+        sample.CheckPhotos(album, media);
+        media.Reverse();
+        Assert.ThrowsExactly<AssertFailedException>(() => sample.CheckPhotos(album, media));
+        await Assert.ThrowsExactlyAsync<AssertFailedException>(() => sample.DownloadAsync(album.Photos[0]));
+        Assert.AreEqual(2, provider.Photos);
     }
 
     [TestMethod]
