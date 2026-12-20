@@ -137,6 +137,8 @@ The [preview](../../scripts/ci/azure_access_plan.py) checks the compiled TEST di
 
 `PRESENT` leaves an existing grant alone, including one created under a different assignment name. `PROPOSED` confers no permission. Additional Service Bus data grants still block cutover. Review inherited access and the legacy sender separately. Do not remove an assignment to make a preview pass. The tool has no apply operation. After any separately authorized access change, repeat the [protected inspection](#inspect-access-before-the-first-direct-cutover). Federation and live workload access still need verification.
 
+Before detachment, [rehearse the original TEST destination handoff](direct-worker.md#rehearse-the-original-test-destination-handoff) with synthetic data. A live installation still needs a privately verified destination map.
+
 After a verified detachment and fresh access checks, follow the [first TEST standby procedure](direct-worker.md#install-and-verify-the-first-test-standby). Installation is separate from operator access and delivery.
 
 ## 1. Confirmed choices
