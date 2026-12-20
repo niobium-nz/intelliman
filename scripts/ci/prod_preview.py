@@ -13,6 +13,8 @@ import standby_candidate as standby
 
 GROUP = "rg-intelliman-prod"
 PREVIEW = "preview-foundation"
+INSTALL = "install-foundation"
+INSPECT = "inspect-foundation"
 BUS = "Microsoft.ServiceBus/namespaces/intelliman-sb-prod"
 ACCOUNT = "Microsoft.Storage/storageAccounts/intellimanstdprod"
 BLOB = ACCOUNT + "/blobServices/default"
@@ -24,13 +26,14 @@ PLANS = {
 }
 
 
-def policy():
+def policy(*, install=False):
     # Check before scheduling any job that names the environment. Recheck after its approval.
     target = pack.api("environments/prod")
     require(target["name"] == "prod" and target["can_admins_bypass"] is False
             and target["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True},
             "Expected a protected PROD environment.")
     review, = [rule for rule in target["protection_rules"] if rule["type"] == "required_reviewers"]
+    require(not install or review["prevent_self_review"] is True, "Production installation requires independent review.")
     branches = pack.api("environments/prod/deployment-branch-policies")
     branch, = branches["branch_policies"]
     require(review["reviewers"] and branches["total_count"] == 1
@@ -69,13 +72,16 @@ def package(env):
 
 
 def verify(directory, env):
-    require(env["OPERATION"] in ("prepare", PREVIEW), "Unexpected operation.")
+    operation = env["OPERATION"]
+    require(operation in ("prepare", PREVIEW, INSTALL, INSPECT), "Unexpected operation.")
+    if operation == INSTALL:
+        require(env["RELEASE_REVISION"] == env["GITHUB_SHA"], "Missing exact release revision.")
     files = package(env)
     require(all((directory / name).read_bytes() == data for name, data in files.items()),
             "Uploaded templates differ from the build.")
     print("PASS - the downloaded package matches this build and the current TEST inspection.")
-    if env["OPERATION"] == PREVIEW:
-        fingerprint = policy()
+    if operation != "prepare":
+        fingerprint = policy(install=operation == INSTALL)
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print("policy=" + fingerprint, file=output)
 
@@ -88,7 +94,7 @@ def settings(env):
     return identifiers
 
 
-def empty_group(env):
+def checked_group(env):
     tenant, subscription, client = settings(env)
     account = host.az("account", "show")
     require(account["environmentName"] == "AzureCloud" and account["state"] == "Enabled"
@@ -99,8 +105,14 @@ def empty_group(env):
     group = host.az("group", "show", "--name", GROUP, "--subscription", subscription)
     require(group["id"].lower() == scope.lower() and group["location"] == host.REGION
             and group["properties"]["provisioningState"] == "Succeeded", "Unexpected PROD group.")
-    require(host.get_list(scope + "/resources", "2021-04-01") == [], "Expected an empty group.")
     return scope + "/providers/"
+
+
+def empty_group(env):
+    scope = checked_group(env)
+    require(host.get_list(scope.removesuffix("/providers/") + "/resources", "2021-04-01") == [],
+            "Expected an empty group.")
+    return scope
 
 
 def changes(result, scope, targets):
