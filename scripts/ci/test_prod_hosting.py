@@ -81,7 +81,10 @@ class HostingTests(TableFixture):
             return self.host_export
         item = super().cloud(*args)
         if item.get("id") == self.scope + hosting.ENVIRONMENT:
-            item.update(systemData={"createdAt": "2026-12-01T00:00:00Z"})
+            item.update(systemData={"createdAt": "2026-12-01T00:00:00.1234567",
+                                    "lastModifiedAt": "2026-12-01T00:00:01.1234567"})
+        if item.get("id") == self.scope + hosting.SHARE:
+            item["etag"] = '"0x123AB"'
         if item.get("id") == self.scope + hosting.FILES:
             item.update(kind="StorageV2", sku={"name": "Standard_LRS"}, tags={"purpose": "intelliman-direct-sender"})
         return item
@@ -158,6 +161,9 @@ class HostingTests(TableFixture):
                            (hosting.IDENTITY, {"tenantId": str(UUID(int=42))}),
                            (hosting.ENVIRONMENT, {"daprAIConnectionString": "private-marker"}),
                            (hosting.ENVIRONMENT, {"workloadProfiles": []}),
+                           (hosting.SHARE, {"shareQuota": True}),
+                           (hosting.SHARE, {"lastModifiedTime": "2026-02-31T00:00:00Z"}),
+                           (hosting.FILES, {"creationTime": "private-marker"}),
                            (hosting.SHARE, {"shareQuota": 10}), (hosting.SHARE, {"enabledProtocols": "NFS"}),
                            (hosting.SHARE, {"signedIdentifiers": [{"id": "private-marker"}]})]:
             with patch.dict(self.resources[self.scope + key], drift):
@@ -189,4 +195,29 @@ class HostingTests(TableFixture):
             return item
         self.azure.side_effect = race
         self.rejected("install")
+        self.once.assert_not_called()
+
+    def test_same_name_replacement_with_changed_version_fails_readback(self):
+        self.hosted()
+        self.env.update(OPERATION=preview.HOSTING_INSPECT, RELEASE_REVISION="")
+        for path, change in [(hosting.SHARE, {"etag": '"0xACE"'}),
+                             (hosting.MOUNT, {"etag": '"new"'}),
+                             (hosting.MOUNT, {"systemData": {"lastModifiedAt": "2026-12-01T00:01:01Z"}}),
+                             (hosting.ENVIRONMENT, {"systemData": {"createdAt": "2026-12-01T00:00:00.1234567",
+                                                                   "lastModifiedAt": "2026-12-01T00:10:00"}})]:
+            with self.subTest(target=path):
+                seen = 0
+
+                def replace(*args):
+                    nonlocal seen
+                    item = self.cloud(*args)
+                    if item.get("id") == self.scope + path:
+                        seen += 1
+                        if seen == 2:
+                            item.update(change)
+                    return item
+
+                self.azure.side_effect = replace
+                self.rejected("inspect")
+                self.assertEqual(seen, 2)
         self.once.assert_not_called()

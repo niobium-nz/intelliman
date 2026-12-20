@@ -1,10 +1,11 @@
 """IM-111 (#17). Pinned production hosting prerequisites, without a worker, roles or session."""
+from datetime import datetime
 import json
 from uuid import UUID
 
 import azure_test as host
 from azure_test import require
-from check_worker_parameters import unique
+from check_worker_parameters import matches, unique
 import standby_candidate as standby
 
 NAME = "intelliman-prod-direct-hosting"
@@ -33,6 +34,15 @@ def template(files):
     return arm
 
 
+def stamp(value, *, system=False):
+    # Container Apps can omit the UTC suffix on systemData. Storage returns it explicitly.
+    suffix = "Z?" if system else "Z"
+    require(matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,7})?" + suffix, value),
+            "Unexpected hosting timestamp.")
+    datetime.fromisoformat(value)
+    return value
+
+
 def verify(scope, tenant, edge_identities):
     def regional(path, version):
         item = host.read_resource(scope + path, version)
@@ -42,7 +52,7 @@ def verify(scope, tenant, edge_identities):
     def only(collection, path, version):
         row, = host.get_list(scope + collection, version)
         require(row["id"].lower() == (scope + path).lower(), "Unexpected hosting child.")
-        return host.read_resource(scope + path, version)["properties"]
+        return host.read_resource(scope + path, version)
 
     env = regional(ENVIRONMENT, APP_API)
     props = env["properties"]
@@ -69,14 +79,22 @@ def verify(scope, tenant, edge_identities):
             and storage["allowBlobPublicAccess"] is False and storage["allowCrossTenantReplication"] is False
             and storage["minimumTlsVersion"] == "TLS1_2" and storage["supportsHttpsTrafficOnly"] is True,
             "Unexpected sender account.")
-    share = only(SHARES, SHARE, STORAGE_API)
-    require(share["enabledProtocols"] == "SMB" and share["shareQuota"] == 1
+    file_share = only(SHARES, SHARE, STORAGE_API)
+    share = file_share["properties"]
+    require(matches(r'"0x[0-9A-Fa-f]+"', file_share["etag"]) and share["enabledProtocols"] == "SMB"
+            and type(share["shareQuota"]) is int and share["shareQuota"] == 1
             and share["accessTier"] == "TransactionOptimized" and share["signedIdentifiers"] == []
             and not share.get("deleted"), "Unexpected sender share.")
     # Inspect only management metadata. ARM resolves the account key inside the pinned template.
     mount = only(MOUNTS, MOUNT, APP_API)
-    require(mount == {"azureFile": {"accountName": ACCOUNT, "shareName": "sender", "accessMode": "ReadWrite"}},
+    require(mount["properties"] == {"azureFile": {"accountName": ACCOUNT, "shareName": "sender", "accessMode": "ReadWrite"}},
             "Unexpected environment storage registration.")
-    stamps = env["systemData"]["createdAt"], storage["creationTime"], share["lastModifiedTime"]
-    require(all(isinstance(v, str) and v for v in stamps), "Missing hosting metadata.")
-    return pair, stamps
+    system = env["systemData"]
+    # The 2025-07-01 registration response can omit both systemData and etag.
+    # Compare any supplied versions without assuming identical metadata proves continuity.
+    versions = mount.get("systemData") or {}
+    times = tuple(stamp(versions[k], system=True) if k in versions else None
+                  for k in ("createdAt", "lastModifiedAt"))
+    return (pair, stamp(system["createdAt"], system=True), stamp(system["lastModifiedAt"], system=True),
+            stamp(storage["creationTime"]), stamp(share["lastModifiedTime"]), file_share["etag"],
+            mount.get("etag"), times)
