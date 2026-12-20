@@ -9,12 +9,12 @@ case "$mode" in
         network=none
         provider=synthetic
         image=${2:?Local Server image ID required}
-        [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+        [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
         ;;
     live)
         [[ "$GITHUB_REPOSITORY" == niobium-nz/intelliman && "$GITHUB_REF" == refs/heads/main &&
             "$GITHUB_REF_PROTECTED" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-            "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_WORKFLOW_REF" == niobium-nz/intelliman/.github/workflows/page-reader-test.yml@refs/heads/main ]]
+            "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_WORKFLOW_REF" == niobium-nz/intelliman/.github/workflows/page-reader-test.yml@refs/heads/main ]] || exit 2
         network=bridge
         provider=${SCRAPECREATORS_API_KEY:?Missing provider key}
         ;;
@@ -85,6 +85,6 @@ unset provider
 test "$(docker wait "$guest")" = 0
 receipt=$(cat "$work/result")
 pattern="^PASS $mode batches=[1-8] photos=([2-9]|1[0-2]) blobs=([2-9]|1[0-2]) simulatedRequests=([2-9]|1[0-2]) caption=[01]$"
-[[ "$receipt" =~ $pattern ]]
-(( BASH_REMATCH[2] <= BASH_REMATCH[1] && BASH_REMATCH[3] == BASH_REMATCH[1] ))
+[[ "$receipt" =~ $pattern ]] || exit 1
+(( BASH_REMATCH[2] <= BASH_REMATCH[1] && BASH_REMATCH[3] == BASH_REMATCH[1] )) || exit 1
 printf '%s\n' "$receipt"
