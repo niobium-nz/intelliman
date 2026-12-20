@@ -132,7 +132,7 @@ public sealed partial class DirectDispatchTests
     }
 
     private static WebApplicationFactory<Program> Start(ScaffoldServerFactory factory, Supervisor guard,
-        MemoryFiles? files = null, TimeProvider? clock = null)
+        IFileService? files = null, TimeProvider? clock = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IStartupFilter>(new PeerAddress(IPAddress.Loopback));
@@ -201,7 +201,7 @@ public sealed partial class DirectDispatchTests
 
     // IM-109, IM-110. TestServer handles the callback. The sender transport ends at Supervisor.
     internal static async Task<int> CheckPageRequestsAsync(
-        IEnumerable<PagePollingTests.Publication> messages, MemoryFiles files)
+        IEnumerable<PagePollingTests.Publication> messages, IFileService files)
     {
         using Supervisor guard = new();
         await using ScaffoldServerFactory factory = new("Staging", PageSettings());
