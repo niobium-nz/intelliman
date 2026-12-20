@@ -91,7 +91,23 @@ python3 -I -B scripts/direct/edge/local_issuer.py TEST compare "$METADATA_DIR"
 
 Preparation creates a new `intelliman-edge-test` tree and refuses to overwrite it. Each role has one [discovery document](https://azure.github.io/azure-workload-identity/docs/installation/self-managed-clusters/oidc-issuer/discovery-document.html) at `.well-known/openid-configuration` and one public key set at `openid/v1/jwks`. Each key set contains only that role's verification key. The subject stays private. Comparison checks the exact tree and bytes. Preserve any incomplete tree privately and reconcile before preparing a fresh one.
 
-This tool cannot publish documents or configure federation. A real issuer requires separate authorization for the HTTPS location, exclusive administrative control of all four files and independently verified access to them. Never make the application storage account, private media or any credential directory public. After authorized hosting, retrieve those four URLs independently over HTTPS without redirects into a separate private copy of the same tree. Require JSON responses. Run `compare` on that copy with directories at mode `0700` and files at `0600` or `0400`. This verifies the downloaded bytes only. Follow the [TEST trust installation procedure](deployment-inputs.md#install-the-first-test-edge-trust-pair) separately.
+#### Verify the hosted TEST issuer
+
+A real issuer requires approval for the HTTPS location and exclusive administrative control of all four public documents. Never make the application storage account, private media or any credential directory public. Publishing and [establishing trust](deployment-inputs.md#install-the-first-test-edge-trust-pair) are separate operations.
+
+After authorized hosting, take `TEST_ISSUER_ROOT` from the approved inventory. Use the full public HTTPS prefix ending in `/intelliman-edge-test/`, including the trailing slash. Leave off the role and file name. Use the same private parent, bindings and public pins as for offline comparison. The [host check](../../scripts/direct/edge/check_issuer_host.py) needs no signing keys, token or Azure login.
+
+```sh
+python3 -I -B scripts/direct/edge/check_issuer_host.py TEST "$TEST_ISSUER_ROOT"
+```
+
+The check first compares both local issuer URLs with the supplied prefix. It resolves the host once and uses one public address for the four requests. The entire lookup fails if any answer is private, falls within a special-purpose [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) or [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/) allocation or targets the [Azure platform address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16). It checks the [TLS certificate and hostname](https://docs.python.org/3/library/ssl.html#ssl.create_default_context) on each connection. It uses direct HTTPS on port 443 without cookies, credentials, redirects or a proxy.
+
+Require four HTTP 200 responses with the exact exported bytes. Serve uncompressed `application/json` with a content length or chunked transfer. Key sets may also use `application/jwk-set+json`. The checker builds each path locally and ignores URLs in remote responses. It rechecks the local bindings and pins after reading the last file.
+
+On failure, keep the workloads stopped. Check the approved prefix, certificate, response format and both published key sets privately. For independent download, retrieve only the four approved paths over verified HTTPS without redirects. Use a separate private tree with mode `0700` directories and `0600` or `0400` files, then run `compare` on it.
+
+A pass covers one endpoint from this host at the time of the check. Verify administrative control, identity trust, Entra exchange and renewal separately. The command makes no changes to the issuer, the local files or Azure.
 
 #### Check signing and supply a single assertion
 

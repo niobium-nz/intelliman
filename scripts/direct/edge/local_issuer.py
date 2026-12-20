@@ -75,16 +75,21 @@ def documents(pair, keys):
         yield Path(role, "openid/v1/jwks"), {"keys": [keys[role]]}
 
 
+def public_files(inputs):
+    _, pair, _, keys = inputs
+    return {name: (json.dumps(body, sort_keys=True, indent=2) + "\n").encode("ascii")
+            for name, body in documents(pair, keys)}
+
+
 def bundle(inputs, directory, create):
-    root, pair, _, keys = inputs
+    root = inputs[0]
     private_directory(directory)
     separate(directory, root)
     separate(directory, CHECKOUT)
     for private in (".intelliman-test-issuer", ".intelliman-test-federation"):
         separate(directory, (Path.home() / private).resolve())
     output = directory / POD
-    expected = {name: (json.dumps(body, sort_keys=True, indent=2) + "\n").encode("ascii")
-                for name, body in documents(pair, keys)}
+    expected = public_files(inputs)
     if create:
         require(not list(directory.iterdir()), "Expected an empty export directory.")
         output.mkdir(mode=0o700)
