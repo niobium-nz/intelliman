@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Prepare offline or request a separately approved first production operation
+        description: Prepare offline or request a separately approved production operation
         type: choice
-        options: [prepare, preview-foundation, inspect-foundation, install-foundation]
+        options: [prepare, preview-foundation, inspect-foundation, install-foundation, preview-tables, inspect-tables, install-tables]
         default: prepare
         required: true
       release_revision:
-        description: Only for install-foundation, enter the complete owner-approved main SHA
+        description: Only for an installation, enter the complete owner-approved main SHA
         type: string
         required: false
       inspection_run:
@@ -109,11 +109,12 @@ jobs:
           python3 -B -E -s scripts/ci/prod_preview.py verify "$RUNNER_TEMP/package" | tee -a "$GITHUB_STEP_SUMMARY"
 
   preview:
-    name: Preview or inspect the first PROD resources without deploying
+    name: Preview or inspect PROD resources without deploying
     needs: prepare
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
-      (inputs.operation == 'preview-foundation' || inputs.operation == 'inspect-foundation') &&
+      (inputs.operation == 'preview-foundation' || inputs.operation == 'inspect-foundation' ||
+       inputs.operation == 'preview-tables' || inputs.operation == 'inspect-tables') &&
       github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     environment:
@@ -151,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [[ "$OPERATION" == inspect-foundation ]]; then
+          if [[ "$OPERATION" != preview-foundation ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py preflight
           else
             python3 -B -E -s scripts/ci/prod_preview.py preflight
@@ -163,24 +164,27 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
-      - name: Preview an empty group or inspect the installed foundation without deploying
+      - name: Check the selected stage without deploying
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$OPERATION" == inspect-foundation ]]; then
+          if [[ "$OPERATION" == preview-tables ]]; then
+            python3 -B -E -s scripts/ci/prod_foundation.py preview | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == inspect-foundation || "$OPERATION" == inspect-tables ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py inspect | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 -B -E -s scripts/ci/prod_preview.py preview | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   install:
-    name: Install the first seven PROD resources once
+    name: Install the approved PROD stage once
     needs: prepare
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
-      inputs.operation == 'install-foundation' && inputs.release_revision == github.sha &&
+      (inputs.operation == 'install-foundation' || inputs.operation == 'install-tables') &&
+      inputs.release_revision == github.sha &&
       github.sha != '' && github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     environment: prod
@@ -225,7 +229,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
-      - name: Preview exactly seven creates, submit once and verify readback
+      - name: Preview the approved creates, submit once and verify readback
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

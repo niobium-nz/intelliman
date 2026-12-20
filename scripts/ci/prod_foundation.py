@@ -1,14 +1,16 @@
-"""IM-111 (#17). One incremental installation of the seven reviewed PROD foundation resources."""
+"""IM-111 (#17). Install or inspect one approved PROD stage, either foundation or tables."""
 import json
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import time
+from typing import NamedTuple, Optional
 from uuid import UUID
 
 import azure_direct
 from azure_direct_standby import write_once
+import azure_state as tables
 import azure_test as host
 from azure_test import require
 from check_worker_parameters import unique
@@ -21,6 +23,25 @@ VERSION = "2025-04-01"
 DEPLOYMENTS = "Microsoft.Resources/deployments"
 TARGETS = set.union(*preview.PLANS.values())
 PIN = "8db1ce92cb340f3ba8d1a8ac2f354895b455f42d9855ea3c72c4eed15f20df72"
+TABLE_NAME = "intelliman-prod-direct-tables"
+COLLECTION = preview.ACCOUNT + "/tableServices/default/tables"
+TABLES = {COLLECTION + "/" + k for k in tables.TABLES}
+TABLE_PIN = "e59b85572b290db3ffb11ffa445c9593828a40a677c55559a0d7ff2721e929ba"
+
+
+class Stage(NamedTuple):
+    name: str
+    arm: dict
+    targets: set
+    foundation: Optional[dict] = None
+
+
+def table_template(files):
+    arm = json.loads(files["intelliman-state.json"], object_pairs_hook=unique)
+    arm.pop("metadata", None)
+    require(standby.sha(standby.canonical(arm).encode()) == TABLE_PIN and len(arm["resources"]) == len(TABLES) == 2,
+            "Unexpected production tables.")
+    return arm
 
 
 def template(files):
@@ -39,36 +60,59 @@ def template(files):
 
 
 def admitted(env, operation):
-    require(operation in (preview.INSPECT, preview.INSTALL) and env["OPERATION"] == operation,
-            "Unexpected production operation.")
-    install = operation == preview.INSTALL
+    require(operation in (preview.INSPECT, preview.INSTALL, *preview.TABLE_OPERATIONS)
+            and env["OPERATION"] == operation, "Unexpected production operation.")
+    install = operation in preview.INSTALLATIONS
     require(not install or env["RELEASE_REVISION"] == env["GITHUB_SHA"], "Release revision mismatch.")
     preview.settings(env)
-    arm = template(preview.package(env))
+    files = preview.package(env)
+    arm = template(files)
     require(preview.policy(install=install) == env["APPROVAL_POLICY"], "Protection changed.")
-    return arm
+    if operation in preview.TABLE_OPERATIONS:
+        return Stage(TABLE_NAME, table_template(files), TABLES, arm)
+    return Stage(NAME, arm, TARGETS)
 
 
-def history(scope):
+def history(scope, name):
     rows = host.get_list(scope + DEPLOYMENTS, VERSION)
-    return [r for r in rows if r["name"].lower() == NAME]
+    return [r for r in rows if r["name"].lower() == name]
 
 
-def ready(env):
-    scope = preview.empty_group(env)
-    require(not history(scope), "Previous production attempt.")
-    return scope
+def check_tables(scope, *, installed):
+    # Child tables are absent from the ordinary resource group inventory.
+    rows = host.get_list(scope + COLLECTION, tables.VERSION)
+    require(sorted(r["id"].lower() for r in rows) ==
+            (sorted((scope + p).lower() for p in TABLES) if installed else []), "Unexpected table inventory.")
+    if installed:
+        for path in sorted(TABLES):
+            item = host.read_resource(scope + path, tables.VERSION)
+            name = path.split("/")[-1]
+            require(item["name"].split("/")[-1] == name and item["properties"]["tableName"] == name
+                    and item["type"].lower() == "microsoft.storage/storageaccounts/tableservices/tables"
+                    and item["properties"]["signedIdentifiers"] == [], "Unexpected table or access policy.")
 
 
-def plan(env, scope, arm):
+def ready(env, stage):
+    if stage.foundation is None:
+        scope = preview.empty_group(env)
+        previous = None
+    else:
+        scope = preview.checked_group(env)
+        previous = check_foundation(env, scope, stage.foundation)
+        check_tables(scope, installed=False)
+    require(not history(scope, stage.name), "Previous production attempt.")
+    return scope, previous
+
+
+def plan(env, scope, stage):
     with TemporaryDirectory() as folder:
-        path = Path(folder) / "foundation.json"
-        path.write_text(standby.canonical(arm))
+        path = Path(folder) / "stage.json"
+        path.write_text(standby.canonical(stage.arm))
         result = host.az("deployment", "group", "what-if", "--subscription", env["EXPECTED_SUBSCRIPTION"],
                          "--resource-group", preview.GROUP, "--template-file", str(path),
                          "--mode", "Incremental", "--validation-level", "Provider",
                          "--no-pretty-print", "--no-prompt", "--result-format", "FullResourcePayloads")
-        preview.changes(result, scope, TARGETS)
+        preview.changes(result, scope, stage.targets, existing=TARGETS if stage.foundation is not None else ())
 
 
 def verify_resources(scope, tenant):
@@ -108,36 +152,62 @@ def verify_resources(scope, tenant):
             seen.add(identifier)
 
 
-def inspect(env, scope, arm):
-    row, = history(scope)
-    name = scope + DEPLOYMENTS + "/" + NAME
+def deployment(env, scope, stage):
+    row, = history(scope, stage.name)
+    name = scope + DEPLOYMENTS + "/" + stage.name
     require(row["id"].lower() == name.lower(), "Unexpected deployment history.")
     first = host.read_resource(name, VERSION)["properties"]
     require(first["provisioningState"] == "Succeeded" and first["mode"] == "Incremental"
             and sorted(r["id"].lower() for r in first["outputResources"]) ==
-            sorted((scope + path).lower() for path in TARGETS), "Unconfirmed deployment.")
+            sorted((scope + path).lower() for path in stage.targets), "Unconfirmed deployment.")
     exported = host.az("deployment", "group", "export", "--subscription", env["EXPECTED_SUBSCRIPTION"],
-                       "--resource-group", preview.GROUP, "--name", NAME)
-    require(standby.canonical(exported) == standby.canonical(arm), "Different installed template.")
+                       "--resource-group", preview.GROUP, "--name", stage.name)
+    require(standby.canonical(exported) == standby.canonical(stage.arm), "Different installed template.")
+    return name, first
+
+
+def check_foundation(env, scope, arm):
+    record = deployment(env, scope, Stage(NAME, arm, TARGETS))
     verify_resources(scope, env["EXPECTED_TENANT"])
-    require(admitted(env, env["OPERATION"]) == arm and preview.checked_group(env) == scope
-            and host.read_resource(name, VERSION)["properties"] == first,
+    return record
+
+
+def inspect(env, scope, stage, previous=None):
+    records = [check_foundation(env, scope, stage.foundation or stage.arm)]
+    if stage.foundation is not None:
+        require(previous is None or previous == records[0], "Foundation changed during installation.")
+        records.append(deployment(env, scope, stage))
+        check_tables(scope, installed=True)
+    require(admitted(env, env["OPERATION"]) == stage and preview.checked_group(env) == scope
+            and all(host.read_resource(name, VERSION)["properties"] == first for name, first in records),
             "Deployment changed during readback.")
     print("PASS - verified the initial PROD deployment, seven resources, empty queue and unbound Edge identities.")
+    if stage.foundation is not None:
+        print("PASS - verified the separate two-table deployment and exact application table inventory.")
 
 
-def install(env, arm):
-    scope = ready(env)
-    plan(env, scope, arm)
-    require(admitted(env, preview.INSTALL) == arm and ready(env) == scope, "Production inputs changed.")
-    name = scope + DEPLOYMENTS + "/" + NAME
-    print("Submitting the first PROD foundation once. Reconcile any uncertainty with inspect-foundation.", flush=True)
-    status = write_once("PUT", name, VERSION, {"mode": "Incremental", "template": arm, "parameters": {}})
+def planned(env, stage):
+    operation = env["OPERATION"]
+    scope, previous = ready(env, stage)
+    plan(env, scope, stage)
+    require(admitted(env, operation) == stage and ready(env, stage) == (scope, previous),
+            "Production inputs changed.")
+    return scope, previous
+
+
+def install(env, stage):
+    operation = preview.TABLE_INSTALL if stage.foundation is not None else preview.INSTALL
+    require(env["OPERATION"] == operation, "Installation not requested.")
+    scope, previous = planned(env, stage)
+    name = scope + DEPLOYMENTS + "/" + stage.name
+    followup = preview.TABLE_INSPECT if stage.foundation is not None else preview.INSPECT
+    print(f"Submitting {stage.name} once. Reconcile any uncertainty with {followup}.", flush=True)
+    status = write_once("PUT", name, VERSION, {"mode": "Incremental", "template": stage.arm, "parameters": {}})
     require(status == 201, "Unconfirmed first deployment.")
     for _ in range(60):
         state = host.read_resource(name, VERSION)["properties"]["provisioningState"]
         if state == "Succeeded":
-            inspect(env, scope, arm)
+            inspect(env, scope, stage, previous)
             return
         require(state in ("Accepted", "Running", "Creating"), "Failed deployment.")
         time.sleep(10)
@@ -147,23 +217,31 @@ def install(env, arm):
 def main(args):
     try:
         if len(args) == 2 and args[0] == "check":
-            template(pack.prerequisites(Path(args[1])))
+            files = pack.prerequisites(Path(args[1]))
+            template(files)
+            table_template(files)
             print("PASS - seven reviewed AppHost resources match the single PROD foundation template offline.")
+            print("PASS - both PROD application tables match their separate template offline.")
             return 0
         env = os.environ
-        require(args in (["preflight"], ["inspect"], ["install"]), "Unexpected stage.")
-        operation = env["OPERATION"] if args == ["preflight"] else (
-            preview.INSTALL if args == ["install"] else preview.INSPECT)
-        arm = admitted(env, operation)
+        actions = {"inspect": (preview.INSPECT, preview.TABLE_INSPECT),
+                   "install": preview.INSTALLATIONS, "preview": (preview.TABLE_PREVIEW,)}
+        operation = env["OPERATION"]
+        require(len(args) == 1 and (args[0] == "preflight" or operation in actions.get(args[0], ())),
+                "Unexpected stage.")
+        stage = admitted(env, operation)
         if args == ["preflight"]:
             print("PASS - production settings, protection, package and TEST inspection checked before sign-in.")
+        elif args == ["preview"]:
+            planned(env, stage)
+            print("PASS - preview confirmed two application table creates. No deployment.")
         elif args == ["inspect"]:
-            inspect(env, preview.checked_group(env), arm)
+            inspect(env, preview.checked_group(env), stage)
         else:
-            install(env, arm)
+            install(env, stage)
         return 0
     except Exception:
-        print("STOP - production foundation unconfirmed. Inspect privately. Do not retry an installation.",
+        print("STOP - production stage unconfirmed. Inspect privately. Do not retry an installation.",
               file=sys.stderr)
         return 2
 

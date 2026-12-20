@@ -148,6 +148,17 @@ The [foundation installer](../../scripts/ci/prod_foundation.py) covers the same 
 
 Keep the original run, deployment history and inspection evidence together. A failed inspection leaves the outcome unresolved. Reconcile it privately before proceeding. Even a successful inspection covers only the initial resources. Tables, hosting, sender storage, permissions, trust, pairing and traffic remain separate work.
 
+### Install and inspect the two production tables
+
+After [initial inspection](#install-and-inspect-the-first-production-resources), use a separate stage for `SourceObservations` and `FacebookPollProgress`. Keep the group reserved for this change. Use the same verified release, inspection and [production access controls](deployment-inputs.md#production-preview-access). Record the release decision for this stage before installing.
+
+1. Dispatch `preview-tables` with the successful TEST inspection. The job checks the existing foundation deployment, its seven outputs, exported template and live settings. It [lists the tables](https://learn.microsoft.com/en-us/rest/api/storagerp/table/list?view=rest-storagerp-2024-01-01) through the storage provider. A resource group listing alone cannot confirm that the account has no tables. Require an empty list and no previous deployment named `intelliman-prod-direct-tables`.
+2. Review the two proposed table creates. Azure may mark resources already in the foundation as `Ignore`. Only those seven resource IDs can be ignored. Stop for any other result, including a partial table set or an update.
+3. Dispatch `install-tables` once with the full approved `release_revision`. The independent reviewer checks the preview, target, package and approval for both tables. The job checks the foundation and empty table inventory again around its own preview, then submits the pinned two-table template as one incremental deployment.
+4. Dispatch `inspect-tables` for independent verification or after any uncertain result. Leave `release_revision` blank and use a current verified TEST inspection. Never repeat the installation to resolve uncertainty. Require both deployment records and templates to match, a complete list of exactly two tables, and [individual reads](https://learn.microsoft.com/en-us/rest/api/storagerp/table/get?view=rest-storagerp-2024-01-01) showing the exact names and no stored access policies.
+
+Record both deployment histories and the verification run. This check uses management metadata only. Edge data access, grants, hosting, pairing and delivery remain separate.
+
 ## Model the first production pairing
 
 Use `--include-prod-pairing` separately for `intelliman` in PROD, West US 2. This offline export is outside the standby package and has no deployment workflow. It pins the same release image as standby. Verification compares the compiled templates and permits only the additional `bootstrap` mode, disabled consumption, the minimum replica count and the supervisor mode to differ, apart from the generated hash.

@@ -12,7 +12,7 @@ import standby_candidate as standby
 from test_prod_preview import PreviewFixture
 
 
-class FoundationTests(PreviewFixture):
+class FoundationFixture(PreviewFixture):
     def setUp(self):
         super().setUp()
         self.env.update(OPERATION=preview.INSTALL, RELEASE_REVISION=self.env["GITHUB_SHA"])
@@ -98,6 +98,8 @@ class FoundationTests(PreviewFixture):
         self.assertEqual(foundation.main([action]), 2)
         self.assertNotIn("private-marker", self.error.getvalue() + self.output.getvalue())
 
+
+class FoundationTests(FoundationFixture):
     def test_first_install_and_read_only_reconciliation(self):
         self.assertEqual(preview.main(["verify", self.output_dir]), 0)
         self.assertEqual(foundation.main(["preflight"]), 0)
