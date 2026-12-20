@@ -7,11 +7,14 @@
     <StartupObject>Intelliman.EdgeStorageCheck.HostedStorage</StartupObject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="HostedStorage.cs" />
-    <Compile Include="HostedStorage.cs" Condition="'$(StorageJob)' == 'true'" />
+    <Compile Remove="Hosted*.cs" />
+    <Compile Remove="Program.cs;EdgeSignIn.cs" Condition="'$(StorageJob)' == 'true'" />
+    <Compile Include="Hosted*.cs" Condition="'$(StorageJob)' == 'true'" />
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <!-- Only the verification DLL runs alongside the released Server dependencies. -->
-    <ProjectReference Include="../../../../src/Intelliman.Contracts/Intelliman.Contracts.csproj" />
+    <ProjectReference Include="../../../../src/Intelliman.Core/Intelliman.Core.csproj" />
+    <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.0" />
+    <PackageReference Include="Niobium.Platform" Version="5.0.94" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Data.Tables" Version="12.12.0" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.29.2" />

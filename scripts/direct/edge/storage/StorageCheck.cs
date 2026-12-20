@@ -22,7 +22,7 @@ internal sealed class StorageCheck(TableServiceClient tables, BlobContainerClien
         {
             TableClient client = tables.GetTableClient(table);
             Stage = table + " lookup";
-            bool exists = await HasRowAsync(client, token);
+            bool exists = await HasRowAsync(client, key, Row, token);
             if (inspect)
             {
                 output.WriteLine($"{table} {(exists ? "present" : "absent")}");
@@ -39,7 +39,7 @@ internal sealed class StorageCheck(TableServiceClient tables, BlobContainerClien
             Require(read.ETag == tag && read.GetString("Marker") == marker);
             Stage = table + " cleanup";
             Response removed = await client.DeleteEntityAsync(key, Row, tag, token);
-            Require(removed.Status == 204 && !await HasRowAsync(client, token));
+            Require(removed.Status == 204 && !await HasRowAsync(client, key, Row, token));
             output.WriteLine(table + " verified");
         }
 
@@ -69,11 +69,11 @@ internal sealed class StorageCheck(TableServiceClient tables, BlobContainerClien
         output.WriteLine("media verified");
     }
 
-    private async Task<bool> HasRowAsync(TableClient table, CancellationToken token)
+    internal static async Task<bool> HasRowAsync(TableClient table, string partition, string row, CancellationToken token)
     {
         try
         {
-            await table.GetEntityAsync<TableEntity>(key, Row, select: ["RowKey"], cancellationToken: token);
+            await table.GetEntityAsync<TableEntity>(partition, row, select: ["RowKey"], cancellationToken: token);
             return true;
         }
         catch (RequestFailedException ex) when (ex.Status == 404 && ex.ErrorCode is "EntityNotFound" or "ResourceNotFound")
@@ -82,7 +82,7 @@ internal sealed class StorageCheck(TableServiceClient tables, BlobContainerClien
         }
     }
 
-    private static async Task<bool> HasBlobAsync(BlobClient blob, CancellationToken token)
+    internal static async Task<bool> HasBlobAsync(BlobClient blob, CancellationToken token)
     {
         try
         {
@@ -95,11 +95,11 @@ internal sealed class StorageCheck(TableServiceClient tables, BlobContainerClien
         }
     }
 
-    private static ETag Exact(ETag? value)
+    internal static ETag Exact(ETag? value)
         => value is ETag tag && tag != default && tag != ETag.All && !string.IsNullOrWhiteSpace(tag.ToString())
             ? tag : throw new InvalidDataException();
 
-    private static void Require(bool valid)
+    internal static void Require(bool valid)
     {
         if (!valid)
         {

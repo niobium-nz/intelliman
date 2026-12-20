@@ -1,16 +1,12 @@
 // IM-111 (#17). Invoked only by the standalone TEST storage check.
 using Azure.Core;
 using Azure.Core.Pipeline;
-using Azure.Data.Tables;
 using Azure.Identity;
-using Azure.Storage.Blobs;
-using Intelliman.Contracts.Direct;
 
 namespace Intelliman.EdgeStorageCheck;
 
-internal static class Program
+internal static partial class Program
 {
-    private const string Account = "intellimanstdtest";
     private const string Token = "/run/intelliman-identity/token";
 
     public static async Task<int> Main(string[] args)
@@ -70,48 +66,6 @@ internal static class Program
             // Exceptions may contain resource paths, headers or identity details.
             Console.WriteLine("STOP " + (check?.Stage ?? "setup"));
             return 2;
-        }
-    }
-
-    private static HttpClientHandler NoRedirectHandler() => new()
-    {
-        UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
-    };
-
-    internal static StorageCheck CreateCheck(TokenCredential credential, HttpClientTransport transport, Guid id)
-    {
-        TableServiceClient tables = new(new Uri($"https://{Account}.table.core.windows.net"), credential,
-            new TableClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
-        BlobServiceClient blobs = new(new Uri($"https://{Account}.blob.core.windows.net"), credential,
-            new BlobClientOptions { Retry = { MaxRetries = 0 }, Transport = transport });
-        return new StorageCheck(tables, blobs.GetBlobContainerClient(MediaReference.Container), id);
-    }
-
-    internal static HttpClientTransport CreateTransport(HttpMessageHandler? inner = null)
-        => new(new SingleAttemptHandler(inner ?? NoRedirectHandler()));
-
-    // A zero Azure retry budget alone does not stop SocketsHttpHandler from replaying
-    // a bodyless DELETE on EOF. Use an explicit empty body and no 100-continue handshake.
-    private sealed class SingleAttemptHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Head)
-            {
-                request.Version = System.Net.HttpVersion.Version11;
-                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
-                request.Headers.ExpectContinue = false;
-                request.Content ??= new ByteArrayContent([]);
-            }
-            HttpResponseMessage response = await base.SendAsync(request, token);
-            // The Azure bearer policy can resubmit a request on an authentication
-            // challenge independently of Retry.MaxRetries. Stop below that policy.
-            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            {
-                response.Dispose();
-                throw new InvalidDataException();
-            }
-            return response;
         }
     }
 
