@@ -2,7 +2,7 @@
 from contextlib import closing
 import http.client
 import importlib.util
-from ipaddress import ip_address, IPv6Network
+from ipaddress import ip_address, ip_network
 import os
 from pathlib import Path
 import re
@@ -16,6 +16,17 @@ issuer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(issuer)
 require = issuer.require
 
+# Python releases disagree on some IANA entries. Exclude special-purpose
+# allocations, including globally routed anycast services, and Azure's platform IP.
+SPECIAL = tuple(map(ip_network, (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16/32", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.31.196.0/24", "192.52.193.0/24",
+    "192.88.99.0/24", "192.168.0.0/16", "192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24",
+    "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+    "2001::/23", "2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20",
+)))
+UNICAST_V6 = ip_network("2000::/3")
+
 
 def address(host):
     # Resolve once. Pin the same public endpoint for all four requests.
@@ -24,8 +35,9 @@ def address(host):
         ip = ip_address(target[0])
         require(family in (socket.AF_INET, socket.AF_INET6) and target[1] == 443
                 and ip.is_global and not ip.is_multicast and not ip.is_reserved
-                and (ip.version == 4 or (ip in IPv6Network("2000::/3") and not ip.sixtofour
-                                        and not ip.teredo and ip.scope_id is None and not target[3])), "Expected public host.")
+                and not any(ip in block for block in SPECIAL)
+                and (ip.version == 4 or (ip in UNICAST_V6 and ip.scope_id is None and not target[3])),
+                "Expected public host.")
         endpoints.append((family, target))
     require(endpoints, "No issuer address.")
     return next((row for row in endpoints if row[0] == socket.AF_INET), endpoints[0])

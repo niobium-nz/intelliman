@@ -193,6 +193,12 @@ class AddressTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.resolve()
 
+    def test_special_purpose_destinations_do_not_depend_on_python_version(self):
+        for ip in ("192.0.0.8", "192.88.99.2", "192.31.196.1", "168.63.129.16",
+                   "2001:3::1", "2002::1", "2620:4f:8000::1", "3fff:fff::1"):
+            with self.subTest(ip=ip), self.assertRaises(ValueError):
+                self.resolve("93.184.216.34", ip)
+
     def test_select_one_public_address_without_connecting(self):
         self.assertEqual(self.resolve("93.184.216.34"), (socket.AF_INET, ("93.184.216.34", 443)))
         self.assertEqual(self.resolve("2606:2800:220:1::1"), (socket.AF_INET6, ("2606:2800:220:1::1", 443, 0, 0)))

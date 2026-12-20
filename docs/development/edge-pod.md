@@ -101,7 +101,7 @@ After authorized hosting, take `TEST_ISSUER_ROOT` from the approved inventory. U
 python3 -I -B scripts/direct/edge/check_issuer_host.py TEST "$TEST_ISSUER_ROOT"
 ```
 
-The check first compares both local issuer URLs with the supplied prefix. It resolves the host once, rejects private or mixed public and private addresses and uses one public address for the four requests. It checks the [TLS certificate and hostname](https://docs.python.org/3/library/ssl.html#ssl.create_default_context) on each connection. It uses direct HTTPS on port 443 without cookies, credentials, redirects or a proxy.
+The check first compares both local issuer URLs with the supplied prefix. It resolves the host once and uses one public address for the four requests. The entire lookup fails if any answer is private, falls within a special-purpose [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) or [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/) allocation or targets the [Azure platform address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16). It checks the [TLS certificate and hostname](https://docs.python.org/3/library/ssl.html#ssl.create_default_context) on each connection. It uses direct HTTPS on port 443 without cookies, credentials, redirects or a proxy.
 
 Require four HTTP 200 responses with the exact exported bytes. Serve uncompressed `application/json` with a content length or chunked transfer. Key sets may also use `application/jwk-set+json`. The checker builds each path locally and ignores URLs in remote responses. It rechecks the local bindings and pins after reading the last file.
 
