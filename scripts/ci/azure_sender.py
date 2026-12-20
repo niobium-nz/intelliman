@@ -133,14 +133,14 @@ def check_network(config, scale, scope, domain, *, direct, detached):
             and ingress["traffic"][0]["weight"] == 100, "Unexpected sender ingress or Dapr.")
 
 
-def check_sender_volume(template):
+def check_sender_volume(template, *, storage_name="im102-sender"):
     require(not template.get("initContainers") and len(template["containers"]) == 2, "Unexpected scaling or containers.")
     server, supervisor = sorted(template["containers"], key=lambda c: c["name"])
     volume, = template["volumes"]
     mounted, = supervisor["volumeMounts"]
     require(server["name"] == "dispatcher" and supervisor["name"] == "supervisor"
             and volume["name"] == mounted["volumeName"] == "sender" and volume["storageType"] == "AzureFile"
-            and volume["storageName"] == "im102-sender" and mounted["mountPath"] == "/mnt/sender"
+            and volume["storageName"] == storage_name and mounted["mountPath"] == "/mnt/sender"
             and not mounted.get("subPath") and not server.get("volumeMounts"), "Unexpected sender volume.")
     return server, supervisor
 

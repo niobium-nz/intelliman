@@ -18,6 +18,8 @@ SHARES = FILES + "/fileServices/default/shares"
 MOUNTS = ENVIRONMENT + "/storages"
 SHARE = SHARES + "/sender"
 MOUNT = MOUNTS + "/direct-sender-prod"
+APP = "Microsoft.App/containerApps/intelliman-sender-prod"
+COMPONENT = ENVIRONMENT + "/daprComponents/intelliman-sender-prod-bus"
 ROOTS = {ENVIRONMENT, IDENTITY, FILES}
 TARGETS = ROOTS | {SHARE, MOUNT}
 APP_API = "2025-07-01"
@@ -43,7 +45,7 @@ def stamp(value, *, system=False):
     return value
 
 
-def verify(scope, tenant, edge_identities):
+def verify(scope, tenant, edge_identities, *, standby_installed=False):
     def regional(path, version):
         item = host.read_resource(scope + path, version)
         require(item["location"].lower().replace(" ", "") == host.REGION, "Unexpected hosting region.")
@@ -54,6 +56,8 @@ def verify(scope, tenant, edge_identities):
         require(row["id"].lower() == (scope + path).lower(), "Unexpected hosting child.")
         return host.read_resource(scope + path, version)
 
+    components = host.get_list(scope + ENVIRONMENT + "/daprComponents", APP_API)
+    expected = [(scope + COMPONENT).lower()] if standby_installed else []
     env = regional(ENVIRONMENT, APP_API)
     props = env["properties"]
     profile, = props["workloadProfiles"]
@@ -62,7 +66,7 @@ def verify(scope, tenant, edge_identities):
             and not (props.get("appLogsConfiguration") or {}).get("destination")
             and not props.get("daprAIConnectionString") and not props.get("daprAIInstrumentationKey")
             and (env.get("identity") or {}).get("type", "None") == "None"
-            and host.get_list(scope + ENVIRONMENT + "/daprComponents", APP_API) == [],
+            and [c["id"].lower() for c in components] == expected,
             "Unexpected managed environment or components.")
     identity = regional(IDENTITY, IDENTITY_API)["properties"]
     pair = UUID(identity["clientId"]), UUID(identity["principalId"])

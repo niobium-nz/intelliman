@@ -6,7 +6,7 @@ on:
       operation:
         description: Prepare offline or request a separately approved production operation
         type: choice
-        options: [prepare, preview-foundation, inspect-foundation, install-foundation, preview-tables, inspect-tables, install-tables, preview-hosting, inspect-hosting, install-hosting]
+        options: [prepare, preview-foundation, inspect-foundation, install-foundation, preview-tables, inspect-tables, install-tables, preview-hosting, inspect-hosting, install-hosting, preview-standby, inspect-standby, install-standby]
         default: prepare
         required: true
       release_revision:
@@ -115,7 +115,8 @@ jobs:
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
       (inputs.operation == 'preview-foundation' || inputs.operation == 'inspect-foundation' ||
        inputs.operation == 'preview-tables' || inputs.operation == 'inspect-tables' ||
-       inputs.operation == 'preview-hosting' || inputs.operation == 'inspect-hosting') &&
+       inputs.operation == 'preview-hosting' || inputs.operation == 'inspect-hosting' ||
+       inputs.operation == 'preview-standby' || inputs.operation == 'inspect-standby') &&
       github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     environment:
@@ -141,6 +142,8 @@ jobs:
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
+      DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+      DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -153,7 +156,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [[ "$OPERATION" != preview-foundation ]]; then
+          if [[ "$OPERATION" == *-standby ]]; then
+            python3 -B -E -s scripts/ci/prod_standby.py preflight
+          elif [[ "$OPERATION" != preview-foundation ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py preflight
           else
             python3 -B -E -s scripts/ci/prod_preview.py preflight
@@ -171,7 +176,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$OPERATION" == preview-tables || "$OPERATION" == preview-hosting ]]; then
+          if [[ "$OPERATION" == *-standby ]]; then
+            python3 -B -E -s scripts/ci/prod_standby.py "${OPERATION%-standby}" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == preview-tables || "$OPERATION" == preview-hosting ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py preview | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == inspect-foundation || "$OPERATION" == inspect-tables || "$OPERATION" == inspect-hosting ]]; then
             python3 -B -E -s scripts/ci/prod_foundation.py inspect | tee -a "$GITHUB_STEP_SUMMARY"
@@ -184,7 +191,8 @@ jobs:
     needs: prepare
     if: >-
       needs.prepare.result == 'success' && needs.prepare.outputs.policy != '' &&
-      (inputs.operation == 'install-foundation' || inputs.operation == 'install-tables' || inputs.operation == 'install-hosting') &&
+      (inputs.operation == 'install-foundation' || inputs.operation == 'install-tables' || inputs.operation == 'install-hosting' ||
+       inputs.operation == 'install-standby') &&
       inputs.release_revision == github.sha &&
       github.sha != '' && github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
@@ -210,6 +218,8 @@ jobs:
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
+      DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+      DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -222,7 +232,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -B -E -s scripts/ci/prod_foundation.py preflight
+          if [[ "$OPERATION" == install-standby ]]; then
+            python3 -B -E -s scripts/ci/prod_standby.py preflight
+          else
+            python3 -B -E -s scripts/ci/prod_foundation.py preflight
+          fi
       - name: Sign in to PROD with GitHub OIDC
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -231,9 +245,21 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Preview the approved creates, submit once and verify readback
+        if: inputs.operation != 'install-standby'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           python3 -B -E -s scripts/ci/prod_foundation.py install | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the private standby inputs, submit once and verify zero replicas
+        if: inputs.operation == 'install-standby'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIRECT_GUARD_KEY: ${{ secrets.DIRECT_GUARD_KEY }}
+          DIRECT_OPERATOR_KEY: ${{ secrets.DIRECT_OPERATOR_KEY }}
+          DIRECT_DESTINATION_GROUPS: ${{ secrets.DIRECT_DESTINATION_GROUPS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/prod_standby.py install | tee -a "$GITHUB_STEP_SUMMARY"

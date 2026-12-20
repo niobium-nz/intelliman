@@ -55,17 +55,18 @@ def access(scope):
     return publish
 
 
-def check_component(props, identity):
-    """The paired sender and Direct release use the same single-consumer TEST component."""
-    metadata = {"azureClientId": identity, "namespaceName": "intelliman-sb-test.servicebus.windows.net",
+def check_component(props, identity, *, production=False):
+    """The paired sender and Direct release use the same single-consumer configuration."""
+    suffix = "prod" if production else "test"
+    metadata = {"azureClientId": identity, "namespaceName": f"intelliman-sb-{suffix}.servicebus.windows.net",
                 "disableEntityManagement": "true", "maxActiveMessages": "1", "maxConcurrentHandlers": "1",
                 "lockRenewalInSec": str(host.RENEWAL_SECONDS), "handlerTimeoutInSec": str(host.HANDLER_SECONDS)}
     require(props["componentType"] == "pubsub.azure.servicebus.queues" and props["version"] == "v1"
-            and props["scopes"] == [sender.APP] and not props.get("ignoreErrors") and not props.get("secrets")
+            and props["scopes"] == [f"intelliman-sender-{suffix}"] and not props.get("ignoreErrors") and not props.get("secrets")
             and not props.get("secretStoreComponent") and len(props["metadata"]) == len(metadata)
             and not any(entry.get("secretRef") for entry in props["metadata"])
             and {entry["name"]: entry.get("value") for entry in props["metadata"]} == metadata,
-            "Unexpected paired TEST Dapr component. Do not overwrite it.")
+            "Unexpected paired Dapr component. Do not overwrite it.")
 
 
 def component(scope, identity):

@@ -23,7 +23,11 @@ HOSTING_PREVIEW = "preview-hosting"
 HOSTING_INSTALL = "install-hosting"
 HOSTING_INSPECT = "inspect-hosting"
 HOSTING_OPERATIONS = (HOSTING_PREVIEW, HOSTING_INSTALL, HOSTING_INSPECT)
-INSTALLATIONS = (INSTALL, TABLE_INSTALL, HOSTING_INSTALL)
+STANDBY_PREVIEW = "preview-standby"
+STANDBY_INSTALL = "install-standby"
+STANDBY_INSPECT = "inspect-standby"
+STANDBY_OPERATIONS = (STANDBY_PREVIEW, STANDBY_INSTALL, STANDBY_INSPECT)
+INSTALLATIONS = (INSTALL, TABLE_INSTALL, HOSTING_INSTALL, STANDBY_INSTALL)
 BUS = "Microsoft.ServiceBus/namespaces/intelliman-sb-prod"
 ACCOUNT = "Microsoft.Storage/storageAccounts/intellimanstdprod"
 BLOB = ACCOUNT + "/blobServices/default"
@@ -86,7 +90,8 @@ def package(env):
 
 def verify(directory, env):
     operation = env["OPERATION"]
-    require(operation in ("prepare", PREVIEW, INSTALL, INSPECT, *TABLE_OPERATIONS, *HOSTING_OPERATIONS), "Unexpected operation.")
+    require(operation in ("prepare", PREVIEW, INSTALL, INSPECT, *TABLE_OPERATIONS, *HOSTING_OPERATIONS,
+                          *STANDBY_OPERATIONS), "Unexpected operation.")
     if operation in INSTALLATIONS:
         require(env["RELEASE_REVISION"] == env["GITHUB_SHA"], "Missing exact release revision.")
     files = package(env)

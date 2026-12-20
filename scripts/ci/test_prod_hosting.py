@@ -13,7 +13,7 @@ import standby_candidate as standby
 from test_prod_tables import TableFixture
 
 
-class HostingTests(TableFixture):
+class HostingFixture(TableFixture):
     def setUp(self):
         super().setUp()
         self.added()
@@ -89,6 +89,8 @@ class HostingTests(TableFixture):
             item.update(kind="StorageV2", sku={"name": "Standard_LRS"}, tags={"purpose": "intelliman-direct-sender"})
         return item
 
+
+class HostingTests(HostingFixture):
     def test_separate_preview_install_and_inspect(self):
         self.assertEqual(preview.main(["verify", self.output_dir]), 0)
         self.assertEqual(foundation.main(["preflight"]), 0)

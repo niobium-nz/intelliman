@@ -131,13 +131,17 @@ def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSI
     print(f"PASS - {mode} preview matched the reviewed images, bindings and activation settings.")
 
 
-def check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, *, live):
+def check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, *,
+                      live, production=False):
     """Share activation, identity, destination and container checks across plan and ARM readback."""
-    identity = scope + sender.IDENTITY
+    require(not production or mode == "standby", "Production only admits standby.")
+    suffix = "prod" if production else "test"
+    identity = scope + f"Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-{suffix}-identity"
+    environment = scope + f"Microsoft.App/managedEnvironments/intelliman-aca-{suffix}"
     proposed = app["properties"]
     require(app["identity"]["type"] == "UserAssigned"
             and [k.lower() for k in app["identity"]["userAssignedIdentities"]] == [identity.lower()]
-            and proposed["environmentId"].lower() == (scope + host.ENVIRONMENT).lower()
+            and proposed["environmentId"].lower() == environment.lower()
             and proposed["workloadProfileName"] == "Consumption", "Unexpected TEST identity or environment.")
     config = proposed["configuration"]
     # ARM can expand null ingress to defaults. A preview cannot establish detachment.
@@ -154,7 +158,8 @@ def check_application(app, scope, mode, image, vendor, script, version, aliases,
             == sorted(["guard-key", "operator-key", *destinations.values()]),
             "Unexpected TEST release secret inventory.")
     template = proposed["template"]
-    server, supervisor = sender.check_sender_volume(template)
+    mount = "direct-sender-prod" if production else "im102-sender"
+    server, supervisor = sender.check_sender_volume(template, storage_name=mount)
     grace = template.get("terminationGracePeriodSeconds")
     # Azure uses 30 seconds when omitted. Immediate termination can strand the ownership claim.
     require(grace is None or (type(grace) is int and grace == 30), "Unexpected sender shutdown grace period.")
@@ -177,13 +182,13 @@ def check_application(app, scope, mode, image, vendor, script, version, aliases,
     check_environment(supervisor, {"INTELLIMAN_SENDER_MODE": "worker" if worker else "operator"},
                       {"WHATSAPP_SENDER_GUARD_KEY": "guard-key"})
     check_environment(server, {
-        "AZURE_CLIENT_ID": client, "Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
+        "AZURE_CLIENT_ID": client, "Intelliman__Environment": suffix.upper(), "Intelliman__Role": "Dispatcher",
         "Intelliman__Direct__Enabled": "true", "Intelliman__ConfigurationVersion": version,
         "Intelliman__Storage__Media": storage, "Intelliman__WhatsApp__AccountAlias": "sender",
         "Intelliman__WhatsApp__Runtime__Enabled": str(mode != "standby"),
         "Intelliman__Dispatch__Enabled": str(worker),
-        "Intelliman__Dapr__PubSubName": sender.APP + "-bus",
-        "Intelliman__Dapr__PublisherAppId": "intelliman-edge-test",
+        "Intelliman__Dapr__PubSubName": f"intelliman-sender-{suffix}-bus",
+        "Intelliman__Dapr__PublisherAppId": f"intelliman-edge-{suffix}",
         "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues",
     }, {"WHATSAPP_SENDER_GUARD_KEY": "guard-key", "WHATSAPP_SENDER_OPERATOR_KEY": "operator-key",
         **destinations})
