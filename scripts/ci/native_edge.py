@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import select
 import subprocess
 import sys
 import tempfile
@@ -256,30 +257,63 @@ def local_rotation(ids, signer):
         for purpose in edge.bindings.PURPOSES:
             Path(signer.keys[purpose]).rename(keys / (purpose + ".key"))
 
+        command = [sys.executable, "-I", "-B", str(SOURCE.with_name("local_issuer.py")), "TEST"]
+        env = dict(os.environ, HOME=str(home))
+
         def local(*args):
-            command = [sys.executable, "-I", "-B", str(SOURCE.with_name("local_issuer.py")), "TEST", *args]
-            result = subprocess.run(command, env=dict(os.environ, HOME=str(home)), capture_output=True, timeout=90)
+            result = subprocess.run([*command, *args], env=env, capture_output=True, timeout=90)
             require(result.returncode == 0 and b"eyJ" not in result.stdout + result.stderr,
                     "Unconfirmed disposable issuer operation.")
 
         local("prepare", str(public))
         local("compare", str(public))
         local("check")
-        for role, purpose in (("dapr", "publisher"), ("server", "storage")):
+        for purpose in edge.bindings.PURPOSES:
             local("project", purpose, "refresh")
-            token = podman("exec", ids[role], "bash", "-ec",
-                           'test ! -w "$AZURE_FEDERATED_TOKEN_FILE" && cat "$AZURE_FEDERATED_TOKEN_FILE"')
-            path = public / POD / purpose
-            data = dict(token=token, binding=signer.bindings[purpose],
-                        discovery=json.loads((path / ".well-known/openid-configuration").read_bytes()),
-                        jwks=json.loads((path / "openid/v1/jwks").read_bytes()))
-            result = subprocess.run(["node", str(Path(__file__).with_name("check_issuer_assertion.cjs"))],
-                                    input=json.dumps(data).encode(), capture_output=True, timeout=15)
-            require(result.returncode == 0 and not result.stdout and not result.stderr,
-                    "Mounted assertion did not match the public TEST issuer.")
-        edge.check_identities(POD)
+        previous = check_mounted(ids, signer, public, "project")
         print("PASS - both mounted assertions verified against distinct disposable TEST discovery and key sets.",
               flush=True)
+        time.sleep(1.1)  # The next issuance must be strictly newer than the one-shot refresh.
+        with subprocess.Popen([*command, "maintain"], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                for limit in (70, 250):
+                    ready, _, _ = select.select([process.stdout], [], [], limit)
+                    require(ready and process.stdout.readline() ==
+                            b"PASS - both TEST assertions refreshed locally. Azure exchange unverified.\n",
+                            "Unconfirmed foreground renewal.")
+                    current = check_mounted(ids, signer, public, "maintain")
+                    require(all(current[role] != previous[role] for role in edge.bindings.PURPOSES),
+                            "Expected two new mounted assertions.")
+                    previous = current
+            finally:
+                process.terminate()
+                try:
+                    out, err = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                    raise
+            require(process.returncode == -15 and not out and not err, "Unexpected issuer exit.")
+        print("PASS - foreground TEST issuer renewed both mounted assertions twice.", flush=True)
+
+
+def check_mounted(ids, signer, public, operation):
+    versions = {}
+    for role, purpose in (("dapr", "publisher"), ("server", "storage")):
+        token = podman("exec", ids[role], "bash", "-ec",
+                       'test ! -w "$AZURE_FEDERATED_TOKEN_FILE" && cat "$AZURE_FEDERATED_TOKEN_FILE"')
+        path = public / POD / purpose
+        data = dict(token=token, binding=signer.bindings[purpose], role=purpose, operation=operation,
+                    discovery=json.loads((path / ".well-known/openid-configuration").read_bytes()),
+                    jwks=json.loads((path / "openid/v1/jwks").read_bytes()))
+        result = subprocess.run(["node", str(Path(__file__).with_name("check_issuer_assertion.cjs"))],
+                                input=json.dumps(data).encode(), capture_output=True, timeout=15)
+        require(result.returncode == 0 and not result.stdout and not result.stderr,
+                "Mounted assertion did not match the public TEST issuer.")
+        versions[purpose] = hashlib.sha256(token.encode()).digest()
+    edge.check_identities(POD)
+    return versions
 
 
 def exercise(binary, profile, created, key, marker, signer, prepared=False):

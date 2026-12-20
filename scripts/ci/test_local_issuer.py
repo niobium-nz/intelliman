@@ -56,6 +56,176 @@ class IssuerTests(unittest.TestCase):
         for marker in ("issuer.invalid", "private-marker", "PRIVATE KEY", "PUBLIC KEY", "eyJ", str(self.root)):
             self.assertNotIn(marker, self.log.getvalue() + self.err.getvalue())
 
+    def rehearsal(self):
+        self.files = [self.root / role / "token" for role in ("storage", "bus")]
+        for target in self.files:
+            target.parent.mkdir(mode=0o711)
+            target.parent.chmod(0o711)
+            target.write_bytes(b"private-marker")
+            target.chmod(0o400)
+            os.utime(target, (1000, 1000))
+
+        def mapped(*args):
+            if args[0] == "info":
+                return "true linux amd64"
+            if args[:2] == ("unshare", "chown"):
+                return ""
+            if args[:2] == ("unshare", "stat"):
+                return "1654:1654:400"
+            raise AssertionError()
+
+        self.podman = self.enterContext(patch.object(issuer.projection.edge, "podman", side_effect=mapped))
+        self.clock = self.enterContext(patch.object(issuer, "time"))
+        self.enterContext(patch.object(issuer.projection, "time", self.clock))
+        self.elapsed = 0
+        self.clock.monotonic.side_effect = lambda: self.elapsed
+        self.clock.time.side_effect = lambda: 2000 + self.elapsed
+        self.clock.sleep.side_effect = KeyboardInterrupt
+        self.real_replace = os.replace
+        self.replace = self.enterContext(patch.object(issuer.os, "replace", wraps=os.replace))
+
+    def test_maintain_refreshes_both_on_a_fixed_schedule_and_releases_lock(self):
+        self.rehearsal()
+        waited = []
+        signed = issuer.assertion
+
+        def sign(inputs, role, *, renewing):
+            self.elapsed += 2
+            return signed(inputs, role, renewing=renewing)
+
+        def observe(delay):
+            with self.assertRaises(BlockingIOError), issuer.projection.exclusive():
+                pass
+            waited.append(delay)
+            if len(waited) == 3:
+                raise KeyboardInterrupt()
+            self.elapsed += delay
+
+        self.clock.sleep.side_effect = observe
+        with patch.object(issuer, "assertion", side_effect=sign):
+            self.run_local("maintain", expected=2)
+        self.assertEqual(waited, [176] * 3)
+        self.assertEqual(self.replace.call_count, 6)
+        self.assertEqual(self.log.getvalue().count("both TEST assertions refreshed"), 3)
+        with issuer.projection.exclusive() as directories:
+            for index, role in enumerate(issuer.ROLES):
+                path = directories()[role] / "token"
+                claims = json.loads(issuer.projection.decode(path.read_bytes().split(b".")[1]))
+                self.assertEqual(claims["iat"], 2362 + index * 2)
+                self.assertEqual(claims["exp"] - claims["iat"], 900 if role == "publisher" else 600)
+                self.assertEqual(claims["sub"], self.pair[role]["subject"])
+                self.assertEqual(path.stat().st_mtime, claims["iat"])
+
+    def test_maintain_requires_both_mounts_and_both_keys_before_any_write(self):
+        self.rehearsal()
+        (self.keys / "publisher.key").unlink()
+        self.run_local("maintain", expected=2)
+        shutil.copy(self.fixture.keys["publisher"], self.keys / "publisher.key")
+        self.files[1].unlink()
+        self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+        self.clock.sleep.assert_not_called()
+
+    def test_stale_publisher_prevents_both_writes(self):
+        self.rehearsal()
+        os.utime(self.files[1], (2000, 2000))
+        self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+        self.clock.sleep.assert_not_called()
+
+    def test_publisher_changed_during_signing_prevents_both_writes(self):
+        self.rehearsal()
+        signed = issuer.assertion
+
+        def change(inputs, role, *, renewing):
+            token = signed(inputs, role, renewing=renewing)
+            if role == "publisher":
+                os.utime(self.files[1], (1500, 1500))
+            return token
+
+        with patch.object(issuer, "assertion", side_effect=change):
+            self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+        self.clock.sleep.assert_not_called()
+
+    def test_maintain_requires_rootless_linux_and_refuses_parallel_or_other_targets(self):
+        self.rehearsal()
+        self.run_local("maintain", "publisher", expected=2)
+        self.assertEqual(issuer.main(["PROD", "maintain"]), 2)
+        self.podman.assert_not_called()
+        with issuer.projection.exclusive():
+            self.run_local("maintain", expected=2)
+        self.podman.side_effect = None
+        self.podman.return_value = "false linux amd64"
+        self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+
+    def test_uncertain_first_or_second_rename_stops_without_retry(self):
+        self.rehearsal()
+        for index in (0, 1):
+            self.elapsed += 180
+            self.replace.reset_mock()
+
+            def unconfirmed(source, target):
+                self.real_replace(source, target)
+                if target == self.files[index]:
+                    raise OSError("private-marker")
+
+            self.replace.side_effect = unconfirmed
+            self.run_local("maintain", expected=2)
+            self.assertEqual(self.replace.call_count, index + 1)
+        self.assertFalse(self.log.getvalue())
+        self.clock.sleep.assert_not_called()
+
+    def test_missed_interval_and_clock_jump_do_not_trigger_catchup(self):
+        self.rehearsal()
+        for jump in (False, True):
+            def late(delay):
+                self.clock.sleep.side_effect = KeyboardInterrupt
+                self.elapsed += delay + (0 if jump else 60)
+                if jump:
+                    self.clock.time.side_effect = lambda: 2100 + self.elapsed
+
+            self.replace.reset_mock()
+            self.clock.sleep.side_effect = late
+            self.run_local("maintain", expected=2)
+            self.assertEqual(self.replace.call_count, 2)
+
+    def test_overrun_during_signing_stops_before_rename(self):
+        self.rehearsal()
+        signed = issuer.assertion
+
+        def slow(inputs, role, *, renewing):
+            self.elapsed += 31
+            return signed(inputs, role, renewing=renewing)
+
+        with patch.object(issuer, "assertion", side_effect=slow):
+            self.run_local("maintain", expected=2)
+        self.replace.assert_not_called()
+
+    def test_changed_bindings_file_or_mount_stops_next_cycle(self):
+        self.rehearsal()
+        for change in ("binding", "file", "mount"):
+            def alter(delay):
+                self.elapsed += delay
+                if change == "binding":
+                    self.pair["publisher"]["subject"] += "-changed"
+                    self.settings.write_text(json.dumps(self.pair))
+                elif change == "file":
+                    os.utime(self.files[1], (1100, 1100))
+                else:
+                    old = self.root / "bus"
+                    old.rename(self.root / "old")
+                    old.mkdir()
+                    old.chmod(0o711)
+                    (self.root / "old" / "token").rename(old / "token")
+                self.clock.sleep.side_effect = KeyboardInterrupt
+
+            self.replace.reset_mock()
+            self.clock.sleep.side_effect = alter
+            self.run_local("maintain", expected=2)
+            self.assertEqual(self.replace.call_count, 2)
+
     def test_public_only_bundle_and_exact_comparison(self):
         self.keys.rename(self.keys.with_name("offline"))
         self.run_local("prepare", self.path)
@@ -215,11 +385,17 @@ class IssuerTests(unittest.TestCase):
         for role in issuer.ROLES:
             path = self.output / role
             request = dict(token=issuer.assertion(inputs, role).decode("ascii"), binding=self.pair[role],
+                           operation="project", role=role,
                            discovery=json.loads((path / ".well-known/openid-configuration").read_bytes()),
                            jwks=json.loads((path / "openid/v1/jwks").read_bytes()))
             other = "storage" if role == "publisher" else "publisher"
             wrong = json.loads((self.output / other / "openid/v1/jwks").read_bytes())
-            for changes, expected in (({}, 0), (dict(jwks=wrong), 2), (dict(binding=self.pair[other]), 2)):
+            renewed = issuer.assertion(inputs, role, renewing=True).decode("ascii")
+            mismatch = 2 if role == "publisher" else 0
+            for changes, expected in (({}, 0), (dict(jwks=wrong), 2), (dict(binding=self.pair[other]), 2),
+                                      (dict(role=other), 2), (dict(operation="unknown"), 2),
+                                      (dict(token=renewed, operation="maintain"), 0),
+                                      (dict(token=renewed), mismatch), (dict(operation="maintain"), mismatch)):
                 payload = json.dumps(dict(request, **changes)).encode()
                 result = subprocess.run(["node", str(Path(__file__).with_name("check_issuer_assertion.cjs"))],
                                         input=payload, capture_output=True, timeout=15)

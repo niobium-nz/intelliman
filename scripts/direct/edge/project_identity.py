@@ -1,5 +1,6 @@
 """IM-111 (#17). Install or renew one TEST assertion from a trusted local issuer."""
 import base64
+from contextlib import contextmanager
 import ctypes
 import fcntl
 import importlib.util
@@ -104,52 +105,75 @@ def install(candidate, target):
         raise OSError(ctypes.get_errno(), "Cannot install assertion.")
 
 
-def project(purpose, operation, token):
-    folders = edge.identity_directories(POD)
-    folder = edge.identity_dir(POD, {"storage": "storage", "publisher": "bus"}[purpose])
-    require(folder in folders, "Unexpected workload directory.")
-    original = folder.stat()
-    parent = folder.parent
-    target = folder / "token"
+def require_host():
+    require(os.getuid() != 0 and edge.podman("info", "--format",
+            "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") == "true linux amd64",
+            "Use local rootless Podman.")
+
+
+@contextmanager
+def exclusive():
+    # A foreground issuer holds the same lease as a single projection, including between cycles.
+    storage, bus = edge.identity_directories(POD)
+    parent = storage.parent
     lock = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        previous = current(folder, operation)
-        bindings = private_input(parent / "bindings.json")
-        expected = edge.bindings.expected_trust(bindings.decode("utf-8"))
-        public_key = private_input(parent / (purpose + ".pem"))
-        # Never stage a partial assertion inside a mounted directory.
-        with tempfile.TemporaryDirectory(dir=parent) as tmp:
-            scratch = Path(tmp)
-            issued, valid_from, expires = verify(token, expected[purpose], public_key, scratch)
-            # Preserve issuance time as mtime. A delayed refresh must not undo a newer assertion.
-            require(previous is None or issued * 10**9 > previous[2], "Stale refresh.")
-            candidate = scratch / "assertion"
-            with candidate.open("xb") as stream:
-                stream.write(token)
-                stream.flush()
-                os.fchmod(stream.fileno(), 0o400)
-                os.utime(stream.fileno(), ns=(issued * 10**9, issued * 10**9))
-                os.fsync(stream.fileno())
-            edge.podman("unshare", "chown", "1654:1654", str(candidate))
-            mapped(candidate)
-            prepared = candidate.lstat()
-            require(prepared.st_mtime_ns == issued * 10**9
-                    and folder in edge.identity_directories(POD) and os.path.samestat(original, folder.stat())
-                    and private_input(parent / "bindings.json") == bindings
-                    and private_input(parent / (purpose + ".pem")) == public_key
-                    and current(folder, operation) == previous and valid_from <= time.time() < expires,
-                    "Projection changed or expired during preparation.")
-            if previous is None:
-                install(candidate, target)
-            else:
-                os.replace(candidate, target)
-            mapped(target)
-            installed = target.lstat()
-            require(os.path.samestat(prepared, installed) and installed.st_mtime_ns == issued * 10**9
-                    and valid_from <= time.time() < expires, "Cannot confirm installed assertion.")
+        originals = (os.fstat(lock), storage.stat(), bus.stat())
+
+        def directories():
+            paths = edge.identity_directories(POD)
+            require(paths == [storage, bus] and all(os.path.samestat(old, path.stat())
+                    for old, path in zip(originals, [parent, *paths], strict=True)), "Identity mount changed.")
+            return {"storage": storage, "publisher": bus}
+
+        directories()
+        yield directories
     finally:
         os.close(lock)
+
+
+def project(directories, purpose, operation, token, *, prior=None):
+    folder = directories()[purpose]
+    parent = folder.parent
+    target = folder / "token"
+    previous = current(folder, operation)
+    require(prior is None or previous == prior, "Assertion changed.")
+    bindings = private_input(parent / "bindings.json")
+    expected = edge.bindings.expected_trust(bindings.decode("utf-8"))
+    public_key = private_input(parent / (purpose + ".pem"))
+    # Never stage a partial assertion inside a mounted directory.
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        scratch = Path(tmp)
+        issued, valid_from, expires = verify(token, expected[purpose], public_key, scratch)
+        # Preserve issuance time as mtime. A delayed refresh must not undo a newer assertion.
+        require(previous is None or issued * 10**9 > previous[2], "Stale refresh.")
+        candidate = scratch / "assertion"
+        with candidate.open("xb") as stream:
+            stream.write(token)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o400)
+            os.utime(stream.fileno(), ns=(issued * 10**9, issued * 10**9))
+            os.fsync(stream.fileno())
+        edge.podman("unshare", "chown", "1654:1654", str(candidate))
+        mapped(candidate)
+        prepared = candidate.lstat()
+        require(prepared.st_mtime_ns == issued * 10**9
+                and private_input(parent / "bindings.json") == bindings
+                and private_input(parent / (purpose + ".pem")) == public_key
+                and current(folder, operation) == previous and directories()[purpose] == folder
+                and valid_from <= time.time() < expires,
+                "Projection changed or expired during preparation.")
+        if previous is None:
+            install(candidate, target)
+        else:
+            os.replace(candidate, target)
+        mapped(target)
+        installed = target.lstat()
+        require(os.path.samestat(prepared, installed) and installed.st_mtime_ns == issued * 10**9
+                and valid_from <= time.time() < expires, "Cannot confirm installed assertion.")
+    directories()
+    return installed.st_dev, installed.st_ino, installed.st_mtime_ns, installed.st_ctime_ns
 
 
 def main(args, stream):
@@ -157,12 +181,11 @@ def main(args, stream):
     try:
         require(len(args) == 3 and args[0] == "TEST" and args[1] in edge.bindings.PURPOSES
                 and args[2] in ("install", "refresh") and not stream.isatty(), "Invalid request.")
-        require(os.getuid() != 0 and edge.podman("info", "--format",
-                "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") == "true linux amd64",
-                "Use local rootless Podman.")
+        require_host()
         token = stream.read(LIMIT + 2).removesuffix(b"\n")
         require(0 < len(token) <= LIMIT, "Invalid input size.")
-        project(args[1], args[2], token)
+        with exclusive() as directories:
+            project(directories, args[1], args[2], token)
         print("TEST", args[1], "assertion projected. Azure exchange unverified.")
         return 0
     except Exception:

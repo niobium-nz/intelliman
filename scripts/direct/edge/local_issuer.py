@@ -22,6 +22,10 @@ require = bindings.require
 ROLES = bindings.PURPOSES
 POD = projection.POD
 LIFETIME = 600
+# The pinned Dapr Go credential caches an assertion for ten minutes after its first read.
+PUBLISHER_RENEWAL_LIFETIME = 900
+INTERVAL = 180
+CYCLE_BUDGET = 60
 
 
 def private_directory(path):
@@ -109,7 +113,8 @@ def encode(value):
     return base64.urlsafe_b64encode(data).rstrip(b"=")
 
 
-def assertion(inputs, role):
+def assertion(inputs, role, *, renewing=False):
+    lifetime = PUBLISHER_RENEWAL_LIFETIME if renewing and role == "publisher" else LIFETIME
     root, pair, pins, keys = inputs
     home = Path.home() / ".intelliman-test-issuer"
     private_directory(home)
@@ -118,7 +123,7 @@ def assertion(inputs, role):
     claim = pair[role]
     header = encode({"typ": "JWT", "alg": "RS256", "kid": keys[role]["kid"]})
     payload = encode({"iss": claim["issuer"], "sub": claim["subject"], "aud": bindings.AUDIENCE,
-                      "iat": now, "nbf": now, "exp": now + LIFETIME, "jti": str(uuid4())})
+                      "iat": now, "nbf": now, "exp": now + lifetime, "jti": str(uuid4())})
     data = header + b"." + payload
     key = projection.private_input(home / (role + ".key"))
     signature = crypto(action="sign", data=data.decode("ascii"), publicKey=pins[role].decode("ascii"),
@@ -126,7 +131,7 @@ def assertion(inputs, role):
     token = data + b"." + signature
     require(len(token) <= projection.LIMIT, "Unexpected assertion size.")
     with tempfile.TemporaryDirectory(dir=root) as scratch:
-        require(projection.verify(token, claim, pins[role], Path(scratch)) == (now, now, now + LIFETIME),
+        require(projection.verify(token, claim, pins[role], Path(scratch)) == (now, now, now + lifetime),
                 "Assertion mismatch.")
     require(load() == inputs, "Configuration changed.")
     return token
@@ -151,12 +156,57 @@ def deliver(command, token):
     return subprocess.run([sys.executable, *command], input=token).returncode
 
 
+def maintain():
+    projection.require_host()
+    with projection.exclusive() as directories:
+        inputs = load()
+        due = time.monotonic()
+        offset = time.time() - due
+
+        def checked():
+            paths = directories()
+            now = time.monotonic()
+            require(0 <= now - due < CYCLE_BUDGET and abs(time.time() - now - offset) < 5,
+                    "Renewal deadline missed or clock changed.")
+            return paths
+
+        def snapshot():
+            return {role: projection.current(path, "refresh") for role, path in checked().items()}
+
+        previous = snapshot()
+        while True:
+            require(snapshot() == previous and load() == inputs, "Projection or issuer changed.")
+            checked()
+            # Sign and verify both before changing either mount. Each rename is individually atomic.
+            tokens = {role: assertion(inputs, role, renewing=True) for role in ROLES}
+            for role, token in tokens.items():
+                claims = json.loads(projection.decode(token.split(b".")[1]))
+                require(claims["iat"] * 10**9 > previous[role][2], "Stale renewal.")
+            require(snapshot() == previous and load() == inputs, "Projection or issuer changed while signing.")
+            updated = {}
+            for role in ROLES:
+                updated[role] = projection.project(checked, role, "refresh", tokens.pop(role), prior=previous[role])
+            require(snapshot() == updated and load() == inputs, "Cannot confirm both renewals.")
+            checked()
+            print("PASS - both TEST assertions refreshed locally. Azure exchange unverified.", flush=True)
+            previous = updated
+            due += INTERVAL
+            time.sleep(max(0, due - time.monotonic()))
+
+
 def main(args):
     os.umask(0o077)
     os.environ.pop("EDGE_FEDERATION", None)
     try:
         require(len(args) >= 2 and args[0] == "TEST" and os.getuid() != 0, "Expected TEST host user.")
-        if len(args) == 3 and args[1] in ("prepare", "compare"):
+        if args == ["TEST", "maintain"]:
+            try:
+                maintain()
+            except (Exception, KeyboardInterrupt):
+                print("STOP - TEST renewal stopped. Keep workloads stopped and inspect both projections privately.",
+                      file=sys.stderr)
+                return 2
+        elif len(args) == 3 and args[1] in ("prepare", "compare"):
             bundle(load(), Path(args[2]), args[1] == "prepare")
             print("PASS - four TEST issuer documents match the private configuration. Nothing published.")
         elif args == ["TEST", "check"]:

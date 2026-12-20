@@ -5,7 +5,10 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 
 try {
-    const {token, discovery, jwks, binding} = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const {token, discovery, jwks, binding, role, operation} = JSON.parse(fs.readFileSync(0, 'utf8'));
+    assert(['storage', 'publisher'].includes(role) && ['project', 'maintain'].includes(operation));
+    assert(binding.issuer.endsWith('/intelliman-edge-test/' + role + '/'));
+    const lifetime = role === 'publisher' && operation === 'maintain' ? 900 : 600;
     const segments = token.split('.');
     assert.equal(segments.length, 3);
     const [header, body, signature] = segments;
@@ -27,7 +30,7 @@ try {
     assert.equal(claims.sub, binding.subject);
     assert.equal(claims.aud, 'api://AzureADTokenExchange');
     const now = Math.floor(Date.now() / 1000);
-    assert(claims.nbf === claims.iat && claims.iat <= now && now < claims.exp && claims.exp - claims.iat === 600);
+    assert(claims.nbf === claims.iat && claims.iat <= now && now < claims.exp && claims.exp - claims.iat === lifetime);
 } catch {
     process.exitCode = 2;
 }
