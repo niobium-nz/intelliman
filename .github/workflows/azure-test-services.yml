@@ -209,6 +209,8 @@ jobs:
   services:
     name: Validate and check TEST services
     needs: [export, release]
+    outputs:
+      evidence: ${{ steps.services.outputs.evidence }}
     if: >-
       ${{ !cancelled() && needs.export.result == 'success' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -316,6 +318,7 @@ jobs:
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_direct_mode.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check scope, validate all missing services and run the selected operation
+        id: services
         if: ${{ !endsWith(inputs.operation, '-sender') && !endsWith(inputs.operation, '-resolver') && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') }}
         env:
           ATTEMPT: ${{ github.run_attempt }}
@@ -326,9 +329,13 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
+          DIRECT_CONFIGURATION_VERSION: ${{ inputs.operation == 'inspect-release' && vars.DIRECT_CONFIGURATION_VERSION || '' }}
+          DIRECT_DESTINATION_ALIASES: ${{ inputs.operation == 'inspect-release' && vars.DIRECT_DESTINATION_ALIASES || '' }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == validate-direct || "$OPERATION" == inspect-release ]]; then
+          if [[ "$OPERATION" == inspect-release ]]; then
+            python3 -B -E -s -u scripts/ci/azure_release_inspection.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$OPERATION" == validate-direct ]]; then
             python3 -B -E -s -u scripts/ci/azure_direct_preview.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$OPERATION" == *-identities ]]; then
             python3 -B -E -s -u scripts/ci/azure_edge_identities.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -372,6 +379,7 @@ jobs:
       - *install-model-tools
       - name: Compile the pinned standby and compare with the inspected TEST template
         env:
+          TEST_EVIDENCE: ${{ needs.services.outputs.evidence }}
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}
           OPERATION: ${{ inputs.operation }}
         run: |
@@ -386,7 +394,8 @@ jobs:
           python3 -B -E -s scripts/ci/standby_candidate.py \
             "$RUNNER_TEMP/inspected" "$RUNNER_TEMP/standby" "$RUNNER_TEMP/candidate"
           echo "Standby candidate only. No production access, deployment or pilot approval." >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Archive standby after TEST inspection (${{ needs.services.outputs.evidence }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: standby-candidate-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate/

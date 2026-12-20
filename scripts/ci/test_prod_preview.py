@@ -128,6 +128,26 @@ class ProductionPreviewTests(PreviewFixture):
         self.assertFalse(self.output_path.exists())
         self.azure.assert_not_called()
 
+    def test_preview_receipt_allows_preparation_and_readback_but_never_installation(self):
+        self.archive_step["name"] = "Archive standby after TEST inspection (preview)"
+        receipt = standby.receipt(self.files[standby.WORKER], self.release, self.env["GITHUB_SHA"], 7, "preview")
+        self.upload([("candidate.json", receipt), self.members[1]])
+        root = self.root.parent / "preview"
+        self.assertEqual(pack.main([self.root, root]), 0)
+        files = {p.name: p.read_bytes() for p in root.iterdir()}
+        self.repack(files)
+        for op in ("prepare", preview.INSPECT, preview.TABLE_INSPECT, preview.HOSTING_INSPECT):
+            with patch.dict(self.env, OPERATION=op):
+                self.assertEqual(preview.package(self.env), files)
+        self.env["RELEASE_REVISION"] = self.env["GITHUB_SHA"]
+        for op in preview.INSTALLATIONS:
+            with patch.dict(self.env, OPERATION=op):
+                self.assertEqual(preview.main(["verify", root]), 2)
+                with self.assertRaisesRegex(RuntimeError, "installed TEST release"):
+                    preview.package(self.env)
+        self.assertFalse(self.output_path.exists())
+        self.azure.assert_not_called()
+
     def test_protection_and_source_rechecked_after_waiting(self):
         for obj, changes in (
             (self.target, dict(id=3)), (self.target, dict(updated_at="v2")), (self.review, dict(id=5)),

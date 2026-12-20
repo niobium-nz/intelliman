@@ -72,9 +72,13 @@ def package(env):
                                set(pins) | {"candidate.json", standby.WORKER, "manifest.json"})
     manifest = files.pop("manifest.json")
     record = standby.publication(Path(__file__).with_name("direct-release.json").read_bytes())
+    source = pack.inspection(revision, inspection)
+    evidence = source["testEvidence"]
+    require(env["OPERATION"] not in INSTALLATIONS or evidence == "installed",
+            "Production installation requires the installed TEST release.")
     require(all(standby.sha(files[name]) == pin for name, pin in pins.items())
-            and files["candidate.json"] == standby.receipt(files[standby.WORKER], record, revision, inspection)
-            and manifest == pack.manifest_bytes(files, env, record, pack.inspection(revision, inspection)),
+            and files["candidate.json"] == standby.receipt(files[standby.WORKER], record, revision, inspection, evidence)
+            and manifest == pack.manifest_bytes(files, env, record, source),
             "Unmatched package.")
     files["manifest.json"] = manifest
     return files

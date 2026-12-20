@@ -56,17 +56,21 @@ def snapshot(scope, *, application=None, replicas=0):
     return active[0]["id"]
 
 
-def inspect_changes(result, scope):
-    require(result.get("status") == "Succeeded" and not result.get("error"), "Inconclusive worker preview.")
+def inspect_changes(result, scope, *, installed=False):
+    require(result.get("status") == "Succeeded" and not result.get("error") and not result.get("diagnostics")
+            and not result.get("potentialChanges"), "Inconclusive worker preview.")
     expected = {(scope + COMPONENT).lower(): "Modify", (scope + APP).lower(): "Modify"}
     changes = {}
     for change in result["changes"]:
-        if change["changeType"] in ("Ignore", "NoChange"):
-            continue
         name = change["resourceId"].lower()
+        require(not change.get("unsupportedReason"), "Incomplete resource preview.")
+        if name not in expected and change["changeType"] in ("Ignore", "NoChange"):
+            continue
         require(name not in changes, "Unexpected repeated change in worker preview.")
         changes[name] = change["changeType"]
-    require(changes == expected, "Worker preview differs from the reviewed first deployment.")
+    if installed and changes.get((scope + COMPONENT).lower()) == "NoChange":
+        expected[(scope + COMPONENT).lower()] = "NoChange"
+    require(changes == expected, "Worker preview differs from the reviewed resources.")
 
 
 def check_environment(container, values, references):
@@ -105,16 +109,24 @@ def check_activation(config, scale, mode, identity):
             "Unexpected TEST queue activation.")
 
 
-def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSION, aliases=("dryrun",)):
+def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSION, aliases=("dryrun",),
+                    installed_client=None):
     """Inspect the release plan without exposing any proposed values."""
     require(mode in ("standby", "operator", "worker"), "Unknown TEST mode.")
     app, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + APP).lower())
-    bus, = (c["after"] for c in result["changes"] if c["resourceId"].lower() == (scope + COMPONENT).lower())
+    bus, = (c for c in result["changes"] if c["resourceId"].lower() == (scope + COMPONENT).lower())
     identity = scope + sender.IDENTITY
     # ARM what-if preserves these reference() expressions. Bind both to their TEST resource IDs.
     client = f"[reference('{identity}', '2024-11-30').clientId]"
     storage = f"[reference('{scope}{host.STORAGE}', '2024-01-01').primaryEndpoints.blob]"
-    azure_direct.check_component(bus["properties"], client)
+    # Reject drift visible only during a preview, even if ARM proposes to correct it.
+    if installed_client and bus.get("before") is not None:
+        azure_direct.check_component(bus["before"]["properties"], installed_client)
+    if installed_client and bus["changeType"] == "NoChange":
+        if bus.get("after") is not None:
+            azure_direct.check_component(bus["after"]["properties"], installed_client)
+    else:
+        azure_direct.check_component(bus["after"]["properties"], client)
     check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, live=False)
     print(f"PASS - {mode} preview matched the reviewed images, bindings and activation settings.")
 
@@ -190,10 +202,12 @@ def candidate():
     return output
 
 
-def run(directory):
+def run(directory, *, installed_client=None):
     operation = os.environ.get("OPERATION")
     require(operation in ("validate-direct", "inspect-release", "detach-resolver") and not os.environ.get("QUEUE_RUN"),
             "Expected Direct validation with no queue run.")
+    require(installed_client is None or (installed_client and operation == "inspect-release"),
+            "Only the installed TEST inspection can accept an unchanged component.")
     image = candidate()
     release = operation != "validate-direct"
     path = host.template(directory, TEMPLATE)
@@ -225,13 +239,14 @@ def run(directory):
             if release or mode == "worker":
                 result = host.az("deployment", "group", "what-if", *options, "--no-pretty-print",
                                  "--no-prompt", "--result-format", "FullResourcePayloads")
-                inspect_changes(result, scope)
+                inspect_changes(result, scope, installed=installed_client is not None)
                 if release:
-                    inspect_release(result, scope, mode, image, model["vendor"], model["script"])
+                    inspect_release(result, scope, mode, image, model["vendor"], model["script"],
+                                    installed_client=installed_client)
     require(snapshot(scope) == before, "TEST sender revision changed during validation.")
-    if operation == "inspect-release":
+    if operation == "inspect-release" and installed_client is None:
         print("Inspection only. Before any cutover, detach and verify absent ingress on the live resource.")
-    print("PASS - existing mount verified. Only Dapr component and sender would change. Revision unchanged at zero.")
+    print("PASS - existing mount verified. Preview confined to Dapr and sender. Revision unchanged at zero.")
 
 
 if __name__ == "__main__":
