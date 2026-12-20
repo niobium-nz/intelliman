@@ -6,8 +6,7 @@ const {constants, createHmac, createPublicKey, generateKeyPairSync, privateDecry
 const prefix = 'test-sender-v1.';
 const duration = 10 * 60 * 1000;
 const purpose = 'intelliman/test/sender-a/direct-selection/v1';
-// Include time spent asleep and resist backwards wall-clock adjustments.
-const clock = () => Math.max(Date.now(), performance.timeOrigin + performance.now());
+const clock = () => ({wall:Date.now(), monotonic:performance.now()});
 const unavailable = () => Error('TEST selection unavailable.');
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const target = value => typeof value === 'string' && /^[0-9]{1,32}(-[0-9]{1,32})?@g\.us$/.test(value);
@@ -16,6 +15,23 @@ const exact = (object, fields) => object && typeof object === 'object' && !Array
 const equal = (a, b) => hex(a) && hex(b) && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 const der = {type:'spki', format:'der'};
 const box = key => ({key, padding:constants.RSA_PKCS1_OAEP_PADDING, oaepHash:'sha256'});
+
+// Never compare timestamps from different clocks. A sleep or a wall-clock correction
+// cannot lengthen a window beyond either clock's own ten-minute interval.
+function deadline(now) {
+    const {wall, monotonic} = now();
+    if (!Number.isFinite(wall) || !Number.isFinite(monotonic)) throw unavailable();
+    let lastWall = wall;
+    let lastMonotonic = monotonic;
+    return () => {
+        const current = now();
+        if (!Number.isFinite(current.wall) || !Number.isFinite(current.monotonic) ||
+            current.wall < lastWall || current.monotonic < lastMonotonic ||
+            current.wall - wall >= duration || current.monotonic - monotonic >= duration) throw unavailable();
+        lastWall = current.wall;
+        lastMonotonic = current.monotonic;
+    };
+}
 
 function proof(binding, operation, ...values) {
     if (!hex(binding)) throw unavailable();
@@ -42,16 +58,17 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
     let phase = 'ready';
     let pending;
 
-    async function check(grant, until, signal) {
+    async function check(grant, checkTime, signal) {
         signal.throwIfAborted();
-        if (!hex(grant) || now() >= until || await authorized(grant) !== true ||
-            await owned() !== true || now() >= until) throw unavailable();
+        checkTime();
+        if (!hex(grant) || await authorized(grant) !== true || await owned() !== true) throw unavailable();
+        checkTime();
         signal.throwIfAborted();
     }
 
-    function guardedRead(grant, until, signal) {
+    function guardedRead(grant, checkTime, signal) {
         return async path => {
-            await check(grant, until, signal);
+            await check(grant, checkTime, signal);
             return read(path, signal);
         };
     }
@@ -60,7 +77,7 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
         if (phase !== 'ready') throw unavailable();
         phase = 'reading';
         try {
-            const startLimit = now() + duration;
+            const startLimit = deadline(now);
             await check(grant, startLimit, signal);
             if (!exact(request, 'locator,recipient') || !hex(request.locator)) throw unavailable();
             const {locator, recipient:encoded} = request;
@@ -78,7 +95,7 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
             const ticket = randomBytes(32).toString('hex');
             const visible = display(row);
             const tag = proof(binding, 'preview', encoded, ticket, visible);
-            pending = {grant, binding, ticket, tag, publicKey, stamp:row.stamp, until:now() + duration};
+            pending = {grant, binding, ticket, tag, publicKey, stamp:row.stamp, checkTime:deadline(now)};
             phase = 'pending';
             return {...visible, ticket, tag};
         } catch {
@@ -94,13 +111,13 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
             if (!prior || !equal(prior.grant, grant) || !exact(decision, 'approval,ticket') ||
                 !equal(prior.ticket, decision.ticket) ||
                 !equal(decision.approval, proof(prior.binding, 'approve', prior.tag))) throw unavailable();
-            await check(grant, prior.until, signal);
-            const row = await inventory.snapshot(guardedRead(grant, prior.until, signal), key, prefix + prior.binding);
+            await check(grant, prior.checkTime, signal);
+            const row = await inventory.snapshot(guardedRead(grant, prior.checkTime, signal), key, prefix + prior.binding);
             if (!target(row.id) || !equal(row.stamp, prior.stamp)) throw unavailable();
             // Seal only the matched address and its binding to this specific operator comparison.
             const data = Buffer.from(JSON.stringify({id:row.id, tag:proof(prior.binding, 'result', prior.tag, row.id)}));
             const sealed = publicEncrypt(box(prior.publicKey), data).toString('base64');
-            await check(grant, prior.until, signal);
+            await check(grant, prior.checkTime, signal);
             return sealed;
         } catch {
             throw unavailable();
@@ -122,17 +139,18 @@ function operator(file, alias, sink, now = clock) {
     const request = {recipient:encoded, locator:proof(binding, 'locate', encoded)};
     let state = 'requested';
     // Bound initial lookup separately. The sender independently expires its preview at release.
-    let until = now() + duration;
+    let checkTime = deadline(now);
     let ticket, tag;
 
     function compare(row) {
         if (state !== 'requested') throw unavailable();
         state = 'closed';
-        if (now() >= until || !exact(row, 'created,name,size,tag,ticket') || !hex(row.ticket) ||
+        checkTime();
+        if (!exact(row, 'created,name,size,tag,ticket') || !hex(row.ticket) ||
             !equal(row.tag, proof(binding, 'preview', encoded, row.ticket, display(row)))) throw unavailable();
         ticket = row.ticket;
         tag = row.tag;
-        until = now() + duration;
+        checkTime = deadline(now);
         state = 'compared';
         return display(row);
     }
@@ -140,7 +158,8 @@ function operator(file, alias, sink, now = clock) {
     function decide(confirmed) {
         if (state !== 'compared') throw unavailable();
         state = 'closed';
-        if (confirmed !== true || now() >= until) throw unavailable();
+        checkTime();
+        if (confirmed !== true) throw unavailable();
         state = 'approved';
         return {ticket, approval:proof(binding, 'approve', tag)};
     }
@@ -149,10 +168,12 @@ function operator(file, alias, sink, now = clock) {
         if (state !== 'approved') throw unavailable();
         state = 'closed';
         try {
-            if (now() >= until || typeof sealed !== 'string' || !/^[A-Za-z0-9+/]{512}$/.test(sealed)) throw unavailable();
+            checkTime();
+            if (typeof sealed !== 'string' || !/^[A-Za-z0-9+/]{512}$/.test(sealed)) throw unavailable();
             const result = JSON.parse(privateDecrypt(box(pair.privateKey), Buffer.from(sealed, 'base64')));
             if (!exact(result, 'id,tag') || !target(result.id) ||
-                !equal(result.tag, proof(binding, 'result', tag, result.id)) || now() >= until) throw unavailable();
+                !equal(result.tag, proof(binding, 'result', tag, result.id))) throw unavailable();
+            checkTime();
             if (await sink(JSON.stringify({[alias]:result.id})) !== true) throw unavailable();
         } catch {
             throw unavailable();

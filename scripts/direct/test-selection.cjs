@@ -9,14 +9,14 @@ const wire = value => JSON.parse(JSON.stringify(value));
 const duration = 600000;
 const other = '0'.repeat(64);
 
-async function setup(sink) {
+async function setup(sink, initial = {}) {
     const {file, group, data, grant, host} = await fixture();
     const controller = new AbortController();
     const {signal} = controller;
     const paths = [];
     const writes = [];
-    const control = {authorized:true, owned:true, time:0};
-    const now = () => control.time;
+    const control = {authorized:true, owned:true, time:0, ...initial};
+    const now = () => ({wall:control.wall ?? control.time, monotonic:control.monotonic ?? control.time});
     const service = sender({...host, now, authorized:g => control.authorized && host.authorized(g),
         owned:() => control.owned, read:async (path, s) => {
             assert.equal(s, signal);
@@ -164,6 +164,45 @@ test('expiry is checked at comparison, confirmation, final read and consumption'
             }
         }
         assert.deepEqual(f.writes, []);
+    }
+});
+
+test('wall-clock correction, sleep and independent monotonic expiry cannot extend a preview', async () => {
+    const a = await setup(undefined, {wall:1200000});
+    const row = await a.preview();
+    a.control.wall = 600000;
+    a.control.monotonic = duration;
+    assert.throws(() => a.mac.compare(row), failure);
+
+    const b = await setup(undefined, {wall:1200000});
+    b.mac.compare(await b.preview());
+    b.control.wall = 1200001;
+    b.control.monotonic = duration;
+    assert.throws(() => b.mac.decide(true), failure);
+
+    const c = await setup();
+    const decision = await c.decision();
+    c.control.wall = duration;
+    await assert.rejects(c.release(decision), failure);
+    assert.equal(c.paths.length, 12);
+
+    const d = await setup(undefined, {wall:1200000});
+    const sealed = await d.release(await d.decision());
+    d.control.wall = 1199999;
+    assert.throws(() => operator(d.file, 'test', () => true, () => ({wall:NaN, monotonic:0})), failure);
+    await assert.rejects(d.mac.consume(sealed), failure);
+    assert.deepEqual(d.writes, []);
+});
+
+test('a clock moving backwards during recheck or a nonfinite reading fails closed', async () => {
+    for (const value of [0, Infinity, NaN]) {
+        const f = await setup();
+        const decision = await f.decision();
+        f.control.monotonic = 100;
+        f.control.onRead = () => { f.control.monotonic = value; };
+        await assert.rejects(f.release(decision), failure);
+        assert.equal(f.paths.length, 13);
+        await assert.rejects(f.release(decision), failure);
     }
 });
 
