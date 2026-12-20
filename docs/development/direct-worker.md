@@ -90,6 +90,19 @@ On protected main, choose `inspect-release` in the same workflow and leave the q
 
 All three modes have a maximum of one replica. The inspection makes no deployment, starts no session and submits no messages.
 
+#### Check which image is installed
+
+The [release inspection](../../scripts/ci/azure_release_inspection.py) reads the history of the first TEST standby deployment. It records one of two results in the archive step and the candidate receipt.
+
+| TEST evidence | What the inspector verified | Permitted use |
+| --- | --- | --- |
+| `preview` | No standby installation attempt. The original resolver stayed idle through the three synthetic previews. | Prepare a package, preview resources or inspect an earlier deployment. |
+| `installed` | Successful standby deployment. Both desired and active TEST templates matched the pinned release at zero replicas before and after all three previews. | The same checks plus eligibility for a separately approved production installation. |
+
+After a live TEST window, return the private Dispatcher to [standby](#change-the-installed-test-mode) before requesting `inspect-release`. Keep the reviewed TEST configuration version and ordered destination aliases available. The inspection checks the secret references without requesting their values. For an installed standby, Azure can report an unchanged Dapr component. The inspector checks its live identity, metadata and scope before and after the previews. Every proposed mode still requires a sender change with the expected settings.
+
+A previous failed or pending installation, a different installed image or a changed component stops the release inspection. Use [read-only standby inspection](#install-and-verify-the-first-test-standby) to reconcile the deployment. A successful installation check alone cannot prove a working session or delivery.
+
 ### Prepare the PROD standby candidate
 
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) uses the same `inspect-release` run for both the TEST preview and the candidate. Wait for the protected main push to pass verification first. Use a new dispatch on that revision, leave the queue run blank and check that the image, template export and TEST services jobs all passed. The [packaging job](../../.github/workflows/azure-test-services.yml) runs only on the first attempt. It has no deployment environment, Azure login or repository write access.
@@ -100,7 +113,7 @@ The [comparison](../../scripts/ci/standby_candidate.py) starts from the exact co
 
 Download `standby-candidate-<main SHA>-1` from that successful run within seven days. Verify the [GitHub artifact digest](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow#validating-artifacts) against the ZIP before extraction. Expect just two files.
 
-- `candidate.json` records the revision, inspection run, release image, publication details and both template digests. Check them against the trusted run and checkout.
+- `candidate.json` records `testEvidence`, the revision, inspection run, release image, publication details and both template digests. Check them against the trusted run and checkout.
 - `intelliman-direct.json` is the standby worker and scoped Dapr component. Compare its SHA-256 with `standbyTemplateSha256`. Reject any mismatch.
 
 The package supplies no credentials or destinations. Keep it separate from deployment settings. The TEST previews use synthetic values. Production approval still requires live TEST evidence for this digest, isolated infrastructure and grants, private production settings, provider validation and a separate release decision. The package cannot establish pairing, delivery or production readiness.
@@ -113,7 +126,7 @@ The [protected packaging workflow](../../.github/workflows/azure-prod.yml) for [
 2. In **Prepare Direct PROD package**, select `main`, leave the operation at `prepare` and supply the numeric TEST workflow run ID as `inspection_run`. Use the original successful inspection and its unexpired candidate. A job ID or artifact ID cannot identify the inspection.
 3. Check the [package builder](../../scripts/ci/prod_package.py) result against the [source run](https://docs.github.com/en/rest/actions/workflow-runs) and its [artifact metadata](https://docs.github.com/en/rest/actions/artifacts). The workflow checks that main is still protected and unchanged, the verification and inspection ran in this repository, and the expected steps passed. It checks the source ZIP size and digest before reading the two permitted members. It repeats the source checks after comparing the candidate with a fresh copy of the pinned TEST model.
 4. Require the final readback step to pass. It downloads the uploaded archive by ID, checks its digest, origin and exact file set and compares every byte with the build. A failed run can leave an artifact behind. Discard it.
-5. Download `prod-standby-<main SHA>-<package run ID>` within seven days. Verify the downloaded ZIP against GitHub's digest for that package artifact. Then check the seven file hashes in `manifest.json`. Its `source.digest` refers to the original TEST candidate archive. The manifest also identifies the verification run, inspection, package run and image.
+5. Download `prod-standby-<main SHA>-<package run ID>` within seven days. Verify the downloaded ZIP against GitHub's digest for that package artifact. Then check the seven file hashes in `manifest.json`. Its `source.digest` refers to the original TEST candidate archive. The manifest also identifies the verification run, inspection, package run and image. Check that `source.testEvidence` matches both the TEST archive step and `candidate.json`.
 
 | Packaged file | Reviewed scope |
 | --- | --- |
@@ -140,7 +153,7 @@ This optional [preview](../../scripts/ci/prod_preview.py) is inactive until the 
 
 The [foundation installer](../../scripts/ci/prod_foundation.py) covers the same seven resources as the preview. CI combines their literal AppHost resource definitions and dependencies into one template and checks its digest. The source files stay in the package. The combined template omits diagnostic outputs and compiler metadata.
 
-1. Complete live TEST acceptance and the [production access checks](deployment-inputs.md#production-preview-access). Record the successful preview, the approved target, the owner's release decision and the full main commit in the private rollout record. Confirm exclusive access to the empty group for this change. Stop if main, the package inputs or the target change.
+1. Complete live TEST acceptance. Return TEST to standby and obtain a fresh `installed` [inspection](#check-which-image-is-installed) for the same image on current main. Complete the [production access checks](deployment-inputs.md#production-preview-access). Record the successful preview, the approved target, the owner's release decision and the full main commit in the private rollout record. Confirm exclusive access to the empty group for this change. Stop if main, the package inputs or the target change.
 2. In **Prepare Direct PROD package**, select `install-foundation` once on protected `main`. Enter the successful `inspection_run` and the exact 40-character approved commit as `release_revision`. The independent reviewer checks that decision against the preview, the target and the newly built package before approving the installation job.
 3. The job checks the source and protection before sign-in. It checks the empty group and deployment history on both sides of a combined provider preview. Only seven creates are allowed. Any previous attempt named `intelliman-prod-direct-foundation`, including a failed one, stops submission.
 4. The job submits one [incremental deployment](https://learn.microsoft.com/en-us/rest/api/resources/deployments/create-or-update?view=rest-resources-2025-04-01) with no redirect or retry. Only HTTP 201 starts polling. A lost response, HTTP 200, cancellation, timeout or failed read leaves the result unconfirmed. **Do not rerun the installation or delete the history.**

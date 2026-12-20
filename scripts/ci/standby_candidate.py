@@ -53,8 +53,10 @@ def compare(test_bytes, candidate_bytes, record):
     require(canonical(candidate) == canonical(expected), "Standby differs from the reviewed TEST worker.")
 
 
-def receipt(data, record, revision, inspection):
+def receipt(data, record, revision, inspection, evidence):
+    require(evidence in ("preview", "installed"), "Missing TEST inspection result.")
     value = {
+        "testEvidence": evidence,
         "environment": "PROD", "mode": "standby", "release": record, "revision": revision,
         "inspectionRun": inspection, "testTemplateSha256": TEMPLATE[1],
         "standbyTemplateSha256": sha(data),
@@ -70,9 +72,10 @@ def package(destination, data, record, env):
             and matches("[1-9][0-9]*", env["GITHUB_RUN_ID"]), "Expected a protected TEST release inspection.")
     # Write only the already compared bytes to a fresh directory. Never copy the
     # general models, source directory, input settings or deployment parameters.
+    proof = receipt(data, record, env["GITHUB_SHA"], int(env["GITHUB_RUN_ID"]), env["TEST_EVIDENCE"])
     destination.mkdir(mode=0o700)
     (destination / WORKER).write_bytes(data)
-    (destination / "candidate.json").write_bytes(receipt(data, record, env["GITHUB_SHA"], int(env["GITHUB_RUN_ID"])))
+    (destination / "candidate.json").write_bytes(proof)
 
 
 def main(args):

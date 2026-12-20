@@ -40,6 +40,9 @@ class PackageFixture(CandidateFixture):
         self.ci = dict(self.run, id=5, path=".github/workflows/verify.yml", event="push")
         self.jobs = [{"name": name, "conclusion": "success", "steps": [
             {"name": step, "conclusion": "success"} for step in steps]} for name, steps in pack.CHECKS.items()]
+        self.archive_step = {"name": "Archive standby after TEST inspection (installed)", "conclusion": "success"}
+        self.steps = next(j for j in self.jobs if j["name"] == pack.PACKAGING)["steps"]
+        self.steps.append(self.archive_step)
         self.item = {"id": 9, "name": f"standby-candidate-{revision}-1", "expired": False, "workflow_run": {
             "head_sha": revision, "head_branch": "main", "id": 7, "head_repository_id": 99, "repository_id": 99}}
         self.remote = {
@@ -88,6 +91,7 @@ class ProductionPackageTests(PackageFixture):
         receipt = json.loads(files.pop("manifest.json"))
         self.assertEqual(receipt["inspectionRun"], 7)
         self.assertEqual(receipt["packageRun"], 8)
+        self.assertEqual(receipt["source"]["testEvidence"], "installed")
         self.assertEqual(receipt["source"]["verificationRun"], 5)
         self.assertEqual(receipt["source"]["artifact"], 9)
         self.assertEqual(receipt["source"]["digest"], self.item["digest"])
@@ -127,6 +131,14 @@ class ProductionPackageTests(PackageFixture):
             with patch.dict(job["steps"][0], conclusion="failure"):
                 self.refused()
 
+    def test_reject_missing_uncertain_or_conflicting_archive_steps(self):
+        for changes in (dict(name="unexpected"), dict(conclusion="skipped"),
+                        dict(name="Archive standby after TEST inspection (preview)")):
+            with patch.dict(self.archive_step, changes):
+                self.refused()
+        self.steps.append(dict(self.archive_step, name="Archive standby after TEST inspection (preview)"))
+        self.refused()
+
     def test_reject_missing_duplicate_expired_or_misbound_candidate(self):
         listing = self.remote["actions/runs/7/artifacts"]
         for target, changes in (
@@ -164,7 +176,8 @@ class ProductionPackageTests(PackageFixture):
             self.refused()
         self.model["variables"]["stage"] = "TEST"
         data = json.dumps(self.model).encode()
-        self.upload([("candidate.json", standby.receipt(data, self.release, "6" * 40, 7)), (standby.WORKER, data)])
+        self.upload([("candidate.json", standby.receipt(data, self.release, "6" * 40, 7, "installed")),
+                     (standby.WORKER, data)])
         self.refused()
 
     def test_template_drift_links_or_mismatched_host_stop_before_output(self):

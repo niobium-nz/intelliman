@@ -26,7 +26,7 @@ class CandidateFixture(unittest.TestCase):
         self.env = self.enterContext(patch.dict(os.environ, clear=True, GITHUB_REPOSITORY="niobium-nz/intelliman",
             GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
             GITHUB_RUN_ATTEMPT="1", CHECKED_IMAGE=self.release["image"], GITHUB_SHA="6" * 40, GITHUB_RUN_ID="7",
-            OPERATION="inspect-release", PRIVATE_SETTING="private-marker"))
+            OPERATION="inspect-release", TEST_EVIDENCE="installed", PRIVATE_SETTING="private-marker"))
 
         template = {
             "metadata": {"_generator": {"templateHash": "123", "version": "test"}},
@@ -69,7 +69,8 @@ class StandbyCandidateTests(CandidateFixture):
         receipt = json.loads((self.package / "candidate.json").read_bytes())
         self.assertEqual(receipt, {
             "environment": "PROD", "mode": "standby", "revision": "6" * 40, "inspectionRun": 7,
-            "release": self.release, "standbyTemplateSha256": candidate.sha(self.worker.read_bytes()),
+            "testEvidence": "installed", "release": self.release,
+            "standbyTemplateSha256": candidate.sha(self.worker.read_bytes()),
             "testTemplateSha256": candidate.sha((self.source / candidate.WORKER).read_bytes())})
         self.assertNotIn("private-marker", self.output.getvalue() + self.error.getvalue())
         self.assertEqual(candidate.main(self.args), 2)
@@ -80,6 +81,7 @@ class StandbyCandidateTests(CandidateFixture):
             ("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_REF_PROTECTED", "false"), ("GITHUB_RUN_ID", "0"),
             ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/heads/feature/test"),
             ("GITHUB_REPOSITORY", "other/intelliman"), ("OPERATION", "validate-direct"),
+            ("TEST_EVIDENCE", ""), ("TEST_EVIDENCE", "Installed"),
         ):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}):
                 self.assertEqual(candidate.main(self.args), 2)

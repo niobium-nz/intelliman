@@ -23,6 +23,8 @@ PREREQUISITES = {
     "hosting/intelliman-prod-hosting.json": "77097fa4f0c945dfa3e29663211792eef3c7fa21aec64addfa45d85b4683a1b1",
 }
 # The last job is exclusive to a first-attempt inspect-release with all three predecessors successful.
+PACKAGING = "Package the inspected image for PROD standby without Azure access"
+ARCHIVE = {f"Archive standby after TEST inspection ({kind})": kind for kind in ("preview", "installed")}
 CHECKS = {
     "Compile AppHost TEST templates": {"Export TEST services and optional hosting definitions"},
     "Inspect the published TEST image without Azure access": {
@@ -32,7 +34,7 @@ CHECKS = {
     "Validate and check TEST services": {
         "Sign in to TEST with GitHub OIDC", "Check scope, validate all missing services and run the selected operation",
     },
-    "Package the inspected image for PROD standby without Azure access": {
+    PACKAGING: {
         "Compile the pinned standby and compare with the inspected TEST template",
     },
 }
@@ -85,6 +87,10 @@ def inspection(revision, number):
         passed = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
         require(job["conclusion"] == "success" and CHECKS[job["name"]] <= passed, "Missing inspection step.")
 
+    # The trusted packaging step records the TEST job output independently of the ZIP.
+    packaging, = [job for job in jobs["jobs"] if job["name"] == PACKAGING]
+    step, = [s for s in packaging["steps"] if s["name"] in ARCHIVE]
+    require(step["conclusion"] == "success", "Missing TEST evidence.")
     result = api(path + "/artifacts")
     name = f"standby-candidate-{revision}-1"
     require(result["total_count"] == len(result["artifacts"]), "Incomplete artifact list.")
@@ -95,7 +101,8 @@ def inspection(revision, number):
             and item["expired"] is False and type(item["id"]) is int and item["id"] > 0
             and 0 < item["size_in_bytes"] <= LIMIT and matches("sha256:[0-9a-f]{64}", item["digest"]),
             "Unexpected artifact metadata.")
-    return {"verificationRun": verification["id"], "verificationAttempt": verification["run_attempt"],
+    return {"testEvidence": ARCHIVE[step["name"]],
+            "verificationRun": verification["id"], "verificationAttempt": verification["run_attempt"],
             "artifact": item["id"], "size": item["size_in_bytes"], "digest": item["digest"]}
 
 
@@ -143,7 +150,7 @@ def prepare(root, destination, files, env):
     record = standby.publication(Path(__file__).with_name("direct-release.json").read_bytes())
     source = inspection(revision, number)
     receipt, worker = download(source)
-    expected = standby.receipt(worker, record, revision, number)
+    expected = standby.receipt(worker, record, revision, number, source["testEvidence"])
     require(receipt == expected, "Unmatched release receipt.")
     standby.compare((root / "TEST" / standby.WORKER).read_bytes(), worker, record)
     check_hosting(json.loads(files["intelliman-prod-hosting.json"]), json.loads(worker))
@@ -155,7 +162,8 @@ def prepare(root, destination, files, env):
     for name, content in files.items():
         (destination / name).write_bytes(content)
     print(f"Prepared PROD standby for `{revision}` from TEST inspection {number}.")
-    print(f"Verified image `{record['image']}`. No Azure login, deployment or release approval.")
+    print(f"TEST evidence: {source['testEvidence']}. Verified image `{record['image']}`.")
+    print("No Azure login, deployment or release approval.")
 
 
 def main(args):
