@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 from uuid import UUID
 
+import azure_direct
 from azure_direct_standby import write_once
 import azure_test as host
 from azure_test import require
@@ -88,9 +89,10 @@ def verify_resources(scope, tenant):
     require(ids(host.get_list(queues, "2024-01-01")) == [(queues + "/dispatchpostcommand").lower()],
             "Unexpected queue inventory.")
     queue = host.read_resource(queues + "/dispatchpostcommand", "2024-01-01")["properties"]
-    require(queue["status"] == "Active" and queue["messageCount"] == 0
-            and not any(queue.get(k) for k in ("requiresSession", "requiresDuplicateDetection", "forwardTo",
-                                               "forwardDeadLetteredMessagesTo")), "Unexpected queue state.")
+    azure_direct.check_broker(queue)
+    azure_direct.check_empty_queue(queue)
+    require(not any(queue.get(k) for k in ("requiresSession", "requiresDuplicateDetection", "forwardTo",
+                                          "forwardDeadLetteredMessagesTo")), "Unexpected queue state.")
     seen = set()
     for identity in sorted(preview.PLANS["intelliman-edge-identities.json"]):
         path = scope + identity

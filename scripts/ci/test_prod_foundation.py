@@ -53,7 +53,9 @@ class FoundationTests(PreviewFixture):
         bus = self.scope + preview.BUS
         self.resources[bus] = dict(provisioningState="Succeeded", disableLocalAuth=True)
         self.queue = bus + "/queues/dispatchpostcommand"
-        self.resources[self.queue] = dict(status="Active", messageCount=0)
+        self.resources[self.queue] = dict(
+            status="Active", messageCount=0, lockDuration="PT1M", maxDeliveryCount=10,
+            countDetails=dict(activeMessageCount=0, scheduledMessageCount=0, deadLetterMessageCount=0))
         self.lists[bus + "/queues"] = [{"id": self.queue}]
         self.identities = sorted(self.scope + p for p in foundation.TARGETS if p.startswith(preview.IDENTITY))
         for i, path in enumerate(self.identities):
@@ -225,5 +227,25 @@ class FoundationTests(PreviewFixture):
                 self.rejected("inspect")
         with patch.object(foundation, "verify_resources", side_effect=lambda *_:
                           self.resources[self.name].update(correlationId="changed")):
+            self.rejected("inspect")
+        self.once.assert_not_called()
+
+    def test_queue_readback_requires_complete_integer_zeros_and_reviewed_limits(self):
+        self.installed()
+        self.env["OPERATION"] = preview.INSPECT
+        queue = self.resources[self.queue]
+        counts = queue["countDetails"]
+        for changes in (dict(lockDuration="PT2M"), dict(maxDeliveryCount=11), dict(status="Disabled"),
+                        dict(messageCount=False), dict(countDetails=None), dict(countDetails={})):
+            with patch.dict(queue, changes):
+                self.rejected("inspect")
+        for key in list(counts):
+            with patch.dict(counts):
+                del counts[key]
+                self.rejected("inspect")
+            for value in (1, False, "0"):
+                with patch.dict(counts, {key: value}):
+                    self.rejected("inspect")
+        with patch.dict(counts, transferMessageCount=1):
             self.rejected("inspect")
         self.once.assert_not_called()

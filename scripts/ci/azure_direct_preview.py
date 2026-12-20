@@ -23,11 +23,7 @@ VERSION = "synthetic-check"
 def snapshot(scope, *, application=None, replicas=0):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
     azure_direct.check_broker(props)
-    counts = props["countDetails"]
-    require(props["status"] == "Active" and type(props["messageCount"]) is int
-            and props["messageCount"] == 0
-            and {"activeMessageCount", "scheduledMessageCount", "deadLetterMessageCount"} <= counts.keys()
-            and all(type(v) is int and v == 0 for v in counts.values()), "Expected an empty active dispatch queue.")
+    azure_direct.check_empty_queue(props)
     sender.check_storage(scope)
     if application is None:
         application = host.read_resource(scope + APP, host.APP_VERSION)
