@@ -156,19 +156,22 @@ public sealed partial class DirectDispatchTests
         return DispatchPostCommand.Create("route", version, post, [new("north"), new(destination)]);
     }
 
-    private static async Task<string?> Deliver(HttpClient client, DispatchPostCommand command, string producer = "edge")
+    private static async Task<string?> Deliver(HttpClient client, DispatchPostCommand command, string producer = "edge",
+        JsonElement? payload = null)
     {
         using HttpResponseMessage reply = await client.PostAsJsonAsync("/dapr/receive", new
         {
             specversion = "1.0", type = "com.dapr.event.sent", id = command.JobId, source = producer,
-            pubsubname = "publisher", topic = "dispatchpostcommand", data = command
+            pubsubname = "publisher", topic = "dispatchpostcommand",
+            data = payload ?? JsonSerializer.SerializeToElement(command, JsonSerializerOptions.Web)
         });
         Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
         return (await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
     }
 
     // IM-109, IM-110. TestServer handles the callback. The sender transport ends at Supervisor.
-    internal static async Task<int> CheckPageRequestsAsync(IEnumerable<DispatchPostCommand> messages, MemoryFiles files)
+    internal static async Task<int> CheckPageRequestsAsync(
+        IEnumerable<(DispatchPostCommand Command, JsonElement Data)> messages, MemoryFiles files)
     {
         var settings = Settings();
         settings.Remove("Intelliman:Destinations:north:GroupId");
@@ -182,10 +185,10 @@ public sealed partial class DirectDispatchTests
         Assert.IsNull(app.Services.GetService<IWahaReader>());
 
         int total = 0;
-        foreach (DispatchPostCommand command in messages)
+        foreach (var (command, data) in messages)
         {
             Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
-            Assert.AreEqual("SUCCESS", await Deliver(client, command));
+            Assert.AreEqual("SUCCESS", await Deliver(client, command, payload: data));
             RelayPost post = command.Post;
             var sends = guard.Sends.Skip(total).ToArray();
             Assert.HasCount(Math.Max(1, post.Media.Count), sends);
