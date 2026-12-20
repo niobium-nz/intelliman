@@ -131,7 +131,7 @@ def plan(env, scope, stage):
         preview.changes(result, scope, stage.targets, existing=existing)
 
 
-def verify_resources(scope, tenant, *, hosted=False):
+def verify_resources(scope, tenant, *, hosted=False, standby_installed=False):
     def ids(resources):
         return sorted(r["id"].lower() for r in resources)
 
@@ -140,6 +140,9 @@ def verify_resources(scope, tenant, *, hosted=False):
     if hosted:
         roots |= hosting.ROOTS
         allowed = TARGETS | hosting.TARGETS | TABLES
+        if standby_installed:
+            roots.add(hosting.APP)
+            allowed.update((hosting.APP, hosting.COMPONENT))
     inventory = ids(host.get_list(scope.removesuffix("/providers/") + "/resources", "2021-04-01"))
     require({(scope + p).lower() for p in roots} <= set(inventory) <= {(scope + p).lower() for p in allowed}
             and len(set(inventory)) == len(inventory), "Unexpected resource group inventory.")
@@ -249,15 +252,19 @@ def install(env, stage):
     }[stage.name]
     require(env["OPERATION"] == operation, "Installation not requested.")
     scope, previous = planned(env, stage)
+    submit(scope, stage, stage.parameters, followup)
+    inspect(env, scope, stage, previous)
+
+
+def submit(scope, stage, parameters, followup):
     name = scope + DEPLOYMENTS + "/" + stage.name
     print(f"Submitting {stage.name} once. Reconcile any uncertainty with {followup}.", flush=True)
     status = write_once("PUT", name, VERSION, {"mode": "Incremental", "template": stage.arm,
-                                              "parameters": stage.parameters})
+                                              "parameters": parameters})
     require(status == 201, "Unconfirmed first deployment.")
     for _ in range(60):
         state = host.read_resource(name, VERSION)["properties"]["provisioningState"]
         if state == "Succeeded":
-            inspect(env, scope, stage, previous)
             return
         require(state in ("Accepted", "Running", "Creating"), "Failed deployment.")
         time.sleep(10)

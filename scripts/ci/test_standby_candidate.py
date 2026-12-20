@@ -30,8 +30,11 @@ class CandidateFixture(unittest.TestCase):
 
         template = {
             "metadata": {"_generator": {"templateHash": "123", "version": "test"}},
-            "variables": {"stage": "TEST", "script": "guard"},
+            "variables": {"stage": "TEST", "script": "guard", "vendor": "pinned"},
             "parameters": {"serverDigest": {"type": "string"},
+                           "guardKey": {"type": "securestring"}, "operatorKey": {"type": "securestring"},
+                           "configurationVersion": {"type": "string"}, "destinationAliases": {"type": "array"},
+                           "destinationGroups": {"type": "secureObject"},
                            "mode": {"defaultValue": "standby", "allowedValues": ["standby", "operator", "worker"]}},
             "resources": {
                 "mount": {"name": "[format('mount/{0}', 'im102-sender')]"},
