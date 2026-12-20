@@ -13,7 +13,7 @@ from azure_direct_standby import write_once
 import azure_state as tables
 import azure_test as host
 from azure_test import require
-from check_worker_parameters import unique
+from check_worker_parameters import matches, unique
 import prod_package as pack
 import prod_preview as preview
 import standby_candidate as standby
@@ -123,7 +123,7 @@ def verify_resources(scope, tenant):
     inventory = ids(host.get_list(scope.removesuffix("/providers/") + "/resources", "2021-04-01"))
     require({(scope + p).lower() for p in roots} <= set(inventory) <= {(scope + p).lower() for p in TARGETS}
             and len(set(inventory)) == len(inventory), "Unexpected resource group inventory.")
-    host.verify(scope + preview.ACCOUNT, preview.ACCOUNT)
+    account = host.verify(scope + preview.ACCOUNT, preview.ACCOUNT)
     host.read_resource(scope + preview.BLOB, "2026-06-01")
     bus = host.read_resource(scope + preview.BUS, "2024-01-01")
     require(bus["sku"]["name"] == "Basic" and bus["properties"]["disableLocalAuth"] is True
@@ -137,7 +137,11 @@ def verify_resources(scope, tenant):
     azure_direct.check_empty_queue(queue)
     require(not any(queue.get(k) for k in ("requiresSession", "requiresDuplicateDetection", "forwardTo",
                                           "forwardDeadLetteredMessagesTo")), "Unexpected queue state.")
-    seen = set()
+    # Deployment history alone cannot identify a live replacement under the same ARM name.
+    created = (account["creationTime"], bus["properties"]["createdAt"], queue["createdAt"])
+    require(all(matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,7})?Z", value)
+                for value in created), "Unexpected resource timestamps.")
+    identities = {}
     for identity in sorted(preview.PLANS["intelliman-edge-identities.json"]):
         path = scope + identity
         item = host.read_resource(path, "2024-11-30")
@@ -146,10 +150,10 @@ def verify_resources(scope, tenant):
                 and item["tags"] == {"purpose": identity.split("/")[-1].removesuffix("-identity")}
                 and host.get_list(path + "/federatedIdentityCredentials", "2024-11-30") == [],
                 "Unexpected identity or external trust.")
-        for field in ("clientId", "principalId"):
-            identifier = UUID(props[field])
-            require(identifier.int and identifier not in seen, "Unexpected identity identifier.")
-            seen.add(identifier)
+        identities[identity] = UUID(props["clientId"]), UUID(props["principalId"])
+    distinct = {identifier for pair in identities.values() for identifier in pair}
+    require(len(distinct) == 4 and all(v.int for v in distinct), "Unexpected identity identifier.")
+    return created, identities
 
 
 def deployment(env, scope, stage):
@@ -168,17 +172,18 @@ def deployment(env, scope, stage):
 
 def check_foundation(env, scope, arm):
     record = deployment(env, scope, Stage(NAME, arm, TARGETS))
-    verify_resources(scope, env["EXPECTED_TENANT"])
-    return record
+    return record, verify_resources(scope, env["EXPECTED_TENANT"])
 
 
 def inspect(env, scope, stage, previous=None):
-    records = [check_foundation(env, scope, stage.foundation or stage.arm)]
+    record, observed = check_foundation(env, scope, stage.foundation or stage.arm)
+    records = [record]
     if stage.foundation is not None:
-        require(previous is None or previous == records[0], "Foundation changed during installation.")
+        require(previous is None or previous == (record, observed), "Foundation changed during installation.")
         records.append(deployment(env, scope, stage))
         check_tables(scope, installed=True)
     require(admitted(env, env["OPERATION"]) == stage and preview.checked_group(env) == scope
+            and verify_resources(scope, env["EXPECTED_TENANT"]) == observed
             and all(host.read_resource(name, VERSION)["properties"] == first for name, first in records),
             "Deployment changed during readback.")
     print("PASS - verified the initial PROD deployment, seven resources, empty queue and unbound Edge identities.")

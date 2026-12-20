@@ -47,14 +47,16 @@ class FoundationFixture(PreviewFixture):
         self.resources[self.name] = dict(mode="Incremental", provisioningState="Succeeded", outputResources=outputs)
         self.resources[self.scope + preview.ACCOUNT] = dict(
             provisioningState="Succeeded", allowBlobPublicAccess=False, allowSharedKeyAccess=False,
-            minimumTlsVersion="TLS1_2", supportsHttpsTrafficOnly=True)
+            minimumTlsVersion="TLS1_2", supportsHttpsTrafficOnly=True, creationTime="2026-12-01T00:00:00.1234567Z")
         self.resources[self.scope + preview.BLOB] = {}
         self.resources[self.scope + preview.BLOB + "/containers/intelliman-media"] = {"publicAccess": "None"}
         bus = self.scope + preview.BUS
-        self.resources[bus] = dict(provisioningState="Succeeded", disableLocalAuth=True)
+        self.resources[bus] = dict(provisioningState="Succeeded", disableLocalAuth=True,
+                                   createdAt="2026-12-01T00:00:01Z")
         self.queue = bus + "/queues/dispatchpostcommand"
         self.resources[self.queue] = dict(
-            status="Active", messageCount=0, lockDuration="PT1M", maxDeliveryCount=10,
+            status="Active", messageCount=0, createdAt="2026-12-01T00:00:02.123Z",
+            lockDuration="PT1M", maxDeliveryCount=10,
             countDetails=dict(activeMessageCount=0, scheduledMessageCount=0, deadLetterMessageCount=0))
         self.lists[bus + "/queues"] = [{"id": self.queue}]
         self.identities = sorted(self.scope + p for p in foundation.TARGETS if p.startswith(preview.IDENTITY))

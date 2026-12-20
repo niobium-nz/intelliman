@@ -157,3 +157,27 @@ class TableTests(FoundationFixture):
         self.env["OPERATION"] = preview.TABLE_INSPECT
         self.assertEqual(foundation.main(["inspect"]), 0)
         self.once.assert_called_once()
+
+    def test_live_replacement_with_unchanged_history_prevents_submission(self):
+        other = "2026-12-02T00:00:00Z"
+        for resource, changes in (
+            (self.scope + preview.ACCOUNT, dict(creationTime=other)),
+            (self.scope + preview.BUS, dict(createdAt=other)), (self.queue, dict(createdAt=other)),
+            (self.identities[0], dict(clientId="00000000-0000-0000-0000-000000000050")),
+            (self.identities[1], dict(principalId="00000000-0000-0000-0000-000000000060"))
+        ):
+            with patch.dict(self.resources[resource]), patch.object(
+                    foundation, "plan", side_effect=lambda *_: self.resources[resource].update(changes)):
+                self.rejected("install")
+        self.once.assert_not_called()
+
+    def test_replacement_during_submission_cannot_report_success_or_cause_replay(self):
+        def replaced(*args):
+            result = self.submit(*args)
+            self.resources[self.scope + preview.ACCOUNT]["creationTime"] = "2026-12-02T00:00:00Z"
+            return result
+
+        self.once.side_effect = replaced
+        self.rejected("install")
+        self.rejected("install")
+        self.once.assert_called_once()
