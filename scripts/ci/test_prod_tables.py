@@ -11,7 +11,7 @@ import standby_candidate as standby
 from test_prod_foundation import FoundationFixture
 
 
-class TableTests(FoundationFixture):
+class TableFixture(FoundationFixture):
     def setUp(self):
         super().setUp()
         self.installed()
@@ -67,6 +67,8 @@ class TableTests(FoundationFixture):
             item.update(name=item["id"].split("/")[-1], type="Microsoft.Storage/storageAccounts/tableServices/tables")
         return item
 
+
+class TableTests(TableFixture):
     def test_preview_install_and_inspection_are_distinct(self):
         self.assertEqual(preview.main(["verify", self.output_dir]), 0)
         self.assertEqual(foundation.main(["preflight"]), 0)

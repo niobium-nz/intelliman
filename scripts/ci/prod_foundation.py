@@ -1,4 +1,4 @@
-"""IM-111 (#17). Install or inspect one approved PROD stage, either foundation or tables."""
+"""IM-111 (#17). Install or inspect one approved PROD stage, foundation, tables or hosting."""
 import json
 import os
 from pathlib import Path
@@ -14,6 +14,7 @@ import azure_state as tables
 import azure_test as host
 from azure_test import require
 from check_worker_parameters import matches, unique
+import prod_hosting as hosting
 import prod_package as pack
 import prod_preview as preview
 import standby_candidate as standby
@@ -34,6 +35,11 @@ class Stage(NamedTuple):
     arm: dict
     targets: set
     foundation: Optional[dict] = None
+    tables: Optional[dict] = None
+
+    @property
+    def parameters(self):
+        return {"provision": {"value": True}} if self.name == hosting.NAME else {}
 
 
 def table_template(files):
@@ -60,7 +66,8 @@ def template(files):
 
 
 def admitted(env, operation):
-    require(operation in (preview.INSPECT, preview.INSTALL, *preview.TABLE_OPERATIONS)
+    require(operation in (preview.INSPECT, preview.INSTALL, *preview.TABLE_OPERATIONS,
+                          *preview.HOSTING_OPERATIONS)
             and env["OPERATION"] == operation, "Unexpected production operation.")
     install = operation in preview.INSTALLATIONS
     require(not install or env["RELEASE_REVISION"] == env["GITHUB_SHA"], "Release revision mismatch.")
@@ -68,6 +75,8 @@ def admitted(env, operation):
     files = preview.package(env)
     arm = template(files)
     require(preview.policy(install=install) == env["APPROVAL_POLICY"], "Protection changed.")
+    if operation in preview.HOSTING_OPERATIONS:
+        return Stage(hosting.NAME, hosting.template(files), hosting.TARGETS, arm, table_template(files))
     if operation in preview.TABLE_OPERATIONS:
         return Stage(TABLE_NAME, table_template(files), TABLES, arm)
     return Stage(NAME, arm, TARGETS)
@@ -99,7 +108,10 @@ def ready(env, stage):
     else:
         scope = preview.checked_group(env)
         previous = check_foundation(env, scope, stage.foundation)
-        check_tables(scope, installed=False)
+        if stage.tables is not None:
+            previous = previous, table_record(env, scope, stage.tables)
+        else:
+            check_tables(scope, installed=False)
     require(not history(scope, stage.name), "Previous production attempt.")
     return scope, previous
 
@@ -108,20 +120,28 @@ def plan(env, scope, stage):
     with TemporaryDirectory() as folder:
         path = Path(folder) / "stage.json"
         path.write_text(standby.canonical(stage.arm))
+        parameters = ["--parameters", "provision=true"] if stage.parameters else []
         result = host.az("deployment", "group", "what-if", "--subscription", env["EXPECTED_SUBSCRIPTION"],
-                         "--resource-group", preview.GROUP, "--template-file", str(path),
+                         "--resource-group", preview.GROUP, "--template-file", str(path), *parameters,
                          "--mode", "Incremental", "--validation-level", "Provider",
                          "--no-pretty-print", "--no-prompt", "--result-format", "FullResourcePayloads")
-        preview.changes(result, scope, stage.targets, existing=TARGETS if stage.foundation is not None else ())
+        existing = set() if stage.foundation is None else TARGETS
+        if stage.tables is not None:
+            existing = existing | TABLES
+        preview.changes(result, scope, stage.targets, existing=existing)
 
 
-def verify_resources(scope, tenant):
+def verify_resources(scope, tenant, *, hosted=False):
     def ids(resources):
         return sorted(r["id"].lower() for r in resources)
 
     roots = {preview.BUS, preview.ACCOUNT, *preview.PLANS["intelliman-edge-identities.json"]}
+    allowed = TARGETS
+    if hosted:
+        roots |= hosting.ROOTS
+        allowed = TARGETS | hosting.TARGETS | TABLES
     inventory = ids(host.get_list(scope.removesuffix("/providers/") + "/resources", "2021-04-01"))
-    require({(scope + p).lower() for p in roots} <= set(inventory) <= {(scope + p).lower() for p in TARGETS}
+    require({(scope + p).lower() for p in roots} <= set(inventory) <= {(scope + p).lower() for p in allowed}
             and len(set(inventory)) == len(inventory), "Unexpected resource group inventory.")
     account = host.verify(scope + preview.ACCOUNT, preview.ACCOUNT)
     host.read_resource(scope + preview.BLOB, "2026-06-01")
@@ -164,31 +184,52 @@ def deployment(env, scope, stage):
     require(first["provisioningState"] == "Succeeded" and first["mode"] == "Incremental"
             and sorted(r["id"].lower() for r in first["outputResources"]) ==
             sorted((scope + path).lower() for path in stage.targets), "Unconfirmed deployment.")
+    if stage.parameters:
+        params = first["parameters"]
+        require(set(params) == {"provision"} and params["provision"]["value"] is True,
+                "Hosting was not explicitly enabled.")
     exported = host.az("deployment", "group", "export", "--subscription", env["EXPECTED_SUBSCRIPTION"],
                        "--resource-group", preview.GROUP, "--name", stage.name)
     require(standby.canonical(exported) == standby.canonical(stage.arm), "Different installed template.")
     return name, first
 
 
-def check_foundation(env, scope, arm):
+def check_foundation(env, scope, arm, *, hosted=False):
     record = deployment(env, scope, Stage(NAME, arm, TARGETS))
-    return record, verify_resources(scope, env["EXPECTED_TENANT"])
+    return record, verify_resources(scope, env["EXPECTED_TENANT"], hosted=hosted)
+
+
+def table_record(env, scope, arm):
+    record = deployment(env, scope, Stage(TABLE_NAME, arm, TABLES))
+    check_tables(scope, installed=True)
+    return record
 
 
 def inspect(env, scope, stage, previous=None):
-    record, observed = check_foundation(env, scope, stage.foundation or stage.arm)
+    hosted = stage.tables is not None
+    record, observed = check_foundation(env, scope, stage.foundation or stage.arm, hosted=hosted)
     records = [record]
     if stage.foundation is not None:
-        require(previous is None or previous == (record, observed), "Foundation changed during installation.")
+        tables = table_record(env, scope, stage.tables or stage.arm)
+        records.append(tables)
+        baseline = ((record, observed), tables) if hosted else (record, observed)
+        require(previous is None or previous == baseline, "Prerequisites changed during installation.")
+    if hosted:
         records.append(deployment(env, scope, stage))
-        check_tables(scope, installed=True)
+        current = hosting.verify(scope, env["EXPECTED_TENANT"], observed[1])
     require(admitted(env, env["OPERATION"]) == stage and preview.checked_group(env) == scope
-            and verify_resources(scope, env["EXPECTED_TENANT"]) == observed
+            and verify_resources(scope, env["EXPECTED_TENANT"], hosted=hosted) == observed
             and all(host.read_resource(name, VERSION)["properties"] == first for name, first in records),
             "Deployment changed during readback.")
+    if hosted:
+        check_tables(scope, installed=True)
+        require(hosting.verify(scope, env["EXPECTED_TENANT"], observed[1]) == current,
+                "Hosting changed during readback.")
     print("PASS - verified the initial PROD deployment, seven resources, empty queue and unbound Edge identities.")
     if stage.foundation is not None:
         print("PASS - verified the separate two-table deployment and exact application table inventory.")
+    if hosted:
+        print("PASS - verified the separate five hosting resources. No worker deployed.")
 
 
 def planned(env, stage):
@@ -201,13 +242,17 @@ def planned(env, stage):
 
 
 def install(env, stage):
-    operation = preview.TABLE_INSTALL if stage.foundation is not None else preview.INSTALL
+    operation, followup = {
+        NAME: (preview.INSTALL, preview.INSPECT),
+        TABLE_NAME: (preview.TABLE_INSTALL, preview.TABLE_INSPECT),
+        hosting.NAME: (preview.HOSTING_INSTALL, preview.HOSTING_INSPECT),
+    }[stage.name]
     require(env["OPERATION"] == operation, "Installation not requested.")
     scope, previous = planned(env, stage)
     name = scope + DEPLOYMENTS + "/" + stage.name
-    followup = preview.TABLE_INSPECT if stage.foundation is not None else preview.INSPECT
     print(f"Submitting {stage.name} once. Reconcile any uncertainty with {followup}.", flush=True)
-    status = write_once("PUT", name, VERSION, {"mode": "Incremental", "template": stage.arm, "parameters": {}})
+    status = write_once("PUT", name, VERSION, {"mode": "Incremental", "template": stage.arm,
+                                              "parameters": stage.parameters})
     require(status == 201, "Unconfirmed first deployment.")
     for _ in range(60):
         state = host.read_resource(name, VERSION)["properties"]["provisioningState"]
@@ -225,12 +270,14 @@ def main(args):
             files = pack.prerequisites(Path(args[1]))
             template(files)
             table_template(files)
+            hosting.template(files)
             print("PASS - seven reviewed AppHost resources match the single PROD foundation template offline.")
             print("PASS - both PROD application tables match their separate template offline.")
+            print("PASS - five PROD hosting resources match their disabled template offline.")
             return 0
         env = os.environ
-        actions = {"inspect": (preview.INSPECT, preview.TABLE_INSPECT),
-                   "install": preview.INSTALLATIONS, "preview": (preview.TABLE_PREVIEW,)}
+        actions = {"inspect": (preview.INSPECT, preview.TABLE_INSPECT, preview.HOSTING_INSPECT),
+                   "install": preview.INSTALLATIONS, "preview": (preview.TABLE_PREVIEW, preview.HOSTING_PREVIEW)}
         operation = env["OPERATION"]
         require(len(args) == 1 and (args[0] == "preflight" or operation in actions.get(args[0], ())),
                 "Unexpected stage.")
@@ -239,7 +286,10 @@ def main(args):
             print("PASS - production settings, protection, package and TEST inspection checked before sign-in.")
         elif args == ["preview"]:
             planned(env, stage)
-            print("PASS - preview confirmed two application table creates. No deployment.")
+            if operation == preview.HOSTING_PREVIEW:
+                print("PASS - preview confirmed five hosting creates. No deployment.")
+            else:
+                print("PASS - preview confirmed two application table creates. No deployment.")
         elif args == ["inspect"]:
             inspect(env, preview.checked_group(env), stage)
         else:
