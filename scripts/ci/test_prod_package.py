@@ -13,7 +13,7 @@ import standby_candidate as standby
 from test_standby_candidate import CandidateFixture
 
 
-class ProductionPackageTests(CandidateFixture):
+class PackageFixture(CandidateFixture):
     def setUp(self):
         super().setUp()
         self.assertEqual(standby.main(self.args), 0)
@@ -71,6 +71,8 @@ class ProductionPackageTests(CandidateFixture):
         self.blob = output.getvalue()
         self.item.update(size_in_bytes=len(self.blob), digest="sha256:" + standby.sha(self.blob))
 
+
+class ProductionPackageTests(PackageFixture):
     def refused(self):
         self.assertEqual(pack.main([self.root, self.output_dir]), 2)
         self.assertFalse(self.output_dir.exists())

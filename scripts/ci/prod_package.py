@@ -99,30 +99,47 @@ def inspection(revision, number):
             "artifact": item["id"], "size": item["size_in_bytes"], "digest": item["digest"]}
 
 
-def download(source):
+def archive_files(source, names):
     data = github(f"actions/artifacts/{source['artifact']}/zip")
     require(len(data) == source["size"] and "sha256:" + standby.sha(data) == source["digest"],
             "Unexpected artifact bytes.")
-    # Read only the two named files. No path from a ZIP is used on disk.
+    # Read only the expected files. No path from a ZIP is used on disk.
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         items = archive.infolist()
-        require(len(items) == 2 and set(archive.namelist()) == {"candidate.json", standby.WORKER},
+        require(len(items) == len(names) and set(archive.namelist()) == names,
                 "Unexpected archive layout.")
         for item in items:
             require(item.orig_filename == item.filename and 0 < item.file_size <= LIMIT
                     and stat.S_ISREG(item.external_attr >> 16)
                     and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), "Unexpected member.")
-        return archive.read("candidate.json"), archive.read(standby.WORKER)
+        return {name: archive.read(name) for name in names}
 
 
-def prepare(root, destination, files, env):
+def download(source):
+    files = archive_files(source, {"candidate.json", standby.WORKER})
+    return files["candidate.json"], files[standby.WORKER]
+
+
+def context(env):
     require(env["GITHUB_REPOSITORY"] == standby.REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"
             and env["GITHUB_WORKFLOW_REF"] == standby.REPO + "/.github/workflows/azure-prod.yml@refs/heads/main"
             and env["GITHUB_RUN_ATTEMPT"] == "1" and matches("[0-9a-f]{40}", env["GITHUB_SHA"])
             and all(matches("[1-9][0-9]{0,17}", env[k]) for k in ("INSPECTION_RUN", "GITHUB_RUN_ID")),
             "Expected first protected package run.")
-    revision, number = env["GITHUB_SHA"], int(env["INSPECTION_RUN"])
+    return env["GITHUB_SHA"], int(env["INSPECTION_RUN"])
+
+
+def manifest_bytes(files, env, record, source):
+    revision, number = context(env)
+    manifest = {"environment": "PROD", "mode": "standby", "revision": revision, "image": record["image"],
+                "packageRun": int(env["GITHUB_RUN_ID"]), "inspectionRun": number, "source": source,
+                "files": {name: standby.sha(content) for name, content in files.items()}}
+    return (standby.canonical(manifest) + "\n").encode("utf-8")
+
+
+def prepare(root, destination, files, env):
+    revision, number = context(env)
     record = standby.publication(Path(__file__).with_name("direct-release.json").read_bytes())
     source = inspection(revision, number)
     receipt, worker = download(source)
@@ -133,13 +150,10 @@ def prepare(root, destination, files, env):
     require(inspection(revision, number) == source, "Source changed during preparation.")
 
     files.update({"candidate.json": receipt, standby.WORKER: worker})
-    manifest = {"environment": "PROD", "mode": "standby", "revision": revision, "image": record["image"],
-                "packageRun": int(env["GITHUB_RUN_ID"]), "inspectionRun": number, "source": source,
-                "files": {name: standby.sha(content) for name, content in files.items()}}
+    files["manifest.json"] = manifest_bytes(files, env, record, source)
     destination.mkdir(mode=0o700)
     for name, content in files.items():
         (destination / name).write_bytes(content)
-    (destination / "manifest.json").write_text(standby.canonical(manifest) + "\n", encoding="utf-8")
     print(f"Prepared PROD standby for `{revision}` from TEST inspection {number}.")
     print(f"Verified image `{record['image']}`. No Azure login, deployment or release approval.")
 
