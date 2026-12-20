@@ -16,5 +16,5 @@ cp src/Intelliman.AppHost/TestStorageJob.bicep scripts/ci/direct-release.json "$
 gzip -nc "$dll" > "$work/probe.gz"
 shasum -a 256 < "$dll" | cut -d' ' -f1 | tr -d '\n' > "$work/probe.sha256"
 test "$(wc -c < "$work/probe.sha256")" -eq 64
-test "$(wc -c < "$work/probe.gz")" -le 24576
+test "$(wc -c < "$work/probe.gz")" -le 32768
 echo "TEST storage job staged for Bicep compilation."

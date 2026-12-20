@@ -22,6 +22,7 @@ const env = {
 const release = JSON.parse(fs.readFileSync('/input/direct-release.json'));
 
 function checkModel(model) {
+    assert.deepEqual(model.parameters.operation.allowedValues, ['verify', 'inspect', 'page', 'inspect-page']);
     const [job] = model.resources;
     assert.equal(model.resources.length, 1);
     assert.equal(job.type, 'Microsoft.App/jobs');
@@ -67,6 +68,25 @@ for (const mutate of [
     assert.throws(() => checkModel(modified), assert.AssertionError);
 }
 
+function albumBlob(png) {
+    const image = Buffer.from(png, 'base64');
+    const data = Buffer.from('tEXtTrial\0' + trial);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(require('node:zlib').crc32(data));
+    const bytes = Buffer.concat([
+        image.subarray(0, -12), Buffer.from([0, 0, 0, data.length - 4]), data, crc, image.subarray(-12),
+    ]);
+    return ['/intelliman-media/direct/v1/' + digest(bytes), bytes];
+}
+
+const digest = data => require('node:crypto').createHash('sha256').update(data).digest('hex');
+const album = new Map([
+    albumBlob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'),
+    albumBlob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'),
+]);
+const pageWrites = [];
+let page = false;
+
 const rows = new Map();
 let calls = 0, auth = 0, writes = 0;
 let fault = '';
@@ -92,12 +112,15 @@ const storage = https.createServer({
     const path = decodeURIComponent(req.url.split('?')[0]);
     const key = table ? path.split('(')[0] : path;
     const verb = req.method;
+    const partition = (page ? '2-' : '') + 'TEST_EDGE_' + trial;
+    const rowKey = page ? (key === '/SourceObservations' ? digest('album') : 'latest') : 'probe';
     if (table) {
         assert.ok(['/FacebookPollProgress', '/SourceObservations'].includes(key));
-        if (verb !== 'POST') assert.equal(path, key + "(PartitionKey='TEST_EDGE_" + trial + "',RowKey='probe')");
+        if (verb !== 'POST') assert.equal(path, key + "(PartitionKey='" + partition + "',RowKey='" + rowKey + "')");
     } else {
         assert.equal(req.headers.host, 'intellimanstdtest.blob.core.windows.net');
-        assert.equal(key, '/intelliman-media/TEST_EDGE_' + trial + '/probe');
+        if (page) assert.ok(album.has(key), key);
+        else assert.equal(key, '/intelliman-media/TEST_EDGE_' + trial + '/probe');
     }
     const bytes = [];
     for await (const chunk of req) bytes.push(chunk);
@@ -121,13 +144,15 @@ const storage = https.createServer({
         }
         if (!table && verb === 'GET') assert.equal(req.headers['if-match'], row.etag);
         res.writeHead(200, {
-            'ETag': row.etag, 'Content-Type': table ? 'application/json' : 'application/octet-stream',
+            'ETag': fault === 'changed' && table ? 'W/"changed"' : row.etag, 'Content-Type': table ? 'application/json' : 'application/octet-stream',
             'Content-Length': row.body.length, 'Last-Modified': new Date().toUTCString(),
         });
-        res.end(row.body);
+        const corrupted = fault === 'media' && !table && verb === 'GET';
+        res.end(corrupted ? Buffer.alloc(row.body.length) : row.body);
         return;
     }
     writes++;
+    if (page) pageWrites.push(verb + ' ' + key);
     if (verb === 'DELETE') {
         assert.ok(row);
         assert.equal(req.headers['if-match'], row.etag);
@@ -140,21 +165,27 @@ const storage = https.createServer({
         res.end();
         return;
     }
-    assert.equal(verb, table ? 'POST' : 'PUT');
-    assert.equal(row, undefined);
+    if (page && table && verb === 'PATCH') {
+        assert.equal(key, '/FacebookPollProgress');
+        assert.equal(req.headers['if-match'], row.etag);
+    } else {
+        assert.equal(verb, table ? 'POST' : 'PUT');
+        assert.equal(row, undefined);
+    }
     const etag = (table ? 'W/' : '') + '"test' + calls + '"';
     if (table) {
         const entity = JSON.parse(body);
-        assert.equal(entity.PartitionKey, 'TEST_EDGE_' + trial);
-        assert.equal(entity.RowKey, 'probe');
-        assert.equal(entity.Marker.length, 32);
+        assert.equal(entity.PartitionKey, partition);
+        assert.equal(entity.RowKey, rowKey);
+        if (!page) assert.equal(entity.Marker.length, 32);
         rows.set(key, { body: Buffer.from(JSON.stringify({ ...entity, 'odata.etag': etag })), etag });
     } else {
         assert.equal(req.headers['if-none-match'], '*');
-        assert.equal(body.length, 32);
+        if (page) assert.deepEqual(body, album.get(key));
+        else assert.equal(body.length, 32);
         rows.set(key, { body, etag });
     }
-    if (fault === 'unknown') {
+    if (fault === 'unknown' || (fault === 'lost-update' && verb === 'PATCH')) {
         req.socket.destroy();
         return;
     }
@@ -170,7 +201,7 @@ async function run(action, expected, settings = env, digest = model.variables.di
     let output = '';
     for (const stream of [sub.stdout, sub.stderr]) stream.on('data', chunk => output += chunk);
     const [code] = await once(sub, 'close');
-    assert.equal(code, expected);
+    assert.equal(code, expected, 'Unexpected exit for ' + action + ' (' + fault + ')');
     if (code === 0) assert.equal(output.trim(), 'PASS TEST storage ' + action);
 }
 
@@ -209,6 +240,42 @@ async function main() {
     await run('inspect', 3);
     assert.equal(writes, 9);
     assert.equal(auth, 6);
+    rows.clear();
+    page = true;
+    fault = '';
+    await run('page', 0);
+    assert.equal(rows.size, 0);
+    assert.deepEqual(pageWrites, [
+        ...[...album.keys()].map(name => 'PUT ' + name),
+        'POST /SourceObservations', 'POST /FacebookPollProgress', 'PATCH /FacebookPollProgress',
+        'DELETE /FacebookPollProgress', 'DELETE /SourceObservations',
+        ...[...album.keys()].map(name => 'DELETE ' + name),
+    ]);
+    await run('inspect-page', 0);
+    assert.equal(pageWrites.length, 9);
+    fault = 'unknown';
+    await run('page', 2);
+    assert.equal(rows.size, 1);
+    await run('inspect-page', 3);
+    await run('page', 3);
+    assert.equal(pageWrites.length, 10);
+    rows.clear();
+    fault = 'etag';
+    await run('page', 2);
+    assert.equal(rows.size, 4);
+    await run('inspect-page', 3);
+    assert.equal(pageWrites.length, 16);
+    for (const [name, count] of [['changed', 4], ['media', 5], ['lost-update', 5]]) {
+        fault = name;
+        rows.clear();
+        pageWrites.length = 0;
+        await run('page', 2);
+        assert.equal(rows.size, 4);
+        await run('inspect-page', 3);
+        assert.equal(pageWrites.length, count);
+        assert.ok(pageWrites.every(operation => !operation.startsWith('DELETE')));
+    }
+
     console.log('PASS isolated TEST storage job, managed identity, conditional cleanup and uncertain writes');
 }
 

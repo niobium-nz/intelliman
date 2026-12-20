@@ -8,9 +8,10 @@ internal static class HostedStorage
     public static async Task<int> Main(string[] args)
     {
         StorageCheck? check = null;
+        HostedPage? page = null;
         try
         {
-            if (!OperatingSystem.IsLinux() || args is not ["TEST", "verify" or "inspect", _, _]
+            if (!OperatingSystem.IsLinux() || args is not ["TEST", "verify" or "inspect" or "page" or "inspect-page", _, _]
                 || !Guid.TryParseExact(args[2], "N", out var run)
                 || args[2] != run.ToString("N") || run.Version != 4 || run.Variant is < 8 or > 11
                 || !Guid.TryParseExact(args[3], "D", out var client) || client == Guid.Empty
@@ -25,6 +26,18 @@ internal static class HostedStorage
             using var transport = Program.CreateTransport();
             var identity = ManagedIdentityId.FromUserAssignedClientId(client.ToString("D"));
             var credential = new ManagedIdentityCredential(identity);
+            if (args[1] is "page" or "inspect-page")
+            {
+                var (tables, media) = Program.CreateClients(credential, transport);
+                page = new HostedPage(tables, media, run);
+                if (!await page.RunAsync(args[1] == "inspect-page", deadline.Token))
+                {
+                    Console.WriteLine("STOP TEST page reconciliation required");
+                    return 3;
+                }
+                Console.WriteLine("PASS TEST storage " + args[1]);
+                return 0;
+            }
             check = Program.CreateCheck(credential, transport, run);
             using var report = new StringWriter();
             bool inspect = args[1] == "inspect";
@@ -43,7 +56,7 @@ internal static class HostedStorage
         }
         catch (Exception)
         {
-            Console.WriteLine("STOP TEST storage " + (check?.Stage ?? "setup"));
+            Console.WriteLine("STOP TEST storage " + (check?.Stage ?? page?.Stage ?? "setup"));
             return 2;
         }
     }

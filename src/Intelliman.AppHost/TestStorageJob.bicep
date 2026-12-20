@@ -1,5 +1,5 @@
 // IM-111 (#17). Compile only from the private staging directory, never part of a deployment by default.
-@allowed(['verify', 'inspect'])
+@allowed(['verify', 'inspect', 'page', 'inspect-page'])
 param operation string
 
 @minLength(32)
