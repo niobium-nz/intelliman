@@ -11,7 +11,8 @@ internal static class HostedStorage
         try
         {
             if (!OperatingSystem.IsLinux() || args is not ["TEST", "verify" or "inspect", _, _]
-                || !Guid.TryParseExact(args[2], "N", out var run) || run.Version != 4 || run.Variant is < 8 or > 11
+                || !Guid.TryParseExact(args[2], "N", out var run)
+                || args[2] != run.ToString("N") || run.Version != 4 || run.Variant is < 8 or > 11
                 || !Guid.TryParseExact(args[3], "D", out var client) || client == Guid.Empty
                 || Environment.GetEnvironmentVariable("CONTAINER_APP_JOB_NAME") != "intelliman-storage-test"
                 || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("IDENTITY_HEADER"))

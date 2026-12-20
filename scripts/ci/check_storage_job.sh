@@ -8,7 +8,7 @@ node=${3:?Expected the verified Node binary}
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
 mkdir -m 700 "$work"
 install -m 755 "$node" "$work/node"
-cp scripts/direct/local/storage-job.cjs "$work/"
+cp scripts/direct/local/storage-job.cjs scripts/ci/direct-release.json "$work/"
 cp "$RUNNER_TEMP/storage-job/TestStorageJob.json" "$work/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/key" -out "$work/cert" \
     -subj '/CN=intellimanstdtest.blob.core.windows.net' \

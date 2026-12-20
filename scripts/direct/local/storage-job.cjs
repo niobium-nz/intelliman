@@ -10,7 +10,7 @@ const { once } = require('node:events');
 
 assert.deepEqual(fs.readdirSync('/sys/class/net'), ['lo']);
 const model = JSON.parse(fs.readFileSync('/input/TestStorageJob.json'));
-const trial = '33333333333343338000000000000030';
+const trial = 'a3333333333343338000000000000030';
 const client = '22222222-2222-4222-8222-222222222222';
 const env = {
     PATH: '/usr/bin:/bin', HOME: '/tmp', DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1',
@@ -19,28 +19,53 @@ const env = {
     IDENTITY_ENDPOINT: 'http://127.0.0.1:7082/msi/token',
     IDENTITY_HEADER: 'synthetic',
 };
-const [job] = model.resources;
-assert.equal(model.resources.length, 1);
-assert.equal(job.type, 'Microsoft.App/jobs');
-assert.equal(job.name, env.CONTAINER_APP_JOB_NAME);
-assert.equal(job.identity.type, 'UserAssigned');
-assert.deepEqual(Object.keys(job.identity.userAssignedIdentities), [
-    "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'intelliman-edge-storage-test-identity'))]",
-]);
-assert.deepEqual(job.properties.configuration, {
-    triggerType: 'Manual', replicaTimeout: 120, replicaRetryLimit: 0,
-    manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 },
-});
-assert.deepEqual(Object.keys(job.properties.template), ['containers']);
-const [container] = job.properties.template.containers;
-assert.equal(job.properties.template.containers.length, 1);
-assert.deepEqual(container.command, ['/bin/bash']);
-assert.equal(container.image, "[variables('release').image]");
-assert.deepEqual(container.args, [
-    '-c', "[variables('script')]", 'storage-test', "[variables('probe')]", "[variables('digest')]",
-    "[parameters('operation')]", "[parameters('trial')]",
-    "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'intelliman-edge-storage-test-identity'), '2024-11-30').clientId]",
-]);
+const release = JSON.parse(fs.readFileSync('/input/direct-release.json'));
+
+function checkModel(model) {
+    const [job] = model.resources;
+    assert.equal(model.resources.length, 1);
+    assert.equal(job.type, 'Microsoft.App/jobs');
+    assert.equal(job.name, env.CONTAINER_APP_JOB_NAME);
+    assert.equal(job.apiVersion, '2025-07-01');
+    assert.equal(job.location, 'westus2');
+    assert.deepEqual(Object.keys(job.properties).sort(), ['configuration', 'environmentId', 'template', 'workloadProfileName']);
+    assert.equal(job.properties.environmentId, "[resourceId('Microsoft.App/managedEnvironments', 'intelliman-aca-test')]");
+    assert.equal(job.properties.workloadProfileName, 'Consumption');
+    assert.equal(job.identity.type, 'UserAssigned');
+    assert.deepEqual(Object.keys(job.identity.userAssignedIdentities), [
+        "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'intelliman-edge-storage-test-identity'))]",
+    ]);
+    assert.deepEqual(job.properties.configuration, {
+        triggerType: 'Manual', replicaTimeout: 120, replicaRetryLimit: 0,
+        manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 },
+    });
+    assert.deepEqual(Object.keys(job.properties.template), ['containers']);
+    const [container] = job.properties.template.containers;
+    assert.equal(job.properties.template.containers.length, 1);
+    assert.deepEqual(Object.keys(container).sort(), ['args', 'command', 'image', 'name', 'resources']);
+    assert.equal(container.name, 'probe');
+    assert.deepEqual(container.resources, { cpu: "[json('0.25')]", memory: '0.5Gi' });
+    assert.equal(model.variables.release, "[variables('$fxv#0')]");
+    assert.deepEqual(model.variables['$fxv#0'], release);
+    assert.deepEqual(container.command, ['/bin/bash']);
+    assert.equal(container.image, "[variables('release').image]");
+    assert.deepEqual(container.args, [
+        '-c', "[variables('script')]", 'storage-test', "[variables('probe')]", "[variables('digest')]",
+        "[parameters('operation')]", "[parameters('trial')]",
+        "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'intelliman-edge-storage-test-identity'), '2024-11-30').clientId]",
+    ]);
+}
+
+checkModel(model);
+for (const mutate of [
+    m => m.resources[0].properties.environmentId = 'other',
+    m => m.resources[0].properties.template.containers[0].env = [{ name: 'EXTRA', value: 'unexpected' }],
+    m => m.variables['$fxv#0'].image = 'other',
+]) {
+    const modified = structuredClone(model);
+    mutate(modified);
+    assert.throws(() => checkModel(modified), assert.AssertionError);
+}
 
 const rows = new Map();
 let calls = 0, auth = 0, writes = 0;
@@ -137,8 +162,8 @@ const storage = https.createServer({
     res.end();
 });
 
-async function run(action, expected, settings = env, digest = model.variables.digest) {
-    const args = ['-c', model.variables.script, 'storage-test', model.variables.probe, digest, action, trial, client];
+async function run(action, expected, settings = env, digest = model.variables.digest, runId = trial) {
+    const args = ['-c', model.variables.script, 'storage-test', model.variables.probe, digest, action, runId, client];
     const sub = spawn('/bin/bash', args, {
         uid: 1654, gid: 1654, cwd: '/tmp', env: settings, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000,
     });
@@ -159,6 +184,7 @@ async function main() {
     await run('verify', 2, { ...env, CONTAINER_APP_JOB_NAME: 'other' });
     await run('verify', 1, env, '0'.repeat(64));
     await run('invalid', 2);
+    await run('verify', 2, env, model.variables.digest, trial.toUpperCase());
     assert.equal(auth, 0);
     await run('verify', 0);
     assert.equal(writes, 6);
