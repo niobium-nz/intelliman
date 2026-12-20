@@ -71,7 +71,13 @@ public sealed partial class PagePollingTests
             if (uri.Host == "photos.fbcdn.net")
             {
                 Photos++;
-                byte last = uri.AbsolutePath == "/a" ? (byte)1 : (byte)2;
+                byte last = uri.AbsolutePath switch
+                {
+                    "/a" => 1,
+                    "/b" => 2,
+                    "/c" => 3,
+                    _ => throw new AssertFailedException("Unexpected photo request.")
+                };
                 ByteArrayContent image = new([255, 216, 255, last]);
                 image.Headers.ContentType = new(badPhoto && last == 2 ? "text/html" : "image/jpeg");
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
@@ -379,12 +385,14 @@ public sealed partial class PagePollingTests
             Assert.AreEqual(2, resumed.Result.Known);
             Assert.AreEqual(1, resumed.Result.Published);
             Assert.AreEqual(3, synthetic.Photos);
+            Assert.AreEqual(3, files.Count);
         }
 
         Stage("verification");
         var originals = eligible.ToDictionary(post => post.Id);
-        foreach (var (command, _) in sidecar.Messages)
+        foreach (var publication in sidecar.Messages)
         {
+            var command = publication.Command;
             Assert.IsTrue(originals.Remove(command.Post.ProviderPostId, out var entry));
             Assert.AreEqual(selection.Source, command.Post.Source);
             Assert.AreEqual(entry.Text, command.Post.Text);
@@ -448,10 +456,15 @@ public sealed partial class PagePollingTests
         return (result, before, after.Value);
     }
 
+    internal sealed record Publication(string Component, string Topic, JsonElement Data)
+    {
+        public DispatchPostCommand Command { get; } = Data.Deserialize<DispatchPostCommand>(JsonSerializerOptions.Web)!;
+    }
+
     // Exercise the published Niobium serializer without allowing any Edge HTTP connections.
     private sealed class Sidecar : HttpMessageHandler, IHttpClientFactory
     {
-        public List<(DispatchPostCommand Command, JsonElement Data)> Messages { get; } = [];
+        public List<Publication> Messages { get; } = [];
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
@@ -461,7 +474,8 @@ public sealed partial class PagePollingTests
             Assert.AreEqual("http://127.0.0.1:3500/v1.0/publish/local-only/dispatchpostcommand", request.RequestUri!.AbsoluteUri);
             Assert.AreEqual("application/json", request.Content!.Headers.ContentType!.MediaType);
             var data = await request.Content.ReadFromJsonAsync<JsonElement>(token);
-            Messages.Add((data.Deserialize<DispatchPostCommand>(JsonSerializerOptions.Web)!, data));
+            var segments = request.RequestUri.Segments;
+            Messages.Add(new Publication(segments[^2].TrimEnd('/'), segments[^1], data));
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }

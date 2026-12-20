@@ -156,39 +156,66 @@ public sealed partial class DirectDispatchTests
         return DispatchPostCommand.Create("route", version, post, [new("north"), new(destination)]);
     }
 
-    private static async Task<string?> Deliver(HttpClient client, DispatchPostCommand command, string producer = "edge",
-        JsonElement? payload = null)
+    private static Task<string?> Deliver(HttpClient client, DispatchPostCommand command, string producer = "edge")
+        => DeliverEnvelope(client, producer, command.JobId, "publisher", "dispatchpostcommand", command);
+
+    private static async Task<string?> DeliverEnvelope(HttpClient client, string producer, string id,
+        string pubsubname, string topic, object data)
     {
         using HttpResponseMessage reply = await client.PostAsJsonAsync("/dapr/receive", new
         {
-            specversion = "1.0", type = "com.dapr.event.sent", id = command.JobId, source = producer,
-            pubsubname = "publisher", topic = "dispatchpostcommand",
-            data = payload ?? JsonSerializer.SerializeToElement(command, JsonSerializerOptions.Web)
+            specversion = "1.0", type = "com.dapr.event.sent", id, source = producer,
+            pubsubname, topic, datacontenttype = "application/json", data
         });
         Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
         return (await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
     }
 
-    // IM-109, IM-110. TestServer handles the callback. The sender transport ends at Supervisor.
-    internal static async Task<int> CheckPageRequestsAsync(
-        IEnumerable<(DispatchPostCommand Command, JsonElement Data)> messages, MemoryFiles files)
+    private static Dictionary<string, string?> PageSettings()
     {
         var settings = Settings();
+        settings["Intelliman:Dapr:PublisherComponent"] = "local-only";
         settings.Remove("Intelliman:Destinations:north:GroupId");
         settings.Remove("Intelliman:Destinations:south:GroupId");
         settings["Intelliman:Destinations:no-send:GroupId"] = "222@g.us";
         settings["Intelliman:ConfigurationVersion"] = "v1";
+        return settings;
+    }
+
+    [TestMethod]
+    [DataRow("other", "dispatchpostcommand")]
+    [DataRow("local-only", "other")]
+    public async Task PageEnvelopeRejectsAnUnexpectedPublisherOrTopic(string component, string topic)
+    {
         using Supervisor guard = new();
-        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using ScaffoldServerFactory factory = new("Staging", PageSettings());
+        await using var app = Start(factory, guard);
+        using var client = app.CreateClient();
+        var post = new RelayPost(new(SourceKind.FacebookPage, "page"), "test", DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch, Text, []);
+        var command = DispatchPostCommand.Create("pages", "v1", post, [new("no-send")]);
+        Assert.AreEqual("RETRY", await DeliverEnvelope(client, "edge", command.JobId, component, topic, command));
+        Assert.AreEqual(0, guard.Requests);
+        Assert.IsEmpty(guard.Sends);
+    }
+
+    // IM-109, IM-110. TestServer handles the callback. The sender transport ends at Supervisor.
+    internal static async Task<int> CheckPageRequestsAsync(
+        IEnumerable<PagePollingTests.Publication> messages, MemoryFiles files)
+    {
+        using Supervisor guard = new();
+        await using ScaffoldServerFactory factory = new("Staging", PageSettings());
         await using var app = Start(factory, guard, files);
         using HttpClient client = app.CreateClient();
         Assert.IsNull(app.Services.GetService<IWahaReader>());
 
         int total = 0;
-        foreach (var (command, data) in messages)
+        foreach (var publication in messages)
         {
+            var command = publication.Command;
             Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
-            Assert.AreEqual("SUCCESS", await Deliver(client, command, payload: data));
+            Assert.AreEqual("SUCCESS", await DeliverEnvelope(client, "edge", command.JobId,
+                publication.Component, publication.Topic, publication.Data));
             RelayPost post = command.Post;
             var sends = guard.Sends.Skip(total).ToArray();
             Assert.HasCount(Math.Max(1, post.Media.Count), sends);
