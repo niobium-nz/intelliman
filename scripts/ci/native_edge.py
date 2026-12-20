@@ -245,6 +245,43 @@ def check_rotation(ids, signer):
     print("PASS - signed TEST assertions rotated for Dapr and Server, swapped inputs rejected.", flush=True)
 
 
+def local_rotation(ids, signer):
+    # Run last on this disposable VM. Keep the temporary issuer home out of every mount.
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder).resolve()
+        keys = home / ".intelliman-test-issuer"
+        keys.mkdir(mode=0o700)
+        public = home / "metadata"
+        public.mkdir(mode=0o700)
+        for purpose in edge.bindings.PURPOSES:
+            Path(signer.keys[purpose]).rename(keys / (purpose + ".key"))
+
+        def local(*args):
+            command = [sys.executable, "-I", "-B", str(SOURCE.with_name("local_issuer.py")), "TEST", *args]
+            result = subprocess.run(command, env=dict(os.environ, HOME=str(home)), capture_output=True, timeout=90)
+            require(result.returncode == 0 and b"eyJ" not in result.stdout + result.stderr,
+                    "Unconfirmed disposable issuer operation.")
+
+        local("prepare", str(public))
+        local("compare", str(public))
+        local("check")
+        for role, purpose in (("dapr", "publisher"), ("server", "storage")):
+            local("project", purpose, "refresh")
+            token = podman("exec", ids[role], "bash", "-ec",
+                           'test ! -w "$AZURE_FEDERATED_TOKEN_FILE" && cat "$AZURE_FEDERATED_TOKEN_FILE"')
+            path = public / POD / purpose
+            data = dict(token=token, binding=signer.bindings[purpose],
+                        discovery=json.loads((path / ".well-known/openid-configuration").read_bytes()),
+                        jwks=json.loads((path / "openid/v1/jwks").read_bytes()))
+            result = subprocess.run(["node", str(Path(__file__).with_name("check_issuer_assertion.cjs"))],
+                                    input=json.dumps(data).encode(), capture_output=True, timeout=15)
+            require(result.returncode == 0 and not result.stdout and not result.stderr,
+                    "Mounted assertion did not match the public TEST issuer.")
+        edge.check_identities(POD)
+        print("PASS - both mounted assertions verified against distinct disposable TEST discovery and key sets.",
+              flush=True)
+
+
 def exercise(binary, profile, created, key, marker, signer, prepared=False):
     print(f"Checking offline TEST {profile} startup.", flush=True)
     edge.stage("TEST", profile, IMAGE, binary, offline=True)
@@ -262,6 +299,8 @@ def exercise(binary, profile, created, key, marker, signer, prepared=False):
         else:
             wait_ready(container, role, lambda: get(container, 8080, "alive")[0] == 200)
     check_rotation(ids, signer)
+    if profile == "both":
+        local_rotation(ids, signer)
     server = ids["server"]
     reader = "reader" in ids
     require(get(server, 8080, "health")[0] == (503 if reader else 200)
@@ -328,7 +367,7 @@ def fixtures(binary, prepared):
         folder = edge.identity_dir(POD, purpose)
         folder.mkdir()
         folder.chmod(0o711)
-    signer = issuer.DisposableIssuer(parent)
+    signer = issuer.DisposableIssuer(parent, dedicated=True)
     for purpose in ("storage", "publisher"):
         project_assertion(purpose, "install", signer.issue(purpose))
     edge.check_identities(POD)

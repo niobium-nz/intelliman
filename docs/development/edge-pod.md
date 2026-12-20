@@ -74,6 +74,44 @@ Set `INTELLIMAN_EDGE_IDENTITY_ROOT` to a trusted, absolute, canonical path on a 
 3. Refresh before expiry by atomically renaming a prepared replacement file onto `token` on the same filesystem. Preserve the directories, UID and mode. Each process sees just its own directory mounted read-only at `/run/intelliman-identity`. The SDK can reopen the path on refresh. Replacing a whole directory would leave the existing bind mount pointing at the old directory.
 4. Each container gets its own `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE`. The Server constrains [Azure.Identity](https://learn.microsoft.com/en-us/dotnet/azure/sdk/authentication/credential-chains) to `WorkloadIdentityCredential`. The Dapr component selects only `workloadidentity`. Staging no longer consumes `bus-key` or `storage-key`. It checks file metadata without reading the assertions. Verify actual token exchange, renewal and scoped access separately before activating an approved source.
 
+### Optional local TEST issuer
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [local issuer](../../scripts/direct/edge/local_issuer.py) can supply the host assertions on the operator Mac or on a dedicated Linux host. An existing approved issuer can continue to use the private pipe directly. The local option requires Python 3.11 or later, Node.js 22 or later, OpenSSL 3 or later and a trusted checkout and executable search path. Use the non-root operator account. Keep all mounts, inputs and temporary files on a private host. The operator account controls both roles. Separate keys limit the trust associated with each key, but cannot protect one role from a compromised host.
+
+#### Prepare and compare the public files offline
+
+1. Set up the private parent with `bindings.json`, `storage.pem` and `publisher.pem` as described under [assertion installation](#install-or-refresh-a-test-assertion). Choose separate subjects. For this option use a single controlled HTTPS origin with two distinct paths ending in `/intelliman-edge-test/storage/` and `/intelliman-edge-test/publisher/`. Keep the trailing slash in each binding. For an offline rehearsal use `https://issuer.invalid/intelliman-edge-test/storage/` and its publisher counterpart with disposable keys.
+2. Use two different RSA public keys in canonical SPKI PEM form with LF endings. The [key helper](../../scripts/direct/edge/issuer-key.cjs) accepts 2048, 3072 or 4096 bits. Confirm both pins independently. The public document step can run without access to either private key.
+3. Set `METADATA_DIR` to a new, absolute, canonical, operator-owned directory with mode `0700` outside the checkout, credential directories and runtime mounts. Run the following commands from the repository root.
+
+```sh
+python3 -I -B scripts/direct/edge/local_issuer.py TEST prepare "$METADATA_DIR"
+python3 -I -B scripts/direct/edge/local_issuer.py TEST compare "$METADATA_DIR"
+```
+
+Preparation creates a new `intelliman-edge-test` tree and refuses to overwrite it. Each role has one [discovery document](https://azure.github.io/azure-workload-identity/docs/installation/self-managed-clusters/oidc-issuer/discovery-document.html) at `.well-known/openid-configuration` and one public key set at `openid/v1/jwks`. Each key set contains only that role's verification key. The subject stays private. Comparison checks the exact tree and bytes. Preserve any incomplete tree privately and reconcile before preparing a fresh one.
+
+This tool cannot publish documents or configure federation. A real issuer requires separate authorization for the HTTPS location, exclusive administrative control of all four files and independently verified access to them. Never make the application storage account, private media or any credential directory public. After authorized hosting, retrieve those four URLs independently over HTTPS without redirects into a separate private copy of the same tree. Require JSON responses. Run `compare` on that copy with directories at mode `0700` and files at `0600` or `0400`. This verifies the downloaded bytes only. Follow the [TEST trust installation procedure](deployment-inputs.md#install-the-first-test-edge-trust-pair) separately.
+
+#### Check signing and supply a single assertion
+
+Use this option only on an approved signing host. Keep one dedicated operator-owned `$HOME/.intelliman-test-issuer` directory at mode `0700`, separate from the checkout, metadata tree and runtime parent. The files `storage.key` and `publisher.key` are the corresponding single-link RSA private PEM keys with mode `0400` or `0600`. The helper expects software keys it can open without an interactive passphrase. Keep them on encrypted private storage. Never copy signing keys into the pod. If the host cannot protect both signing keys, use the external issuer path.
+
+```sh
+python3 -I -B scripts/direct/edge/local_issuer.py TEST check
+```
+
+This offline check signs and discards a fresh ten-minute assertion for each role. The host verifies the [RS256 signature](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-considerations), audience, lifetime, issuer and subject. The tool supplies assertions only to the following existing commands over private standard input. Use one operation at a time after satisfying the linked prerequisites. No command schedules renewal.
+
+| Arguments after `local_issuer.py TEST` | Existing operation |
+| --- | --- |
+| `project ROLE install` or `project ROLE refresh` | [Linux projection](#install-or-refresh-a-test-assertion) for `storage` or `publisher`. Serialize refreshes and schedule them before expiry. |
+| `signin ROLE CHECK_SHA256` | [Mac sign-in](#check-test-edge-sign-in-on-the-operator-mac) for one role after verified trust and access |
+| `verify-storage CHECK_SHA256` | [Mac storage trial](#check-the-same-test-storage-from-the-operator-mac) with conditional writes, only in the approved window |
+| `inspect-storage CHECK_SHA256 RUN_ID` | Read-only reconciliation of a prior storage trial. Preserve the original ID and never repeat an uncertain write. |
+
+The local profile trusts one key per role. Plan a separate coordinated rollover before changing pins, public files or bindings. Offline success provides no evidence of Azure sign-in, SDK renewal or message delivery.
+
 ### Install or refresh a TEST assertion
 
 Use the [projection command](../../scripts/direct/edge/project_identity.py) on the native Linux amd64 host as the same rootless Podman user. It needs Python 3.11 or later, [OpenSSL 3](https://docs.openssl.org/3.5/man1/openssl-dgst/) and [`renameat2` with `RENAME_NOREPLACE`](https://man7.org/linux/man-pages/man2/rename.2.html) in libc and on the runtime filesystem. Keep the host clock synchronized.
@@ -204,7 +242,7 @@ The second phase builds separate TEST pods with Podman networking set to `none`.
 1. Start Dapr with synthetic identities. Verify the outbound health endpoint, Edge application ID and Service Bus queue component from within the pod.
 2. For reader profiles, require the pinned NOWEB version. The blank job expects an empty list. The prepared job requires exactly one stopped default session with the NOWEB store disabled. A second file lock must fail. The reader fixture writes an inert marker under the synthetic mount. The combined fixture must find it after recreation.
 3. Start Server with the mounted settings. Check liveness, reader route availability and Dapr metadata through shared loopback. Pages must be ready without reader credentials. Both reader profiles must report unavailable. Check the [private status command](reader-capture.md#control-an-existing-reader-session) inside Server before and after container recreation. Require `Missing` in the blank job and `Stopped` in the prepared job. Confirm the same state through WAHA. Check the prepared volume for the configuration and absence of credentials.
-4. Refresh each signed assertion twice through the host command. After every refresh, reject an assertion from the wrong workload. Confirm both processes can read their latest assertion and neither can write its file. This verifies file visibility during rotation. It does not test token exchange or SDK cache refresh.
+4. Refresh each signed assertion twice through the host command. After every refresh, reject an assertion from the wrong workload. Confirm both processes can read their latest assertion and neither can write its file. This verifies file visibility during rotation. The final combined pod also receives a refresh through the local TEST issuer. An [independent check](../../scripts/ci/check_issuer_assertion.cjs) verifies the mounted assertions against the two disposable public key sets. Token exchange and SDK cache refresh require separate evidence.
 5. Stop the optional reader, Server and Dapr before removing the disposable pod. An error ends the rehearsal and the hosted VM is discarded. There is no automatic repeat of an uncertain start.
 
 Only the isolated initialization step creates a stopped configuration. No rehearsal starts a WhatsApp session, requests a QR, contacts a provider or sends a message. The marker and the separate stopped configuration check verify volume reuse across recreation. Real login persistence, data access and delivery require separate evidence.
