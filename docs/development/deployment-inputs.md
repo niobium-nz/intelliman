@@ -214,6 +214,15 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 - Environment secrets hold `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Environment variables supply `AZURE_RESOURCE_GROUP` and `AZURE_LOCATION`. The shared prefix `AZURE_RESOURCE_PREFIX=intelliman` belongs in workflow configuration. No client secret is required.
 - The owner verified Contributor for the deployment principal at this group only. It can manage resources here. It cannot assign Azure roles. An authorized role administrator supplies data permissions separately. The [queue inspection](../evidence/core-poc.md#test-queue-permissions-and-resume) verified the grants for the synthetic trial. Storage permissions remain outstanding. No PROD access was tested.
 
+### Production preview access
+
+The [first infrastructure preview](direct-worker.md#preview-the-first-production-resources) for [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) is optional. No production environment, identity, binding or release is established by adding the workflow.
+
+- After the release decision, the deployment owner must first confirm the proposed empty group `rg-intelliman-prod` in `westus2`. This name is a prospective guard. It is not evidence of an existing resource. If the approved binding differs, review the guard before use.
+- Preconfigure the GitHub `prod` environment with only the literal `main` branch, required reviewers and administrator bypass disabled. Choose authorized production reviewers. Use the [environment protection settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) before enabling any Azure trust. The preview references the environment [without creating a deployment record](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment).
+- Bind only the reviewed production workload identity to this repository's production environment subject. Check the actual issuer, subject and audience against the dedicated registration. Confirm the scope and [permissions for provider what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if#required-permissions) at the group. Keep the identity separate from TEST and from runtime identities.
+- Store the production deployment identifiers as lowercase UUIDs in environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Set environment variables `AZURE_RESOURCE_GROUP` and `AZURE_LOCATION` for the approved group. Do not define repository or organization fallbacks for these names. No client secret, sender settings or message authorization is consumed here.
+
 ### Verify TEST after a feature push
 
 For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [feature verification workflow](../../.github/workflows/verify.yml) builds and tests the feature on Linux with no Azure credentials. After a successful same-repository `feature/**` push, a [separate workflow on protected main](../../.github/workflows/azure-test-feature.yml) verifies the existing TEST services.
