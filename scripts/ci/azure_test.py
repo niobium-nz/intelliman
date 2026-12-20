@@ -179,6 +179,7 @@ def verify(resource_id, service):
         media = read_resource(resource_id + "/blobServices/default/containers/intelliman-media", version)
         require(media["properties"].get("publicAccess") in (None, "None"), "Unexpected container public access.")
         print("PASS — Standard LRS, HTTPS, TLS 1.2 minimum, shared keys off and private intelliman-media.")
+    return props
 
 
 def inventory():

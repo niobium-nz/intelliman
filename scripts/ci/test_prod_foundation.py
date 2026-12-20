@@ -12,7 +12,7 @@ import standby_candidate as standby
 from test_prod_preview import PreviewFixture
 
 
-class FoundationTests(PreviewFixture):
+class FoundationFixture(PreviewFixture):
     def setUp(self):
         super().setUp()
         self.env.update(OPERATION=preview.INSTALL, RELEASE_REVISION=self.env["GITHUB_SHA"])
@@ -47,14 +47,16 @@ class FoundationTests(PreviewFixture):
         self.resources[self.name] = dict(mode="Incremental", provisioningState="Succeeded", outputResources=outputs)
         self.resources[self.scope + preview.ACCOUNT] = dict(
             provisioningState="Succeeded", allowBlobPublicAccess=False, allowSharedKeyAccess=False,
-            minimumTlsVersion="TLS1_2", supportsHttpsTrafficOnly=True)
+            minimumTlsVersion="TLS1_2", supportsHttpsTrafficOnly=True, creationTime="2026-12-01T00:00:00.1234567Z")
         self.resources[self.scope + preview.BLOB] = {}
         self.resources[self.scope + preview.BLOB + "/containers/intelliman-media"] = {"publicAccess": "None"}
         bus = self.scope + preview.BUS
-        self.resources[bus] = dict(provisioningState="Succeeded", disableLocalAuth=True)
+        self.resources[bus] = dict(provisioningState="Succeeded", disableLocalAuth=True,
+                                   createdAt="2026-12-01T00:00:01Z")
         self.queue = bus + "/queues/dispatchpostcommand"
         self.resources[self.queue] = dict(
-            status="Active", messageCount=0, lockDuration="PT1M", maxDeliveryCount=10,
+            status="Active", messageCount=0, createdAt="2026-12-01T00:00:02.123Z",
+            lockDuration="PT1M", maxDeliveryCount=10,
             countDetails=dict(activeMessageCount=0, scheduledMessageCount=0, deadLetterMessageCount=0))
         self.lists[bus + "/queues"] = [{"id": self.queue}]
         self.identities = sorted(self.scope + p for p in foundation.TARGETS if p.startswith(preview.IDENTITY))
@@ -98,6 +100,8 @@ class FoundationTests(PreviewFixture):
         self.assertEqual(foundation.main([action]), 2)
         self.assertNotIn("private-marker", self.error.getvalue() + self.output.getvalue())
 
+
+class FoundationTests(FoundationFixture):
     def test_first_install_and_read_only_reconciliation(self):
         self.assertEqual(preview.main(["verify", self.output_dir]), 0)
         self.assertEqual(foundation.main(["preflight"]), 0)

@@ -15,6 +15,11 @@ GROUP = "rg-intelliman-prod"
 PREVIEW = "preview-foundation"
 INSTALL = "install-foundation"
 INSPECT = "inspect-foundation"
+TABLE_PREVIEW = "preview-tables"
+TABLE_INSTALL = "install-tables"
+TABLE_INSPECT = "inspect-tables"
+TABLE_OPERATIONS = (TABLE_PREVIEW, TABLE_INSTALL, TABLE_INSPECT)
+INSTALLATIONS = (INSTALL, TABLE_INSTALL)
 BUS = "Microsoft.ServiceBus/namespaces/intelliman-sb-prod"
 ACCOUNT = "Microsoft.Storage/storageAccounts/intellimanstdprod"
 BLOB = ACCOUNT + "/blobServices/default"
@@ -73,15 +78,15 @@ def package(env):
 
 def verify(directory, env):
     operation = env["OPERATION"]
-    require(operation in ("prepare", PREVIEW, INSTALL, INSPECT), "Unexpected operation.")
-    if operation == INSTALL:
+    require(operation in ("prepare", PREVIEW, INSTALL, INSPECT, *TABLE_OPERATIONS), "Unexpected operation.")
+    if operation in INSTALLATIONS:
         require(env["RELEASE_REVISION"] == env["GITHUB_SHA"], "Missing exact release revision.")
     files = package(env)
     require(all((directory / name).read_bytes() == data for name, data in files.items()),
             "Uploaded templates differ from the build.")
     print("PASS - the downloaded package matches this build and the current TEST inspection.")
     if operation != "prepare":
-        fingerprint = policy(install=operation == INSTALL)
+        fingerprint = policy(install=operation in INSTALLATIONS)
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print("policy=" + fingerprint, file=output)
 
@@ -115,12 +120,16 @@ def empty_group(env):
     return scope
 
 
-def changes(result, scope, targets):
+def changes(result, scope, targets, *, existing=()):
     require(result["status"] == "Succeeded" and not result.get("error") and not result.get("diagnostics")
             and not result.get("potentialChanges") and isinstance(result["changes"], list), "Incomplete preview.")
     remaining = {(scope + path).lower() for path in targets}
+    ignored = {(scope + path).lower() for path in existing}
     for change in result["changes"]:
         path = change["resourceId"].lower()
+        if path in ignored and change["changeType"] == "Ignore" and not change.get("unsupportedReason"):
+            ignored.remove(path)
+            continue
         require(path in remaining and change["changeType"] == "Create" and change.get("before") is None
                 and not change.get("unsupportedReason") and change["after"]["id"].lower() == path,
                 "Unexpected change.")
