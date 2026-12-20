@@ -230,6 +230,26 @@ python3 -B -E -s scripts/ci/check_mac_storage.py TEST inspect "$CHECK_SHA256" "$
 
 Inspection reports only `present` or `absent` for each key. It never deletes a record or confirms the earlier write. Keep any unexplained result for private reconciliation.
 
+### Check the three storage grants inside Azure TEST
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) can check the existing storage identity separately from the [Mac exchange](#check-the-same-test-storage-from-the-operator-mac). The [manual job](../../src/Intelliman.AppHost/TestStorageJob.bicep) has only the TEST storage identity, one container, no volumes and no queue connection. It uses [managed identity](https://learn.microsoft.com/azure/container-apps/managed-identity) inside Azure. This does not verify external federation, Edge networking, application polling or Dispatcher access. The Mac and Linux gates above still apply before using Edge. Keep all sources, the sender and PoC consumers idle.
+
+Use only a protected, verified commit and matching [release](../../scripts/ci/direct-release.json). Stage in a new absolute private directory. The [preparation script](../../scripts/ci/prepare_storage_job.sh) builds the separate [job entry point](../../scripts/direct/edge/storage/HostedStorage.cs) with locked dependencies. Compile the staged Bicep with the Linux compiler and digest in [verification](../../.github/workflows/verify.yml).
+
+```sh
+bash scripts/ci/prepare_storage_job.sh "$JOB_DIR"
+"$BICEP" build "$JOB_DIR/TestStorageJob.bicep" --no-restore
+```
+
+The compiled template contains the compressed verification DLL and its digest. The container checks it and runs unprivileged with the released Server dependencies. The digest checks transfer integrity. Verify the complete compiled input independently against the trusted build before deployment. Do not substitute an uploaded template. [CI](../../scripts/direct/local/storage-job.cjs) uses synthetic identity and storage endpoints inside a disconnected guest and cannot launch an Azure job.
+
+For an authorized synthetic TEST run, keep the administrator session exclusive through removal.
+
+1. Verify tenant, subscription, TEST group, region, released image, existing environment, tables and private media container. Verify the storage identity has only its two scoped Table grants and one Blob grant. Require no existing job of this name. Review inherited and local [job permissions](https://learn.microsoft.com/azure/container-apps/jobs#permissions). A starter can override the command and use the identity. Do not expose it to anyone who cannot already assign it and deploy the job.
+2. Save a new version 4 UUID as 32 lower-case hex digits privately before deployment. Use this `trial` with `operation=verify` for one provider validation and change preview. Require exactly one job creation. Recheck the scope, identity, template and absence immediately before submitting one incremental deployment. Keep the deployment and execution receipts private.
+3. Read back the one manual Consumption job in West US 2. Match its environment, sole user-assigned identity and client ID, trial and operation tags, single pinned image, complete shell command and arguments, 120-second limit, single replica and zero retries. Reject additional containers, secrets, mounts, triggers or prior executions. Record intent before starting exactly once with no overrides. Require a single successful execution matching this template. The [probe](../../scripts/direct/edge/storage/StorageCheck.cs) uses only fresh synthetic keys. Success requires conditional create, readback, version-matched deletion and confirmation of absence for both tables and the Blob.
+4. Never repeat an uncertain write, deployment, start or deletion. Reconcile using management reads. After terminal execution, recheck ownership and configuration, remove only this disposable job and verify absence. Preserve the identity, all grants and storage resources. If cleanup of the synthetic objects needs checking, stage a separate read-only `inspect` job with the same trial under the same controls after removing the first job. Inspection succeeds only if all three objects are absent. It cannot certify a prior write or delete a leftover. Stop and reconcile conflicting evidence privately.
+
 ## Stage and check
 
 The following example is for TEST. Supply the already verified digest reference in `SERVER_IMAGE` and the absolute binary path in `DAPRD`. Select exactly one profile. Use `pages` for Facebook only, `reader` for WhatsApp only or `both`.

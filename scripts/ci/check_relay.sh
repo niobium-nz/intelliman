@@ -39,6 +39,11 @@ stage='isolated tools'
 tar -xOJf "$work/node.tar.xz" node-v24.22.3-linux-x64/bin/node > "$input/node"
 check_relay_node
 
+if [[ ${CHECK_STORAGE_JOB:-} == true ]]; then
+    stage='isolated TEST storage job'
+    bash scripts/ci/check_storage_job.sh "$work/storage-job" "$image" "$input/node"
+fi
+
 # Azurite 3.37.0 linux/amd64. The emulator has no network interfaces except loopback.
 azurite=mcr.microsoft.com/azure-storage/azurite@sha256:f9791d0a0613e93057c06ae31f7ac0c0222f0530590e67e020b0986c66a36fa6
 for ref in "$redis" "$azurite"; do
