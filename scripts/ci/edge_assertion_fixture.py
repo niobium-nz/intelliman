@@ -14,7 +14,7 @@ def openssl(*args, data=b""):
 
 
 class DisposableIssuer:
-    def __init__(self, parent):
+    def __init__(self, parent, *, dedicated=False):
         self.keys = {}
         self.bindings = {}
         self.timestamp = int(time.time()) - 120
@@ -28,7 +28,8 @@ class DisposableIssuer:
             public = parent / (purpose + ".pem")
             public.write_bytes(openssl("pkey", "-in", str(key), "-pubout"))
             public.chmod(0o400)
-            self.bindings[purpose] = {"issuer": "https://issuer.invalid/TEST/", "subject": "TEST_" + purpose}
+            url = f"https://issuer.invalid/intelliman-edge-test/{purpose}/" if dedicated else "https://issuer.invalid/TEST/"
+            self.bindings[purpose] = {"issuer": url, "subject": "TEST_" + purpose}
         settings = parent / "bindings.json"
         settings.write_text(json.dumps(self.bindings))
         settings.chmod(0o400)

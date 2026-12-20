@@ -12,6 +12,8 @@ on:
       - scripts/ci/native_edge.py
       - scripts/ci/edge_assertion_fixture.py
       - scripts/ci/test_edge_projection.py
+      - scripts/ci/check_issuer_assertion.cjs
+      - scripts/ci/test_local_issuer.py
       - scripts/ci/test_edge_staging.py
       - scripts/ci/test_native_edge.py
       - scripts/ci/test_prepare_reader.py
