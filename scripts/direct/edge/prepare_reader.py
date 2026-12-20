@@ -10,15 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stage_edge as edge
 
 
-# Create the lock file exclusively. A previous attempt, even an interrupted one,
-# must be inspected by the operator. Never open an existing lock for writing.
-CLAIM = """
-const fs = require('node:fs');
-const root = '/app/.sessions';
-if (!fs.lstatSync(root).isDirectory() || fs.readdirSync(root).length) process.exit(2);
-fs.closeSync(fs.openSync(root + '/.owner', 'wx', 0o600));
-"""
-LOCKED = 'node -e "$1"; exec flock --no-fork --nonblock /app/.sessions/.owner node -e "$2"'
 CONFIRMED = "New reader configuration verified stopped."
 
 
@@ -33,10 +24,10 @@ def prepare(environment):
             or edge.podman("ps", "--all", "--filter", "volume=" + volume, "--quiet")):
         raise ValueError("Expected an unused local reader volume.")
     script = Path(__file__).with_name("prepare-reader.cjs").read_text(encoding="utf-8")
+    script += "\ninitialize().catch(() => process.exit(2));"
     result = edge.podman("run", "--rm", "--network=none", *edge.COMMON,
                          "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
-                         "--entrypoint=/usr/bin/tini", edge.WAHA, "--", "sh", "-ec",
-                         LOCKED, "prepare", CLAIM, script)
+                         "--entrypoint=/usr/bin/tini", edge.WAHA, "--", "node", "-e", script)
     if result != CONFIRMED:
         raise ValueError("Unconfirmed reader preparation.")
 

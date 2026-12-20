@@ -2,7 +2,7 @@
 // disposable until the pinned runtime confirms a single stopped configuration.
 'use strict';
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
 const {randomBytes} = require('node:crypto');
 const {once} = require('node:events');
 const fs = require('node:fs/promises');
@@ -12,13 +12,33 @@ const root = '/app/.sessions';
 const session = '/noweb/default';
 const config = session + '/.waha.session.config.json';
 
-async function fresh() {
-    assert.deepEqual(await fs.readdir(root), ['.owner']);
-    assert.ok((await fs.lstat(root + '/.owner')).isFile());
+// Keep the original exclusive-open description locked until preparation ends.
+// A stale claim is never removed, including on an interrupted first attempt.
+async function claim(volume, work) {
+    assert.ok((await fs.lstat(volume)).isDirectory());
+    assert.equal((await fs.readdir(volume)).length, 0);
+    const path = volume + '/.owner';
+    const owner = await fs.open(path, 'wx', 0o600);
+    try {
+        execFileSync('flock', ['--nonblock', '3'], {stdio: ['ignore', 'ignore', 'ignore', owner.fd]});
+        const held = await owner.stat({bigint: true});
+        const fresh = async () => {
+            assert.deepEqual(await fs.readdir(volume), ['.owner']);
+            const current = await fs.lstat(path, {bigint: true});
+            assert.ok(current.isFile() && current.nlink === 1n && current.dev === held.dev && current.ino === held.ino);
+        };
+        await fresh();
+        await work(fresh);
+    } finally {
+        await owner.close();
+    }
 }
 
 async function initialize() {
-    await fresh();
+    await claim(root, prepare);
+}
+
+async function prepare(fresh) {
     const store = await fs.mkdtemp('/tmp/reader-');
     const key = randomBytes(32).toString('hex');
     const child = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: 'ignore', env: {
@@ -78,4 +98,4 @@ async function initialize() {
     console.log('New reader configuration verified stopped.');
 }
 
-initialize().catch(() => process.exit(2));
+module.exports = {claim};

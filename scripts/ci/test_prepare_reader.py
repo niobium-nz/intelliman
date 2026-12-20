@@ -52,9 +52,8 @@ class PrepareReaderTests(unittest.TestCase):
             run = self.calls[-1]
             self.assertEqual(run[:-1], ("run", "--rm", "--network=none", *reader.edge.COMMON,
                 "--volume", self.volume + ":/app/.sessions:nocreate,nocopy", "--entrypoint=/usr/bin/tini",
-                reader.edge.WAHA, "--", "sh", "-ec", reader.LOCKED, "prepare", reader.CLAIM))
-            self.assertIn("flock --no-fork --nonblock /app/.sessions/.owner", reader.LOCKED)
-            self.assertIn("'wx'", reader.CLAIM)
+                reader.edge.WAHA, "--", "node", "-e"))
+            self.assertIn("initialize().catch", run[-1])
             self.assertIn("start: false", run[-1])
 
     def test_no_mutation_on_invalid_scope_or_volume(self):

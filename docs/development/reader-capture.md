@@ -68,7 +68,7 @@ This example targets a new TEST installation. The only other argument is `PROD` 
 python3 -I -B scripts/direct/edge/prepare_reader.py TEST
 ```
 
-The [preparation command](../../scripts/direct/edge/prepare_reader.py) requires an existing unused local named volume with no custom mount options. It runs the pinned WAHA image without networking, Edge, Dapr or operator secrets. The [initialization script](../../scripts/direct/edge/prepare-reader.cjs) creates a single stopped NOWEB configuration on temporary storage. It saves only the verified configuration under the exclusive volume lock. It never requests a start, QR or login.
+The [preparation command](../../scripts/direct/edge/prepare_reader.py) requires an existing unused local named volume with no custom mount options. It runs the pinned WAHA image without networking, Edge, Dapr or operator secrets. The [initialization script](../../scripts/direct/edge/prepare-reader.cjs) creates a single stopped NOWEB configuration on temporary storage. It holds the original lock file open, checks its identity again before writing, and saves only the verified configuration. It never requests a start, QR or login.
 
 Expect `New reader configuration verified stopped.` An occupied volume, existing lock file, timeout or uncertain result requires private inspection. Preserve every file and do not repeat the command. Follow the [activation order](edge-pod.md#activation-and-recovery) separately. Confirm `Stopped` with the private status command before the first authorized resume.
 
