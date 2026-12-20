@@ -83,4 +83,8 @@ if ! printf '%s' "$provider" | docker start --attach --interactive "$guest" >"$w
 fi
 unset provider
 test "$(docker wait "$guest")" = 0
-grep -Ex "PASS $mode batches=[1-8] photos=([2-9]|1[0-2]) blobs=\\1 simulatedRequests=\\1 caption=[01]" "$work/result"
+receipt=$(cat "$work/result")
+pattern="^PASS $mode batches=[1-8] photos=([2-9]|1[0-2]) blobs=([2-9]|1[0-2]) simulatedRequests=([2-9]|1[0-2]) caption=[01]$"
+[[ "$receipt" =~ $pattern ]]
+(( BASH_REMATCH[2] <= BASH_REMATCH[1] && BASH_REMATCH[3] == BASH_REMATCH[1] ))
+printf '%s\n' "$receipt"

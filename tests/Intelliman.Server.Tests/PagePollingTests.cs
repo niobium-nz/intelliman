@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Intelliman.Contracts.Direct;
@@ -60,7 +61,7 @@ public sealed partial class PagePollingTests
         }
     }
 
-    private sealed class Provider(bool badPhoto = false, bool rolling = false) : DelegatingHandler
+    private sealed class Provider(bool badPhoto = false, bool rolling = false, bool repeatBytes = false) : DelegatingHandler
     {
         private int reads;
         public int Photos { get; private set; }
@@ -73,7 +74,7 @@ public sealed partial class PagePollingTests
                 Photos++;
                 byte last = uri.AbsolutePath switch
                 {
-                    "/a" => 1,
+                    "/a" or "/same-as-a" => 1,
                     "/b" => 2,
                     "/c" => 3,
                     _ => throw new AssertFailedException("Unexpected photo request.")
@@ -109,7 +110,10 @@ public sealed partial class PagePollingTests
                     ? new { success = true, posts = new object[] {
                         new { author, id = "before", parent_publication_time = "2024-12-31T23:59:59Z", url = Page, text = "before" },
                         new { author, id = "album", parent_publication_time = time, url = Page, text = "caption 🌿",
-                            images = new[] { "https://photos.fbcdn.net/a", "https://photos.fbcdn.net/b" }, videoDetails = new { sdUrl = "excluded" } },
+                            images = repeatBytes
+                                ? new[] { "https://photos.fbcdn.net/a", "https://photos.fbcdn.net/same-as-a", "https://photos.fbcdn.net/b" }
+                                : new[] { "https://photos.fbcdn.net/a", "https://photos.fbcdn.net/b" },
+                            videoDetails = new { sdUrl = "excluded" } },
                         new { author, id = "unknown", url = Page, text = "unverified" },
                         new { author, id = "preview", parent_publication_time = time, url = Page, link_attachment = new { url = Page } }
                     } }
@@ -440,7 +444,7 @@ public sealed partial class PagePollingTests
         // In a dedicated test process the emulator registers the Blob module first.
         await using var lab = mode == null ? null : await AzuriteLab.StartAsync(token);
         IFileService files = lab?.GetRequiredService<IFileService>() ?? new MemoryFiles();
-        using Provider synthetic = new();
+        using Provider synthetic = new(repeatBytes: true);
         ServiceCollection services = new();
         string key = "synthetic";
         if (mode != null)
@@ -454,9 +458,11 @@ public sealed partial class PagePollingTests
             }
         }
         services.AddScrapeCreatorsFacebook(key);
+        var http = services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
+            .AddHttpMessageHandler(() => new AlbumTransport());
         if (!live)
         {
-            services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => synthetic)
+            http.AddHttpMessageHandler(() => synthetic)
                 .ConfigurePrimaryHttpMessageHandler((transport, _) =>
                 {
                     var sockets = (SocketsHttpHandler)transport;
@@ -486,7 +492,9 @@ public sealed partial class PagePollingTests
         Assert.AreEqual(album.Permalink, post.Permalink);
         Stage("readback");
         sample.CheckPhotos(album, post.Media);
-        Assert.IsTrue(post.Media.Select(m => m.Sha256).Distinct().Count() >= 2);
+        // Different photo URLs can yield identical bytes. Check all positions but count one Blob per address.
+        int blobs = post.Media.Select(m => m.BlobName).Distinct(StringComparer.Ordinal).Count();
+        Assert.IsTrue(blobs >= 2);
         if (lab != null)
         {
             var readOnly = lab.GetRequiredService<Azure.Storage.Blobs.BlobContainerClient>();
@@ -503,14 +511,73 @@ public sealed partial class PagePollingTests
         if (!live)
         {
             Assert.AreEqual(2, batches);
-            Assert.AreEqual(2, synthetic.Photos);
+            Assert.AreEqual(3, synthetic.Photos);
+            Assert.AreEqual(2, blobs);
         }
         if (mode != null)
         {
             int caption = string.IsNullOrEmpty(post.Text) ? 0 : 1;
             await File.WriteAllTextAsync("/tmp/album-result",
-                $"PASS {mode} batches={batches} photos={sends} blobs={sends} simulatedRequests={sends} caption={caption}\n", token);
+                $"PASS {mode} batches={batches} photos={album.Photos.Count} blobs={blobs} simulatedRequests={sends} caption={caption}\n", token);
         }
+    }
+
+    // Keep the bounded sample single-attempt below the provider adapter. A bodyless
+    // GET can otherwise be replayed on EOF after the remote service received it.
+    private sealed class AlbumTransport : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.IsNull(request.Content);
+            request.Version = HttpVersion.Version11;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            request.Headers.ExpectContinue = false;
+            request.Content = new ByteArrayContent([]);
+            return base.SendAsync(request, token);
+        }
+    }
+
+    [TestMethod]
+    public async Task AlbumRequestIsNotRepeatedWhenTheServiceDropsItsResponse()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        int received = 0;
+        var token = deadline.Token;
+        async Task DropResponses()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var peer = await server.AcceptTcpClientAsync(token);
+                    using var input = new StreamReader(peer.GetStream());
+                    Assert.AreEqual("GET /profile HTTP/1.1", await input.ReadLineAsync(token));
+                    while (await input.ReadLineAsync(token) is { Length: > 0 }) { }
+                    received++;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        Task listener = DropResponses();
+        try
+        {
+            using HttpClient client = new(new AlbumTransport
+            {
+                InnerHandler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }
+            });
+            await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync($"http://{server.LocalEndpoint}/profile", token));
+            Assert.IsFalse(token.IsCancellationRequested);
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            await listener;
+        }
+        Assert.AreEqual(1, received);
     }
 
     private static async Task<(string PageId, FacebookPublication Album, int Batches)> FirstAlbumAsync(
