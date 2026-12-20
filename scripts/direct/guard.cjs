@@ -34,7 +34,7 @@ function ownership(root, mounts, worker = false) {
     let configured = false;
     let held = false;
 
-    async function check() {
+    async function check(expectEmpty) {
         assert.ok(held);
         assert.equal(await fs.readFile(witness, 'utf8'), token);
         assert.ok((await fs.lstat(directory)).isDirectory());
@@ -46,13 +46,19 @@ function ownership(root, mounts, worker = false) {
             const credentials = await fs.lstat(session + '/creds.json');
             assert.ok(credentials.isFile() && credentials.size > 0);
         }
-        const probe = (configured ? session : directory) + '/.check-' + randomUUID();
+        // Background checks must not leave a probe where first pairing expects an empty directory.
+        const probe = (configured ? session : expectEmpty ? directory : owner) + '/.check-' + randomUUID();
         await exclusive(probe, token);
         await fs.unlink(probe);
+        if (expectEmpty) {
+            assert.ok(!configured && !worker);
+            assert.deepEqual((await fs.readdir(root)).sort(), ['noweb', 'owner']);
+            assert.equal((await fs.readdir(directory)).length, 0);
+        }
     }
 
-    async function verify() {
-        const value = await Promise.race([check(), sleep(4000, 'timeout', {ref: false})]);
+    async function verify(expectEmpty = false) {
+        const value = await Promise.race([check(expectEmpty), sleep(4000, 'timeout', {ref: false})]);
         assert.equal(value, undefined);
     }
 
@@ -88,12 +94,12 @@ function ownership(root, mounts, worker = false) {
             configured = true;
         }
         assert.ok(configured || bootstrap);
-        await verify();
+        await verify(bootstrap);
     }
 
     async function release() {
         if (!held) return;
-        await verify();
+        await verify(!configured);
         await fs.unlink(witness);
         await fs.rmdir(owner);
         held = false;
@@ -119,7 +125,7 @@ async function configure(claim, vendor, active) {
     const sessions = async () => (await vendor('/api/sessions?all=true')).json();
     if (!claim.configured) {
         assert.deepEqual(await sessions(), []);
-        await claim.verify();
+        await claim.verify(true);
         assert.ok(active());
         const created = await (await vendor('/api/sessions', 'POST', {
             name: 'default', start: false, config: {noweb: {store: {enabled: false}}}

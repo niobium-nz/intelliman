@@ -100,6 +100,30 @@ test('every worker verification requires the same regular nonempty credential fi
     assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
 });
 
+test('a partial session during child startup stops creation even if the vendor sees no sessions', async t => {
+    const {root, fresh} = await fixture(t);
+    const claim = fresh();
+    const active = () => true;
+    await claim.acquire(true, active);
+    const session = join(claim.directory, 'default');
+    const writes = [];
+    const vendor = async (path, method) => {
+        if (path === '/api/server/version') return Response.json({version: '2026.11.1', engine: 'NOWEB'});
+        if (path === '/api/sessions?all=true') {
+            await fs.mkdir(session);
+            await fs.writeFile(join(session, 'creds.json'), 'unexpected');
+            return Response.json([]);
+        }
+        if (method === 'POST') writes.push(path);
+        return Response.json({status: 'STOPPED'});
+    };
+    await assert.rejects(configure(claim, vendor, active));
+    assert.deepEqual(writes, []);
+    assert.equal(await fs.readFile(join(session, 'creds.json'), 'utf8'), 'unexpected');
+    await assert.rejects(claim.release());
+    assert.ok((await fs.lstat(join(root, 'owner'))).isDirectory());
+});
+
 test('creates only on empty explicit bootstrap and restores the same stopped session', async t => {
     const {fresh} = await fixture(t);
     const initial = fresh();
