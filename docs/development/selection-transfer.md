@@ -6,7 +6,7 @@ The existing selection is a proof of an original choice, not a group address. Th
 
 Verified locally with synthetic data: 274 Server tests, the selection and transfer Node tests, a zero-warning AppHost build, the pinned compiled transition template and mocked prepare/inspect/retire trials. The old supervisor bundle remained byte-for-byte identical.
 
-The TEST workflow now has a separate prepare, management-only check and retirement. Preparation requires the exact checked release, starts only from the existing observer at zero and verifies the new mode at zero without loading the operator page. Retirement restores that observer without touching its configuration or files. Do not change the release pin during a live transfer window.
+The TEST workflow now has a separate prepare, management-only check and retirement. Preparation requires the exact checked release, starts only from the existing observer at zero and verifies the new mode at zero without loading the operator page. Retirement restores that observer without touching its configuration or files. Do not change the release pin during a live transfer window. The update waits up to six minutes through Azure's normal revision handoff and scale-down, using management reads only. If that final check does not pass, inspect the applied revision; do not repeat the update.
 
 ## Operator sequence
 1. Verify the branch in GitHub-hosted CI, release the tested code and pin its digest. Run `prepare-selection-sender` in the existing TEST scope, then confirm zero again with `check-selection-sender`.

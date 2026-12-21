@@ -44,6 +44,10 @@ PURPOSE = "intelliman-im102-sender"
 STORAGE_API = "2024-01-01"
 
 
+class SenderScalePending(RuntimeError):
+    """A valid revision is still handing off replicas during a known TEST transition."""
+
+
 def selection_image():
     value = json.loads(Path(__file__).with_name("direct-release.json").read_bytes())["image"]
     require(re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", value), "Missing TEST release.")
@@ -230,12 +234,15 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
         for row in rows:
             if not row["properties"]["active"]:
                 remaining = row["properties"].get("replicas")
-                require(type(remaining) is int and remaining == 0, "Cannot rule out a draining sender revision.")
+                require(type(remaining) is int and remaining >= 0, "Cannot rule out a draining sender revision.")
+                if remaining:
+                    raise SenderScalePending("Cannot rule out a draining sender revision.")
         ready = [row for row in rows if row["name"] == name]
         require(len(ready) == 1 and ready[0]["id"].lower() == (revisions + "/" + name).lower()
-                and (stopped or ready[0]["properties"]["active"])
-                and all(row["name"] == name or not row["properties"]["active"] for row in rows),
+                and (stopped or ready[0]["properties"]["active"]),
                 "Expected only the ready TEST sender revision to be active.")
+        if any(row["name"] != name and row["properties"]["active"] for row in rows):
+            raise SenderScalePending("Expected only the ready TEST sender revision to be active.")
         count = ready[0]["properties"]["replicas"]
         require(type(count) is int and count in (0, 1) and (not stopped or count == 0),
                 "Unexpected sender replica count.")
@@ -253,6 +260,25 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
             first["properties"]["template"] == last["properties"]["template"],
             "Sender revision, configuration or count changed during inspection.")
     return last, count
+
+
+def selection_zero(scope, domain, identity, expected, *, after_update):
+    # A new ready revision can appear before Azure deactivates the old revision and scales to zero.
+    # Re-read only after our own confirmed update. Unrecognized state still fails immediately.
+    deadline = time.monotonic() + 360
+    while True:
+        try:
+            _, count = replica_state(scope, domain, identity, allowed_scripts=(expected,))
+        except SenderScalePending:
+            if not after_update:
+                raise
+        else:
+            if count == 0:
+                return
+        remaining = deadline - time.monotonic()
+        require(after_update and remaining > 0,
+                "The TEST sender is not at zero. Check again after scaling; do not repeat the update.")
+        time.sleep(min(10, remaining))
 
 
 def get(domain, path, *, post=False):
@@ -439,8 +465,7 @@ def run(operation, directory):
         check_storage(scope)
         if operation in SELECTION_OPERATIONS:
             expected = SCRIPT if operation == "retire-selection-sender" else SELECTION_SCRIPT
-            _, count = replica_state(scope, domain, identity, allowed_scripts=(expected,))
-            require(count == 0, "The TEST sender is not at zero. Close the operator page before proceeding.")
+            selection_zero(scope, domain, identity, expected, after_update=operation in updates)
             print("PASS — TEST sender selection revision verified at zero. No operator page opened or messages sent.")
             return
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)

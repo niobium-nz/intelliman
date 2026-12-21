@@ -296,6 +296,39 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(self.data["properties"]["template"]["containers"][0]["image"], sender.SERVER)
         self.assertFalse(self.requests or self.commands)
 
+    def test_selection_prepare_waits_for_old_and_current_replicas_without_reapplying(self):
+        submit = self.selection_state()
+        observed_zero = (self.data, 0)
+        readings = [observed_zero, sender.SenderScalePending("old still active"),
+                    sender.SenderScalePending("old still draining"), (self.data, 1), observed_zero]
+        with patch.object(sender, "replica_state", side_effect=readings) as state:
+            with patch.dict(os.environ, CHECKED_IMAGE=sender.selection_image()):
+                sender.run("prepare-selection-sender", self.directory)
+        submit.assert_called_once()
+        self.assertEqual(state.call_count, len(readings))
+        self.assertFalse(self.requests or self.commands)
+
+    def test_selection_read_only_check_does_not_wait_on_an_active_operator(self):
+        with patch.object(sender, "replica_state", return_value=(self.data, 1)) as state:
+            with self.assertRaisesRegex(RuntimeError, "not at zero"):
+                sender.selection_zero(SCOPE, DOMAIN, IDENTITY, sender.SELECTION_SCRIPT, after_update=False)
+        state.assert_called_once()
+
+    def test_selection_readback_does_not_wait_on_invalid_configuration(self):
+        with patch.object(sender, "replica_state", side_effect=RuntimeError("unexpected digest")) as state:
+            with self.assertRaisesRegex(RuntimeError, "unexpected digest"):
+                sender.selection_zero(SCOPE, DOMAIN, IDENTITY, sender.SELECTION_SCRIPT, after_update=True)
+        state.assert_called_once()
+
+    def test_selection_readback_stops_at_its_deadline(self):
+        with patch.object(sender, "replica_state", side_effect=sender.SenderScalePending("old revision")) as state:
+            with patch.object(sender.time, "monotonic", side_effect=[10, 20, 370]):
+                with patch.object(sender.time, "sleep") as delay:
+                    with self.assertRaisesRegex(RuntimeError, "do not repeat the update"):
+                        sender.selection_zero(SCOPE, DOMAIN, IDENTITY, sender.SELECTION_SCRIPT, after_update=True)
+        delay.assert_called_once_with(10)
+        self.assertEqual(state.call_count, 2)
+
     def test_selection_transition_refuses_unverified_image_or_nonzero_sender(self):
         submit = self.selection_state(count=1)
         with patch.dict(os.environ, CHECKED_IMAGE=sender.selection_image()):
@@ -679,6 +712,15 @@ class SenderTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "draining sender revision"):
                 self.inspect(0, paged=True, change=lambda p, a, r, b: a["value"][0]["properties"].update(
                     active=False, replicas=1))
+        self.assertFalse(self.requests or self.commands or self.inputs)
+
+    def test_preceding_active_revision_means_handoff_is_pending_not_zero(self):
+        old = sender.APP + "--old"
+        previous = {"name": old, "id": SCOPE + sender.RESOURCE + "/revisions/" + old,
+                    "properties": {"active": True, "replicas": 0}}
+        with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
+            with self.assertRaisesRegex(sender.SenderScalePending, "only the ready"):
+                self.inspect(0, change=lambda p, a, r, b: a["value"].append(previous))
         self.assertFalse(self.requests or self.commands or self.inputs)
 
     def test_replica_inspection_rejects_trial_and_configuration_drift(self):
