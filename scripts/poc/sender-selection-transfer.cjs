@@ -18,10 +18,28 @@ const selectionTransfer = (() => {
         }
     }
 
-    function connect({root, key, inventory, read, owned, now}) {
+    const diagnostics = Object.freeze({
+        'preview/sender-proof': 'TEST selection preview stopped at sender-proof.',
+        'preview/request-shape': 'TEST selection preview stopped at request-shape.',
+        'preview/linked-inventory': 'TEST selection preview stopped at linked-inventory.',
+        'preview/saved-selection-match': 'TEST selection preview stopped at saved-selection-match.',
+        'preview/stable-group-readback': 'TEST selection preview stopped at stable-group-readback.',
+        'release/operator-decision': 'TEST selection release stopped at operator-decision.',
+        'release/stable-group-readback': 'TEST selection release stopped at stable-group-readback.'
+    });
+
+    function logDiagnostic(op, stage) {
+        const name = op + '/' + stage;
+        if (Object.hasOwn(diagnostics, name)) {
+            const message = diagnostics[name];
+            console.warn(message);
+        }
+    }
+
+    function connect({root, key, inventory, read, owned, now, diagnose = logDiagnostic}) {
         let operator;
         let busy = false;
-        const host = sender({inventory, key, read, now,
+        const host = sender({inventory, key, read, now, diagnose,
             owned:async () => await owned() === true && await linked(root),
             // The existing supervisor accepts requests only from its keyed loopback client.
             // That client must supply the authenticated operator session's grant, not caller input.

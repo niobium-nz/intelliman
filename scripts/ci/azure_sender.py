@@ -16,8 +16,8 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "1c9a1bc1f0f7f27a249e43e2d39ee3050a1bca777f0d60bd7ad92c05550a347e")
-SELECTION_SCRIPT = "c0cf5bdc8df36a11f6eda35af0b43038fd0dca82f6c8e9831687437d198195c6"
+TEMPLATE = ("sender", "bb35f43d4569826e2a6fbce754f8eb13cef73edda9398b85ee563873c2119001")
+SELECTION_SCRIPT = "cec22d95444336b8a3f76419639d994e92fa150aff511389c39b890e5abae092"
 SELECTION_OPERATIONS = ("prepare-selection-sender", "check-selection-sender", "retire-selection-sender")
 SCRIPT = "794267d16749574578a8d2f7a4fe8ff5647a7e423682ed2e681ddc14a4ddaf51"
 ADAPTER_SCRIPT = "c2be2ac368a22eaa80a68329f90b94fafb4803b3ef5d859de80214d880027353"

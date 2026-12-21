@@ -19,16 +19,22 @@ internal static class DestinationTransfer
             {
                 HttpRequest request = context.Request;
                 string? grant = context.User.FindFirst("choose")?.Value;
-                if (!authorized(context) || !OperatorProbe.IsKey(grant)
-                    || request.Headers.Origin.ToString() != "https://" + host
-                    || request.Headers["X-Intelliman-Operation"].ToString() != operation)
+                if (!authorized(context))
                 {
                     return Results.StatusCode(403);
+                }
+                if (!OperatorProbe.IsKey(grant) || request.Headers["X-Intelliman-Operation"].ToString() != operation)
+                {
+                    return Rejected(context, operation, "operator-request", 403);
+                }
+                if (request.Headers.Origin.ToString() != "https://" + host)
+                {
+                    return Rejected(context, operation, "browser-origin", 403);
                 }
 
                 if (!request.HasJsonContentType() || request.ContentLength is not (>= 1 and <= 2048))
                 {
-                    return Results.BadRequest();
+                    return Rejected(context, operation, "body-framing", 400);
                 }
 
                 try
@@ -44,7 +50,7 @@ internal static class DestinationTransfer
                             : null;
                     if (parameters is null)
                     {
-                        return Results.BadRequest();
+                        return Rejected(context, operation, "body-shape", 400);
                     }
 
                     using HttpRequestMessage upstream = new(HttpMethod.Post, "http://127.0.0.1:3000/api/intelliman/" + operation);
@@ -53,13 +59,13 @@ internal static class DestinationTransfer
                     using HttpResponseMessage result = await client.SendAsync(upstream, token);
                     if (result.StatusCode != HttpStatusCode.OK || result.Content.Headers.ContentType?.MediaType != "application/json")
                     {
-                        return Results.StatusCode(503);
+                        return Rejected(context, operation, "linked-sender", 503);
                     }
 
                     byte[] output = await result.Content.ReadAsByteArrayAsync(token);
                     if (output.Length > 2048)
                     {
-                        return Results.StatusCode(503);
+                        return Rejected(context, operation, "sender-response-size", 503);
                     }
 
                     using JsonDocument response = JsonDocument.Parse(output);
@@ -86,11 +92,20 @@ internal static class DestinationTransfer
                 catch (Exception error) when (error is JsonException or HttpRequestException or OperationCanceledException)
                 {
                     // Never return request envelopes, provider details, or a partial result.
+                    return Rejected(context, operation, error is JsonException ? "json-parsing" : "loopback-unavailable", 503);
                 }
 
-                return Results.StatusCode(503);
+                return Rejected(context, operation, "sender-response-shape", 503);
             });
         }
+    }
+
+    private static IResult Rejected(HttpContext context, string operation, string stage, int status)
+    {
+        // The browser receives only the original status. Logs contain fixed stage labels, never input or claims.
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Intelliman.TEST.SelectionTransfer")
+            .LogWarning("TEST selection {Operation} stopped at {Stage}.", operation, stage);
+        return Results.StatusCode(status);
     }
 
     private static string? Value(JsonElement value, string key)

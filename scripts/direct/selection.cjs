@@ -54,9 +54,15 @@ function recipient(value) {
 
 // Only the existing owner of the linked sender can supply these operations. The selection
 // is a locator. The host must authenticate and authorize this operator independently.
-function sender({inventory, key, read, owned, authorized, now = clock}) {
+function sender({inventory, key, read, owned, authorized, now = clock, diagnose = () => {}}) {
     let phase = 'ready';
     let pending;
+
+    function reject(operation, stage) {
+        // A diagnostic cannot change the result or disclose inputs.
+        try { diagnose(operation, stage); } catch {}
+        return unavailable();
+    }
 
     async function check(grant, checkTime, signal) {
         signal.throwIfAborted();
@@ -76,19 +82,24 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
     async function preview(grant, request, signal) {
         if (phase !== 'ready') throw unavailable();
         phase = 'reading';
+        let stage = 'sender-proof';
         try {
             const startLimit = deadline(now);
             await check(grant, startLimit, signal);
+            stage = 'request-shape';
             if (!exact(request, 'locator,recipient') || !hex(request.locator)) throw unavailable();
             const {locator, recipient:encoded} = request;
             const publicKey = recipient(encoded);
             const get = guardedRead(grant, startLimit, signal);
+            stage = 'linked-inventory';
             const rows = await inventory.observe(get, key);
+            stage = 'saved-selection-match';
             const matches = rows.filter(row => !row.reason && hex(row.binding) &&
                 equal(locator, proof(row.binding, 'locate', encoded)));
             if (matches.length !== 1) throw unavailable();
             const binding = matches[0].binding;
             await check(grant, startLimit, signal);
+            stage = 'stable-group-readback';
             const row = await inventory.snapshot(get, key, prefix + binding);
             await check(grant, startLimit, signal);
             if (phase !== 'reading' || !target(row.id) || !hex(row.stamp)) throw unavailable();
@@ -99,7 +110,7 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
             phase = 'pending';
             return {...visible, ticket, tag};
         } catch {
-            throw unavailable();
+            throw reject('preview', stage);
         }
     }
 
@@ -107,10 +118,12 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
         const prior = pending;
         phase = 'closed';
         pending = undefined;
+        let stage = 'operator-decision';
         try {
             if (!prior || !equal(prior.grant, grant) || !exact(decision, 'approval,ticket') ||
                 !equal(prior.ticket, decision.ticket) ||
                 !equal(decision.approval, proof(prior.binding, 'approve', prior.tag))) throw unavailable();
+            stage = 'stable-group-readback';
             await check(grant, prior.checkTime, signal);
             const row = await inventory.snapshot(guardedRead(grant, prior.checkTime, signal), key, prefix + prior.binding);
             if (!target(row.id) || !equal(row.stamp, prior.stamp)) throw unavailable();
@@ -120,7 +133,7 @@ function sender({inventory, key, read, owned, authorized, now = clock}) {
             await check(grant, prior.checkTime, signal);
             return sealed;
         } catch {
-            throw unavailable();
+            throw reject('release', stage);
         }
     }
     return {preview, release};

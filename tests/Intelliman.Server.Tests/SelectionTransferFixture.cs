@@ -30,7 +30,15 @@ internal sealed class SelectionTransferFixture(string key) : HttpMessageHandler
             return await client.SendAsync(request);
         }
 
+        using HttpResponseMessage page = await browser.GetAsync(Browser + "selection");
+        Assert.AreEqual(HttpStatusCode.OK, page.StatusCode);
+        string markup = await page.Content.ReadAsStringAsync();
+        StringAssert.Contains(markup, "Nothing was transferred.");
+        StringAssert.Contains(markup, "The server returned ");
+        StringAssert.Contains(markup, "Check the copied request.");
+
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(outsider, "selection-preview", preview, host)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-preview", preview, "null")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-preview", preview, "https://other.example")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-release", release, null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await Post(browser, "selection-preview",

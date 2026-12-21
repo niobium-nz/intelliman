@@ -43,7 +43,7 @@ internal static class SelectionTransferPage
                   cache:'no-store', headers:{'Content-Type':'application/json','X-Intelliman-Operation':op},
                   signal:AbortSignal.timeout(21000)
                 });
-                if (!response.ok) throw Error();
+                if (!response.ok) throw Error([400,403,503].includes(response.status) ? String(response.status) : 'service');
                 return response.json();
               }
               preview.onclick = async () => {
@@ -54,8 +54,10 @@ internal static class SelectionTransferPage
                   reply.value = JSON.stringify(summary);
                   result.textContent = 'Return this response to the Mac helper. Check the original group on your phone before confirming.';
                   decision.disabled = release.disabled = false;
-                } catch {
-                  result.textContent = 'The selection could not be verified. Nothing was transferred.';
+                } catch (error) {
+                  const reason = error instanceof SyntaxError ? ' Check the copied request.' :
+                    ['400','403','503'].includes(error.message) ? ' The server returned ' + error.message + '.' : '';
+                  result.textContent = 'The selection could not be verified. Nothing was transferred.' + reason;
                 }
               };
               release.onclick = async () => {

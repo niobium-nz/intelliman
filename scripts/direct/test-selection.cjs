@@ -15,9 +15,11 @@ async function setup(sink, initial = {}) {
     const {signal} = controller;
     const paths = [];
     const writes = [];
+    const diagnoses = [];
     const control = {authorized:true, owned:true, time:0, ...initial};
     const now = () => ({wall:control.wall ?? control.time, monotonic:control.monotonic ?? control.time});
     const service = sender({...host, now, authorized:g => control.authorized && host.authorized(g),
+        diagnose:(op, stage) => diagnoses.push([op, stage]),
         owned:() => control.owned, read:async (path, s) => {
             assert.equal(s, signal);
             paths.push(path);
@@ -34,7 +36,7 @@ async function setup(sink, initial = {}) {
         mac.compare(wire(await preview()));
         return mac.decide(true);
     };
-    return {control, controller, file, group, data, grant, paths, writes, mac, preview, release, decision};
+    return {control, controller, file, group, data, grant, paths, writes, diagnoses, mac, preview, release, decision};
 }
 
 test('one original selection yields one private map after three complete read-only inventories', async () => {
@@ -79,6 +81,16 @@ test('no match after substitution of the recipient key or a different selection'
     await assert.rejects(b.preview(a.mac.request), failure);
     assert.equal(a.paths.length, 6);
     assert.equal(b.paths.length, 6);
+});
+
+test('diagnostics distinguish unavailable inventory from a changed saved selection without including input', async () => {
+    const offline = await setup(undefined, {onRead:() => {throw Error('private fixture content');}});
+    await assert.rejects(offline.preview(), failure);
+    assert.deepEqual(offline.diagnoses, [['preview', 'linked-inventory']]);
+    const unmatched = await setup();
+    await assert.rejects(unmatched.preview({...unmatched.mac.request, locator:other}), failure);
+    assert.deepEqual(unmatched.diagnoses, [['preview', 'saved-selection-match']]);
+    assert.deepEqual(offline.writes.concat(unmatched.writes), []);
 });
 
 test('a private comparison cannot move between previews or change the displayed fields', async () => {

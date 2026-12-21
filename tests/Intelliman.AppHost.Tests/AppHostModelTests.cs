@@ -251,7 +251,12 @@ public sealed class AppHostModelTests
             StringAssert.Contains(transfer, "const queueAccess = transferModule.exports");
             StringAssert.Contains(transfer, "'/api/intelliman/selection-preview'");
             StringAssert.Contains(transfer, "'/api/intelliman/selection-release'");
-            Assert.IsFalse(Regex.IsMatch(transfer, "sendText|sendImage|/participants|/join|/leave|console\\."));
+            const string fixedSignal = "console.warn(message);";
+            StringAssert.Contains(transfer, "const message = diagnostics[name];");
+            StringAssert.Contains(transfer, "Object.hasOwn(diagnostics, name)");
+            Assert.AreEqual(1, Regex.Matches(transfer, Regex.Escape(fixedSignal)).Count);
+            Assert.IsFalse(Regex.IsMatch(transfer.Replace(fixedSignal, "", StringComparison.Ordinal),
+                "sendText|sendImage|/participants|/join|/leave|console\\."));
             string consent = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-consent.cjs"));
             StringAssert.Contains(consent, "directConsent.createConsent(");
             Assert.IsFalse(Regex.IsMatch(consent, "sendText|sendImage|directAttempt|const queueConsumer|console\\."));
