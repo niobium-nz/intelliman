@@ -30,7 +30,15 @@ internal sealed class SelectionTransferFixture(string key) : HttpMessageHandler
             return await client.SendAsync(request);
         }
 
+        using HttpResponseMessage page = await browser.GetAsync(Browser + "selection");
+        Assert.AreEqual(HttpStatusCode.OK, page.StatusCode);
+        Assert.AreEqual("no-referrer", page.Headers.GetValues("Referrer-Policy").Single());
+        string source = await page.Content.ReadAsStringAsync();
+        StringAssert.Contains(source, "mode:'same-origin', redirect:'error',");
+        StringAssert.Contains(source, "referrerPolicy:'strict-origin',");
+
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(outsider, "selection-preview", preview, host)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-preview", preview, "null")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-preview", preview, "https://other.example")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Post(browser, "selection-release", release, null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await Post(browser, "selection-preview",
