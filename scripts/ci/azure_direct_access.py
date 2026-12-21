@@ -101,7 +101,14 @@ def identities(scope, expected, *, expected_records=None):
     return records.owners, trust
 
 
-def assignments(scope, owners):
+def assignments(scope, owners, *, overlap=None):
+    # Optional operator diagnostics expose only fixed categories, not counts, principal
+    # names, IDs or assignment paths. The boolean release gate is unchanged.
+    def record(role, location):
+        if overlap is not None:
+            label = {activation.SENDER: "sender", activation.RECEIVER: "receiver", BUS_OWNER: "data owner"}[role]
+            overlap.add((location, label))
+
     # Inspect this resource group and its descendants. Countercheck assignments inherited
     # at the group separately. Neither read requires Graph, names or data-plane tokens.
     group = scope.removesuffix("/providers/")
@@ -114,16 +121,25 @@ def assignments(scope, owners):
     require(isinstance(inherited, list), "Unknown inherited assignment inventory.")
     restricted = not any(row["principalId"].lower() in owners.values() for row in inherited)
     seen = set()
-    isolated = not any(row["principalId"].lower() not in owners.values()
-                       and row["roleDefinitionId"].split("/")[-1].lower() in BUS_DATA for row in inherited)
+    isolated = True
+    for row in inherited:
+        if row["principalId"].lower() not in owners.values():
+            definition = row["roleDefinitionId"].split("/")[-1].lower()
+            if definition in BUS_DATA:
+                isolated = False
+                record(definition, "resource group or inherited")
     for row in host.get_list(scope + "Microsoft.Authorization/roleAssignments", "2022-04-01"):
         props = row["properties"]
         identity, path = props["principalId"].lower(), props["scope"].lower()
         if identity not in owners.values():
             # A legacy sender grant still matters when its consumer has been paused.
-            if ((path == queue or queue.startswith(path + "/"))
-                    and props["roleDefinitionId"].split("/")[-1].lower() in BUS_DATA):
+            definition = props["roleDefinitionId"].split("/")[-1].lower()
+            if (path == queue or queue.startswith(path + "/")) and definition in BUS_DATA:
                 isolated = False
+                location = ("dispatch queue" if path == queue else
+                            "Service Bus namespace" if path == (scope + host.BUS).lower() else
+                            "resource group or inherited")
+                record(definition, location)
             continue
         role = props["roleDefinitionId"].lower()
         key = (identity, path, role.removeprefix(prefix.lower()))
@@ -177,11 +193,14 @@ def inspect_access(expected, *, allow_detached=False, expected_records=None):
     require(state.inventory()[1], "Missing application tables.")
     before = baseline(scope, allow_detached=allow_detached)
     owners, trust = identities(scope, expected, expected_records=expected_records)
-    checks = {**trust, **assignments(scope, owners)}
+    overlap = set()
+    checks = {**trust, **assignments(scope, owners, overlap=overlap)}
     require(before == baseline(scope, allow_detached=allow_detached), "The observed resolver changed.")
     print("PASS - both PoC consumers stopped, both queues empty and resolver unchanged at zero.")
     for name, match in checks.items():
         print(("MATCH - " if match else "BLOCKED - ") + name)
+    for location, role in sorted(overlap):
+        print(f"REVIEW - other visible {role} permission: {location}.")
     print("Management metadata only. No workload signed in, sent a message or changed resources.")
     return all(checks.values())
 

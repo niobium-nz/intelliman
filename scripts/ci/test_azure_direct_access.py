@@ -192,6 +192,26 @@ class DirectAccessTests(DirectAccessFixture):
         self.roles.append(other)
         self.assertTrue(all(self.assignments().values()))
 
+    def test_reports_only_distinct_role_and_scope_categories_for_extra_bus_grants(self):
+        queue = self.scope + host.BUS + "/queues/dispatchpostcommand"
+        private_principal = str(uuid4())
+        for path, role in [(queue, activation.SENDER), (queue.upper(), activation.SENDER),
+                           (self.scope + host.BUS, activation.RECEIVER), (self.group, access.BUS_OWNER),
+                           (queue + "-unrelated", access.BUS_OWNER), (queue, access.BLOB_WRITER)]:
+            extra = self.role(0, path, role)
+            extra["properties"]["principalId"] = private_principal
+            self.roles.append(extra)
+        self.inherited.append(self.roles[-3]["properties"])
+        self.assertFalse(access.inspect())
+        diagnostics = [line for line in self.log.getvalue().splitlines() if line.startswith("REVIEW -")]
+        self.assertCountEqual(diagnostics, ["REVIEW - other visible sender permission: dispatch queue.",
+                                           "REVIEW - other visible receiver permission: Service Bus namespace.",
+                                           "REVIEW - other visible data owner permission: resource group or inherited."])
+        for private in (private_principal, self.group, self.sub, self.tenant, activation.RECEIVER):
+            self.assertNotIn(private, self.log.getvalue())
+        self.assertIn("BLOCKED - " + access.ISOLATED, self.log.getvalue())
+        self.assertIn("MATCH - " + access.RESTRICTED, self.log.getvalue())
+
     def test_no_config_never_matches_even_with_two_credentials(self):
         os.environ["EDGE_FEDERATION"] = ""
         self.assertFalse(access.inspect())
