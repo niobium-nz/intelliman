@@ -723,6 +723,17 @@ class SenderTests(unittest.TestCase):
                 self.inspect(0, change=lambda p, a, r, b: a["value"].append(previous))
         self.assertFalse(self.requests or self.commands or self.inputs)
 
+    def test_replica_inventory_can_be_one_read_behind_during_scale_down(self):
+        with patch.dict(os.environ, {"EXPECTED_TENANT": TENANT}, clear=True):
+            with self.assertRaisesRegex(sender.SenderScalePending, "inventory and revision disagree"):
+                self.inspect(1, change=lambda p, a, r, b: r["value"].clear())
+            with self.assertRaisesRegex(sender.SenderScalePending, "count changed"):
+                self.inspect(0, change=lambda p, a, r, b: b["value"][0]["properties"].update(replicas=1))
+            with self.assertRaisesRegex(RuntimeError, "Unexpected TEST sender replica inventory") as wrong:
+                self.inspect(1, change=lambda p, a, r, b: r["value"][0].update(id="unexpected"))
+            self.assertNotIsInstance(wrong.exception, sender.SenderScalePending)
+        self.assertFalse(self.requests or self.commands or self.inputs)
+
     def test_replica_inspection_rejects_trial_and_configuration_drift(self):
         with self.assertRaises(RuntimeError):
             activation.run("inspect-sender-replicas", host.PROBE, None)

@@ -251,14 +251,16 @@ def replica_state(scope, domain, identity, *, allowed_scripts=None, expected_run
     name, count, first = snapshot()
     path = revisions + "/" + name + "/replicas"
     replicas = host.get_list(path)
-    require(len(replicas) == count and all(
-        re.fullmatch(re.escape(name) + r"-[a-z0-9-]+", row["name"])
-        and row["id"].lower() == (path + "/" + row["name"]).lower() for row in replicas),
-        "Sender replica inventory and revision disagree. Check again after scaling settles.")
+    require(len(replicas) <= 1 and all(re.fullmatch(re.escape(name) + r"-[a-z0-9-]+", row["name"])
+            and row["id"].lower() == (path + "/" + row["name"]).lower() for row in replicas),
+            "Unexpected TEST sender replica inventory.")
+    if len(replicas) != count:
+        raise SenderScalePending("Sender replica inventory and revision disagree. Check again after scaling settles.")
     last_name, last_count, last = snapshot()
-    require((name, count) == (last_name, last_count) and
-            first["properties"]["template"] == last["properties"]["template"],
-            "Sender revision, configuration or count changed during inspection.")
+    require(name == last_name and first["properties"]["template"] == last["properties"]["template"],
+            "Sender revision or configuration changed during inspection.")
+    if count != last_count:
+        raise SenderScalePending("Sender replica count changed during inspection.")
     return last, count
 
 
