@@ -45,6 +45,15 @@ class StandbyTests(HostingFixture):
         self.model_export = deepcopy(self.model)
         self.temp = None
 
+    def test_valid_test_candidate_does_not_replace_the_approved_prod_pin(self):
+        data = self.files[standby.WORKER]
+        with patch.object(app, "PIN", "f" * 64):
+            candidate, image = app.candidate_template(data)
+            self.assertEqual(candidate.arm["parameters"]["mode"]["allowedValues"], ["standby"])
+            self.assertTrue(image.startswith(standby.IMAGE))
+            with self.assertRaisesRegex(RuntimeError, "Unreviewed standby model"):
+                app.template(data)
+
     def cloud(self, *args):
         self.assertFalse(set(app.PRIVATE) & self.env.keys())
         if args[:3] == ("deployment", "group", "what-if"):

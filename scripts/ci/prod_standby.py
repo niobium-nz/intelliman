@@ -34,8 +34,8 @@ class Release(NamedTuple):
     aliases: list
 
 
-def template(data):
-    require(standby.sha(data) == PIN, "Unreviewed standby model.")
+def candidate_template(data):
+    """Validate the standby shape for the current TEST image without granting production admission."""
     arm = json.loads(data, object_pairs_hook=bindings.unique)
     record = standby.publication(Path(__file__).with_name("direct-release.json").read_bytes())
     image = record["image"]
@@ -48,6 +48,11 @@ def template(data):
                        ("destinationGroups", "secureObject")):
         require(params[name]["type"] == kind and "defaultValue" not in params[name], "Unsafe binding.")
     return foundation.Stage(NAME, arm, TARGETS), image
+
+
+def template(data):
+    require(standby.sha(data) == PIN, "Unreviewed standby model.")
+    return candidate_template(data)
 
 
 def admitted(env, operation):
@@ -187,9 +192,14 @@ def main(args):
     try:
         env = os.environ
         private = tuple(env.pop(k, None) for k in PRIVATE)
-        if len(args) == 2 and args[0] == "check":
-            template((Path(args[1]) / standby.WORKER).read_bytes())
-            print("PASS - the compiled standby matches the reviewed PROD installation model offline.")
+        if len(args) == 2 and args[0] in ("check", "check-candidate"):
+            data = (Path(args[1]) / standby.WORKER).read_bytes()
+            if args[0] == "check":
+                template(data)
+                print("PASS - the compiled standby matches the reviewed PROD installation model offline.")
+            else:
+                candidate_template(data)
+                print("PASS - compiled candidate matches the TEST image and standby shape. No PROD admission.")
             return 0
         operation = env["OPERATION"]
         install = args == ["install"] and operation == preview.STANDBY_INSTALL
