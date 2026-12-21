@@ -79,7 +79,7 @@ class FederationPlanTests(FederationPlanFixture):
         self.assertIn("--parameters", self.requests[1])
         self.assertEqual(len(self.files), 1)
         self.assertFalse(self.files[0].parent.exists())
-        self.assertIn("additional queue access", self.log.getvalue())
+        self.assertIn("unexpected queue data access", self.log.getvalue())
         for private in ("private-storage", "private-publisher", "issuer.invalid"):
             self.assertNotIn(private, self.log.getvalue() + str(self.requests))
 

@@ -75,7 +75,7 @@ def authorize_host():
     require(all(access.matches_binding(records.bindings[p], pair[p]) for p in access.PURPOSES),
             "Unexpected binding.")
     checks = access.assignments(scope, records.owners)
-    required = {item.label for item in access.grants(scope).values()} | {access.RESTRICTED, access.ISOLATED}
+    required = {item.label for item in access.grants(scope).values()} | {access.RESTRICTED, access.QUEUE_POLICY}
     require(set(checks) == required and all(checks.values()), "Unverified role inventory.")
     with redirect_stdout(io.StringIO()):
         require(checked_scope() == scope and access.identity_records(scope) == records, "Identity change.")

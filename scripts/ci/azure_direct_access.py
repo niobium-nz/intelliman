@@ -20,7 +20,7 @@ TABLE_WRITER = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
 BLOB_WRITER = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
 BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
 BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
-ISOLATED = "No other visible built-in bus data grants on dispatch queue"
+QUEUE_POLICY = "No unexpected visible built-in data roles on the TEST dispatch queue"
 RESTRICTED = "Named principals restricted to expected TEST assignments"
 DESIGNATED = "owner-designated TEST data owner"
 
@@ -140,6 +140,8 @@ def assignments(scope, owners, *, overlap=None):
     designated = queue_admin_designation(scope, owners)
 
     def is_designated_owner(row, props):
+        # The designated human keeps Azure queue admin rights. This check classifies
+        # expected TEST access; it does not isolate the queue from that human.
         if (not designated or props["principalId"].lower() != designated[0]
                 or str(row.get("id", "")).lower() != auth + "roleassignments/" + designated[1]
                 or str(props.get("scope", "")).lower() != subscription
@@ -158,12 +160,12 @@ def assignments(scope, owners, *, overlap=None):
     require(isinstance(inherited, list), "Unknown inherited assignment inventory.")
     restricted = not any(row["principalId"].lower() in owners.values() for row in inherited)
     seen = set()
-    isolated = True
+    within_policy = True
     for row in inherited:
         if row["principalId"].lower() not in owners.values():
             definition = row["roleDefinitionId"].split("/")[-1].lower()
             if definition in BUS_DATA and not is_designated_owner(row, row):
-                isolated = False
+                within_policy = False
                 record(definition, "resource group or inherited")
     for row in host.get_list(scope + "Microsoft.Authorization/roleAssignments", "2022-04-01"):
         props = row["properties"]
@@ -173,7 +175,7 @@ def assignments(scope, owners, *, overlap=None):
             definition = props["roleDefinitionId"].split("/")[-1].lower()
             if ((path == queue or queue.startswith(path + "/")) and definition in BUS_DATA
                     and not is_designated_owner(row, props)):
-                isolated = False
+                within_policy = False
                 location = ("dispatch queue" if path == queue else
                             "Service Bus namespace" if path == (scope + host.BUS).lower() else
                             "resource group or inherited")
@@ -187,7 +189,7 @@ def assignments(scope, owners, *, overlap=None):
             continue
         seen.add(key)
     return {**{label: key in seen for key, label in required.items()},
-            ISOLATED: isolated, RESTRICTED: restricted}
+            QUEUE_POLICY: within_policy, RESTRICTED: restricted}
 
 
 def observe_resolver(scope, domain, identity):
@@ -239,7 +241,8 @@ def inspect_access(expected, *, allow_detached=False, expected_records=None):
         print(("MATCH - " if match else "BLOCKED - ") + name)
     for location, role in sorted(overlap):
         if role == DESIGNATED:
-            print("RETAINED - owner-designated TEST subscription Data Owner grant.")
+            print("RETAINED - owner-designated TEST subscription Data Owner grant. "
+                  "The designated administrator still has TEST queue data access.")
         else:
             print(f"REVIEW - other visible {role} permission: {location}.")
     print("Management metadata only. No workload signed in, sent a message or changed resources.")

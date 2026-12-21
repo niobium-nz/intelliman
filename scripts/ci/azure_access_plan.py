@@ -74,7 +74,7 @@ def preview(directory):
     print("PASS - default TEST template proposed no changes.")
     for key, grant in access.grants(scope).items():
         print(("PROPOSED - " if key in missing else "PRESENT - ") + grant.label)
-    if not checks[access.ISOLATED]:
+    if not checks[access.QUEUE_POLICY]:
         print("BLOCKED - additional visible Service Bus data grants require separate review.")
     print("Preview only. No assignments applied. Federation and cutover require separate verification.")
 

@@ -176,7 +176,7 @@ class DirectAccessTests(DirectAccessFixture):
         other = self.role(1, self.roles[0]["properties"]["scope"], activation.SENDER)
         other["properties"]["principalId"] = str(uuid4())
         self.roles.append(other)
-        self.assertFalse(self.assignments()["No other visible built-in bus data grants on dispatch queue"])
+        self.assertFalse(self.assignments()[access.QUEUE_POLICY])
         other["properties"]["scope"] = self.scope + host.BUS + "/queues/preprocesspostcommand"
         self.assertTrue(all(self.assignments().values()))
 
@@ -204,17 +204,19 @@ class DirectAccessTests(DirectAccessFixture):
         item, props, path = self.owner_designation()
         self.inherited.append({"id": path, **props})
         self.roles.append(dict(id=path.upper(), properties=props))
-        self.assertFalse(self.assignments()[access.ISOLATED])
+        self.assertFalse(self.assignments()[access.QUEUE_POLICY])
         with patch.dict(os.environ, TEST_QUEUE_ADMIN_GRANT=json.dumps(item)):
             self.assertTrue(access.inspect())
             self.roles.pop(0)
             required = self.assignments()
-            self.assertTrue(required[access.ISOLATED])
+            self.assertTrue(required[access.QUEUE_POLICY])
             self.assertFalse(required["Edge publish on dispatch queue"])
             self.roles.append(self.role(0, self.group, access.TABLE_WRITER))
             self.assertFalse(self.assignments()[access.RESTRICTED])
         receipt = self.log.getvalue()
         self.assertEqual(receipt.count("RETAINED - owner-designated TEST subscription Data Owner grant."), 1)
+        self.assertIn("The designated administrator still has TEST queue data access.", receipt)
+        self.assertIn("MATCH - " + access.QUEUE_POLICY, receipt)
         self.assertNotIn("REVIEW - other visible", receipt)
         for private in (*item.values(), self.sub):
             self.assertNotIn(private, receipt)
@@ -223,14 +225,14 @@ class DirectAccessTests(DirectAccessFixture):
         item, props, path = self.owner_designation()
         self.inherited.append({"id": path, **props})
         with patch.dict(os.environ, TEST_QUEUE_ADMIN_GRANT=json.dumps(item)):
-            self.assertTrue(self.assignments()[access.ISOLATED])
+            self.assertTrue(self.assignments()[access.QUEUE_POLICY])
             outsider = self.role(0, self.roles[0]["properties"]["scope"], activation.SENDER)
             outsider["properties"]["principalId"] = str(uuid4())
             self.roles.append(outsider)
-            self.assertFalse(self.assignments()[access.ISOLATED])
+            self.assertFalse(self.assignments()[access.QUEUE_POLICY])
             self.roles.pop()
             self.inherited.append({**self.inherited[0], "principalId": str(uuid4())})
-            self.assertFalse(self.assignments()[access.ISOLATED])
+            self.assertFalse(self.assignments()[access.QUEUE_POLICY])
 
     def test_rejects_near_matches_in_both_azure_assignment_views(self):
         item, props, path = self.owner_designation()
@@ -246,10 +248,10 @@ class DirectAccessTests(DirectAccessFixture):
                 with self.subTest(fields=list(changes)):
                     current = {**props, **changes}
                     self.inherited.append({"id": changed_id, **current})
-                    self.assertFalse(self.assignments()[access.ISOLATED])
+                    self.assertFalse(self.assignments()[access.QUEUE_POLICY])
                     self.inherited.pop()
                     self.roles.append(dict(id=changed_id, properties=current))
-                    self.assertFalse(self.assignments()[access.ISOLATED])
+                    self.assertFalse(self.assignments()[access.QUEUE_POLICY])
                     self.roles.pop()
 
     def test_invalid_designation_and_prod_scope_never_clear_queue_access(self):
@@ -284,7 +286,7 @@ class DirectAccessTests(DirectAccessFixture):
                                            "REVIEW - other visible data owner permission: resource group or inherited."])
         for private in (private_principal, self.group, self.sub, self.tenant, activation.RECEIVER):
             self.assertNotIn(private, self.log.getvalue())
-        self.assertIn("BLOCKED - " + access.ISOLATED, self.log.getvalue())
+        self.assertIn("BLOCKED - " + access.QUEUE_POLICY, self.log.getvalue())
         self.assertIn("MATCH - " + access.RESTRICTED, self.log.getvalue())
 
     def test_no_config_never_matches_even_with_two_credentials(self):
@@ -416,7 +418,7 @@ class EdgeFederationTests(DirectAccessFixture):
     def test_each_role_and_queue_isolation_check_is_required(self):
         self.inherited.append(dict(principalId=str(uuid4()), roleDefinitionId="/roles/" + access.BUS_OWNER))
         self.check(result=1)
-        self.assertIn("Additional queue access REVIEW", self.log.getvalue())
+        self.assertIn("Unexpected queue data access REVIEW", self.log.getvalue())
         self.inherited.clear()
         self.inherited.append(dict(principalId=self.principals[0]))
         self.check(result=1)
@@ -530,7 +532,7 @@ class AccessPlanTests(DirectAccessFixture):
     def test_identity_or_grant_drift_invalidates_result(self):
         original = plan.inventory(self.scope)
         for changed in [({**original[0], "publisher": str(uuid4())}, original[1]),
-                        (original[0], {**original[1], access.ISOLATED: False})]:
+                        (original[0], {**original[1], access.QUEUE_POLICY: False})]:
             with patch.object(plan, "inventory", side_effect=[original, changed]), self.assertRaises(RuntimeError):
                 plan.preview("test")
         self.assertNotIn("PRESENT", self.log.getvalue())

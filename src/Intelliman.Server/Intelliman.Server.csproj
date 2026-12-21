@@ -10,7 +10,7 @@
     <!-- Override IdentityModel's vulnerable 10.0.2 minimum (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.0" />
-    <PackageReference Include="Niobium.File.Blob" Version="5.0.0" />
+    <PackageReference Include="Niobium.File.Blob" Version="5.0.106" />
     <PackageReference Include="Niobium.Messaging.Dapr" Version="5.0.96" />
     <PackageReference Include="Niobium.Platform" Version="5.0.94" />
     <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" />

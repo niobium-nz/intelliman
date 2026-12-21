@@ -43,7 +43,7 @@ class EdgeSignInTests(unittest.TestCase):
                                                     bindings)
         self.identity = self.enterContext(patch.object(login.access, "identity_records", return_value=self.records))
         grants = {g.label: True for g in login.access.grants("test-scope").values()}
-        grants.update({login.access.ISOLATED: True, login.access.RESTRICTED: True})
+        grants.update({login.access.QUEUE_POLICY: True, login.access.RESTRICTED: True})
         self.grants = self.enterContext(patch.object(login.access, "assignments", return_value=grants))
         self.dll = root / login.storage.NAME
         self.dll.write_bytes(b"fixture")
@@ -270,7 +270,7 @@ class EdgeSignInTests(unittest.TestCase):
             self.call(self.issuer.issue("storage"), command=args)
         self.engine.assert_not_called()
         self.call(self.issuer.issue("publisher"), command=command)
-        self.grants.return_value[login.access.ISOLATED] = False
+        self.grants.return_value[login.access.QUEUE_POLICY] = False
         self.call(self.issuer.issue("storage"), command=command)
         self.assertFalse(self.calls)
         self.assertNotIn("Run ", self.output.getvalue())

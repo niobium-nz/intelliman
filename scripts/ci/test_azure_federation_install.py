@@ -169,7 +169,7 @@ class FederationInstallTests(preview.FederationPlanFixture):
         self.invoke(self.preview)
         original = install.access.assignments(self.scope, dict(zip(
             (*PURPOSES, "dispatcher"), self.principals, strict=True)))
-        drift = {**original, install.access.ISOLATED: False}
+        drift = {**original, install.access.QUEUE_POLICY: False}
         with patch.object(install.access, "assignments", side_effect=[original, drift, drift, original]):
             self.invoke(self.apply, 2)
         self.assertFalse((self.home / install.INTENT).exists())

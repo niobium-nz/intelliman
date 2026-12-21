@@ -164,7 +164,7 @@ def run(args):
     digest = fingerprint(scope, records, pair, operator)
     applying = args[1] == "install"
     if applying:
-        require(private(PLAN) == digest and checks[access.ISOLATED], "Unmatched preview or additional access.")
+        require(private(PLAN) == digest and checks[access.QUEUE_POLICY], "Unmatched preview or additional access.")
         for value in pair.values():
             issuer = urlsplit(value["issuer"]).hostname.lower().rstrip(".")
             require(issuer != "invalid" and not issuer.endswith(".invalid"), "Rehearsal only.")
@@ -182,7 +182,7 @@ def run(args):
     if not applying:
         reserve(PLAN, digest)
         return ("PREVIEW - two TEST Edge bindings. No deployment." +
-                ("" if checks[access.ISOLATED] else " Additional queue access requires review."))
+                ("" if checks[access.QUEUE_POLICY] else " Unexpected queue data access requires review."))
 
     require(private(PLAN) == digest and fingerprint(scope, records, settings(), administrator()) == digest,
             "Changed receipt.")
