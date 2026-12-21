@@ -8,6 +8,8 @@ Verified locally with synthetic data: 274 Server tests, the selection and transf
 
 The TEST workflow now has a separate prepare, management-only check and retirement. Preparation requires the exact checked release, starts only from the existing observer at zero and verifies the new mode at zero without loading the operator page. Retirement restores that observer without touching its configuration or files. Do not change the release pin during a live transfer window. The update waits up to six minutes through Azure's normal revision handoff and scale-down, using management reads only. If that final check does not pass, inspect the applied revision; do not repeat the update.
 
+Navigation retains `Referrer-Policy: no-referrer`. The two same-origin form requests opt into `strict-origin` so browsers include the exact app origin required by the server without sharing the operator path. The server still rejects absent, null and foreign origins.
+
 ## Operator sequence
 1. Verify the branch in GitHub-hosted CI, release the tested code and pin its digest. Run `prepare-selection-sender` in the existing TEST scope, then confirm zero again with `check-selection-sender`.
 2. In the owner’s private operator window, run `node scripts/direct/selection-operator.cjs --store-test <original-file>` on the Mac. Keep the Mac helper and the signed-in Sender A page private. Transfer the request and responses between those tools only. Before confirming in the helper, check all members, two controlled administrators and Sender A posting rights on the phone. The helper writes only the original group’s mapping into the protected GitHub TEST environment. Do not use the original selection as permission to send anything.
