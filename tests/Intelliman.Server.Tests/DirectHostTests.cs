@@ -67,6 +67,7 @@ public sealed class DirectHostTests
         Assert.IsNotNull(services.GetRequiredService<ImageWriter>());
         Assert.AreEqual("Niobium.File.Blob", services.GetRequiredService<IFileService>().GetType().Assembly.GetName().Name);
         Assert.AreEqual(Media, services.GetRequiredService<IOptions<StorageBlobOptions>>().Value.FullyQualifiedDomainName);
+        Assert.IsNull(services.GetRequiredService<IOptions<StorageBlobOptions>>().Value.MaximumDownloadBytes);
         Assert.AreEqual(Table, services.GetRequiredService<IOptions<StorageTableOptions>>().Value.FullyQualifiedDomainName);
         Assert.IsNotNull(services.GetRequiredService<SourceTracking>());
         CloudTableRepository<SourceObservation> repo = (CloudTableRepository<SourceObservation>)services.GetRequiredService<IRepository<SourceObservation>>();
@@ -106,6 +107,7 @@ public sealed class DirectHostTests
         Assert.IsNull(services.GetService<ImageWriter>());
         Assert.IsNotNull(services.GetRequiredService<ImageReader>());
         Assert.AreEqual("sender", services.GetRequiredService<SenderDestinations>().AccountAlias);
+        Assert.AreEqual(MediaReference.MaximumBytes, services.GetRequiredService<IOptions<StorageBlobOptions>>().Value.MaximumDownloadBytes);
     }
 
     [TestMethod]
