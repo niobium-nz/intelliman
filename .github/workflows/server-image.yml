@@ -11,6 +11,11 @@ on:
         options:
           - check
           - publish
+      test_candidate_sha:
+        description: Exact main SHA for an owner-dispatched TEST candidate during the temporary direct-push period
+        required: false
+        default: ''
+        type: string
 
 permissions: {}
 
@@ -20,7 +25,11 @@ env:
 jobs:
   build:
     name: Build and check all three roles
-    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: >-
+      ${{ github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+          ((github.ref_protected && inputs.test_candidate_sha == '') ||
+           (inputs.operation == 'publish' && github.run_attempt == 1 &&
+            github.actor == github.repository_owner && inputs.test_candidate_sha == github.sha)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -56,7 +65,12 @@ jobs:
   publish:
     name: Publish the tested image to Docker Hub
     needs: build
-    if: inputs.operation == 'publish' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: >-
+      ${{ inputs.operation == 'publish' && github.repository == 'niobium-nz/intelliman' &&
+          github.ref == 'refs/heads/main' &&
+          ((github.ref_protected && inputs.test_candidate_sha == '') ||
+           (github.run_attempt == 1 && github.actor == github.repository_owner &&
+            inputs.test_candidate_sha == github.sha)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
