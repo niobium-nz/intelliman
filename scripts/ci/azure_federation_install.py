@@ -94,6 +94,9 @@ def target(scope):
 def fingerprint(scope, identities, bindings, operator):
     payload = [scope, os.environ["EXPECTED_TENANT"], operator, identities.owners, identities.clients,
                plan.NAME, plan.model.TEST, bindings]
+    designation = access.queue_admin_designation(scope, identities.owners)
+    if designation:
+        payload.append(designation)
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest().encode()
 
 

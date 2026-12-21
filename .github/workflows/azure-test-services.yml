@@ -274,6 +274,7 @@ jobs:
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
           EDGE_FEDERATION: ${{ inputs.operation == 'detach-resolver' && secrets.EDGE_FEDERATION || '' }}
+          TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'detach-resolver' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation == 'detach-resolver' && github.token || '' }}
         run: |
           set -euo pipefail
@@ -292,6 +293,7 @@ jobs:
           DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
           DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
           EDGE_FEDERATION: ${{ inputs.operation == 'install-standby' && secrets.EDGE_FEDERATION || '' }}
+          TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'install-standby' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation == 'install-standby' && github.token || '' }}
           DIRECT_DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_DESTINATION_GROUPS || '' }}
           DIRECT_GUARD_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_GUARD_KEY || '' }}
@@ -313,6 +315,7 @@ jobs:
           DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
           DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
           EDGE_FEDERATION: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.EDGE_FEDERATION || '' }}
+          TEST_QUEUE_ADMIN_GRANT: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation != 'inspect-direct-mode' && github.token || '' }}
         run: |
           set -euo pipefail

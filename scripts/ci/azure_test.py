@@ -10,6 +10,7 @@ import subprocess
 import sys
 from urllib.parse import unquote
 
+QUEUE_ADMIN_SETTING = "TEST_QUEUE_ADMIN_GRANT"
 GROUP = "rg-intelliman-test"
 REGION = "westus2"
 BUS = "Microsoft.ServiceBus/namespaces/intelliman-sb-test"
@@ -46,8 +47,10 @@ def require(condition, message):
 
 def az(*args):
     """Keep account identifiers, resource responses and raw errors out of public logs."""
+    # This protected comparison input is not needed by Azure CLI or its children.
+    env = {key: value for key, value in os.environ.items() if key != QUEUE_ADMIN_SETTING}
     result = subprocess.run(["az", *args, "--only-show-errors", "--output", "json"],
-                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     if result.returncode:
         codes = re.findall(r'(?:\(|[Cc]ode["\s]*:\s*"?)([A-Z][A-Za-z0-9]{2,60})\b', result.stderr)
         reason = ", ".join(dict.fromkeys(codes[:5])) or "no error code"

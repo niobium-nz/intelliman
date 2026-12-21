@@ -1,4 +1,5 @@
 """IM-111 (#17). Inspect the first Direct cutover's TEST prerequisites using ARM reads only."""
+import json
 import os
 import sys
 from typing import NamedTuple
@@ -12,8 +13,8 @@ import azure_sender as sender
 import azure_state as state
 import azure_test as host
 import azure_worker as worker
-from azure_test import require
-from check_worker_parameters import AUDIENCE, PURPOSES, expected_trust
+from azure_test import QUEUE_ADMIN_SETTING, require
+from check_worker_parameters import AUDIENCE, PURPOSES, expected_trust, unique
 
 TABLE_WRITER = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
 BLOB_WRITER = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
@@ -21,6 +22,7 @@ BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
 BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
 ISOLATED = "No other visible built-in bus data grants on dispatch queue"
 RESTRICTED = "Named principals restricted to expected TEST assignments"
+DESIGNATED = "owner-designated TEST data owner"
 
 
 class Grant(NamedTuple):
@@ -101,9 +103,28 @@ def identities(scope, expected, *, expected_records=None):
     return records.owners, trust
 
 
+def queue_admin_designation(scope, owners):
+    """One existing human subscription grant, designated privately by the TEST owner."""
+    raw = os.environ.get(QUEUE_ADMIN_SETTING, "")
+    if not raw:
+        return None
+    subscription = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}".lower()
+    require(scope.lower() == f"{subscription}/resourcegroups/{host.GROUP}/providers/".lower()
+            and len(raw) <= 256, "Invalid TEST queue administrator designation.")
+    item = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(item, dict) and set(item) == {"principalId", "assignmentId"},
+            "Invalid TEST queue administrator designation.")
+    principal, assignment = (item[key] for key in ("principalId", "assignmentId"))
+    for identifier in (principal, assignment):
+        require(isinstance(identifier, str) and UUID(identifier).int and str(UUID(identifier)) == identifier,
+                "Invalid TEST queue administrator designation.")
+    require(principal not in owners.values(), "Workload cannot be the designated TEST queue administrator.")
+    return principal, assignment
+
+
 def assignments(scope, owners, *, overlap=None):
     # Optional operator diagnostics expose only fixed categories, not counts, principal
-    # names, IDs or assignment paths. The boolean release gate is unchanged.
+    # names, IDs or assignment paths. The configured owner grant is noted separately.
     def record(role, location):
         if overlap is not None:
             label = {activation.SENDER: "sender", activation.RECEIVER: "receiver", BUS_OWNER: "data owner"}[role]
@@ -112,8 +133,24 @@ def assignments(scope, owners, *, overlap=None):
     # Inspect this resource group and its descendants. Countercheck assignments inherited
     # at the group separately. Neither read requires Graph, names or data-plane tokens.
     group = scope.removesuffix("/providers/")
-    prefix = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}/providers/Microsoft.Authorization/roleDefinitions/"
+    subscription = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}".lower()
+    auth = f"{subscription}/providers/microsoft.authorization/"
+    prefix = auth + "roledefinitions/"
     queue = (scope + preview.QUEUE).lower()
+    designated = queue_admin_designation(scope, owners)
+
+    def is_designated_owner(row, props):
+        if (not designated or props["principalId"].lower() != designated[0]
+                or str(row.get("id", "")).lower() != auth + "roleassignments/" + designated[1]
+                or str(props.get("scope", "")).lower() != subscription
+                or props["roleDefinitionId"].lower() != prefix + BUS_OWNER
+                or props.get("principalType") != "User"
+                or props.get("condition") not in (None, "") or props.get("conditionVersion") not in (None, "")):
+            return False
+        if overlap is not None:
+            overlap.add(("subscription", DESIGNATED))
+        return True
+
     required = {(owners[g.purpose], g.path.lower(), g.role): g.label for g in grants(scope).values()}
 
     inherited = host.az("role", "assignment", "list", "--scope", group, "--include-inherited",
@@ -125,7 +162,7 @@ def assignments(scope, owners, *, overlap=None):
     for row in inherited:
         if row["principalId"].lower() not in owners.values():
             definition = row["roleDefinitionId"].split("/")[-1].lower()
-            if definition in BUS_DATA:
+            if definition in BUS_DATA and not is_designated_owner(row, row):
                 isolated = False
                 record(definition, "resource group or inherited")
     for row in host.get_list(scope + "Microsoft.Authorization/roleAssignments", "2022-04-01"):
@@ -134,7 +171,8 @@ def assignments(scope, owners, *, overlap=None):
         if identity not in owners.values():
             # A legacy sender grant still matters when its consumer has been paused.
             definition = props["roleDefinitionId"].split("/")[-1].lower()
-            if (path == queue or queue.startswith(path + "/")) and definition in BUS_DATA:
+            if ((path == queue or queue.startswith(path + "/")) and definition in BUS_DATA
+                    and not is_designated_owner(row, props)):
                 isolated = False
                 location = ("dispatch queue" if path == queue else
                             "Service Bus namespace" if path == (scope + host.BUS).lower() else
@@ -142,8 +180,8 @@ def assignments(scope, owners, *, overlap=None):
                 record(definition, location)
             continue
         role = props["roleDefinitionId"].lower()
-        key = (identity, path, role.removeprefix(prefix.lower()))
-        if (not role.startswith(prefix.lower()) or key not in required or key in seen
+        key = (identity, path, role.removeprefix(prefix))
+        if (not role.startswith(prefix) or key not in required or key in seen
                 or props.get("condition") or props.get("principalType") != "ServicePrincipal"):
             restricted = False
             continue
@@ -200,7 +238,10 @@ def inspect_access(expected, *, allow_detached=False, expected_records=None):
     for name, match in checks.items():
         print(("MATCH - " if match else "BLOCKED - ") + name)
     for location, role in sorted(overlap):
-        print(f"REVIEW - other visible {role} permission: {location}.")
+        if role == DESIGNATED:
+            print("RETAINED - owner-designated TEST subscription Data Owner grant.")
+        else:
+            print(f"REVIEW - other visible {role} permission: {location}.")
     print("Management metadata only. No workload signed in, sent a message or changed resources.")
     return all(checks.values())
 

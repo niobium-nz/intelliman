@@ -182,3 +182,12 @@ The operator Mac removed the temporary dispatch grant and verified its absence. 
 The owner requires **at least ten minutes** for the [IM-106 private comparison](https://github.com/niobium-nz/intelliman/issues/12). A two-minute preview expired while the operator was comparing the group on a receiving phone. Use a ten-minute window for the two proposed client posts. The browser and supervisor must agree on the duration. Checking the link must never renew the deadline.
 
 Keep the login, destination, group membership, posting rights, administrator checks and one-time reservation requirements. Expiry or closure cancels the comparison. Never transfer a decision to another preview, retry a submission or replay a previous test. This change does not reopen F05, change its separate queue permit or authorize a production send.
+
+
+## 15. Retain existing TEST administration without blocking rollout
+
+The owner directed Intelliman to retain the existing work-account grants. The [earlier queue rule](https://github.com/niobium-nz/intelliman/pull/118) treated every inherited subscription-level Service Bus data grant outside the app identities as a stop. That was an extra project assumption, not an Azure failure or an agreed TEST requirement. The [original queue trial](https://github.com/niobium-nz/intelliman/actions/runs/50283161193) had worked with this human admin grant already present. The agent must not require its removal again to finish TEST.
+
+The [runbook](development/deployment-inputs.md#retain-the-owners-existing-test-queue-administration-grant) now distinguishes the one owner-designated human `Azure Service Bus Data Owner` assignment from superseded or extra application access. No Azure role is changed. PROD isolation, named application grants and issuer and federation verification stay separate. A managed identity, old sender or unlisted grant is not covered by this decision.
+
+**Maintainer rule:** Before making a new TEST-only assumption a rollout blocker, point to the approved requirement, platform limit or concrete failure that makes it necessary. If it is instead a material choice, explain the practical impact and ask the owner for a decision once. Record that decision and test the boundary. Do not invent or silently add release conditions for TEST.
