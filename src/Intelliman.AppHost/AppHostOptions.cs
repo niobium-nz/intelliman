@@ -17,6 +17,7 @@ internal sealed record AppHostOptions(
     bool IncludeProdHosting = false,
     bool IncludeProdStandby = false,
     bool IncludeProdPairing = false,
+    bool IncludeTestIssuer = false,
     bool ShowHelp = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
@@ -39,6 +40,7 @@ internal sealed record AppHostOptions(
         bool includeProdHosting = false;
         bool includeProdStandby = false;
         bool includeProdPairing = false;
+        bool includeTestIssuer = false;
 
         if (arguments is ["--help"])
         {
@@ -90,6 +92,9 @@ internal sealed record AppHostOptions(
                 case "--include-direct-access":
                     includeDirectAccess = true;
                     break;
+                case "--include-test-issuer":
+                    includeTestIssuer = true;
+                    break;
                 case "--include-edge-federation":
                     includeEdgeFederation = true;
                     break;
@@ -115,6 +120,12 @@ internal sealed record AppHostOptions(
         if ((includeProdStandby || includeProdPairing) && (environment != "PROD" || suppliedOptions.Count != 5))
         {
             throw new ArgumentException("Use --include-prod-standby or --include-prod-pairing alone for a dedicated intelliman PROD export in westus2.");
+        }
+
+        if (includeTestIssuer && (exportDirectory is null || environment != "TEST" || prefix != "intelliman"
+            || location != "westus2" || suppliedOptions.Count != 5))
+        {
+            throw new ArgumentException("Use --include-test-issuer alone for a dedicated intelliman TEST export in westus2.");
         }
 
         if (includeEdgeFederation && (exportDirectory is null || environment != "TEST" || prefix != "intelliman"
@@ -196,7 +207,7 @@ internal sealed record AppHostOptions(
         }
 
         string destination = Path.GetFullPath(exportDirectory);
-        if (includeDirectWorker || includeDirectState || includeEdgeIdentities || includeDirectAccess || includeEdgeFederation || includeProdHosting)
+        if (includeDirectWorker || includeDirectState || includeEdgeIdentities || includeDirectAccess || includeEdgeFederation || includeProdHosting || includeTestIssuer)
         {
             if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
             {
@@ -207,6 +218,7 @@ internal sealed record AppHostOptions(
             "intelliman-state.bicep", "intelliman-state.json", "intelliman-edge-identities.bicep",
             "intelliman-edge-identities.json", "intelliman-direct-access.bicep", "intelliman-direct-access.json",
             "intelliman-edge-federation.bicep", "intelliman-edge-federation.json",
+            "intelliman-test-issuer.bicep", "intelliman-test-issuer.json",
             "intelliman-prod-hosting.bicep", "intelliman-prod-hosting.json" }.Any(name => File.Exists(Path.Combine(destination, name))))
         {
             throw new ArgumentException("Keep existing Direct export artifacts isolated.");
@@ -238,7 +250,7 @@ internal sealed record AppHostOptions(
 
         return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting,
             includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker, includeEdgeIdentities, includeDirectAccess,
-            includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing);
+            includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing, includeTestIssuer);
     }
 
     private static string ReadValue(string[] arguments, ref int index)
