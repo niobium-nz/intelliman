@@ -252,6 +252,8 @@ This rehearsal adds no operator route, file reader or secret writer. Live use st
 
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds two manual operations to the [TEST services workflow](../../.github/workflows/azure-test-services.yml). Both use the reviewed Server release and the compiled TEST worker model. Use protected main and leave the queue run blank. Keep Edge publishers paused. Neither operation starts a session or publishes a command.
 
+During the temporary direct-push workflow, the repository owner can supply `test_candidate_sha` equal to the current full `main` SHA for TEST release, resolver and standby checks and the two changes that keep the sender at zero. The first dispatch still runs the existing image and Azure checks. The write helper independently verifies the owner dispatch and current SHA; this path cannot start an operator, enable a worker, or create the PROD candidate. Leave the field blank on protected main.
+
 **Before installation** run `inspect-standby`. With no deployment history it checks the original resolver, both queues and both previous consumers. `NOT INSTALLED` confirms the old state only. The check accepts attached or detached ingress and requires zero replicas. It needs no destination addresses or operator keys. Deployment history alone cannot resolve an interrupted request.
 
 **Prepare the TEST environment** only for an authorized cutover. Verify the exact private inputs offline and confirm the member list, posting rights, intended destinations and administrator control privately. Use nonidentifying aliases. The following settings belong only in the protected GitHub `test` environment.

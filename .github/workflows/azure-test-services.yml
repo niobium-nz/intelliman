@@ -57,6 +57,11 @@ on:
           - cancel-offline-worker
           - restore-offline-worker
         default: validate
+      test_candidate_sha:
+        description: Exact main SHA for owner-dispatched TEST standby checks during temporary direct pushes
+        required: false
+        default: ''
+        type: string
       queue_run:
         description: Public UUID for approval checks, retirement and worker operations. Leave blank for preparation or observer-only stop, restoration or start.
         required: false
@@ -75,7 +80,12 @@ env:
 jobs:
   export:
     name: Compile AppHost TEST templates
-    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      ((github.ref_protected && inputs.test_candidate_sha == '') ||
+       (github.run_attempt == '1' && github.actor == github.repository_owner &&
+        inputs.test_candidate_sha == github.sha &&
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 15
@@ -153,7 +163,11 @@ jobs:
     name: Inspect the published TEST image without Azure access
     if: >-
       (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) &&
-      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      ((github.ref_protected && inputs.test_candidate_sha == '') ||
+       (github.run_attempt == '1' && github.actor == github.repository_owner &&
+        inputs.test_candidate_sha == github.sha &&
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -213,7 +227,11 @@ jobs:
       evidence: ${{ steps.services.outputs.evidence }}
     if: >-
       ${{ !cancelled() && needs.export.result == 'success' &&
-      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      ((github.ref_protected && inputs.test_candidate_sha == '') ||
+       (github.run_attempt == '1' && github.actor == github.repository_owner &&
+        inputs.test_candidate_sha == github.sha &&
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation))) &&
       (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) && needs.release.result == 'success') ||
        (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
@@ -222,6 +240,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -276,6 +295,7 @@ jobs:
           EDGE_FEDERATION: ${{ inputs.operation == 'detach-resolver' && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'detach-resolver' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation == 'detach-resolver' && github.token || '' }}
+          TEST_CANDIDATE_SHA: ${{ inputs.test_candidate_sha }}
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_resolver.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -295,6 +315,7 @@ jobs:
           EDGE_FEDERATION: ${{ inputs.operation == 'install-standby' && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'install-standby' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation == 'install-standby' && github.token || '' }}
+          TEST_CANDIDATE_SHA: ${{ inputs.test_candidate_sha }}
           DIRECT_DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_DESTINATION_GROUPS || '' }}
           DIRECT_GUARD_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_GUARD_KEY || '' }}
           DIRECT_OPERATOR_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_OPERATOR_KEY || '' }}
@@ -358,7 +379,7 @@ jobs:
     name: Package the inspected image for PROD standby without Azure access
     needs: [export, release, services]
     if: >-
-      success() && inputs.operation == 'inspect-release' && github.run_attempt == '1' &&
+      success() && inputs.operation == 'inspect-release' && inputs.test_candidate_sha == '' && github.run_attempt == '1' &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 12

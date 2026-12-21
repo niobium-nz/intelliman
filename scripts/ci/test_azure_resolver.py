@@ -27,6 +27,9 @@ class ResolverTests(unittest.TestCase):
                              GITHUB_REPOSITORY="niobium-nz/intelliman", GITHUB_SHA="a"*40)
         enter(patch.dict(os.environ, self.settings))
         self.main = {"protected": True, "commit": {"sha": self.settings["GITHUB_SHA"]}}
+        self.run = dict(id=123, head_sha=self.settings["GITHUB_SHA"], head_branch="main",
+                        event="workflow_dispatch", run_attempt=1, path=".github/workflows/azure-test-services.yml",
+                        actor=dict(login="niobium-nz"), status="in_progress")
         self.issues = {str(n): dict(number=n, state="closed", state_reason="completed") for n in (12, 13)}
         self.cli = enter(patch.object(subprocess, "run", side_effect=self.github))
         self.scope = enter(patch.object(host, "checked_scope", return_value=fixture.SCOPE))
@@ -61,6 +64,8 @@ class ResolverTests(unittest.TestCase):
         prefix = "repos/niobium-nz/intelliman/"
         if cmd[2] == prefix+"branches/main":
             return subprocess.CompletedProcess(cmd, 0, json.dumps(self.main))
+        if cmd[2] == prefix+"actions/runs/123":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.run))
         self.assertIn(cmd[2], [prefix+"issues/12", prefix+"issues/13"])
         return subprocess.CompletedProcess(cmd, 0, json.dumps(self.issues[cmd[2].split("/")[-1]]))
 
@@ -162,6 +167,39 @@ class ResolverTests(unittest.TestCase):
             for change in ({"state": "open"}, {"state_reason": "not_planned"}, {"pull_request": {}}):
                 with patch.dict(row, change), self.assertRaises(RuntimeError):
                     self.invoke()
+        self.plan.assert_not_called()
+        self.submit.assert_not_called()
+
+    def temporary(self):
+        self.main["protected"] = False
+        return dict(TEST_CANDIDATE_SHA=self.settings["GITHUB_SHA"], GITHUB_REF_PROTECTED="false",
+                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_ACTOR="niobium-nz",
+                    GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
+
+    def test_exact_owner_dispatch_can_detach_for_test_standby(self):
+        self.invoke(**self.temporary())
+        self.submit.assert_called_once()
+        repo = "repos/niobium-nz/intelliman/"
+        calls = [call.args[0][2] for call in self.cli.mock_calls]
+        self.assertEqual(calls.count(repo+"actions/runs/123"), 2)
+        self.assertEqual(calls.count(repo+"branches/main"), 2)
+
+    def test_exact_owner_dispatch_rejects_mismatched_context(self):
+        ok = self.temporary()
+        for key, value in dict(TEST_CANDIDATE_SHA="b"*40, GITHUB_ACTOR="someone-else",
+                               GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="2", GITHUB_RUN_ID="abc").items():
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                self.invoke(**(ok | {key: value}))
+        with patch.dict(os.environ, ok | {"OPERATION": "enable-worker-mode"}), self.assertRaises(RuntimeError):
+            resolver.release_gate("private-token")
+        for mismatch in (dict(status="completed"), dict(event="push"), dict(run_attempt=2),
+                         dict(actor={"login": "someone-else"}), dict(head_sha="b"*40),
+                         dict(path=".github/workflows/azure-prod-standby.yml")):
+            with self.subTest(mismatch=mismatch), patch.dict(self.run, mismatch), self.assertRaises(RuntimeError):
+                self.invoke(**ok)
+        self.main["commit"]["sha"] = "b"*40
+        with self.assertRaises(RuntimeError):
+            self.invoke(**ok)
         self.plan.assert_not_called()
         self.submit.assert_not_called()
 
