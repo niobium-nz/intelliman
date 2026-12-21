@@ -238,6 +238,7 @@ internal sealed record AppHostOptions(
 
         if (!includeTestSender && (File.Exists(Path.Combine(destination, "intelliman-sender.bicep"))
             || File.Exists(Path.Combine(destination, "sender.cjs"))
+            || File.Exists(Path.Combine(destination, "sender-selection-transfer.cjs"))
             || File.Exists(Path.Combine(destination, "sender-trial.cjs"))
             || File.Exists(Path.Combine(destination, "sender-consent.cjs"))
             || File.Exists(Path.Combine(destination, "sender-direct.cjs"))

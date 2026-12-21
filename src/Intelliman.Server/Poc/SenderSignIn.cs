@@ -48,6 +48,11 @@ internal static class SenderSignIn
         builder.Logging.AddFilter("Microsoft.IdentityModel", LogLevel.None);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         bool choose = settings.GetValue<bool>("ChooseDestination");
+        bool transfer = settings.GetValue<bool>("SelectionTransfer");
+        if (transfer && choose)
+        {
+            throw new InvalidOperationException("A private transfer must use the original TEST selection.");
+        }
         if (settings.GetValue<bool>("DeliveryTrial"))
         {
             throw new InvalidOperationException("The original TEST delivery trial has ended.");
@@ -56,13 +61,13 @@ internal static class SenderSignIn
         Guid? queueRun = null;
         if (settings["QueueTrialRunId"] is string value)
         {
-            if (delivery || choose || !Guid.TryParseExact(value, "D", out Guid run) || run == Guid.Empty || run.ToString("D") != value)
+            if (delivery || choose || transfer || !Guid.TryParseExact(value, "D", out Guid run) || run == Guid.Empty || run.ToString("D") != value)
             {
                 throw new InvalidOperationException("Queue consent requires one isolated TEST run.");
             }
             queueRun = run;
         }
-        if (delivery && choose)
+        if (delivery && (choose || transfer))
         {
             throw new InvalidOperationException("A TEST delivery must use the previously saved destination.");
         }
@@ -71,12 +76,12 @@ internal static class SenderSignIn
             builder.Services.AddWahaSender(key!);
         }
         bool trial = delivery || queueRun.HasValue;
-        builder.Services.AddSingleton(new Access(host, key!, choose, trial, queueRun));
+        builder.Services.AddSingleton(new Access(host, key!, choose, trial, queueRun, transfer));
         if (trial)
         {
             builder.Services.AddTrialClient();
         }
-        if (choose)
+        if (choose || transfer)
         {
             builder.Services.AddDestinationClient();
         }
@@ -146,7 +151,7 @@ internal static class SenderSignIn
                     {
                         grant.AddClaim(new Claim("trial", Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
                     }
-                    if (choose)
+                    if (choose || transfer)
                     {
                         grant.AddClaim(new Claim("choose", Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
                     }
@@ -205,7 +210,7 @@ internal static class SenderSignIn
         app.UseAuthentication();
         app.MapGet("/operator/login", () => Results.Challenge(new AuthenticationProperties { RedirectUri = Sender }, [Login]));
         app.MapGet(Sender, (HttpContext context) => !Authorized(context) ? Results.StatusCode(403)
-            : access.Trial ? TrialPage.Display(context, access.QueueRun) : SenderPage.Display(context, access.Choose));
+            : access.Trial ? TrialPage.Display(context, access.QueueRun) : SenderPage.Display(context, access.Choose, access.Transfer));
         if (access.Trial)
         {
             app.MapDeliveryTrial(Sender, access.Host, access.Key, Authorized, access.QueueRun);
@@ -215,12 +220,19 @@ internal static class SenderSignIn
             app.MapDestinationChoice(Sender, access.Host, access.Key, Authorized);
         }
 
+        if (access.Transfer)
+        {
+            app.MapGet(Sender + "/selection", (HttpContext context) => !Authorized(context)
+                ? Results.StatusCode(403) : SelectionTransferPage.Display(context, Sender));
+            app.MapDestinationTransfer(Sender, access.Host, access.Key, Authorized);
+        }
+
         foreach (string operation in new[] { "status", "qr" })
         {
             app.MapGet($"{Sender}/{operation}", async (HttpContext context,
                 [FromKeyedServices("poc-waha")] HttpClient client, CancellationToken token) =>
             {
-                if ((access.Trial && operation == "qr") || !Authorized(context)
+                if (((access.Trial || access.Transfer) && operation == "qr") || !Authorized(context)
                     || context.Request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);
@@ -254,12 +266,13 @@ internal static class SenderSignIn
         request.ClientAssertion = assertion.Token;
     }
 
-    private sealed class Access(string host, string key, bool choose, bool trial, Guid? queueRun)
+    private sealed class Access(string host, string key, bool choose, bool trial, Guid? queueRun, bool transfer)
     {
         public string Host { get; } = host;
         public string Key { get; } = key;
         public bool Choose { get; } = choose;
         public bool Trial { get; } = trial;
         public Guid? QueueRun { get; } = queueRun;
+        public bool Transfer { get; } = transfer;
     }
 }

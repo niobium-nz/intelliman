@@ -112,6 +112,7 @@ public sealed class SenderSignInTests
     [TestMethod]
     [DataRow("valid")]
     [DataRow("choose")]
+    [DataRow("selection")]
     [DataRow("delivery")]
     [DataRow("queue")]
     [DataRow("user")]
@@ -132,17 +133,19 @@ public sealed class SenderSignInTests
         OperatorProbeTests.Handler sidecar = new(Key) { Status = "SCAN_QR_CODE" };
         Dictionary<string, string?> settings = Settings();
         settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
+        settings[Section + "SelectionTransfer"] = (scenario == "selection").ToString();
         settings[Section + "AdapterTrial"] = (scenario == "delivery").ToString();
         Guid? queueRun = scenario == "queue" ? Guid.NewGuid() : null;
         if (queueRun.HasValue) settings[Section + "QueueTrialRunId"] = queueRun.Value.ToString("D");
         await using ScaffoldServerFactory factory = new("Production", settings);
         DestinationFixture inventory = new(Key);
+        SelectionTransferFixture transfer = new(Key);
         DeliveryFixture delivery = new(Key, queueRun);
         TrialClock clock = new();
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
-            services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(inventory));
+            services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(scenario == "selection" ? transfer : inventory));
             services.AddKeyedSingleton("poc-trial", (_, _) => new HttpClient(delivery));
             if (scenario == "delivery")
             {
@@ -178,7 +181,7 @@ public sealed class SenderSignInTests
         };
         using HttpResponseMessage callback = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(scenario is "state" or "assertion" ? 0 : 1, provider.Redemptions);
-        if (scenario is not ("valid" or "choose" or "delivery" or "queue"))
+        if (scenario is not ("valid" or "choose" or "selection" or "delivery" or "queue"))
         {
             Assert.AreEqual(HttpStatusCode.Forbidden, callback.StatusCode);
             Assert.AreEqual("", await callback.Content.ReadAsStringAsync());
@@ -241,13 +244,27 @@ public sealed class SenderSignInTests
         browser.DefaultRequestHeaders.Add(Operation, "qr");
         using HttpResponseMessage qr = await browser.GetAsync(Sender + "/qr");
         Assert.IsTrue(qr.Headers.CacheControl!.NoStore);
-        CollectionAssert.AreEqual(sidecar.Image, await qr.Content.ReadAsByteArrayAsync());
-        Assert.AreEqual(1, sidecar.Images);
+        if (scenario == "selection")
+        {
+            Assert.AreEqual(HttpStatusCode.Forbidden, qr.StatusCode);
+            Assert.AreEqual(0, sidecar.Images);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync(Sender + "/groups")).StatusCode);
+        }
+        else
+        {
+            CollectionAssert.AreEqual(sidecar.Image, await qr.Content.ReadAsByteArrayAsync());
+            Assert.AreEqual(1, sidecar.Images);
+        }
+
         browser.DefaultRequestHeaders.Remove(Operation);
         if (scenario == "choose")
         {
             sidecar.Status = "WORKING";
             await inventory.ExerciseAsync(browser, outsider);
+        }
+        else if (scenario == "selection")
+        {
+            await transfer.CheckAsync(browser, outsider);
         }
         else
         {
@@ -276,6 +293,9 @@ public sealed class SenderSignInTests
     [DataRow("ChooseDestination", "AdapterTrial")]
     [DataRow("ChooseDestination", "QueueTrialRunId")]
     [DataRow("AdapterTrial", "QueueTrialRunId")]
+    [DataRow("ChooseDestination", "SelectionTransfer")]
+    [DataRow("AdapterTrial", "SelectionTransfer")]
+    [DataRow("SelectionTransfer", "QueueTrialRunId")]
     public async Task RejectCombiningTrialModesAsync(string first, string second)
     {
         Dictionary<string, string?> settings = Settings();

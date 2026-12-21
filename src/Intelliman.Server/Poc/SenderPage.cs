@@ -4,8 +4,9 @@ namespace Intelliman.Server.Poc;
 
 internal static class SenderPage
 {
-    public static IResult Display(HttpContext context, bool choose)
+    public static IResult Display(HttpContext context, bool choose, bool transfer)
     {
+        string transferLink = transfer ? """<p><a href="/operator/whatsapp/sender/selection">Transfer the original TEST destination</a></p>""" : "";
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
         context.Response.Headers.ContentSecurityPolicy = $"default-src 'none'; connect-src 'self'; img-src blob:; " +
             $"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -39,6 +40,7 @@ internal static class SenderPage
               <img hidden alt="Scan with the Sender A phone in WhatsApp Linked devices">
               <button hidden type="button">Show pairing code</button>
               <a hidden href="/operator/login">Sign in again</a>
+              {{transferLink}}
               <button hidden type="button" id="list">Load TEST groups</button>
               <section hidden id="chooser">
                 <label>Find a group<input type="search" autocomplete="off" id="filter"></label>
@@ -86,6 +88,7 @@ internal static class SenderPage
                     return;
                   }
                   if (status === 'SCAN_QR_CODE') {
+                    if ({{(transfer ? "true" : "false")}}) throw Error();
                     if (Date.now() >= until) {
                       hide();
                       message.textContent = 'Have the Sender A phone ready. Open WhatsApp, then Linked devices and Link a device.';

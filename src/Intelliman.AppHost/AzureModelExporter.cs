@@ -99,6 +99,21 @@ internal static class AzureModelExporter
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-adapter.cjs"),
                 common + await adapter.ReadToEndAsync() + "\nconst queueAccess = adapterTrial;\n" + supervisor);
             await SenderQueueExport.WriteAsync(options.ExportDirectory!, common, supervisor);
+            using StreamReader selection = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("direct-selection.cjs")!);
+            using StreamReader transfer = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-selection-transfer.cjs")!);
+            string selectionHost = $$$"""
+                const selectionModule = {exports:{}};
+                (module => {
+                {{{await selection.ReadToEndAsync()}}}
+                })(selectionModule);
+                const transferModule = {exports:{}};
+                ((module, require) => {
+                {{{await transfer.ReadToEndAsync()}}}
+                })(transferModule, id => id === '../direct/selection.cjs' ? selectionModule.exports : require(id));
+                const queueAccess = transferModule.exports;
+                """;
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-selection-transfer.cjs"),
+                common + selectionHost + "\n" + supervisor);
         }
 
         if (options.IncludeTestFiles)
