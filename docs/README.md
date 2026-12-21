@@ -14,6 +14,8 @@ The [eight bounded checks](evidence/core-poc.md) include [queue delivery from ze
 
 ## Implemented scaffold
 
+The [Mac project handoff](mac-project-handoff.md) records the unfinished TEST sender transfer, local test results and remaining MVP acceptance checks.
+
 - [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.
 - [AppHost](development/apphost.md): independent local processes and local-only Basic/Storage resource export.
 - [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
