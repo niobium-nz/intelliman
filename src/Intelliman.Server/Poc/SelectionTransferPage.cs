@@ -39,7 +39,9 @@ internal static class SelectionTransferPage
               }
               async function call(op, value) {
                 const response = await fetch('{{sender}}/' + op, {
+                  // Preserve the browser Origin for this same-origin POST without sending the operator URL.
                   method:'POST', body:JSON.stringify(JSON.parse(value)), mode:'same-origin', redirect:'error',
+                  referrerPolicy:'strict-origin',
                   cache:'no-store', headers:{'Content-Type':'application/json','X-Intelliman-Operation':op},
                   signal:AbortSignal.timeout(21000)
                 });
