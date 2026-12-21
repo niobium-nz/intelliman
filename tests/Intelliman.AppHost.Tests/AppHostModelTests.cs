@@ -202,11 +202,12 @@ public sealed class AppHostModelTests
                 "activeRevisionsMode: 'Single'", "allowInsecure: false", "targetPort: 8080",
                 "minReplicas: 0", "maxReplicas: 1", "name: 'dispatcher'", "name: 'supervisor'",
                 "name: 'Intelliman__SenderSignIn__Enabled'", "mountPath: '/mnt/sender'",
-                "param mode string = 'observer'", "image: queue ? queueServer", "ingress: direct ? null", "dapr: direct ?",
+                "param mode string = 'observer'", "image: selection ? selectionServer : (queue ? queueServer", "ingress: direct ? null", "dapr: direct ?",
                 "rules: direct ?", "queueName: 'dispatchpostcommand'", "name: 'INTELLIMAN_QUEUE_RUN'",
                 "Intelliman__SenderSignIn__QueueTrialRunId", "Intelliman__DirectProbe__RunId",
                 "Intelliman__DirectProbe__Key", "deliveryTrial ? trialServer : server",
-                "deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'",
+                "deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : (selection ? 'Intelliman__SenderSignIn__SelectionTransfer' : 'Intelliman__SenderSignIn__ChooseDestination')",
+                "loadTextContent('sender-selection-transfer.cjs')", "var selection = mode == 'selection'",
                 "loadTextContent('sender-adapter.cjs')", "adapter ? adapterServer", "adapter ? adapterScript",
                 "adapter ? 'Intelliman__SenderSignIn__AdapterTrial'", "deliveryTrial ? trialScript : script", "loadTextContent('sender-trial.cjs')"
             })
@@ -246,6 +247,11 @@ public sealed class AppHostModelTests
             StringAssert.Contains(trial, "files.mkdir(reservation");
             Assert.IsFalse(Regex.IsMatch(trial, "/participants|/join|/leave|console\\."));
             Assert.IsFalse(Regex.IsMatch(script, "sendText|sendImage|/participants|/join|/leave|console\\."));
+            string transfer = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-selection-transfer.cjs"));
+            StringAssert.Contains(transfer, "const queueAccess = transferModule.exports");
+            StringAssert.Contains(transfer, "'/api/intelliman/selection-preview'");
+            StringAssert.Contains(transfer, "'/api/intelliman/selection-release'");
+            Assert.IsFalse(Regex.IsMatch(transfer, "sendText|sendImage|/participants|/join|/leave|console\\."));
             string consent = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-consent.cjs"));
             StringAssert.Contains(consent, "directConsent.createConsent(");
             Assert.IsFalse(Regex.IsMatch(consent, "sendText|sendImage|directAttempt|const queueConsumer|console\\."));
