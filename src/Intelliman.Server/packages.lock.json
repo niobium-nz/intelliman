@@ -51,9 +51,9 @@
       },
       "Niobium.File.Blob": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "De1YdoYZNrT+nbEtSC/O9Pd4xRyzSqh05AkuqkozvGG5fvqv1aOi3RNSJHWoMmfuE9TnfgRHWRs3ePWlvE6gog==",
+        "requested": "[5.0.106, )",
+        "resolved": "5.0.106",
+        "contentHash": "O69qFHQ8e2GOoouLsfOGHCfSal4TUwV5RBW3R9xEu3L6bZCd4Q563avup/sHLzEyb5QDOrcjBL39aeAn9CCGNw==",
         "dependencies": {
           "Azure.Identity": "1.21.0",
           "Azure.Storage.Blobs": "12.29.2",

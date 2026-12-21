@@ -44,6 +44,7 @@ internal static class DirectComposition
         services.Configure<StorageBlobOptions>(o => o.FullyQualifiedDomainName = blob);
         if (profile.Role == HostRole.Dispatcher)
         {
+            services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
             services.AddSingleton(new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "",
                 root.GetSection("Destinations").GetChildren().Select(d =>
                     KeyValuePair.Create(d.Key, d["GroupId"] ?? ""))));
