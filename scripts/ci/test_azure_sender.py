@@ -159,6 +159,7 @@ class SenderTests(unittest.TestCase):
     def setup_refresh(self, count=0):
         template = json.dumps({"variables": {"script": "script", "trialScript": "trial",
                                              "adapterScript": "adapter", "adapterServer": sender.ADAPTER_SERVER,
+                                             "selectionScript": "selection",
                                              "consentScript": "consent", "queueServer": sender.QUEUE_SERVER,
                                              "trialServer": sender.TRIAL_SERVER, "server": sender.SERVER}}).encode()
         (self.directory/"intelliman-sender.json").write_bytes(template)
@@ -254,6 +255,61 @@ class SenderTests(unittest.TestCase):
             self.data["properties"]["template"]["containers"][0]["image"] = sender.SERVER
             self.assertRaisesRegex(RuntimeError, "Unexpected Dispatcher", sender.run, "retire-trial-sender", self.directory)
         self.submit.assert_not_called()
+        self.assertFalse(self.requests or self.commands)
+
+    def selection_state(self, count=0):
+        self.setup_refresh(count)
+        self.data["properties"]["template"]["containers"][1]["args"][1] = "script"
+        self.enterContext(patch.object(sender, "SELECTION_SCRIPT", hashlib.sha256(b"selection").hexdigest()))
+        def revisions(path):
+            rev = self.data["properties"]["latestReadyRevisionName"]
+            base = SCOPE + sender.RESOURCE + "/revisions/" + rev
+            if path.endswith("/replicas"):
+                return [{"name": rev+"-one", "id": base+"/replicas/"+rev+"-one"}] if count else []
+            return [{"name": rev, "id": base, "properties": {"active": True, "replicas": count}}]
+        self.enterContext(patch.object(host, "get_list", side_effect=revisions))
+        def update(scope, before, patch):
+            self.assertEqual(scope, SCOPE)
+            self.assertEqual(set(patch), {"template"})
+            self.assertEqual(set(patch["template"]), {"containers"})
+            props = self.data["properties"]
+            props["template"]["containers"] = patch["template"]["containers"]
+            name = props["latestReadyRevisionName"] + "-next"
+            props.update(latestRevisionName=name, latestReadyRevisionName=name)
+        return self.enterContext(patch.object(sender, "patch_app", side_effect=update))
+
+    def test_selection_transitions_only_update_containers_and_never_open_operator(self):
+        submit = self.selection_state()
+        with patch.dict(os.environ, CHECKED_IMAGE=sender.selection_image()):
+            sender.run("prepare-selection-sender", self.directory)
+        server, supervisor = self.data["properties"]["template"]["containers"]
+        self.assertEqual(server["image"], sender.selection_image())
+        self.assertEqual(supervisor["args"][1], "selection")
+        self.assertTrue(any(e["name"].endswith("__SelectionTransfer") for e in server["env"]))
+        self.assertFalse(any(e["name"].endswith("__ChooseDestination") for e in server["env"]))
+        with patch.dict(os.environ, WEB_CLIENT=CLIENT, DEPLOYMENT_CLIENT=DEPLOYER):
+            sender.run("check-selection-sender", self.directory)
+        submit.assert_called_once()
+        with patch.dict(os.environ, WEB_CLIENT=CLIENT, DEPLOYMENT_CLIENT=DEPLOYER):
+            sender.run("retire-selection-sender", self.directory)
+        self.assertEqual(submit.call_count, 2)
+        self.assertEqual(self.data["properties"]["template"]["containers"][0]["image"], sender.SERVER)
+        self.assertFalse(self.requests or self.commands)
+
+    def test_selection_transition_refuses_unverified_image_or_nonzero_sender(self):
+        submit = self.selection_state(count=1)
+        with patch.dict(os.environ, CHECKED_IMAGE=sender.selection_image()):
+            self.assertRaisesRegex(RuntimeError, "Sender is active", sender.run,
+                                  "prepare-selection-sender", self.directory)
+        submit.assert_not_called()
+        self.assertFalse(self.requests or self.commands)
+
+    def test_selection_transition_checks_the_exact_image_in_the_run(self):
+        submit = self.selection_state()
+        with patch.dict(os.environ, CHECKED_IMAGE="other"):
+            self.assertRaisesRegex(RuntimeError, "selection image was not verified", sender.run,
+                                  "prepare-selection-sender", self.directory)
+        submit.assert_not_called()
         self.assertFalse(self.requests or self.commands)
 
     def test_trial_refuses_active_sender_and_wrong_direction(self):

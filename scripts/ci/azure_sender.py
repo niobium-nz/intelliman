@@ -16,7 +16,9 @@ from uuid import UUID, uuid4
 import azure_test as host
 from azure_test import require
 
-TEMPLATE = ("sender", "d8625373ed8e2c627f5aba3c20a61abde0e4035b9c7bf40b62122bcd226b7c0b")
+TEMPLATE = ("sender", "1c9a1bc1f0f7f27a249e43e2d39ee3050a1bca777f0d60bd7ad92c05550a347e")
+SELECTION_SCRIPT = "c0cf5bdc8df36a11f6eda35af0b43038fd0dca82f6c8e9831687437d198195c6"
+SELECTION_OPERATIONS = ("prepare-selection-sender", "check-selection-sender", "retire-selection-sender")
 SCRIPT = "794267d16749574578a8d2f7a4fe8ff5647a7e423682ed2e681ddc14a4ddaf51"
 ADAPTER_SCRIPT = "c2be2ac368a22eaa80a68329f90b94fafb4803b3ef5d859de80214d880027353"
 ADAPTER_SERVER = "docker.io/niobiumnz/intelliman@sha256:86f1c1887234d00dd6ab18b5becff79272e93a3224194eba9ed6945845501985"
@@ -40,6 +42,12 @@ MOUNT = host.ENVIRONMENT + "/storages/im102-sender"
 IDENTITY = host.hosting_ids("Dispatcher")[2]
 PURPOSE = "intelliman-im102-sender"
 STORAGE_API = "2024-01-01"
+
+
+def selection_image():
+    value = json.loads(Path(__file__).with_name("direct-release.json").read_bytes())["image"]
+    require(re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", value), "Missing TEST release.")
+    return value
 
 
 def identifier(value):
@@ -161,6 +169,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
             and supervisor["args"][0] == "--eval", "Unexpected WAHA supervisor.")
     revision = hashlib.sha256(supervisor["args"][1].encode()).hexdigest()
     require(revision in (allowed_scripts or (SCRIPT,)), "Unexpected WAHA supervisor script.")
+    selection = revision == SELECTION_SCRIPT
     adapter = revision == ADAPTER_SCRIPT
     trial = revision in (TRIAL_SCRIPT, LEGACY_TRIAL_SCRIPT)
     direct = revision == DIRECT_SCRIPT
@@ -179,6 +188,8 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
               prefix+"TenantId": os.environ["EXPECTED_TENANT"], prefix+"ManagedIdentityClientId": identity}
     if consent:
         values[prefix+"QueueTrialRunId"] = run_id
+    elif selection:
+        values[prefix+"SelectionTransfer"] = "true"
     elif adapter:
         values[prefix+"AdapterTrial"] = "true"
     else:
@@ -188,7 +199,7 @@ def check_app(item, scope, domain, identity, *, allowed_scripts=None, expected_r
         values = {"Intelliman__Environment": "TEST", "Intelliman__Role": "Dispatcher",
                   "Intelliman__DirectProbe__RunId": run_id}
         refs = {"Intelliman__DirectProbe__Key": "observer"}
-    image = (QUEUE_SERVER if consent or direct else
+    image = (selection_image() if selection else QUEUE_SERVER if consent or direct else
              ADAPTER_SERVER if adapter else TRIAL_SERVER if trial else SERVER)
     require(server["name"] == "dispatcher" and server["image"] == image
             and not server.get("command")
@@ -336,6 +347,7 @@ def transitions():
     delivery = (TRIAL_SCRIPT, "trialScript", "trialServer", "DeliveryTrial")
     adapter = (ADAPTER_SCRIPT, "adapterScript", "adapterServer", "AdapterTrial")
     approval = (CONSENT_SCRIPT, "consentScript", "queueServer", "QueueTrialRunId")
+    selection = (SELECTION_SCRIPT, "selectionScript", None, "SelectionTransfer")
     return {
         "refresh-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", observer),
         "trial-sender": ((PREVIOUS_SCRIPT,), "ChooseDestination", delivery),
@@ -344,6 +356,8 @@ def transitions():
         "retire-adapter-sender": ((ADAPTER_SCRIPT,), "AdapterTrial", observer),
         "prepare-queue-sender": ((SCRIPT,), "ChooseDestination", approval),
         "retire-queue-sender": ((CONSENT_SCRIPT,), "QueueTrialRunId", observer),
+        "prepare-selection-sender": ((SCRIPT,), "ChooseDestination", selection),
+        "retire-selection-sender": ((SELECTION_SCRIPT,), "SelectionTransfer", observer),
     }
 
 
@@ -359,7 +373,12 @@ def refresh(scope, domain, identity, directory, operation, run_id=None):
     containers = item["properties"]["template"]["containers"]
     server, supervisor = sorted(containers, key=lambda c: c["name"])
     supervisor["args"][1] = script
-    server["image"] = variables[image_name]
+    if target == SELECTION_SCRIPT:
+        image = selection_image()
+        require(os.environ.get("CHECKED_IMAGE") == image, "The selection image was not verified for this run.")
+        server["image"] = image
+    else:
+        server["image"] = variables[image_name]
     prefix = "Intelliman__SenderSignIn__"
     mode, = [e for e in server["env"] if e["name"] == prefix+before]
     mode["name"] = prefix+after
@@ -389,7 +408,7 @@ def refresh(scope, domain, identity, directory, operation, run_id=None):
 
 def run(operation, directory):
     updates = transitions()
-    require(operation in ("validate-sender", "provision-sender", "check-sender", "check-queue-sender", *updates)
+    require(operation in ("validate-sender", "provision-sender", "check-sender", "check-queue-sender", *SELECTION_OPERATIONS, *updates)
             and os.environ["ATTEMPT"] == "1",
             "Expected a fresh TEST sender operation.")
     run_id = os.environ.get("QUEUE_RUN", "")
@@ -413,11 +432,17 @@ def run(operation, directory):
     if operation in updates:
         check_storage(scope)
         run_id = refresh(scope, domain, identity, directory, operation, run_id)
-    elif operation not in ("check-sender", "check-queue-sender"):
+    elif operation not in ("check-sender", "check-queue-sender", "check-selection-sender"):
         vacant(scope)
         deploy(directory, scope, validate, client, user)
     if not validate:
         check_storage(scope)
+        if operation in SELECTION_OPERATIONS:
+            expected = SCRIPT if operation == "retire-selection-sender" else SELECTION_SCRIPT
+            _, count = replica_state(scope, domain, identity, allowed_scripts=(expected,))
+            require(count == 0, "The TEST sender is not at zero. Close the operator page before proceeding.")
+            print("PASS — TEST sender selection revision verified at zero. No operator page opened or messages sent.")
+            return
         item = host.read_resource(scope + RESOURCE, host.APP_VERSION)
         consent = operation in ("prepare-queue-sender", "check-queue-sender")
         if operation in updates:

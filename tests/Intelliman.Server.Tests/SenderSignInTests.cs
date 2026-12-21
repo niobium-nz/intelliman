@@ -261,9 +261,15 @@ public sealed class SenderSignInTests
         {
             sidecar.Status = "WORKING";
             await inventory.ExerciseAsync(browser, outsider);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync(Sender + "/selection")).StatusCode);
         }
         else if (scenario == "selection")
         {
+            StringAssert.Contains(html, Sender + "/selection");
+            using HttpResponseMessage transferPage = await browser.GetAsync(Sender + "/selection");
+            Assert.AreEqual(HttpStatusCode.OK, transferPage.StatusCode);
+            Assert.IsTrue(transferPage.Headers.CacheControl!.NoStore);
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await outsider.GetAsync(Sender + "/selection")).StatusCode);
             await transfer.CheckAsync(browser, outsider);
         }
         else

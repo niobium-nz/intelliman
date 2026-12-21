@@ -41,6 +41,9 @@ on:
           - retire-trial-sender
           - prepare-adapter-sender
           - retire-adapter-sender
+          - prepare-selection-sender
+          - check-selection-sender
+          - retire-selection-sender
           - check-sender
           - prepare-queue-sender
           - check-queue-sender
@@ -85,7 +88,7 @@ jobs:
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation)))
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 15
@@ -162,12 +165,12 @@ jobs:
   release:
     name: Inspect the published TEST image without Azure access
     if: >-
-      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) &&
+      (inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || inputs.operation == 'prepare-selection-sender' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) &&
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation)))
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -188,7 +191,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$QUEUE_RUN"
-          if [[ "$OPERATION" == inspect-release || "$OPERATION" == install-standby || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
+          if [[ "$OPERATION" == inspect-release || "$OPERATION" == install-standby || "$OPERATION" == prepare-selection-sender || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs" \
               -f event=push -f branch=main -f head_sha="$GITHUB_SHA" |
               jq -e --arg sha "$GITHUB_SHA" '
@@ -231,9 +234,9 @@ jobs:
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby"]'), inputs.operation))) &&
-      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) && needs.release.result == 'success') ||
-       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') && needs.release.result == 'skipped')) }}
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation))) &&
+      (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || inputs.operation == 'prepare-selection-sender' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) && needs.release.result == 'success') ||
+       (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && inputs.operation != 'prepare-selection-sender' && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 40
@@ -271,6 +274,7 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           QUEUE_RUN: ${{ inputs.queue_run }}
           ATTEMPT: ${{ github.run_attempt }}
+          CHECKED_IMAGE: ${{ needs.release.outputs.image }}
           CLIENT_PRESENT: ${{ secrets.AZURE_OPERATOR_CLIENT_ID != '' }}
           WEB_CLIENT: ${{ inputs.operation != 'validate-sender' && secrets.AZURE_OPERATOR_CLIENT_ID || '' }}
           DEPLOYMENT_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}

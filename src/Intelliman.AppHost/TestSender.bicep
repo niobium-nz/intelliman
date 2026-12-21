@@ -6,9 +6,14 @@ param clientId string
 @secure()
 param wahaKey string
 
-@allowed(['observer', 'delivery', 'adapter', 'consent', 'direct'])
+@allowed(['observer', 'delivery', 'adapter', 'consent', 'direct', 'selection'])
 param mode string = 'observer'
 param queueRun string = ''
+// The zero-replica transition uses the separately verified TEST image, never this preview default.
+param selectionServerDigest string = '0000000000000000000000000000000000000000000000000000000000000000'
+var selection = mode == 'selection'
+var selectionServer = 'docker.io/niobiumnz/intelliman@sha256:${selectionServerDigest}'
+var selectionScript = loadTextContent('sender-selection-transfer.cjs')
 
 var deliveryTrial = mode == 'delivery'
 // IM-106 #12. Protected main a176b1a, verified anonymous Docker Hub pull in 50485661620.
@@ -171,7 +176,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
       containers: [
         {
           name: 'dispatcher'
-          image: queue ? queueServer : (adapter ? adapterServer : (deliveryTrial ? trialServer : server))
+          image: selection ? selectionServer : (queue ? queueServer : (adapter ? adapterServer : (deliveryTrial ? trialServer : server)))
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -211,7 +216,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
               value: 'true'
             }
             {
-              name: consent ? 'Intelliman__SenderSignIn__QueueTrialRunId' : (adapter ? 'Intelliman__SenderSignIn__AdapterTrial' : (deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : 'Intelliman__SenderSignIn__ChooseDestination'))
+              name: consent ? 'Intelliman__SenderSignIn__QueueTrialRunId' : (adapter ? 'Intelliman__SenderSignIn__AdapterTrial' : (deliveryTrial ? 'Intelliman__SenderSignIn__DeliveryTrial' : (selection ? 'Intelliman__SenderSignIn__SelectionTransfer' : 'Intelliman__SenderSignIn__ChooseDestination')))
               value: consent ? queueRun : 'true'
             }
             {
@@ -246,7 +251,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
           command: ['/usr/local/bin/node']
           args: [
             '--eval'
-            direct ? directScript : (consent ? consentScript : (adapter ? adapterScript : (deliveryTrial ? trialScript : script)))
+            selection ? selectionScript : (direct ? directScript : (consent ? consentScript : (adapter ? adapterScript : (deliveryTrial ? trialScript : script))))
           ]
           env: [
             {
