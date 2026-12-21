@@ -10,6 +10,8 @@ This is an operational checkpoint for [#17](https://github.com/niobium-nz/intell
 - The installer verified Azure deployment history `Succeeded` and read both resources back. A separate CLI check independently matched each intended issuer, subject and token audience. TEST Dispatcher still has no external binding.
 - Scoped queue and storage access remained as expected. No role assignments changed during this step; existing human grants were preserved. Both PoC consumers and the resolver stayed stopped or at zero, and both queues stayed empty. No worker, live messages, or PROD changes.
 
+- Prepared the next verification without running it: the pinned .NET 10.0.405 restore was locked and the standalone `Intelliman.EdgeStorageCheck.dll` rebuilt with warnings as errors (0 warnings, 0 errors); SHA-256 `266623f3c6e351d939b14bea91f2f6f45732cb11f86063c128d2b4c825a1a02f`. The pinned release image is visible in the operator Mac cache. No container started and no workload exchange was attempted.
+
 ## Resume without reinstalling
 
 1. Keep the operator's original private local inputs and preview/submission receipts. The [first installation runbook](../development/deployment-inputs.md#install-the-first-test-edge-trust-pair) explains how to inspect them. **Do not rerun install** for this pair; it already succeeded.
