@@ -21,10 +21,51 @@ public sealed class ImageReader(IFileService files)
     {
         await using Stream stored = await files.GetAsync(MediaReference.Container, reference.BlobName,
             createIfNotExist: false, cancellationToken: token) ?? throw new InvalidDataException("Image is missing.");
-        using MemoryStream output = new();
-        await stored.CopyToAsync(output, token);
-        byte[] bytes = output.ToArray();
+        byte[] bytes = await ReadBoundedAsync(stored, token);
         reference.Verify(bytes);
         return bytes;
+    }
+
+    private static async Task<byte[]> ReadBoundedAsync(Stream stream, CancellationToken token)
+    {
+        // The current Blob adapter returns a seekable stream. Allocate just the
+        // result array rather than copying that stream into a growing buffer.
+        if (stream.CanSeek)
+        {
+            long remaining = stream.Length - stream.Position;
+            if (remaining is < 0 or > MediaReference.MaximumBytes)
+            {
+                throw new InvalidDataException("Image exceeds the supported size.");
+            }
+
+            byte[] exact = new byte[(int)remaining];
+            await stream.ReadExactlyAsync(exact, token);
+            if (await stream.ReadAsync(new byte[1], token) != 0)
+            {
+                throw new InvalidDataException("Image length changed during download.");
+            }
+
+            return exact;
+        }
+
+        using MemoryStream output = new();
+        byte[] buffer = new byte[16384];
+        while (true)
+        {
+            // A single extra byte distinguishes a full valid image from an oversized one.
+            int left = MediaReference.MaximumBytes - (int)output.Length;
+            int count = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, left + 1)), token);
+            if (count == 0)
+            {
+                return output.ToArray();
+            }
+
+            if (count > left)
+            {
+                throw new InvalidDataException("Image exceeds the supported size.");
+            }
+
+            output.Write(buffer, 0, count);
+        }
     }
 }

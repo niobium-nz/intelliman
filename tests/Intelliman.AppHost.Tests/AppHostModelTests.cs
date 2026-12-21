@@ -677,6 +677,52 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task TestIssuerExportIsDedicatedAndDoesNotEnableAnonymousListing()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-issuer-");
+        try
+        {
+            string[] baseline = ["--export-azure-model", folder.FullName, "--environment", "TEST", "--prefix", "intelliman", "--location", "westus2"];
+            string[] args = [.. baseline, "--include-test-issuer"];
+            foreach (string extra in new[] { "--include-test-issuer", "--include-prod-hosting", "--include-edge-federation", "--include-direct-worker", "--include-preprocessor" })
+            {
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, extra]));
+            }
+
+            foreach ((int index, string value) in new[] { (3, "LOCAL"), (3, "PROD"), (5, "other"), (7, "eastus") })
+            {
+                string[] changed = [.. args];
+                changed[index] = value;
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(changed));
+            }
+
+            AppHostOptions options = AppHostOptions.Parse(args);
+            IDistributedApplicationBuilder builder = CreateBuilder();
+            AppHostComposition.Configure(builder, options);
+            await AzureModelExporter.ExportAsync(builder, options);
+            const string template = "intelliman-test-issuer.bicep";
+            CollectionAssert.AreEquivalent(new[] { template, "model.json" }, folder.GetFiles().Select(f => f.Name).ToArray());
+            using JsonDocument model = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder.FullName, "model.json")));
+            Assert.AreEqual("TEST", model.RootElement.GetProperty("environment").GetString());
+            CollectionAssert.AreEqual(new[] { template }, model.RootElement.GetProperty("templates").Deserialize<string[]>());
+            string contents = await File.ReadAllTextAsync(Path.Combine(folder.FullName, template));
+            foreach (string rule in new[] { "param provision bool = false", "rg-intelliman-test", "publicAccess: 'Blob'",
+                         "allowSharedKeyAccess: false", "minimumTlsVersion: 'TLS1_2'", "intelliman-test-public-issuer-only" })
+            {
+                StringAssert.Contains(contents, rule);
+            }
+
+            Assert.IsFalse(Regex.IsMatch(contents, "roleAssignments|intellimanstdtest|intelliman-media|publicAccess: 'Container'"));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(baseline));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task TestFederationTargetsOnlyTheTwoExistingEdgeIdentitiesAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-federation-");

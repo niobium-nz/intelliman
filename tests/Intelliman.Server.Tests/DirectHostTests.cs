@@ -186,6 +186,78 @@ public sealed class DirectHostTests
         }
     }
 
+    // A forward-only stream with short reads; Length/Position cannot be consulted.
+    private sealed class FragmentedImage(byte[] bytes) : Stream
+    {
+        public int Consumed { get; private set; }
+        public bool Closed { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = Math.Min(Math.Min(destination.Length, 12345), bytes.Length - Consumed);
+            bytes.AsMemory(Consumed, count).CopyTo(destination);
+            Consumed += count;
+            return ValueTask.FromResult(count);
+        }
+
+        protected override void Dispose(bool disposing) { Closed = true; base.Dispose(disposing); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+    }
+
+    private sealed class ChangedLength(byte[] data, int reportedLength) : MemoryStream(data)
+    {
+        public override long Length => reportedLength;
+    }
+
+    [TestMethod]
+    public async Task SeekableImageMustMatchItsRemainingLength()
+    {
+        byte[] data = [255, 216, 255, 4];
+        MediaReference reference = MediaReference.Create("image/jpeg", data);
+        MemoryStream offset = new([0, .. data]) { Position = 1 };
+        CollectionAssert.AreEqual(data, await new ImageReader(new MemoryFiles(read: () => offset)).ReadAsync(reference, default));
+
+        await Assert.ThrowsAsync<EndOfStreamException>(() =>
+            new ImageReader(new MemoryFiles(read: () => new ChangedLength(data, 5))).ReadAsync(reference, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ImageReader(new MemoryFiles(read: () => new ChangedLength(data, 3))).ReadAsync(reference, default));
+    }
+
+    [TestMethod]
+    public async Task DispatchImageLimitAppliesDuringReadAndAcceptsExactLimit()
+    {
+        byte[] data = new byte[MediaReference.MaximumBytes + 15];
+        data[0] = 255;
+        data[1] = 216;
+        data[2] = 255;
+        byte[] valid = data[..MediaReference.MaximumBytes];
+        MediaReference reference = MediaReference.Create("image/jpeg", valid);
+
+        FragmentedImage good = new(valid);
+        CollectionAssert.AreEqual(valid, await new ImageReader(new MemoryFiles(read: () => good)).ReadAsync(reference, default));
+        Assert.IsTrue(good.Closed);
+
+        FragmentedImage oversized = new(data);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ImageReader(new MemoryFiles(read: () => oversized)).ReadAsync(reference, default));
+        Assert.AreEqual(MediaReference.MaximumBytes + 1, oversized.Consumed);
+        Assert.IsTrue(oversized.Closed);
+
+        MemoryStream known = new(data, writable: false);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ImageReader(new MemoryFiles(read: () => known)).ReadAsync(reference, default));
+        Assert.IsFalse(known.CanRead);
+    }
+
     [TestMethod]
     public async Task MediaUsesPrivateNamesAndChecksReadback()
     {

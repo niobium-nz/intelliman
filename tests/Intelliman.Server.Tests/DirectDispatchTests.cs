@@ -394,10 +394,12 @@ public sealed partial class DirectDispatchTests
     [DataRow(null)]
     [DataRow("modified")]
     [DataRow("missing")]
+    [DataRow("oversized")]
     public async Task AlbumsVerifyBytesAndCaptionOnlyTheFirstPhotoPerGroup(string? fault)
     {
         using Supervisor guard = new();
-        MemoryFiles files = new(fault);
+        MemoryFiles files = new(fault, read: fault == "oversized"
+            ? () => new MemoryStream(new byte[MediaReference.MaximumBytes + 1], writable: false) : null);
         ImageWriter writer = new(files);
         byte[][] data = [[255, 216, 255, 1], [255, 216, 255, 2]];
         List<MediaReference> media = [];

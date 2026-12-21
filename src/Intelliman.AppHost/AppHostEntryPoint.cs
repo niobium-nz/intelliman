@@ -30,6 +30,7 @@ internal static class AppHostEntryPoint
         to model the environment, Dispatcher identity and sender storage. Provisioning defaults off.
         Add --include-direct-access alone in an empty intelliman TEST or PROD export directory
         to plan the six scoped Direct assignments. Every assignment defaults to disabled.
+        Add --include-test-issuer alone to export only dedicated TEST public metadata storage.
         Add --include-edge-federation alone in an empty intelliman TEST export directory
         for two opt-in Edge trust bindings in westus2. Both are disabled by default.
         Add --include-edge-identities alone in an empty intelliman TEST or PROD export directory
