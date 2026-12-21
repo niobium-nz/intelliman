@@ -81,7 +81,7 @@ jobs:
             --prefix intelliman --location westus2 --include-prod-standby
           "$root/bicep" build "$root/standby/intelliman-direct.bicep" --no-restore
           python3 -B -E -s scripts/ci/standby_candidate.py "$root/TEST" "$root/standby"
-          python3 -B -E -s scripts/ci/prod_standby.py check "$root/standby"
+          python3 -B -E -s scripts/ci/prod_standby.py check-candidate "$root/standby"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/pairing" --environment PROD \
             --prefix intelliman --location westus2 --include-prod-pairing
