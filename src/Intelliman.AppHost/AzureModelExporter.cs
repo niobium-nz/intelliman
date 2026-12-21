@@ -37,12 +37,13 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
-        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting)
+        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer)
         {
             var modelInfo = new
             {
                 Scope = options switch
                 {
+                    { IncludeTestIssuer: true } => "Separate TEST public identity metadata account and one container only. Disabled by default. No keys, trust or roles.",
                     { IncludeProdHosting: true } => "PROD environment, Dispatcher identity and dedicated sender storage. Disabled by default. No apps or grants.",
                     { IncludeEdgeFederation: true } => "Two TEST Edge trust bindings on existing identities. Disabled by default. No role or workload changes.",
                     { IncludeDirectAccess: true } => "Opt-in data assignments only. All disabled by default. No issuer trust or workload changes.",

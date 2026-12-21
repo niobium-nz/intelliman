@@ -91,6 +91,18 @@ python3 -I -B scripts/direct/edge/local_issuer.py TEST compare "$METADATA_DIR"
 
 Preparation creates a new `intelliman-edge-test` tree and refuses to overwrite it. Each role has one [discovery document](https://azure.github.io/azure-workload-identity/docs/installation/self-managed-clusters/oidc-issuer/discovery-document.html) at `.well-known/openid-configuration` and one public key set at `openid/v1/jwks`. Each key set contains only that role's verification key. The subject stays private. Comparison checks the exact tree and bytes. Preserve any incomplete tree privately and reconcile before preparing a fresh one.
 
+#### Dedicated Azure TEST hosting
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) can use a separate HTTPS Blob account instead of changing the application media account or registering a domain. The [AppHost definition](../../src/Intelliman.AppHost/TestIssuer.bicep) has no credentials and defines no permissions or trust. Export it alone, into a new empty directory:
+
+```sh
+dotnet run --project src/Intelliman.AppHost -- --export-azure-model "$MODEL" --environment TEST --prefix intelliman --location westus2 --include-test-issuer
+```
+
+Provisioning is off unless explicitly enabled in `rg-intelliman-test`, West US 2. The name starts with `imtedgeoidc` and is derived from that group's resource ID. Require an empty default preview and a provision-enabled provider preview with exactly two creates: a new dedicated Standard LRS account and its `intelliman-edge-test` container. Do not repurpose an existing account or deploy if the plan includes a modification, deletion or any other resource. Use the account's Azure-reported HTTPS Blob endpoint, not a guessed hostname. The container allows anonymous GET of a known document, not anonymous listing or writes. Shared key authorization is off. No application queues, media containers, WhatsApp sessions or production resources belong here.
+
+The only blobs to publish, after preparing and comparing the four approved public bytes, are `storage/.well-known/openid-configuration`, `storage/openid/v1/jwks`, `publisher/.well-known/openid-configuration` and `publisher/openid/v1/jwks`. Use Entra authorization, create-only uploads, `application/json` without compression, and check each readback before establishing trust. Do not upload an entire directory, replace existing blobs, open the application storage account, or upload private keys, subjects, bindings, tokens, QR codes, logs or media. Stop and inspect privately on an unexpected existing blob or uncertain upload. Check exclusive administrative control separately. The direct application stays paused until the independent checks below pass.
+
 #### Verify the hosted TEST issuer
 
 A real issuer requires approval for the HTTPS location and exclusive administrative control of all four public documents. Never make the application storage account, private media or any credential directory public. Publishing and [establishing trust](deployment-inputs.md#install-the-first-test-edge-trust-pair) are separate operations.

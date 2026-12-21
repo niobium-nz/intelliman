@@ -67,6 +67,13 @@ internal static class AppHostComposition
     {
         string environmentSuffix = options.Environment.ToLowerInvariant();
 
+        if (options.IncludeTestIssuer)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestIssuer.bicep")!);
+            builder.AddBicepTemplateString("intelliman-test-issuer", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeProdHosting)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("ProdHosting.bicep")!);
