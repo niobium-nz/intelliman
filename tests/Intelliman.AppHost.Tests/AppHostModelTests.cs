@@ -239,6 +239,14 @@ public sealed class AppHostModelTests
             StringAssert.Contains(adapter, "body.previewMs !== previewMs");
             StringAssert.Contains(adapter, "im106-client-v1");
             Assert.IsFalse(adapter.Contains("f02-v1") || adapter.Contains("INTELLIMAN_QUEUE_RUN"));
+            string transfer = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-transfer.cjs"));
+            StringAssert.Contains(transfer, "return access.exports(selection.exports);");
+            StringAssert.Contains(transfer, "'/api/intelliman/transfer-preview'");
+            StringAssert.Contains(transfer, "'/api/intelliman/transfer-release'");
+            StringAssert.Contains(transfer, "listen(3000, '127.0.0.1')");
+            Assert.IsFalse(Regex.IsMatch(transfer, "sendText|sendImage|directAttempt|senderTrial =|queueConsumer|console\\."));
+            Assert.IsFalse(template.Contains("sender-transfer.cjs", StringComparison.Ordinal));
+            Assert.IsFalse(script.Contains("transfer-preview", StringComparison.Ordinal));
             string trial = await File.ReadAllTextAsync(Path.Combine(folder.FullName, "sender-trial.cjs"));
             StringAssert.Contains(trial, "const senderTrial =");
             StringAssert.Contains(trial, "'/api/sendText'");

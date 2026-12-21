@@ -110,6 +110,20 @@ public sealed class SenderSignInTests
     }
 
     [TestMethod]
+    [DataRow("AdapterTrial")]
+    [DataRow("ChooseDestination")]
+    [DataRow("QueueTrialRunId")]
+    public async Task TransferCannotBeCombinedWithAnotherOperatorModeAsync(string setting)
+    {
+        var settings = Settings();
+        settings[Section + "TransferSelection"] = "true";
+        settings[Section + setting] = setting == "QueueTrialRunId" ? Guid.NewGuid().ToString("D") : "true";
+        await using ScaffoldServerFactory host = new("Production", settings);
+        Assert.ThrowsExactly<InvalidOperationException>(() => Browser(host));
+    }
+
+    [TestMethod]
+    [DataRow("transfer")]
     [DataRow("valid")]
     [DataRow("choose")]
     [DataRow("delivery")]
@@ -131,6 +145,7 @@ public sealed class SenderSignInTests
         using Provider provider = new(new RsaSecurityKey(rsa) { KeyId = "synthetic" }, scenario);
         OperatorProbeTests.Handler sidecar = new(Key) { Status = "SCAN_QR_CODE" };
         Dictionary<string, string?> settings = Settings();
+        settings[Section + "TransferSelection"] = (scenario == "transfer").ToString();
         settings[Section + "ChooseDestination"] = (scenario == "choose").ToString();
         settings[Section + "AdapterTrial"] = (scenario == "delivery").ToString();
         Guid? queueRun = scenario == "queue" ? Guid.NewGuid() : null;
@@ -139,11 +154,17 @@ public sealed class SenderSignInTests
         DestinationFixture inventory = new(Key);
         DeliveryFixture delivery = new(Key, queueRun);
         TrialClock clock = new();
+        TransferFixture transfer = new(Key);
         await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddKeyedSingleton("poc-waha", (_, _) => new HttpClient(sidecar));
             services.AddKeyedSingleton("poc-destinations", (_, _) => new HttpClient(inventory));
             services.AddKeyedSingleton("poc-trial", (_, _) => new HttpClient(delivery));
+            if (scenario == "transfer")
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddKeyedSingleton("test-selection", (_, _) => new HttpClient(transfer));
+            }
             if (scenario == "delivery")
             {
                 services.AddSingleton<TimeProvider>(clock);
@@ -178,7 +199,7 @@ public sealed class SenderSignInTests
         };
         using HttpResponseMessage callback = await browser.PostAsync(Callback, new FormUrlEncodedContent(form));
         Assert.AreEqual(scenario is "state" or "assertion" ? 0 : 1, provider.Redemptions);
-        if (scenario is not ("valid" or "choose" or "delivery" or "queue"))
+        if (scenario is not ("transfer" or "valid" or "choose" or "delivery" or "queue"))
         {
             Assert.AreEqual(HttpStatusCode.Forbidden, callback.StatusCode);
             Assert.AreEqual("", await callback.Content.ReadAsStringAsync());
@@ -204,8 +225,14 @@ public sealed class SenderSignInTests
         using HttpClient outsider = Browser(host);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await outsider.GetAsync(Sender)).StatusCode);
         var cookieOptions = host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("SenderSession");
-        Assert.AreEqual(TimeSpan.FromMinutes(scenario == "delivery" ? 15 : 10), cookieOptions.ExpireTimeSpan);
+        Assert.AreEqual(TimeSpan.FromMinutes(scenario is "delivery" or "transfer" ? 15 : 10), cookieOptions.ExpireTimeSpan);
         Assert.IsFalse(cookieOptions.SlidingExpiration);
+        if (scenario == "transfer")
+        {
+            await transfer.CheckAsync(browser, outsider, html, minutes => clock.Elapsed = TimeSpan.FromMinutes(minutes));
+            return;
+        }
+        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.PostAsync(Sender + "/transfer-preview", null)).StatusCode);
         if (scenario is "delivery" or "queue")
         {
             if (scenario == "delivery")

@@ -97,6 +97,15 @@ internal static class AzureModelExporter
             using StreamReader adapter = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("sender-adapter.cjs")!);
             await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-adapter.cjs"),
                 common + await adapter.ReadToEndAsync() + "\nconst queueAccess = adapterTrial;\n" + supervisor);
+            // IM-110. Reuse only the ownership and loopback transport of the existing supervisor.
+            // Leave the observer, historical trials and deployment templates byte-for-byte unchanged.
+            using StreamReader transfer = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("selection.cjs")!);
+            using StreamReader access = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("selection-access.cjs")!);
+            await File.WriteAllTextAsync(Path.Combine(options.ExportDirectory!, "sender-transfer.cjs"),
+                common + "\nconst queueAccess = (() => {\n" +
+                "const selection = {};\n((module) => {\n" + await transfer.ReadToEndAsync() + "\n})(selection);\n" +
+                "const access = {};\n((module) => {\n" + await access.ReadToEndAsync() + "\n})(access);\n" +
+                "return access.exports(selection.exports);\n})();\n" + supervisor);
             await SenderQueueExport.WriteAsync(options.ExportDirectory!, common, supervisor);
         }
 

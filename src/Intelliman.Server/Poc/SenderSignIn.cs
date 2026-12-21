@@ -62,6 +62,11 @@ internal static class SenderSignIn
             }
             queueRun = run;
         }
+        bool transfer = settings.GetValue<bool>("TransferSelection");
+        if (transfer && (delivery || choose || queueRun.HasValue))
+        {
+            throw new InvalidOperationException("A TEST selection transfer requires an isolated operator.");
+        }
         if (delivery && choose)
         {
             throw new InvalidOperationException("A TEST delivery must use the previously saved destination.");
@@ -71,11 +76,12 @@ internal static class SenderSignIn
             builder.Services.AddWahaSender(key!);
         }
         bool trial = delivery || queueRun.HasValue;
-        builder.Services.AddSingleton(new Access(host, key!, choose, trial, queueRun));
+        builder.Services.AddSingleton(new Access(host, key!, choose, trial, queueRun, transfer));
         if (trial)
         {
             builder.Services.AddTrialClient();
         }
+        if (transfer) builder.Services.AddTransferClient();
         if (choose)
         {
             builder.Services.AddDestinationClient();
@@ -91,7 +97,7 @@ internal static class SenderSignIn
                 options.Cookie.Path = "/";
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 // IM-106 needs time to reconnect and choose the file before the ten-minute comparison.
-                options.ExpireTimeSpan = TimeSpan.FromMinutes(delivery ? 15 : 10);
+                options.ExpireTimeSpan = TimeSpan.FromMinutes(delivery || transfer ? 15 : 10);
                 options.SlidingExpiration = false;
             })
             .AddOpenIdConnect(Login, options =>
@@ -142,6 +148,10 @@ internal static class SenderSignIn
                 options.Events.OnTicketReceived = context =>
                 {
                     ClaimsIdentity grant = new([new Claim("observe", "sender")], Cookie);
+                    if (transfer)
+                    {
+                        grant.AddClaim(new Claim("transfer", Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
+                    }
                     if (trial)
                     {
                         grant.AddClaim(new Claim("trial", Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
@@ -205,7 +215,12 @@ internal static class SenderSignIn
         app.UseAuthentication();
         app.MapGet("/operator/login", () => Results.Challenge(new AuthenticationProperties { RedirectUri = Sender }, [Login]));
         app.MapGet(Sender, (HttpContext context) => !Authorized(context) ? Results.StatusCode(403)
+            : access.Transfer ? TransferPage.Display(context)
             : access.Trial ? TrialPage.Display(context, access.QueueRun) : SenderPage.Display(context, access.Choose));
+        if (access.Transfer)
+        {
+            app.MapSelectionTransfer(Sender, access.Host, access.Key, Authorized);
+        }
         if (access.Trial)
         {
             app.MapDeliveryTrial(Sender, access.Host, access.Key, Authorized, access.QueueRun);
@@ -220,7 +235,7 @@ internal static class SenderSignIn
             app.MapGet($"{Sender}/{operation}", async (HttpContext context,
                 [FromKeyedServices("poc-waha")] HttpClient client, CancellationToken token) =>
             {
-                if ((access.Trial && operation == "qr") || !Authorized(context)
+                if (((access.Trial || access.Transfer) && operation == "qr") || !Authorized(context)
                     || context.Request.Headers["X-Intelliman-Operation"].ToString() != operation)
                 {
                     return Results.StatusCode(403);
@@ -254,12 +269,13 @@ internal static class SenderSignIn
         request.ClientAssertion = assertion.Token;
     }
 
-    private sealed class Access(string host, string key, bool choose, bool trial, Guid? queueRun)
+    private sealed class Access(string host, string key, bool choose, bool trial, Guid? queueRun, bool transfer)
     {
         public string Host { get; } = host;
         public string Key { get; } = key;
         public bool Choose { get; } = choose;
         public bool Trial { get; } = trial;
+        public bool Transfer { get; } = transfer;
         public Guid? QueueRun { get; } = queueRun;
     }
 }

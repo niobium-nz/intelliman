@@ -34,6 +34,8 @@
     <EmbeddedResource Include="../../scripts/poc/sender-version.cjs" LogicalName="sender-version.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender-trial.cjs" LogicalName="sender-trial.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender-adapter.cjs" LogicalName="sender-adapter.cjs" />
+    <EmbeddedResource Include="../../scripts/direct/selection.cjs" LogicalName="selection.cjs" />
+    <EmbeddedResource Include="../../scripts/direct/selection-access.cjs" LogicalName="selection-access.cjs" />
     <EmbeddedResource Include="../../scripts/poc/sender.cjs" LogicalName="sender.cjs" />
     <EmbeddedResource Include="TestFiles.bicep" LogicalName="TestFiles.bicep" />
     <EmbeddedResource Include="../../scripts/poc/waha-auth.cjs" LogicalName="waha-auth.cjs" />
