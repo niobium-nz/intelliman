@@ -4,7 +4,7 @@ using Niobium.File;
 
 namespace Intelliman.Server.Tests;
 
-internal sealed class MemoryFiles(string? failure = null) : IFileService
+internal sealed class MemoryFiles(string? failure = null, Func<Stream>? read = null) : IFileService
 {
     private readonly Dictionary<string, byte[]> blobs = [];
 
@@ -38,12 +38,12 @@ internal sealed class MemoryFiles(string? failure = null) : IFileService
     {
         Assert.AreEqual(MediaReference.MediaContainer, partition);
         Assert.IsFalse(createIfNotExist);
-        return Task.FromResult<Stream?>((this.Count == 2 ? failure : null) switch
+        return Task.FromResult<Stream?>(read?.Invoke() ?? ((this.Count == 2 ? failure : null) switch
         {
             "missing" => null,
             "modified" => new MemoryStream([42]),
             _ => new MemoryStream(this.blobs[filename])
-        });
+        }));
     }
 
     public IAsyncEnumerable<string> GetPartitionsAsync(string? prefix = null, CancellationToken cancellationToken = default)

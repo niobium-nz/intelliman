@@ -4,6 +4,7 @@ namespace Intelliman.Contracts.Direct;
 
 public sealed class MediaReference
 {
+    public const int MaximumBytes = 8 * 1024 * 1024;
     public const string Container = "intelliman-media";
 
     public MediaReference(string sha256, string contentType)
@@ -54,7 +55,7 @@ public sealed class MediaReference
             "image/jpeg" => bytes.Length > 3 && bytes.StartsWith((ReadOnlySpan<byte>)[255, 216, 255]),
             _ => false
         };
-        if (!image || bytes.Length > 8 * 1024 * 1024)
+        if (!image || bytes.Length > MaximumBytes)
         {
             throw new ArgumentException("Expected a PNG or JPEG up to 8 MiB.", nameof(bytes));
         }
