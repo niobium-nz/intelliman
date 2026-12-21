@@ -156,11 +156,20 @@ class FederationInstallTests(preview.FederationPlanFixture):
         self.assertNotIn("ABSENT", self.log.getvalue())
         self.write.assert_called_once()
 
+    def test_changing_designated_grant_after_preview_requires_a_fresh_decision(self):
+        self.invoke(self.preview)
+        # Even if both snapshots have no other queue access, the prepared decision must be identical.
+        designation = json.dumps({"principalId": str(uuid4()), "assignmentId": str(uuid4())})
+        with patch.dict(os.environ, TEST_QUEUE_ADMIN_GRANT=designation):
+            self.invoke(self.apply, 2)
+        self.assertFalse((self.home / install.INTENT).exists())
+        self.write.assert_not_called()
+
     def test_inner_preview_cannot_accept_an_intervening_role_change(self):
         self.invoke(self.preview)
         original = install.access.assignments(self.scope, dict(zip(
             (*PURPOSES, "dispatcher"), self.principals, strict=True)))
-        drift = {**original, install.access.ISOLATED: False}
+        drift = {**original, install.access.QUEUE_POLICY: False}
         with patch.object(install.access, "assignments", side_effect=[original, drift, drift, original]):
             self.invoke(self.apply, 2)
         self.assertFalse((self.home / install.INTENT).exists())

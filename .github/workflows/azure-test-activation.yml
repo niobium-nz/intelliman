@@ -83,6 +83,7 @@ jobs:
           TRIAL: ${{ inputs.trial }}
           WINDOW_START: ${{ inputs.window_start }}
           EDGE_FEDERATION: ${{ secrets.EDGE_FEDERATION }}
+          TEST_QUEUE_ADMIN_GRANT: ${{ secrets.TEST_QUEUE_ADMIN_GRANT }}
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_direct_access.py | tee -a "$GITHUB_STEP_SUMMARY"

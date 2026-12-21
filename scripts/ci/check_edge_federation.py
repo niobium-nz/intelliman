@@ -31,7 +31,7 @@ def compare(expected):
     matched = sum(checks[g.label] for g in grants.values())
     print(f"Required assignments present {matched} of {len(grants)}")
     print("Named role scopes", "MATCH" if checks[access.RESTRICTED] else "REVIEW")
-    print("Additional queue access", "NONE" if checks[access.ISOLATED] else "REVIEW")
+    print("Unexpected queue data access", "NONE" if checks[access.QUEUE_POLICY] else "REVIEW")
     print("Management metadata only. No sign-in or cutover verified.")
     return (bool(expected) and not rows["dispatcher"] and all(checks.values())
             and all(access.matches_binding(rows[p], expected[p]) for p in access.PURPOSES))

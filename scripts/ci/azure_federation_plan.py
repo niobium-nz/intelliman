@@ -86,8 +86,8 @@ def preview(directory, bindings, *, operator=None):
     require(host.checked_scope() == scope and inventory(scope, operator) == before, "Access changed during preview.")
     print("PASS - default TEST federation template proposed no changes.")
     print("PROPOSED - one binding per TEST Edge identity. No credentials applied.")
-    if not before[1][access.ISOLATED]:
-        print("Review additional queue access before cutover.")
+    if not before[1][access.QUEUE_POLICY]:
+        print("Review unexpected queue data access before cutover.")
     return scope, before
 
 
