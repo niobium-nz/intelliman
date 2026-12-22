@@ -161,3 +161,57 @@ jobs:
           path: ${{ runner.temp }}/test-edge-engine/
           if-no-files-found: error
           retention-days: 7
+
+  operator-pasta:
+    name: Build the pinned TEST Edge network helper
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' && inputs.operator_engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the runner and build pinned public passt source
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$EDGE_RUNNER" = github-hosted
+          test "$(uname -m)" = x86_64 && test "$(id -u)" != 0
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          tag=2026_12_04.a39d958
+          source=a39d958da8eb1ca6b582648f328408623f0a04e4
+          src="$RUNNER_TEMP/passt-source"
+          out="$RUNNER_TEMP/test-edge-pasta"
+          mkdir -m 0700 "$out"
+          git -c http.followRedirects=false -c advice.detachedHead=false clone --depth 1 --branch "$tag" \
+            https://passt.top/passt "$src"
+          cd "$src"
+          test "$(git rev-parse HEAD)" = "$source"
+          test -z "$(git status --porcelain)"
+          make static
+          install -m 0555 "$(readlink -f pasta)" "$out/pasta"
+          install -m 0444 LICENSES/GPL-2.0-or-later.txt LICENSES/BSD-3-Clause.txt "$out/"
+          git archive --format=tar --prefix=passt/ "$source" | gzip -n > "$out/upstream-source.tar.gz"
+          cd "$out"
+          readelf -W -h pasta | grep -F 'Advanced Micro Devices X86-64'
+          readelf -W -l pasta > elf-segments.txt
+          if grep -Fq 'Requesting program interpreter' elf-segments.txt; then exit 1; fi
+          ./pasta --version > version.txt
+          grep -Fxq "pasta $tag" version.txt
+          help=$(./pasta --help 2>&1)
+          for opt in --map-guest-addr --no-map-gw --dns-forward --tcp-ports --udp-ports --tcp-ns --udp-ns; do
+            grep -Fq -- "$opt" <<< "$help"
+          done
+          cc --version > compiler.txt
+          printf '%s\n' "Upstream https://passt.top/passt $tag $source" \
+            'Static Linux amd64. Use only with the isolated rootless TEST operator.' > receipt.txt
+          sha256sum pasta upstream-source.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6
+        with:
+          name: test-edge-pasta-2026-12-04-linux-amd64
+          path: ${{ runner.temp }}/test-edge-pasta/
+          if-no-files-found: error
+          retention-days: 7
