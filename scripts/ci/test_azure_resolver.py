@@ -117,6 +117,37 @@ class ResolverTests(unittest.TestCase):
         for value in ("private-token", "issuer.invalid", fixture.DOMAIN, fixture.IDENTITY, fixture.TENANT):
             self.assertNotIn(value, self.log.getvalue())
 
+    def test_ingress_update_succeeds_only_after_azure_scales_the_detached_resolver_to_zero(self):
+        def apply_with_replica(*args):
+            self.apply(*args)
+            self.count = 1
+
+        def settle_after_first_poll(seconds):
+            self.assertEqual(seconds, 5)
+            if resolver.time.sleep.call_count == 2:
+                self.count = 0
+
+        self.submit.side_effect = apply_with_replica
+        resolver.time.sleep.side_effect = settle_after_first_poll
+        self.invoke()
+        self.submit.assert_called_once()
+        self.assertEqual(self.guard.call_count, 2)
+        self.assertIn("ingress absent. Replicas 1", self.log.getvalue())
+        self.assertIn("verified at zero", self.log.getvalue())
+
+    def test_no_second_patch_if_detached_resolver_does_not_settle_before_deadline(self):
+        def apply_with_replica(*args):
+            self.apply(*args)
+            self.count = 1
+
+        self.submit.side_effect = apply_with_replica
+        with patch.object(resolver.time, "monotonic", side_effect=[5, 6, 425]):
+            with self.assertRaisesRegex(RuntimeError, "Inspect before any further write"):
+                self.invoke()
+        self.submit.assert_called_once()
+        self.assertEqual(self.guard.call_count, 1)
+        self.assertNotIn("verified at zero", self.log.getvalue())
+
     def test_access_inspection_checks_the_active_detached_revision_without_waking_it(self):
         self.config.pop("ingress")
         revision = self.props["latestRevisionName"]

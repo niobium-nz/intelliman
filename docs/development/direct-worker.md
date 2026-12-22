@@ -211,6 +211,8 @@ Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml
 
 Neither resolver operation installs a worker, starts a session, changes permissions or publishes a command.
 
+Removing ingress can briefly leave one live replica during the provider's scale-down window. The detachment job now waits for a bounded, stable zero readback without replaying the update. If it stops before verification, use the read-only inspection to reconcile the actual ingress and replica count before taking another action.
+
 ## Check real inputs offline
 
 Use the [local validator](../../scripts/ci/check_worker_parameters.py) on the private deployment host. Supply the desired mode, independently verified image reference and matching Edge configuration version. Feed a private JSON object through standard input. It must contain exactly the seven [worker template](../../src/Intelliman.AppHost/DirectWorker.bicep) parameters listed below. Use a single `value` field per entry, as in `{"mode":{"value":"standby"}}`. Supply no outer template envelope. Keep the input below 64 KiB and out of logs, command arguments, CI and source control.

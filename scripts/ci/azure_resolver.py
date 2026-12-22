@@ -92,20 +92,30 @@ def run(directory):
     expected_config = dict(original["configuration"], ingress=None)
     # No change of image, revision template, Dapr, secrets, scale, power or grants.
     sender.patch_app(scope, current, {"configuration": {"ingress": None}})
-    for _ in range(60):
+    # Removing an HTTP scaler can briefly start a replica even though the template remains at min=0.
+    # Provider readiness is not scale-down completion. Only re-read, never submit another update.
+    deadline = time.monotonic() + 420
+    for _ in range(84):
+        if time.monotonic() >= deadline:
+            break
         time.sleep(5)
         props = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)["properties"]
         require(props["provisioningState"] not in ("Failed", "Canceled"), "Resolver update failed.")
         if props["provisioningState"] == "Succeeded" and props["configuration"].get("ingress") is None:
-            worker.guard(scope, identity, activating=False)
-            after, mode, count = access.observe_resolver(scope, domain, identity)
+            try:
+                after, mode, count = access.observe_resolver(scope, domain, identity)
+            except sender.SenderScalePending:
+                continue
             verified = after["properties"]
-            require(mode == worker.IDLE and count == 0 and verified["template"] == original["template"]
+            require(mode == worker.IDLE and verified["template"] == original["template"]
                     and {"ingress": None, **verified["configuration"]} == expected_config,
                     "Cannot confirm idle detached resolver.")
+            if count != 0:
+                continue
+            worker.guard(scope, identity, activating=False)
             print("PASS - TEST ingress removed. Resolver verified at zero. No Direct worker deployed.")
             return
-    raise RuntimeError("Unconfirmed detachment.")
+    raise RuntimeError("Unconfirmed detachment. Inspect before any further write.")
 
 
 if __name__ == "__main__":
