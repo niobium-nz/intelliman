@@ -1,14 +1,16 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
 using Niobium.Facebook.ScrapeCreators;
 
 namespace Intelliman.Server.Direct;
 
 internal static class PagePolling
 {
-    public static void AddPagePolling(this WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
+    public static void AddPagePolling(this WebApplicationBuilder builder, HostProfile profile, IReadOnlyList<DirectRoute> routes)
     {
         IConfigurationSection root = builder.Configuration.GetSection("Intelliman");
         IConfigurationSection watcher = root.GetSection("Watchers:FacebookPage");
@@ -20,6 +22,17 @@ internal static class PagePolling
             || interval > 86400 || timeout > 86400)
         {
             throw new InvalidOperationException("Select a supported public Page backend and bounded polling settings.");
+        }
+
+        IConfigurationSection trialId = watcher.GetSection("TrialPostId");
+        bool trialEnabled = watcher.GetValue<bool>("TrialEnabled");
+        string? trialPostId = trialId.Value;
+        if ((trialEnabled || trialId.Exists()) && (!trialEnabled || profile.Environment != DeploymentEnvironment.Test
+            || profile.WhatsAppWatcherConfigured || routes.Count != 1 || routes[0].Destinations.Count != 1
+            || limit > 8 || trialPostId is null || trialId.GetChildren().Any()
+            || !Regex.IsMatch(trialPostId, @"\A[A-Za-z0-9_.:-]{1,256}\z")))
+        {
+            throw new InvalidOperationException("A public Page trial requires TEST, one Page, one destination and a bounded post selection.");
         }
 
         List<PageSelection> pages = [];
@@ -36,7 +49,7 @@ internal static class PagePolling
                 throw new InvalidOperationException("A routed Page and explicit UTC start time are required.");
             }
 
-            pages.Add(new PageSelection(source.Key, source["PageId"] ?? "", url, start));
+            pages.Add(new PageSelection(source.Key, source["PageId"] ?? "", url, start, trialPostId));
         }
 
         if (pages.Count == 0 || configured.Count > 0 || pages.Select(p => p.PageId).Distinct().Count() != pages.Count)
@@ -90,6 +103,11 @@ internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory sc
                 // publish may already have succeeded. Stop this source for manual review.
                 logger.LogError("Page {Source} stopped after an incomplete poll. Check the handoff before restarting.",
                     page.Source.SourceId);
+                return;
+            }
+
+            if (page.TrialPostId is not null)
+            {
                 return;
             }
 

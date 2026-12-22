@@ -5,24 +5,29 @@ namespace Intelliman.Core.Direct;
 
 public sealed class PageSelection
 {
-    public PageSelection(string sourceId, string pageId, string? pageUrl, DateTimeOffset startUtc)
+    public PageSelection(string sourceId, string pageId, string? pageUrl, DateTimeOffset startUtc,
+        string? trialPostId = null)
     {
         Source = new SourceIdentity(SourceKind.FacebookPage, sourceId);
         if (string.IsNullOrWhiteSpace(pageId) || !pageId.All(char.IsAsciiDigit) || pageId.Length > 32
-            || startUtc == default || startUtc.Offset != TimeSpan.Zero)
+            || startUtc == default || startUtc.Offset != TimeSpan.Zero
+            || (trialPostId is not null && (trialPostId.Length is < 1 or > 256
+                || trialPostId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.' or ':')))))
         {
-            throw new ArgumentException("Expected a numeric Page ID and an explicit UTC start.");
+            throw new ArgumentException("Expected a numeric Page ID, an explicit UTC start and a valid post ID when trial mode is enabled.");
         }
 
         PageId = pageId;
         Address = pageUrl ?? pageId;
         StartUtc = startUtc;
+        TrialPostId = trialPostId;
     }
 
     public SourceIdentity Source { get; }
     public string PageId { get; }
     public string Address { get; }
     public DateTimeOffset StartUtc { get; }
+    public string? TrialPostId { get; }
 }
 
 public sealed record PagePollResult(int Batches, int Published, int Known, int Unsupported, int UnverifiedTimes);
@@ -33,6 +38,11 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
     public async Task<PagePollResult> PollAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchLimit);
+        if (page.TrialPostId is not null)
+        {
+            return await PollTrialAsync(page, batchLimit, token);
+        }
+
         int batches = 0;
         int published = 0;
         int known = 0;
@@ -84,18 +94,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
                     continue;
                 }
 
-                List<MediaReference> media = [];
-                foreach (FacebookPhoto photo in entry.Photos)
-                {
-                    FacebookImage image = await reader.DownloadAsync(photo, token);
-                    media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
-                }
-
-                RelayPost post = new(page.Source, entry.Id, entry.PublishedAt, clock.GetUtcNow(),
-                    entry.Text, media, entry.Permalink);
-                DispatchPostCommand command = routes.Route(post);
-                await publish(command, token);
-                await tracking.RecordAsync(post, token);
+                await ForwardAsync(page, entry, token);
                 published++;
             }
 
@@ -119,5 +118,64 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
 
         await tracking.CompleteAsync(page.Source, clock.GetUtcNow(), token);
         return new PagePollResult(batches, published, known, unsupported, unverified);
+    }
+
+    private async Task<PagePollResult> PollTrialAsync(PageSelection page, int batchLimit, CancellationToken token)
+    {
+        int batches = 0;
+        int unverified = 0;
+        await foreach (FacebookPostBatch batch in reader.ReadAsync(page.Address, token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (batch.PageId != page.PageId)
+            {
+                throw new InvalidDataException("Public Page identity changed.");
+            }
+
+            batches++;
+            unverified += batch.UnverifiedTimes;
+            FacebookPublication[] selected = batch.Posts.Where(entry => entry.Id == page.TrialPostId).Take(2).ToArray();
+            if (selected.Length != 0)
+            {
+                if (selected.Length != 1 || selected[0].PublishedAt != page.StartUtc
+                    || selected[0].Photos.Count is < 1 or > 8)
+                {
+                    throw new InvalidDataException("The selected trial publication did not match.");
+                }
+
+                FacebookPublication entry = selected[0];
+                if (await tracking.WasObservedAsync(page.Source, entry.Id, token))
+                {
+                    return new PagePollResult(batches, 0, 1, 0, unverified);
+                }
+
+                await ForwardAsync(page, entry, token);
+                // A targeted trial must not advance the ordinary timeline checkpoint.
+                return new PagePollResult(batches, 1, 0, entry.UnsupportedMedia ? 1 : 0, unverified);
+            }
+
+            if (!batch.HasMore || batches == batchLimit)
+            {
+                break;
+            }
+        }
+
+        throw new InvalidDataException("The selected trial publication was not found within the read budget.");
+    }
+
+    private async Task ForwardAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
+    {
+        List<MediaReference> media = [];
+        foreach (FacebookPhoto photo in entry.Photos)
+        {
+            FacebookImage image = await reader.DownloadAsync(photo, token);
+            media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
+        }
+
+        RelayPost post = new(page.Source, entry.Id, entry.PublishedAt, clock.GetUtcNow(),
+            entry.Text, media, entry.Permalink);
+        DispatchPostCommand command = routes.Route(post);
+        await publish(command, token);
+        await tracking.RecordAsync(post, token);
     }
 }

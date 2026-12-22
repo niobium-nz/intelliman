@@ -41,6 +41,7 @@ class EdgeStagingTests(unittest.TestCase):
         }
         self.settings = {"Intelliman": {"ConfigurationVersion": "r1", "Routes": self.routes}}
         self.report = None
+        self.trial_label = "1"
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -53,7 +54,8 @@ class EdgeStagingTests(unittest.TestCase):
     def response(self, command, **kwargs):
         output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
         if command[2:4] == ["image", "inspect"]:
-            output = SERVER_ID + " linux amd64"
+            labels = 'Labels "nz.co.niobium.intelliman.page-trial"'
+            output = self.trial_label if labels in command[5] else SERVER_ID + " linux amd64"
         if command[2:5] == ["secret", "inspect", "--format"]:
             self.assertEqual(command[5], "{{.ID}} {{.Spec.Name}}")
             output = SETTINGS_ID + " " + command[-1]
@@ -72,7 +74,10 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertEqual(command[:2], ["podman", "--remote=false"])
             self.assertIn(command[2], ["info", "image", "secret", "volume", "pod", "create", "unshare"])
             if command[2:4] == ["image", "inspect"]:
-                self.assertEqual(command[4:], ["--format", "{{.Id}} {{.Os}} {{.Architecture}}", IMAGE])
+                self.assertEqual(command[4], "--format")
+                self.assertIn(command[5], ("{{.Id}} {{.Os}} {{.Architecture}}",
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}'))
+                self.assertEqual(command[6:], [IMAGE])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
                 self.assertIn(command[4:-1], (["--showsecret"], ["--format", "{{.ID}} {{.Spec.Name}}"]))
@@ -234,6 +239,36 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertNotIn("WHATSAPP_READER_", str(call))
             self.assertNotIn(edge.WAHA, str(call))
             self.assertNotIn("volume", call.args[0][2:3])
+
+    def test_trial_requires_explicit_test_profile_one_destination_and_private_post_id(self):
+        with self.assertRaisesRegex(ValueError, "requires TEST|require TEST"):
+            edge.stage("PROD", "pages-trial", IMAGE, self.binary)
+        self.run.assert_not_called()
+        self.refused_routes("pages-trial")
+        settings = {"TrialPostId": "private-marker"}
+        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": settings}
+        self.refused_routes("pages")
+        self.refused_routes("pages-trial")
+        self.routes["FacebookPage"]["pages"]["Destinations"] = ["north"]
+        for wrong in (None, 125, "", {"invalid": "private-marker"}, "bad id"):
+            settings["TrialPostId"] = wrong
+            self.refused_routes("pages-trial")
+        settings["TrialPostId"] = "private-marker"
+        self.run.reset_mock()
+        sidecar, server = self.stage(profile="pages-trial")
+        self.assertIn("FacebookPage__TrialEnabled=true", server)
+        self.assertNotIn("TrialEnabled", sidecar)
+        self.assertNotIn("private-marker", str(self.run.call_args_list))
+        for call in self.run.call_args_list:
+            self.assertNotIn("intelliman-edge-test-reader", str(call))
+
+    def test_trial_refuses_an_existing_release_without_trial_support(self):
+        for label in ("", "<no value>", "2"):
+            self.run.reset_mock()
+            self.trial_label = label
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "does not implement"):
+                self.stage(profile="pages-trial")
+            self.assertFalse(any(c.args[0][2] in ("pod", "secret", "create") for c in self.run.call_args_list))
 
     def test_reader_is_exclusive_and_separates_credentials(self):
         sidecar, reader, server = self.stage("TEST", "reader")

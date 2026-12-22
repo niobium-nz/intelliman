@@ -229,6 +229,122 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
+    public async Task HostedTrialPollsOnceAndOnlyForwardsTheExactPost()
+    {
+        using Provider source = new(rolling: true);
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        var settings = Settings();
+        settings[Watch + "TrialEnabled"] = "true";
+        settings[Watch + "TrialPostId"] = "album";
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Create(factory, source, tables, files, sink, background: true);
+        using HttpClient client = app.CreateClient();
+        BackgroundService worker = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
+            .Single(service => service.GetType().Name == "PageWatcher");
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(8));
+        var command = sink.Messages.Single();
+        Assert.AreEqual("album", command.Post.ProviderPostId);
+        Assert.AreEqual("caption 🌿", command.Post.Text);
+        Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
+        Assert.HasCount(2, command.Post.Media);
+        Assert.AreEqual(2, source.Photos);
+        Assert.AreEqual(2, files.Count);
+        Assert.AreEqual(1, tables.Count, "The trial must not advance the timeline checkpoint.");
+
+        PageSelection selection = new("page", "125", Page, Selection.StartUtc, "album");
+        await using var scope = app.Services.CreateAsyncScope();
+        var repeat = await scope.ServiceProvider.GetRequiredService<PagePoller>().PollAsync(selection, 3, default);
+        Assert.AreEqual(1, repeat.Known);
+        Assert.AreEqual(0, repeat.Published);
+        Assert.HasCount(1, sink.Messages);
+        Assert.AreEqual(2, source.Photos);
+    }
+
+    [TestMethod]
+    [DataRow("missing")]
+    [DataRow("changed-time")]
+    [DataRow("wrong-page")]
+    [DataRow("out-of-budget")]
+    [DataRow("duplicate")]
+    [DataRow("no-photo")]
+    public async Task UnmatchedTrialStopsWithoutReadingImagesOrPublishing(string failure)
+    {
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        await using var app = Create(factory, source, tables, files, sink);
+        await using var scope = app.Services.CreateAsyncScope();
+        PagePoller poller = scope.ServiceProvider.GetRequiredService<PagePoller>();
+        if (failure == "duplicate")
+        {
+            var liveReader = scope.ServiceProvider.GetRequiredService<IFacebookPageReader>();
+            FacebookPostBatch[] batches = await liveReader.ReadAsync(Page).ToArrayAsync();
+            var candidate = batches.SelectMany(batch => batch.Posts).Single(post => post.Id == "album");
+            var sample = new Sample(liveReader, [candidate]);
+            var window = new Window(sample, new FacebookPostBatch("125", [candidate, candidate], false));
+            poller = new PagePoller(window, scope.ServiceProvider.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+                scope.ServiceProvider.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
+        }
+
+        PageSelection selection = new("page", failure == "wrong-page" ? "999" : "125", Page,
+            failure == "changed-time" ? Selection.StartUtc.AddSeconds(1) : Selection.StartUtc,
+            failure == "missing" ? "unlisted" : failure == "no-photo" ? "preview" : "album");
+        await Assert.ThrowsAsync<InvalidDataException>(() => poller.PollAsync(selection,
+            failure == "out-of-budget" ? 1 : 2, default));
+        Assert.AreEqual(0, source.Photos);
+        Assert.AreEqual(0, files.Count);
+        Assert.AreEqual(0, tables.Count);
+        Assert.IsEmpty(sink.Messages);
+    }
+
+    [TestMethod]
+    [DataRow("environment")]
+    [DataRow("fanout")]
+    [DataRow("mixed")]
+    [DataRow("budget")]
+    [DataRow("id")]
+    [DataRow("missing")]
+    [DataRow("not-enabled")]
+    [DataRow("nested")]
+    public async Task PageTrialRefusesBroaderConfiguration(string variant)
+    {
+        var settings = Settings();
+        settings[Watch + "TrialEnabled"] = variant == "not-enabled" ? "false" : "true";
+        if (variant != "missing")
+        {
+            settings[Watch + "TrialPostId"] = variant == "id" ? "not a post" : "album";
+        }
+        if (variant == "nested")
+        {
+            settings[Watch + "TrialPostId:invalid"] = "nested";
+        }
+        if (variant == "environment")
+        {
+            settings["Intelliman:Environment"] = "PROD";
+        }
+        if (variant == "fanout")
+        {
+            settings["Intelliman:Routes:FacebookPage:pages:Destinations:1"] = "second";
+        }
+        if (variant == "mixed")
+        {
+            settings["Intelliman:Watchers:WhatsApp:Enabled"] = "true";
+            settings["Intelliman:Routes:WhatsApp:chat:SourceId"] = "chat";
+            settings["Intelliman:Routes:WhatsApp:chat:Destinations:0"] = "no-send";
+        }
+        if (variant == "budget")
+        {
+            settings[Watch + "Polling:BatchLimit"] = "9";
+        }
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    [TestMethod]
     [DataRow("source")]
     [DataRow("limit")]
     [DataRow("album")]

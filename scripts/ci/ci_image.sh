@@ -18,6 +18,7 @@ image_id=$(docker image inspect "$IMAGE:$TAG" --format '{{.Id}}')
     echo "The local Docker image ID is invalid." >&2
     exit 1
 }
+test "$(docker image inspect "$image_id" --format '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}')" = 1
 bash scripts/ci/check_image.sh "$image_id"
 bash scripts/ci/check_relay.sh "$image_id"
 echo "image_id=$image_id" >> "$GITHUB_OUTPUT"

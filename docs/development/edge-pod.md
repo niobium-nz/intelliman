@@ -300,6 +300,8 @@ podman ps --all --pod --filter pod=intelliman-edge-test
 
 If the image check fails, verify the reviewed checkout and local image store. For an authorized rollback, use the earlier verified release and its matching configuration. Never edit the release record on the host to accept a different image.
 
+For one explicitly scoped public Page sample, use the TEST-only [`pages-trial` profile](page-polling.md#select-one-public-post-for-a-test-trial) instead of continuous `pages` polling. This profile stages the two stopped containers and does not need a reader volume.
+
 Confirm that the containers are stopped. A timeout or error can leave partial state. Inspect names, images, mounts and state privately before any further action. Do not repeat staging blindly or remove the authentication volume. There is no automatic replacement or restart.
 
 ## Native staging verification

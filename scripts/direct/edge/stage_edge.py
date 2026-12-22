@@ -126,7 +126,7 @@ def configuration_object(items):
     return folded
 
 
-def checked_settings(pod, pages, reader):
+def checked_settings(pod, pages, reader, trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
         version, aliases = bindings.route_settings()
@@ -140,6 +140,17 @@ def checked_settings(pod, pages, reader):
         if root["configurationversion"] != version:
             raise ValueError("Incorrect route version.")
         allowed = set(aliases)
+        if pages:
+            settings = root.get("watchers", {}).get("facebookpage", {})
+            post_id = settings.get("trialpostid")
+            if trial:
+                routes = root["routes"]["facebookpage"]
+                if (not isinstance(post_id, str) or not bindings.matches("[A-Za-z0-9_.:-]{1,256}", post_id)
+                        or not isinstance(routes, dict) or len(routes) != 1
+                        or len(next(iter(routes.values()))["destinations"]) != 1):
+                    raise ValueError("Expected one bounded Page trial route.")
+            elif "trialpostid" in settings:
+                raise ValueError("The trial post ID requires the Page trial profile.")
         for kind, enabled in (("facebookpage", pages), ("whatsapp", reader)):
             if not enabled:
                 continue
@@ -153,16 +164,19 @@ def checked_settings(pod, pages, reader):
                     raise ValueError("Unknown destination.")
         # A name can be rebound while other containers are being created.
         return settings_id
-    except (ValueError, KeyError, TypeError, RecursionError, OSError, subprocess.SubprocessError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, subprocess.SubprocessError):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
 
-def check_local_image(image, image_id):
+def check_local_image(image, image_id, trial=False):
     if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
         raise ValueError("Use a local rootless Linux amd64 Podman engine.")
     details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
     if details.removeprefix("sha256:") != image_id + " linux amd64":
         raise ValueError("Local image differs from the reviewed Linux amd64 release.")
+    if trial and podman("image", "inspect", "--format",
+                        '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}', image) != "1":
+        raise ValueError("The reviewed image does not implement bounded Page trials.")
 
 
 def secret(pod, name, target):
@@ -178,9 +192,10 @@ def azure(pod, purpose):
 
 
 def stage(environment, profile, image, daprd, *, offline=False):
-    if offline and environment != "TEST":
-        raise ValueError("Offline rehearsal requires TEST.")
-    if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "both"):
+    trial = profile == "pages-trial"
+    if (offline or trial) and environment != "TEST":
+        raise ValueError("Offline rehearsal and the Page trial require TEST.")
+    if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "both"):
         raise ValueError("Choose one environment and watcher profile.")
     approved, server_id = release()
     if image != approved:
@@ -191,8 +206,8 @@ def stage(environment, profile, image, daprd, *, offline=False):
     component = Path(__file__).resolve().parent / suffix / "queues.yaml"
     if not component.is_file() or component.is_symlink() or any(":" in str(p) for p in (binary, component)):
         raise ValueError("Invalid local component or mount path.")
-    check_local_image(image, server_id)
-    pages = profile in ("pages", "both")
+    check_local_image(image, server_id, trial)
+    pages = profile in ("pages", "pages-trial", "both")
     reader = profile in ("reader", "both")
     volume = pod + "-reader-auth"
     check_identities(pod)
@@ -205,7 +220,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
         podman("image", "exists", WAHA)
     for name in names:
         podman("secret", "exists", pod + "-" + name)
-    settings_id = checked_settings(pod, pages, reader)
+    settings_id = checked_settings(pod, pages, reader, trial)
 
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
@@ -252,6 +267,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
            "-e", f"Intelliman__Storage__Media={storage}.blob.core.windows.net",
            "-e", f"Intelliman__Watchers__FacebookPage__Enabled={str(pages).lower()}",
            "-e", f"Intelliman__Watchers__FacebookPage__Polling__Enabled={str(pages).lower()}",
+           "-e", f"Intelliman__Watchers__FacebookPage__TrialEnabled={str(trial).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
            "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
@@ -265,7 +281,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("TEST", "PROD"))
-    parser.add_argument("profile", choices=("pages", "reader", "both"))
+    parser.add_argument("profile", choices=("pages", "pages-trial", "reader", "both"))
     parser.add_argument("image")
     parser.add_argument("daprd", type=Path)
     args = parser.parse_args()
