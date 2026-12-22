@@ -22,7 +22,7 @@ class StandbyFixture(fixture.PreviewFixture):
         self.status = 201
         self.wires = []
         self.pending = []
-        self.start_status = 202
+        self.power_status = 202
         self.deployment = self.scope + "Microsoft.Resources/deployments/intelliman-test-direct-standby"
         self.enterContext(patch.object(standby.http.client.HTTPSConnection, "connect", autospec=True, side_effect=self.connect))
         self.enterContext(patch.object(standby.time, "sleep"))
@@ -99,21 +99,41 @@ class StandbyFixture(fixture.PreviewFixture):
         connection.sock.sendall.side_effect = wire.extend
 
         def response(*args):
-            starting = wire.startswith(b"POST ")
-            if starting:
-                self.calls.append("start")
-                if self.start_status in (200, 202):
-                    self.props["runningStatus"] = "Running"
+            power = wire.startswith(b"POST ")
+            if power:
+                self.power(wire)
             else:
                 self.submit(wire)
-            if not starting and isinstance(self.create_result, Exception):
+            if not power and isinstance(self.create_result, Exception):
                 stream = Mock()
                 stream.readline.side_effect = self.create_result
                 return stream
-            return BytesIO(f"HTTP/1.1 {self.start_status if starting else self.status} Test\r\nLocation: https://other.invalid/\r\n"
+            return BytesIO(f"HTTP/1.1 {self.power_status if power else self.status} Test\r\nLocation: https://other.invalid/\r\n"
                            "Content-Length: 0\r\n\r\n".encode())
 
         connection.sock.makefile.side_effect = response
+
+    def power(self, wire):
+        self.assertIn(b"/stop?", wire)
+        self.calls.append("stop")
+        if self.power_status in (200, 202):
+            self.props["runningStatus"] = "Stopped"
+            self.active.update(active=False, replicas=0)
+            self.revision["properties"].update(active=False, replicas=0)
+            self.replicas = []
+
+    def keep_one_inert_replica(self):
+        name = self.revision["name"]
+        self.active["replicas"] = self.revision["properties"]["replicas"] = 1
+        self.replicas = [dict(name=name+"-abc-123", id=self.revision["id"]+"/replicas/"+name+"-abc-123",
+            properties=dict(containers=[dict(name=c, ready=True) for c in ("dispatcher", "supervisor")]))]
+
+    def inventory(self, name):
+        if name == self.app:
+            return [self.revision]
+        if name == self.revision["id"] + "/replicas" and hasattr(self, "replicas"):
+            return self.replicas
+        return super().inventory(name)
 
     def read(self, path, version):
         if path == self.deployment:
@@ -163,7 +183,7 @@ class StandbyTests(StandbyFixture):
         self.pending = ["Accepted", "Running"]
         self.invoke()
         self.assertEqual(self.calls, ["list", "validate", "what-if", "list", "create",
-                                      "status", "status", "status", "list"])
+                                      "status", "status", "status", "list", "list"])
         self.assertEqual(len(self.wires), 1)
         headers, body = self.wires[0].split(b"\r\n\r\n", 1)
         self.assertEqual(headers.splitlines()[0], f"PUT {self.deployment}?api-version=2025-04-01 HTTP/1.1".encode())
@@ -178,48 +198,46 @@ class StandbyTests(StandbyFixture):
         self.assertIn("Direct standby installed", self.log.getvalue())
         self.check_private(self.log.getvalue())
 
-    def test_stopped_source_installs_then_starts_only_the_exact_new_standby(self):
+    def test_new_standby_stays_stopped_and_no_start_is_sent(self):
         self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
         self.props["runningStatus"] = "Stopped"
+        self.active["active"] = self.revision["properties"]["active"] = False
+        self.invoke()
+        self.assertEqual(len(self.wires), 1)
+        self.assertEqual(self.props["runningStatus"], "Stopped")
+        self.assertIn("Direct standby installed", self.log.getvalue())
+
+    def test_sticky_standby_stops_once_only_after_exact_new_templates(self):
+        self.keep_one_inert_replica()
         self.live["etag"] = "new-etag"
         self.invoke()
         self.assertEqual(len(self.wires), 2)
         headers, body = self.wires[-1].split(b"\r\n\r\n", 1)
         path = self.scope + preview.APP
-        self.assertEqual(headers.splitlines()[0], f"POST {path}/start?api-version={host.APP_VERSION} HTTP/1.1".encode())
+        self.assertEqual(headers.splitlines()[0], f"POST {path}/stop?api-version={host.APP_VERSION} HTTP/1.1".encode())
         self.assertIn(b"If-Match: new-etag", headers.splitlines())
         self.assertEqual(body, b"")
-        self.assertEqual(self.calls.count("start"), 1)
+        self.assertEqual(self.calls.count("stop"), 1)
         self.assertEqual(self.gate.call_count, 3)
         self.assertIn("Direct standby installed", self.log.getvalue())
         self.check_private(self.log.getvalue())
 
-    def test_stopped_source_never_starts_unexpected_new_standby(self):
-        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
-        self.props["runningStatus"] = "Stopped"
+    def test_sticky_unexpected_revision_is_never_stopped(self):
+        self.keep_one_inert_replica()
         self.active["template"]["scale"]["minReplicas"] = 1
         with self.assertRaises(RuntimeError):
             self.invoke()
-        self.assertNotIn("start", self.calls)
+        self.assertNotIn("stop", self.calls)
         self.assertEqual(len(self.wires), 1)
 
-    def test_no_restoration_write_if_provider_started_after_stopped_source(self):
-        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
-        self.invoke()
-        self.assertNotIn("start", self.calls)
-        self.assertEqual(len(self.wires), 1)
-        self.assertIn("Direct standby installed", self.log.getvalue())
-
-    def test_unconfirmed_start_is_not_retried_or_reported_operational(self):
-        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
-        self.props["runningStatus"] = "Stopped"
-        self.start_status = 409
+    def test_unconfirmed_stop_is_not_retried_or_reported_at_zero(self):
+        self.keep_one_inert_replica()
+        self.power_status = 409
         with self.assertRaisesRegex(RuntimeError, "inspect only"):
             self.invoke()
-        self.assertEqual(self.calls.count("start"), 1)
         with self.assertRaises(RuntimeError):
             self.invoke()
-        self.assertEqual(self.calls.count("start"), 1)
+        self.assertEqual(self.calls.count("stop"), 1)
         self.assertNotIn("Direct standby installed", self.log.getvalue())
 
     def test_read_only_inspection_without_secrets_works_before_and_after(self):

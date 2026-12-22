@@ -11,6 +11,7 @@ import azure_direct_standby as standby
 import azure_resolver as resolver
 import azure_sender as sender
 import azure_test as host
+import check_worker_parameters as bindings
 from azure_test import require
 
 INSPECT = "inspect-direct-mode"
@@ -77,12 +78,68 @@ def wait_for_revision(scope, previous, target):
                 or name != props.get("latestReadyRevisionName")):
             continue
         rows = host.get_list(path + "/revisions")
-        # Wait for the old revision to drain before the independent full inspection.
+        # An old revision must drain. A new inert standby can need an explicit power-down.
         active = [r["name"] for r in rows if r["properties"]["active"]]
-        if active == [name] and all(r["properties"]["replicas"] == int(
-                r["name"] == name and target == "operator") for r in rows):
+        stopped = props.get("runningStatus") == "Stopped"
+        counts = (0, 1) if target == "standby" and not stopped else (int(target == "operator"),)
+        if (any(r["name"] == name for r in rows)
+                and (active == [name] or (target == "standby" and stopped and not active))
+                and all(type(r["properties"]["replicas"]) is int
+                        and r["properties"]["replicas"] in (counts if r["name"] == name else (0,))
+                        for r in rows)):
             return name
     raise RuntimeError("Direct mode did not settle.")
+
+
+def resume_mode(scope, before, target, image, model, version, aliases, recheck):
+    """After an authorized mode update, start only the confirmed new revision."""
+    path = scope + preview.APP
+    previous = before.app["properties"]["latestReadyRevisionName"]
+
+    def read():
+        item = host.read_resource(path, host.APP_VERSION)
+        p = item["properties"]
+        require(p["provisioningState"] not in ("Canceled", "Failed")
+                and p["configuration"].get("ingress") is None, "Unsafe TEST mode update.")
+        name = p["latestRevisionName"]
+        if p["provisioningState"] != "Succeeded" or name == previous:
+            return None
+        require(bindings.matches(sender.APP + "--[a-z0-9-]+", name), "Unexpected TEST revision.")
+        preview.check_application(item, scope, target, image, model["vendor"], model["script"],
+                                  version, aliases, before.client, before.storage, live=True)
+        if p["runningStatus"] == "Running":
+            return item  # The platform already restored power.
+        if p["runningStatus"] != "Stopped":
+            return None
+        versions = path + "/revisions"
+        revision = versions + "/" + name
+        rows = host.get_list(versions)
+        require(all(type(r["properties"]["replicas"]) is int
+                    and r["properties"]["replicas"] == 0 for r in rows),
+                "An existing TEST sender replica prevents startup.")
+        if not any(row["name"] == name and row["id"].lower() == revision.lower() for row in rows):
+            return None
+        require(host.get_list(revision + "/replicas") == [], "The new TEST revision has a replica already.")
+        active = deepcopy(item)
+        active["properties"]["template"] = host.read_resource(revision, host.APP_VERSION)["properties"]["template"]
+        preview.check_application(active, scope, target, image, model["vendor"], model["script"],
+                                  version, aliases, before.client, before.storage, live=True)
+        return item
+
+    for _ in range(36):
+        time.sleep(5)
+        item = read()
+        if item is None:
+            continue
+        if item["properties"]["runningStatus"] == "Running":
+            return
+        recheck()
+        standby.worker.direct.isolation(scope)
+        require(read() == item, "TEST mode changed before restoring power.")
+        status = standby.write_once("POST", path + "/start", host.APP_VERSION, None, item.get("etag"))
+        require(status in (200, 202), "TEST mode start unconfirmed. Inspect only.")
+        return
+    raise RuntimeError("No new verified TEST revision to start.")
 
 
 def run(directory):
@@ -131,7 +188,14 @@ def run(directory):
     print(f"Requesting one private TEST change from {source} to {target}.", flush=True)
     status = standby.write_once("PATCH", scope + preview.APP, host.APP_VERSION, patch, before.app.get("etag"))
     require(status in (200, 202), "Unconfirmed Direct mode update.")
+    if enabling and before.app["properties"]["runningStatus"] == "Stopped":
+        def recheck():
+            check_access(scope, expected)
+            resolver.release_gate(token)
+        resume_mode(scope, before, target, *inputs[1:], recheck)
     name = wait_for_revision(scope, previous, target)
+    if target == "standby":
+        standby.quiesce(*inputs, recheck=lambda: resolver.release_gate(token))
     after = standby.inspect_installed(*inputs, target)
     require(after.app["properties"]["latestRevisionName"] == name and after.client == before.client
             and after.storage == before.storage, "Different Direct target.")

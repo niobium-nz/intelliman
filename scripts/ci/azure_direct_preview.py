@@ -20,7 +20,7 @@ QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
 
 
-def snapshot(scope, *, application=None, replicas=0):
+def snapshot(scope, *, application=None, replicas=0, stopped=False):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
     azure_direct.check_broker(props)
     azure_direct.check_empty_queue(props)
@@ -31,6 +31,8 @@ def snapshot(scope, *, application=None, replicas=0):
     require(current["environmentId"].lower() == (scope + host.ENVIRONMENT).lower(),
             "Unexpected sender environment.")
     sender.check_sender_volume(current["template"])
+    require(not stopped or (current.get("runningStatus") == "Stopped" and replicas == 0),
+            "A stopped TEST sender must have zero replicas.")
     base = scope + APP + "/revisions"
     rows = host.get_list(base)
     require(type(replicas) is int and replicas in (0, 1) and all(
@@ -38,12 +40,13 @@ def snapshot(scope, *, application=None, replicas=0):
         and r["properties"]["replicas"] == (replicas if r["properties"]["active"] else 0) for r in rows),
         "Unexpected live or draining sender replicas.")
     active = [r for r in rows if r["properties"]["active"]]
-    require(len(active) == 1 and active[0]["id"].lower() == (base + "/" + active[0]["name"]).lower(),
-            "Inconsistent TEST sender inventory.")
-    name = active[0]["name"]
-    require(name == current["latestRevisionName"] == current["latestReadyRevisionName"],
-            "The mounted sender revision changed or is unready.")
-    path = active[0]["id"] + "/replicas"
+    name = current["latestReadyRevisionName"]
+    require(name == current["latestRevisionName"], "The mounted sender revision changed or is unready.")
+    ready = [r for r in rows if r["name"] == name]
+    require(len(ready) == 1, "The mounted sender revision changed or is unready.")
+    require((active == ready or (stopped and not active))
+            and ready[0]["id"].lower() == (base + "/" + name).lower(), "Inconsistent TEST sender inventory.")
+    path = ready[0]["id"] + "/replicas"
     running = host.get_list(path)
     require(len(running) == replicas, "Inconsistent TEST replica inventory.")
     if replicas:
@@ -53,7 +56,7 @@ def snapshot(scope, *, application=None, replicas=0):
                 and item["id"].lower() == (path + "/" + item["name"]).lower()
                 and sorted(c["name"] for c in containers) == ["dispatcher", "supervisor"]
                 and all(c["ready"] is True for c in containers), "Operator replica is unready.")
-    return active[0]["id"]
+    return ready[0]["id"]
 
 
 def inspect_changes(result, scope, *, installed=False):

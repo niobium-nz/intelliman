@@ -25,6 +25,7 @@ class ModeTests(StandbyFixture):
         self.replicas = []
         self.extra = []
         self.requests = []
+        self.force_standby_replica = False
         self.identities = self.enterContext(patch.object(access, "identities", return_value=({}, {"trust": True})))
         self.roles = self.enterContext(patch.object(access, "assignments", return_value={"role": True}))
 
@@ -85,15 +86,62 @@ class ModeTests(StandbyFixture):
         count = target["scale"]["minReplicas"]
         self.props.update(latestRevisionName=name, latestReadyRevisionName=name)
         self.revision.update(id=self.app + "/" + name, name=name)
-        self.revision["properties"]["replicas"] = count
-        self.active.update(replicas=count, template=deepcopy(target))
+        if self.props["runningStatus"] == "Stopped":
+            self.replica_inventory(0, active=False)
+        else:
+            sticky = self.force_standby_replica and count == 0 and not target["scale"]["rules"]
+            self.replica_inventory(int(sticky) or count)
+        self.active["template"] = deepcopy(target)
         self.resources[self.revision["id"]] = dict(properties=self.active)
-        self.replicas = []
-        if count:
-            self.replicas.append(dict(name=name+"-abc-123", id=self.revision["id"]+"/replicas/"+name+"-abc-123",
-                properties=dict(containers=[dict(name=c, ready=True) for c in ("dispatcher", "supervisor")])))
         if self.drift:
             self.drift()
+
+    def replica_inventory(self, count, *, active=True):
+        self.revision["properties"].update(active=active, replicas=count)
+        self.active.update(active=active, replicas=count)
+        self.replicas = []
+        if count:
+            name = self.revision["name"]
+            self.replicas.append(dict(name=name+"-abc-123", id=self.revision["id"]+"/replicas/"+name+"-abc-123",
+                properties=dict(containers=[dict(name=c, ready=True) for c in ("dispatcher", "supervisor")])))
+
+    def power(self, wire):
+        if b"/stop?" in wire:
+            return super().power(wire)
+        self.assertIn(b"/start?", wire)
+        self.calls.append("start")
+        if self.power_status in (200, 202):
+            self.props["runningStatus"] = "Running"
+            self.replica_inventory(self.props["template"]["scale"]["minReplicas"])
+
+    def test_resume_stopped_standby_only_after_authorized_new_mode(self):
+        self.props["runningStatus"] = "Stopped"
+        self.replica_inventory(0, active=False)
+        self.select(OPEN)
+        self.assertEqual(len(self.wires), 2)
+        self.assertTrue(self.wires[0].startswith(b"PATCH "))
+        self.assertIn(b"/start?", self.wires[1])
+        self.assertEqual(self.calls.count("start"), 1)
+        self.assertEqual(self.gate.call_count, 3)
+        self.assertIn("private TEST operator mode verified", self.log.getvalue())
+
+    def test_stopped_revision_drift_does_not_start_any_mode(self):
+        self.props["runningStatus"] = "Stopped"
+        self.replica_inventory(0, active=False)
+        self.drift = lambda: self.active["template"]["containers"][1].update(image="unapproved")
+        with self.assertRaises(RuntimeError):
+            self.select(ENABLE)
+        self.assertEqual(len(self.wires), 1)
+        self.assertNotIn("start", self.calls)
+
+    def test_return_to_standby_stops_only_verified_inert_replica(self):
+        self.select(OPEN)
+        self.force_standby_replica = True
+        self.select(CLOSE)
+        self.assertEqual(self.calls.count("stop"), 1)
+        self.assertEqual(self.props["runningStatus"], "Stopped")
+        self.select(modes.INSPECT)
+        self.assertIn("standby mode. Replicas 0.", self.log.getvalue())
 
     def test_operator_round_trip_preserves_all_secret_references(self):
         before = deepcopy(self.props["template"])

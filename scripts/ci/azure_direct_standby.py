@@ -50,10 +50,12 @@ class Installed(NamedTuple):
     active_template: dict
     client: str
     storage: str
+    replicas: int
 
 
-def inspect_installed(scope, image, model, version, aliases, expected):
+def inspect_installed(scope, image, model, version, aliases, expected, *, allow_inert_replica=False):
     """Verify an idle Direct revision, or the one private operator replica."""
+    require(not allow_inert_replica or expected == "standby", "Only inert standby can be drained.")
     require(history() == ["Succeeded"], "No confirmed standby deployment.")
     _, client = sender.context(scope)
     worker.guard(scope, client, activating=False)
@@ -67,25 +69,33 @@ def inspect_installed(scope, image, model, version, aliases, expected):
         item = host.read_resource(path, host.APP_VERSION)
         props = item["properties"]
         name = props["latestReadyRevisionName"]
-        require(item["location"].lower().replace(" ", "") == host.REGION
-                and props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
-                and bindings.matches(sender.APP + "--[a-z0-9-]+", name)
-                and props["latestRevisionName"] == name, "Unready TEST application.")
         scale = props["template"]["scale"]
         mode = "worker" if scale.get("rules") else "operator" if scale["minReplicas"] else "standby"
+        stopped = props["runningStatus"] == "Stopped"
+        require(item["location"].lower().replace(" ", "") == host.REGION
+                and props["provisioningState"] == "Succeeded"
+                and (props["runningStatus"] == "Running" or (stopped and mode == "standby"))
+                and bindings.matches(sender.APP + "--[a-z0-9-]+", name)
+                and props["latestRevisionName"] == name, "Unready TEST application.")
         require(expected is None or mode == expected, "Unexpected Direct mode.")
+        path += "/revisions/" + name
+        active = host.read_resource(path, host.APP_VERSION)["properties"]
         count = int(mode == "operator")
-        revision = preview.snapshot(scope, application=item, replicas=count)
-        require(revision.lower() == (path + "/revisions/" + name).lower(), "Unexpected Direct revision.")
-        active = host.read_resource(revision, host.APP_VERSION)["properties"]
-        require(active["active"] is True and type(active["replicas"]) is int and active["replicas"] == count,
+        if allow_inert_replica:
+            require(type(active["replicas"]) is int and active["replicas"] in (0, 1),
+                    "Unexpected standby replica count.")
+            count = active["replicas"]
+        revision = preview.snapshot(scope, application=item, replicas=count, **({"stopped": True} if stopped else {}))
+        require(revision.lower() == path.lower(), "Unexpected Direct revision.")
+        require(type(active["active"]) is bool and (active["active"] or stopped)
+                and type(active["replicas"]) is int and active["replicas"] == count,
                 "Unexpected Direct revision count.")
         actual = deepcopy(item)
         actual["properties"]["template"] = active["template"]
         for app in (item, actual):
             preview.check_application(app, scope, mode, image, model["vendor"], model["script"],
                                       version, aliases, client, storage, live=True)
-        return Installed(mode, item, active["template"], client, storage)
+        return Installed(mode, item, active["template"], client, storage, count)
 
     first = read()
     worker.direct.isolation(scope)
@@ -94,8 +104,9 @@ def inspect_installed(scope, image, model, version, aliases, expected):
 
 
 def verify_installed(scope, image, model, version, aliases):
-    inspect_installed(scope, image, model, version, aliases, "standby")
-    print("PASS - Direct standby installed. Desired and active templates match the release at zero replicas.")
+    current = inspect_installed(scope, image, model, version, aliases, "standby")
+    print("PASS - Direct standby installed. Desired and ready revision templates match the release at zero replicas.")
+    print(f"Azure TEST application power: {current.app['properties']['runningStatus']}.")
     print("No ingress, Dapr subscription, queue scaler or live account operation. Secret values were not read.")
 
 
@@ -158,59 +169,30 @@ def submit_once(scope, template, parameters):
     raise RuntimeError("Standby deployment still pending.")
 
 
-def finish_stopped_install(scope, image, model, version, aliases, token):
-    """Restore power only to the verified, unsubscribed new TEST standby."""
+def quiesce(scope, image, model, version, aliases, *, recheck=None):
+    """Stop only a fully checked inert standby that Azure otherwise leaves running."""
+    args = (scope, image, model, version, aliases, "standby")
+    first = inspect_installed(*args, allow_inert_replica=True)
+    if not first.replicas:
+        return  # A stopped app or a naturally idle Running app already meets the goal.
+    if recheck is not None:
+        recheck()
+    require(inspect_installed(*args, allow_inert_replica=True) == first,
+            "TEST standby changed before power down.")
     path = scope + preview.APP
-    initial = host.read_resource(path, host.APP_VERSION)
-    if initial["properties"].get("runningStatus") == "Running":
-        return  # The provider already restored app power; do not send another write.
-    _, client = sender.context(scope)
-    media = host.read_resource(scope + host.STORAGE, sender.STORAGE_API)["properties"]["primaryEndpoints"]["blob"]
-    require(media == "https://intellimanstdtest.blob.core.windows.net/", "Unexpected TEST media endpoint.")
-
-    def read():
-        app = host.read_resource(path, host.APP_VERSION)
-        props = app["properties"]
-        name = props["latestRevisionName"]
-        require(props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Stopped"
-                and bindings.matches(sender.APP + "--[a-z0-9-]+", name),
-                "Expect the exact new standby revision at stopped power.")
-        preview.check_application(app, scope, "standby", image, model["vendor"], model["script"],
-                                  version, aliases, client, media, live=True)
-        base = path + "/revisions"
-        revisions = host.get_list(base)
-        target = base + "/" + name
-        require(sum(row["name"] == name and row["id"].lower() == target.lower() for row in revisions) == 1
-                and all(type(row["properties"]["replicas"]) is int and row["properties"]["replicas"] == 0
-                        for row in revisions) and host.get_list(target + "/replicas") == [],
-                "Unexpected TEST standby replicas while stopped.")
-        revision = host.read_resource(target, host.APP_VERSION)["properties"]
-        require(type(revision["replicas"]) is int and revision["replicas"] == 0,
-                "New standby revision is not at zero.")
-        actual = deepcopy(app)
-        actual["properties"]["template"] = revision["template"]
-        preview.check_application(actual, scope, "standby", image, model["vendor"], model["script"],
-                                  version, aliases, client, media, live=True)
-        return app
-
-    first = read()
-    worker.guard(scope, client, activating=False)
-    require(history() == ["Succeeded"], "No completed TEST standby deployment.")
-    resolver.release_gate(token)
-    require(read() == first, "TEST standby changed before power restoration.")
-    status = write_once("POST", path + "/start", host.APP_VERSION, None, first.get("etag"))
-    require(status in (200, 202), "Standby power restoration unconfirmed; inspect only.")
+    status = write_once("POST", path + "/stop", host.APP_VERSION, None, first.app.get("etag"))
+    require(status in (200, 202), "Standby power-down unconfirmed; inspect only.")
+    before = first.app["properties"]
     for _ in range(36):
         time.sleep(5)
         props = host.read_resource(path, host.APP_VERSION)["properties"]
-        require(props["template"] == first["properties"]["template"]
-                and props["configuration"] == first["properties"]["configuration"],
-                "The deployed TEST standby changed while restoring power.")
-        require(props["provisioningState"] not in ("Failed", "Canceled"), "TEST standby restoration failed.")
-        if (props["runningStatus"] == "Running" and props["provisioningState"] == "Succeeded"
-                and props["latestRevisionName"] == props["latestReadyRevisionName"]):
-            return
-    raise RuntimeError("Standby power did not settle; inspect only.")
+        require(all(props[k] == before[k] for k in ("template", "configuration", "latestRevisionName"))
+                and props["provisioningState"] not in ("Failed", "Canceled"), "TEST standby changed during power down.")
+        if props["runningStatus"] == "Stopped" and props["provisioningState"] == "Succeeded":
+            base = path + "/revisions"
+            if all(r["properties"]["replicas"] == 0 for r in host.get_list(base)):
+                return
+    raise RuntimeError("Standby power-down did not settle; inspect only.")
 
 
 def checked_template(directory):
@@ -269,8 +251,7 @@ def run(directory):
         require(history() == [] and host.template(directory, preview.TEMPLATE) == path
                 and not file.is_symlink() and file.read_bytes() == data, "Standby inputs changed.")
         submit_once(scope, template, json.loads(data))
-    if before[-1] == "Stopped":
-        finish_stopped_install(scope, image, model, version, aliases, token)
+    quiesce(scope, image, model, version, aliases, recheck=lambda: resolver.release_gate(token))
     verify_installed(scope, image, model, version, aliases)
 
 
