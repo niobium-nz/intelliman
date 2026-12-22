@@ -113,6 +113,12 @@ Keep webhook retries at zero. Investigate a rejected payload (422), failed opera
 The automated tests use synthetic events, an isolated HTTP transport and in-memory storage and queue substitutes. Live member-only capture, real queue and Blob verification and recreation with a still-linked account need separate controlled TEST evidence. Do not start a paused reader for the automated checks.
 
 
+### Restart preflight for the existing TEST reader
+
+Check the Docker data filesystem in the original workspace, not free space on the Mac, another runner, or the RAM mount. `docker system df --verbose` can identify unused images and build cache; it does not establish that a volume or image is safe to delete. Preserve the paired reader volume and any other workload's files. Reclaim only individually verified, disposable items; do not use a global prune or move the session to another workspace.
+
+The [Reader B recovery check](https://github.com/niobium-nz/intelliman/issues/14#issuecomment-7937866720) restored the pinned public application and Node files to RAM, but the no-account container still hit a full persistent disk. [Docker VFS](https://docs.docker.com/engine/storage/drivers/vfs-driver/) copies container layers to disk even when the application is mounted from RAM. Before trying the paired session, run one network-disabled smoke container without the saved volume, verify cleanup and check that the data filesystem still has room for a replacement. If the smoke check fails, leave the reader paused. Missing runtime files or a Docker storage error do not establish that authentication expired.
+
 ### Read back the two TEST observations and image
 
 After the bounded live run, use the existing [TEST Edge storage projection](edge-pod.md#project-the-two-azure-identities) for an independent readback. The helper starts only a short-lived verification process. It does not mount the Reader B volume or have a broker identity. Keep the criteria on the operator host, outside the repository, with mode 0600. Use the configured logical WhatsApp source alias, the opaque provider IDs of the approved text and captioned photo, the exact UTC capture window (at most 15 minutes), and the SHA-256 and supported content type of the photo bytes returned by the reader. WhatsApp may transform the uploaded image; do not substitute a digest of the original upload.
