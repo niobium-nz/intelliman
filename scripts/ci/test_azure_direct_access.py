@@ -108,6 +108,26 @@ class DirectAccessTests(DirectAccessFixture):
             access.inspect_access(self.trust)
         self.cli.assert_called_once()
 
+    def test_only_first_standby_can_accept_a_stopped_detached_zero(self):
+        props = self.app["properties"]
+        props["runningStatus"] = "Stopped"
+        with self.assertRaisesRegex(RuntimeError, "Unexpected stopped"):
+            access.inspect_access(self.trust, allow_detached=True, allow_stopped=True)
+        del props["configuration"]["ingress"]
+        with self.assertRaisesRegex(RuntimeError, "Unexpected stopped"):
+            access.inspect_access(self.trust, allow_detached=True)
+        self.assertTrue(access.inspect_access(self.trust, allow_detached=True, allow_stopped=True))
+        self.resolver.assert_called_with(self.scope, "private", "client", worker.IDLE, "", stopped=True)
+
+    def test_explicitly_stopped_resolver_still_must_have_drained_zero(self):
+        props = self.app["properties"]
+        props["runningStatus"] = "Stopped"
+        del props["configuration"]["ingress"]
+        self.resolver.return_value = (self.app, 1)
+        with self.assertRaisesRegex(RuntimeError, "idle TEST resolver"):
+            access.inspect_access(self.trust, allow_detached=True, allow_stopped=True)
+        self.cli.assert_not_called()
+
     def test_reject_changed_ingress_etag_or_revision(self):
         for change in ("configuration", "etag", "revision"):
             with self.subTest(change=change):

@@ -34,13 +34,13 @@ def history():
 
 
 def detached(scope, expected):
-    observed = access.baseline(scope, allow_detached=True)
+    observed = access.baseline(scope, allow_detached=True, allow_stopped=True)
     require(observed[0] == worker.IDLE, "Detach and verify the resolver first.")
-    require(access.inspect_access(expected, allow_detached=True), "Missing TEST access.")
+    require(access.inspect_access(expected, allow_detached=True, allow_stopped=True), "Missing TEST access.")
     _, client = sender.context(scope)
     host.check_hosting(scope)
     require(worker.direct.component(scope, client), "Missing TEST queue component.")
-    require(observed == access.baseline(scope, allow_detached=True), "Resolver changed.")
+    require(observed == access.baseline(scope, allow_detached=True, allow_stopped=True), "Resolver changed.")
     return observed
 
 
@@ -120,13 +120,16 @@ def write_once(method, path, version, properties, etag=None):
     token = host.az("account", "get-access-token", "--resource", f"https://{arm}/",
                     "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
     require(isinstance(token, str) and token, "Missing TEST deployment credential.")
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+    headers = {"Authorization": "Bearer " + token}
     if etag:
         headers["If-Match"] = etag
-    payload = {"properties": properties}
-    if method == "PATCH":
-        payload["location"] = host.REGION
-    body = json.dumps(payload).encode()
+    body = None
+    if properties is not None:
+        headers["Content-Type"] = "application/json"
+        payload = {"properties": properties}
+        if method == "PATCH":
+            payload["location"] = host.REGION
+        body = json.dumps(payload).encode()
     connection = http.client.HTTPSConnection(arm, timeout=60)
     try:
         connection.request(method, f"{path}?api-version={version}", body, headers)
@@ -155,6 +158,61 @@ def submit_once(scope, template, parameters):
     raise RuntimeError("Standby deployment still pending.")
 
 
+def finish_stopped_install(scope, image, model, version, aliases, token):
+    """Restore power only to the verified, unsubscribed new TEST standby."""
+    path = scope + preview.APP
+    initial = host.read_resource(path, host.APP_VERSION)
+    if initial["properties"].get("runningStatus") == "Running":
+        return  # The provider already restored app power; do not send another write.
+    _, client = sender.context(scope)
+    media = host.read_resource(scope + host.STORAGE, sender.STORAGE_API)["properties"]["primaryEndpoints"]["blob"]
+    require(media == "https://intellimanstdtest.blob.core.windows.net/", "Unexpected TEST media endpoint.")
+
+    def read():
+        app = host.read_resource(path, host.APP_VERSION)
+        props = app["properties"]
+        name = props["latestRevisionName"]
+        require(props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Stopped"
+                and bindings.matches(sender.APP + "--[a-z0-9-]+", name),
+                "Expect the exact new standby revision at stopped power.")
+        preview.check_application(app, scope, "standby", image, model["vendor"], model["script"],
+                                  version, aliases, client, media, live=True)
+        base = path + "/revisions"
+        revisions = host.get_list(base)
+        target = base + "/" + name
+        require(sum(row["name"] == name and row["id"].lower() == target.lower() for row in revisions) == 1
+                and all(type(row["properties"]["replicas"]) is int and row["properties"]["replicas"] == 0
+                        for row in revisions) and host.get_list(target + "/replicas") == [],
+                "Unexpected TEST standby replicas while stopped.")
+        revision = host.read_resource(target, host.APP_VERSION)["properties"]
+        require(type(revision["replicas"]) is int and revision["replicas"] == 0,
+                "New standby revision is not at zero.")
+        actual = deepcopy(app)
+        actual["properties"]["template"] = revision["template"]
+        preview.check_application(actual, scope, "standby", image, model["vendor"], model["script"],
+                                  version, aliases, client, media, live=True)
+        return app
+
+    first = read()
+    worker.guard(scope, client, activating=False)
+    require(history() == ["Succeeded"], "No completed TEST standby deployment.")
+    resolver.release_gate(token)
+    require(read() == first, "TEST standby changed before power restoration.")
+    status = write_once("POST", path + "/start", host.APP_VERSION, None, first.get("etag"))
+    require(status in (200, 202), "Standby power restoration unconfirmed; inspect only.")
+    for _ in range(36):
+        time.sleep(5)
+        props = host.read_resource(path, host.APP_VERSION)["properties"]
+        require(props["template"] == first["properties"]["template"]
+                and props["configuration"] == first["properties"]["configuration"],
+                "The deployed TEST standby changed while restoring power.")
+        require(props["provisioningState"] not in ("Failed", "Canceled"), "TEST standby restoration failed.")
+        if (props["runningStatus"] == "Running" and props["provisioningState"] == "Succeeded"
+                and props["latestRevisionName"] == props["latestReadyRevisionName"]):
+            return
+    raise RuntimeError("Standby power did not settle; inspect only.")
+
+
 def checked_template(directory):
     path = host.template(directory, preview.TEMPLATE)
     raw = Path(path).read_bytes()
@@ -181,7 +239,7 @@ def run(directory):
     if operation == INSPECT:
         require(not any((token, trust, groups, guard, operator)), "Unexpected secrets for standby check.")
         if not prior:
-            access.baseline(scope, allow_detached=True)
+            access.baseline(scope, allow_detached=True, allow_stopped=True)
             print("NOT INSTALLED - no standby deployment found. Original resolver verified at zero.")
             return
         verify_installed(scope, image, model, *settings())
@@ -211,6 +269,8 @@ def run(directory):
         require(history() == [] and host.template(directory, preview.TEMPLATE) == path
                 and not file.is_symlink() and file.read_bytes() == data, "Standby inputs changed.")
         submit_once(scope, template, json.loads(data))
+    if before[-1] == "Stopped":
+        finish_stopped_install(scope, image, model, version, aliases, token)
     verify_installed(scope, image, model, version, aliases)
 
 

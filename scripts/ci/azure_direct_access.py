@@ -192,31 +192,37 @@ def assignments(scope, owners, *, overlap=None):
             QUEUE_POLICY: within_policy, RESTRICTED: restricted}
 
 
-def observe_resolver(scope, domain, identity):
+def observe_resolver(scope, domain, identity, *, allow_stopped=False):
     """Inspect the desired and active templates without opening the operator endpoint."""
     item = host.read_resource(scope + sender.RESOURCE, host.APP_VERSION)
-    mode = worker.IDLE if item["properties"]["configuration"].get("ingress") is None else worker.OBSERVER
-    current, count = worker.snapshot(scope, domain, identity, mode, "")
+    before = item["properties"]
+    mode = worker.IDLE if before["configuration"].get("ingress") is None else worker.OBSERVER
+    stopped = before.get("runningStatus") == "Stopped"
+    require(not stopped or (allow_stopped and mode == worker.IDLE), "Unexpected stopped TEST resolver.")
+    # Only the first standby handoff can accept the original resolver explicitly
+    # stopped; the same revision, storage, queue and zero-replica checks still apply.
+    options = {"stopped": True} if stopped else {}
+    current, count = worker.snapshot(scope, domain, identity, mode, "", **options)
     props = current["properties"]
     require(item.get("etag") == current.get("etag") and all(
-        props[k] == item["properties"][k] for k in ("latestReadyRevisionName", "configuration", "template")),
+        props.get(k) == before.get(k) for k in ("latestReadyRevisionName", "configuration", "template", "runningStatus")),
         "Unexpected resolver change during observation.")
     ingress = "absent" if mode == worker.IDLE else "attached"
     print(f"TEST resolver ingress {ingress}. Replicas {count}.")
     return current, mode, count
 
 
-def baseline(scope, *, allow_detached):
+def baseline(scope, *, allow_detached, allow_stopped=False):
     # A stopped app can still have draining replicas. Check every revision and both Basic queues.
     direct.isolation(scope)
     sender.check_storage(scope)
     domain, client = sender.context(scope)
-    current, mode, count = observe_resolver(scope, domain, client)
+    current, mode, count = observe_resolver(scope, domain, client, allow_stopped=allow_stopped)
     require(count == 0 and (mode == worker.OBSERVER or (allow_detached and mode == worker.IDLE)),
             "Expected the idle TEST resolver.")
     props = current["properties"]
     # Ingress is application configuration. Removing it need not change the active revision.
-    return mode, props["latestReadyRevisionName"], current.get("etag"), props["configuration"], props["template"]
+    return mode, props["latestReadyRevisionName"], current.get("etag"), props["configuration"], props["template"], props.get("runningStatus")
 
 
 def inspect():
@@ -225,17 +231,17 @@ def inspect():
     return inspect_access(expected_trust(os.environ.pop("EDGE_FEDERATION", "")), allow_detached=True)
 
 
-def inspect_access(expected, *, allow_detached=False, expected_records=None):
+def inspect_access(expected, *, allow_detached=False, expected_records=None, allow_stopped=False):
     if not expected:
         print("No expected federation configured. Both Edge trust checks will remain blocked.")
     scope = host.checked_scope()
     host.verify(scope + host.BUS, host.BUS)
     require(state.inventory()[1], "Missing application tables.")
-    before = baseline(scope, allow_detached=allow_detached)
+    before = baseline(scope, allow_detached=allow_detached, allow_stopped=allow_stopped)
     owners, trust = identities(scope, expected, expected_records=expected_records)
     overlap = set()
     checks = {**trust, **assignments(scope, owners, overlap=overlap)}
-    require(before == baseline(scope, allow_detached=allow_detached), "The observed resolver changed.")
+    require(before == baseline(scope, allow_detached=allow_detached, allow_stopped=allow_stopped), "The observed resolver changed.")
     print("PASS - both PoC consumers stopped, both queues empty and resolver unchanged at zero.")
     for name, match in checks.items():
         print(("MATCH - " if match else "BLOCKED - ") + name)

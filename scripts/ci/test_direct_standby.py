@@ -22,6 +22,7 @@ class StandbyFixture(fixture.PreviewFixture):
         self.status = 201
         self.wires = []
         self.pending = []
+        self.start_status = 202
         self.deployment = self.scope + "Microsoft.Resources/deployments/intelliman-test-direct-standby"
         self.enterContext(patch.object(standby.http.client.HTTPSConnection, "connect", autospec=True, side_effect=self.connect))
         self.enterContext(patch.object(standby.time, "sleep"))
@@ -98,12 +99,18 @@ class StandbyFixture(fixture.PreviewFixture):
         connection.sock.sendall.side_effect = wire.extend
 
         def response(*args):
-            self.submit(wire)
-            if isinstance(self.create_result, Exception):
+            starting = wire.startswith(b"POST ")
+            if starting:
+                self.calls.append("start")
+                if self.start_status in (200, 202):
+                    self.props["runningStatus"] = "Running"
+            else:
+                self.submit(wire)
+            if not starting and isinstance(self.create_result, Exception):
                 stream = Mock()
                 stream.readline.side_effect = self.create_result
                 return stream
-            return BytesIO(f"HTTP/1.1 {self.status} Test\r\nLocation: https://other.invalid/\r\n"
+            return BytesIO(f"HTTP/1.1 {self.start_status if starting else self.status} Test\r\nLocation: https://other.invalid/\r\n"
                            "Content-Length: 0\r\n\r\n".encode())
 
         connection.sock.makefile.side_effect = response
@@ -170,6 +177,50 @@ class StandbyTests(StandbyFixture):
         self.assertTrue(all(not path.exists() for path in self.files))
         self.assertIn("Direct standby installed", self.log.getvalue())
         self.check_private(self.log.getvalue())
+
+    def test_stopped_source_installs_then_starts_only_the_exact_new_standby(self):
+        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
+        self.props["runningStatus"] = "Stopped"
+        self.live["etag"] = "new-etag"
+        self.invoke()
+        self.assertEqual(len(self.wires), 2)
+        headers, body = self.wires[-1].split(b"\r\n\r\n", 1)
+        path = self.scope + preview.APP
+        self.assertEqual(headers.splitlines()[0], f"POST {path}/start?api-version={host.APP_VERSION} HTTP/1.1".encode())
+        self.assertIn(b"If-Match: new-etag", headers.splitlines())
+        self.assertEqual(body, b"")
+        self.assertEqual(self.calls.count("start"), 1)
+        self.assertEqual(self.gate.call_count, 3)
+        self.assertIn("Direct standby installed", self.log.getvalue())
+        self.check_private(self.log.getvalue())
+
+    def test_stopped_source_never_starts_unexpected_new_standby(self):
+        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
+        self.props["runningStatus"] = "Stopped"
+        self.active["template"]["scale"]["minReplicas"] = 1
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertNotIn("start", self.calls)
+        self.assertEqual(len(self.wires), 1)
+
+    def test_no_restoration_write_if_provider_started_after_stopped_source(self):
+        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
+        self.invoke()
+        self.assertNotIn("start", self.calls)
+        self.assertEqual(len(self.wires), 1)
+        self.assertIn("Direct standby installed", self.log.getvalue())
+
+    def test_unconfirmed_start_is_not_retried_or_reported_operational(self):
+        self.observe.return_value = (worker.IDLE, "old-ready", "old-etag", {}, {}, "Stopped")
+        self.props["runningStatus"] = "Stopped"
+        self.start_status = 409
+        with self.assertRaisesRegex(RuntimeError, "inspect only"):
+            self.invoke()
+        self.assertEqual(self.calls.count("start"), 1)
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.assertEqual(self.calls.count("start"), 1)
+        self.assertNotIn("Direct standby installed", self.log.getvalue())
 
     def test_read_only_inspection_without_secrets_works_before_and_after(self):
         self.invoke(inspect=True, DIRECT_DESTINATION_ALIASES="", DIRECT_CONFIGURATION_VERSION="")
