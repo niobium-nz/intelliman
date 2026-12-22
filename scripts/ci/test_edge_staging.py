@@ -135,6 +135,51 @@ class EdgeStagingTests(unittest.TestCase):
         for value in ("DIRECT_", "north", "south", "west", "SourceId"):
             self.assertFalse(any(value in arg for arg in arguments))
 
+    def test_test_reader_trial_uses_pinned_private_scope_and_leaves_all_workloads_stopped(self):
+        import time
+        trial_id = "c" * 25
+        group = "12345@g.us"
+        self.settings["Intelliman"]["Watchers"] = {"WhatsApp": {"Sources": {"inbox": {"GroupId": group}}}}
+        now = int(time.time())
+        plan = {"group": group, "challenge": "123456abcdef", "since": now + 15, "expires": now + 90}
+        self.trial = plan
+
+        def with_plan(command, **kwargs):
+            result = self.response(command, **kwargs)
+            if command[2:4] == ["secret", "inspect"] and command[-1].endswith("-reader-trial"):
+                if command[4] == "--showsecret":
+                    result.stdout = json.dumps([{"ID": trial_id, "Spec": {"Name": command[-1]},
+                                                 "SecretData": json.dumps(self.trial)}])
+                else:
+                    result.stdout = trial_id + " " + command[-1]
+            return result
+
+        self.run.side_effect = with_plan
+        edge.stage("TEST", "reader-trial", IMAGE, self.binary)
+        commands = [c.args[0][2:] for c in self.run.call_args_list]
+        created = [c for c in commands if c[0] == "create"]
+        self.assertEqual(len(created), 4)
+        _, guard, reader, server = created
+        self.assertIn("intelliman-edge-test-reader-gate", guard)
+        self.assertIn("--secret=" + trial_id + ",type=env,target=INTELLIMAN_READER_TRIAL", guard)
+        self.assertNotIn(group, str(commands))
+        self.assertNotIn(plan["challenge"], str(commands))
+        self.assertIn("WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader", reader)
+        self.assertNotIn("8088", " ".join(server))
+        self.assertNotIn("start", [c[0] for c in commands])
+        self.assertEqual(commands[-1][-1], "intelliman-edge-test-reader-trial")
+
+        for invalid in ({**plan, "group": "54321@g.us"}, {**plan, "expires": now + 400}, {**plan, "extra": 1}):
+            self.trial = invalid
+            self.refused_routes("reader-trial")
+        self.trial = plan
+        self.routes["WhatsApp"]["group"]["Destinations"] = ["north", "south"]
+        self.refused_routes("reader-trial")
+        self.run.reset_mock()
+        with self.assertRaisesRegex(ValueError, "require TEST"):
+            edge.stage("PROD", "reader-trial", IMAGE, self.binary)
+        self.run.assert_not_called()
+
     def test_replaced_or_missing_settings_after_server_create_leave_the_pod_stopped(self):
         for change in ("other-id", "other-name", "missing", "timeout"):
             def replace(command, **kwargs):

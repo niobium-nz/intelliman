@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 
 DAPR_SHA256 = "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35"
@@ -140,7 +141,7 @@ def configuration_object(items):
     return folded
 
 
-def checked_settings(pod, pages, reader, trial=False):
+def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
         version, aliases = bindings.route_settings()
@@ -177,9 +178,53 @@ def checked_settings(pod, pages, reader, trial=False):
                 if not allowed.issuperset(targets):
                     raise ValueError("Unknown destination.")
         # A name can be rebound while other containers are being created.
+        if reader_trial:
+            sources = root["watchers"]["whatsapp"]["sources"]
+            routes = root["routes"]["whatsapp"]
+            if (not isinstance(sources, dict) or len(sources) != 1 or len(routes) != 1):
+                raise ValueError("Expected one WhatsApp test source and route.")
+            alias, group = next(iter(sources.items()))
+            route = next(iter(routes.values()))
+            if route["sourceid"] != alias or len(route["destinations"]) != 1:
+                raise ValueError("The TEST WhatsApp scope must match its only route.")
+            return settings_id, checked_reader_trial(pod, group["groupid"])
         return settings_id
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, subprocess.SubprocessError):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
+
+
+def checked_reader_trial(pod, group_id):
+    name = pod + "-reader-trial"
+    report, = json.loads(podman("secret", "inspect", "--showsecret", name),
+                         object_pairs_hook=bindings.unique)
+    secret_id = report["ID"]
+    raw = report["SecretData"]
+    if (report["Spec"]["Name"] != name or not bindings.matches("[a-z0-9]{25}", secret_id)
+            or not isinstance(raw, str) or len(raw) > 512):
+        raise ValueError("Expected the private TEST reader trial binding.")
+    values = json.loads(raw, object_pairs_hook=bindings.unique)
+    now = int(time.time())
+    if (not isinstance(values, dict) or set(values) != {"group", "challenge", "since", "expires"}
+            or values["group"] != group_id or not bindings.matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", group_id)
+            or not bindings.matches("[a-f0-9]{12}", values["challenge"])
+            or type(values["since"]) is not int or type(values["expires"]) is not int
+            or not now <= values["since"] <= now + 60 or not 15 <= values["expires"] - values["since"] <= 240):
+        raise ValueError("Expected one matching bounded TEST reader trial.")
+    return secret_id
+
+
+def reader_trial_files():
+    base = Path(__file__).resolve().parent
+    scripts = (
+        (base / "reader-trial-gate.cjs", "/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs"),
+        (base.parents[1] / "poc" / "whatsapp-reader.cjs", "/opt/intelliman/scripts/poc/whatsapp-reader.cjs"),
+    )
+    mounts = []
+    for path, target in scripts:
+        if not path.is_file() or path.is_symlink() or ":" in str(path) or not path.stat().st_mode & stat.S_IROTH:
+            raise ValueError("The private TEST runner needs the checked, readable trial script.")
+        mounts.extend(["--volume", f"{path}:{target}:ro"])
+    return mounts
 
 
 def check_local_image(image, image_id, trial=False):
@@ -207,9 +252,10 @@ def azure(pod, purpose):
 
 def stage(environment, profile, image, daprd, *, offline=False):
     trial = profile == "pages-trial"
-    if (offline or trial) and environment != "TEST":
-        raise ValueError("Offline rehearsal and the Page trial require TEST.")
-    if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "both"):
+    reader_trial = profile == "reader-trial"
+    if (offline or trial or reader_trial) and environment != "TEST":
+        raise ValueError("Offline rehearsals and trial profiles require TEST.")
+    if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "reader-trial", "both"):
         raise ValueError("Choose one environment and watcher profile.")
     approved, server_id = release()
     if image != approved:
@@ -222,7 +268,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     component = checked_queue_component(Path(__file__).resolve().parent / suffix / "queues.yaml")
     check_local_image(image, server_id, trial)
     pages = profile in ("pages", "pages-trial", "both")
-    reader = profile in ("reader", "both")
+    reader = profile in ("reader", "reader-trial", "both")
     volume = pod + "-reader-auth"
     check_identities(pod)
     names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
@@ -234,7 +280,11 @@ def stage(environment, profile, image, daprd, *, offline=False):
         podman("image", "exists", WAHA)
     for name in names:
         podman("secret", "exists", pod + "-" + name)
-    settings_id = checked_settings(pod, pages, reader, trial)
+    if reader_trial:
+        settings_id, reader_trial_id = checked_settings(pod, pages, reader, trial, reader_trial)
+        trial_mounts = reader_trial_files()
+    else:
+        settings_id = checked_settings(pod, pages, reader, trial)
 
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
@@ -253,10 +303,18 @@ def stage(environment, profile, image, daprd, *, offline=False):
     watcher = []
     if pages:
         watcher.append(secret(pod, "pages-key", "SCRAPECREATORS_API_KEY"))
+    if reader_trial:
+        podman(*create, "--name", pod + "-reader-gate", "--user=1654:1654", *trial_mounts,
+               "--secret=" + reader_trial_id + ",type=env,target=INTELLIMAN_READER_TRIAL",
+               secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
+               secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY"),
+               "-e", "INTELLIMAN_READER_TRIAL_STAGE=TEST", "--entrypoint=/usr/local/bin/node", WAHA,
+               "/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs")
     if reader:
         watcher.extend([secret(pod, "reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
                         secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
                         secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
+        hook_port = 8088 if reader_trial else 8080
         podman(*create, "--name", pod + "-reader",
                "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
                secret(pod, "reader-key-hash", "WAHA_API_KEY"), secret(pod, "reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
@@ -264,7 +322,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
                "-e", "WAHA_NAMESPACE=metadata", "-e", "WAHA_PRINT_QR=False",
                "-e", "WAHA_WORKER_RESTART_SESSIONS=False", "-e", "WHATSAPP_RESTART_ALL_SESSIONS=False",
                "-e", "WAHA_DASHBOARD_ENABLED=False", "-e", "WHATSAPP_SWAGGER_ENABLED=False",
-               "-e", "WHATSAPP_HOOK_URL=http://127.0.0.1:8080/events/whatsapp/reader",
+               "-e", f"WHATSAPP_HOOK_URL=http://127.0.0.1:{hook_port}/events/whatsapp/reader",
                "-e", "WHATSAPP_HOOK_EVENTS=message", "-e", "WHATSAPP_HOOK_RETRIES_ATTEMPTS=0",
                "--entrypoint=/usr/bin/tini", WAHA, "--", "flock", "--no-fork", "--nonblock",
                "--conflict-exit-code", "73", "/app/.sessions/.owner", "/entrypoint.sh")
@@ -290,12 +348,16 @@ def stage(environment, profile, image, daprd, *, offline=False):
     name = pod + "-settings"
     if podman("secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", name) != settings_id + " " + name:
         raise ValueError("Edge settings changed while staging.")
+    if reader_trial:
+        name = pod + "-reader-trial"
+        if podman("secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", name) != reader_trial_id + " " + name:
+            raise ValueError("The private TEST rehearsal scope changed while staging.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("TEST", "PROD"))
-    parser.add_argument("profile", choices=("pages", "pages-trial", "reader", "both"))
+    parser.add_argument("profile", choices=("pages", "pages-trial", "reader", "reader-trial", "both"))
     parser.add_argument("image")
     parser.add_argument("daprd", type=Path)
     args = parser.parse_args()
