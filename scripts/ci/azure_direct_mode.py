@@ -29,6 +29,7 @@ def change(scope, installed, target, image, model, version, aliases):
     item = deepcopy(installed.app)
     props = item["properties"]
     template = props["template"]
+    previous_suffix = template.pop("revisionSuffix", None)
     consuming = target == "worker"
     config = props["configuration"]
     # PATCH merges nested objects, including Dapr settings preserved from standby.
@@ -55,6 +56,9 @@ def change(scope, installed, target, image, model, version, aliases):
     preview.check_application(item, scope, target, image, model["vendor"], model["script"],
                               version, aliases, installed.client, installed.storage, live=True)
     patch = {"template": {"containers": template["containers"], "scale": scale}}
+    if previous_suffix:
+        # Do not reuse an image-refresh name for an ordinary mode transition.
+        patch["template"]["revisionSuffix"] = None
     if "worker" in (installed.mode, target):
         patch["configuration"] = {"dapr": dapr}
     return patch

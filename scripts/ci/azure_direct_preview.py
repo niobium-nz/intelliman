@@ -171,7 +171,14 @@ def check_application(app, scope, mode, image, vendor, script, version, aliases,
     # Azure uses 30 seconds when omitted. Immediate termination can strand the ownership claim.
     require(grace is None or (type(grace) is int and grace == 30), "Unexpected sender shutdown grace period.")
     require(template["volumes"][0].get("mountOptions") in (None, ""), "Unexpected sender mount options.")
-    require(not template.get("serviceBinds") and not template.get("revisionSuffix"),
+    revision_suffix = template.get("revisionSuffix")
+    image_hash = image.rsplit(":", 1)[-1]
+    expected_suffix = "r-" + image_hash[:16]
+    refreshed = (live and not production and mode == "standby"
+                 and bindings.matches("[a-f0-9]{64}", image_hash) and revision_suffix == expected_suffix
+                 and proposed.get("latestRevisionName") == proposed.get("latestReadyRevisionName")
+                 == sender.APP + "--" + expected_suffix)
+    require(not template.get("serviceBinds") and (not revision_suffix or refreshed),
             "Unexpected service binding or fixed revision suffix.")
     for container, cpu, memory in ((server, 0.5, "1Gi"), (supervisor, 1, "2Gi")):
         resources = container["resources"]

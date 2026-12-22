@@ -221,10 +221,22 @@ def refresh(scope, previous, image, model, version, aliases, token):
     revision_name = sender.APP + "--" + suffix
     require(all(r["name"] != revision_name for r in host.get_list(app_path + "/revisions")),
             "A refresh to that revision was already attempted. Inspect only.")
-    desired = deepcopy(properties["template"])
-    dispatcher, = [c for c in desired["containers"] if c["name"] == "dispatcher"]
-    dispatcher["image"] = image
+    def with_image(template):
+        result = deepcopy(template)
+        dispatcher, = [c for c in result["containers"] if c["name"] == "dispatcher"]
+        dispatcher["image"] = image
+        return result
+
+    def revision_content(template):
+        result = deepcopy(template)
+        # The expected generated name is checked separately. Compare like endpoints:
+        # App GET adds server defaults that revision GET does not serialize.
+        result.pop("revisionSuffix", None)
+        return result
+
+    desired = with_image(properties["template"])
     desired["revisionSuffix"] = suffix
+    expected_revision = with_image(revision_content(before.active_template))
 
     recheck()
     require(host.checked_scope() == scope and inspect_installed(*old) == before,
@@ -241,12 +253,18 @@ def refresh(scope, previous, image, model, version, aliases, token):
                 "Unexpected TEST state after the image-only refresh. Inspect only.")
         if (current["provisioningState"] != "Succeeded" or current["latestReadyRevisionName"] != revision_name):
             continue
-        require(current["template"] == desired, "The completed TEST revision differs from the image-only request.")
+        actual = inspect_installed(*new, allow_inert_replica=True)
+        require(actual.app["properties"]["latestReadyRevisionName"] == revision_name
+                and actual.app["properties"]["configuration"] == properties["configuration"]
+                and revision_content(actual.active_template) == expected_revision,
+                "The ready TEST revision differs from the image-only request.")
         quiesce(scope, image, model, version, aliases, recheck=recheck, restore_stopped=True)
         verified = inspect_installed(*new)
         require(verified.app["properties"]["runningStatus"] == "Stopped"
                 and verified.app["properties"]["latestReadyRevisionName"] == revision_name
-                and verified.app["properties"]["template"] == desired, "The refreshed standby did not remain stopped.")
+                and verified.app["properties"]["configuration"] == properties["configuration"]
+                and revision_content(verified.active_template) == expected_revision,
+                "The refreshed standby did not remain stopped on the expected revision.")
         print("PASS - changed only the TEST dispatcher image and revision name; verified stopped at zero.")
         return
     raise RuntimeError("TEST image refresh is still pending. Inspect only.")

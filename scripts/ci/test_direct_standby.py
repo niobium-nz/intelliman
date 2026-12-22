@@ -399,6 +399,30 @@ class StandbyTests(StandbyFixture):
         self.assertNotIn("Direct standby installed", self.log.getvalue())
 
 
+class InstalledRefreshNameTests(StandbyFixture):
+    def inspect_name(self, suffix):
+        self.records.append(dict(name=standby.NAME, state="Succeeded"))
+        old_path = self.revision["id"]
+        name = sender.APP + "--" + suffix
+        self.props.update(latestRevisionName=name, latestReadyRevisionName=name, runningStatus="Stopped")
+        self.revision.update(id=self.app + "/" + name, name=name)
+        self.resources[self.revision["id"]] = self.resources.pop(old_path)
+        self.props["template"]["revisionSuffix"] = suffix
+        self.active["template"]["revisionSuffix"] = suffix
+        self.active["active"] = self.revision["properties"]["active"] = False
+        self.invoke(inspect=True)
+
+    def test_read_only_inspection_accepts_only_the_verified_test_refresh_name(self):
+        self.inspect_name("r-" + fixture.IMAGE.rsplit(":", 1)[1][:16])
+        self.assertIn("Direct standby installed", self.log.getvalue())
+        self.assertEqual(self.wires, [])
+
+    def test_wrong_digest_suffix_remains_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "Unexpected service binding or fixed revision suffix"):
+            self.inspect_name("r-" + "0" * 16)
+        self.assertEqual(self.wires, [])
+
+
 class RefreshTests(TestCase):
     def setUp(self):
         self.scope = "/subscriptions/test/resourceGroups/rg-intelliman-test/providers/"
@@ -418,7 +442,7 @@ class RefreshTests(TestCase):
         self.before = standby.Installed("standby", self.old, old, "existing-client", "existing-storage", 0)
         self.after = standby.Installed("standby", self.new, self.desired, "existing-client", "existing-storage", 0)
         self.gate = self.enterContext(patch.object(standby.resolver, "release_gate"))
-        self.inspect = self.enterContext(patch.object(standby, "inspect_installed", side_effect=[self.before, self.before, self.after]))
+        self.inspect = self.enterContext(patch.object(standby, "inspect_installed", side_effect=[self.before, self.before, self.after, self.after]))
         self.write = self.enterContext(patch.object(standby, "write_once", return_value=202))
         self.power = self.enterContext(patch.object(standby, "quiesce"))
         self.rows = self.enterContext(patch.object(host, "get_list", return_value=[{"name": sender.APP + "--old"}]))
@@ -440,7 +464,7 @@ class RefreshTests(TestCase):
         self.write.assert_called_once_with("PATCH", self.path, host.APP_VERSION, {"template": self.desired}, "observed-etag")
         self.assertTrue(self.power.call_args.kwargs["restore_stopped"])
         self.assertEqual(self.read.call_count, 2)
-        self.assertEqual([c.args[1] for c in self.inspect.call_args_list], [self.previous, self.previous, self.image])
+        self.assertEqual([c.args[1] for c in self.inspect.call_args_list], [self.previous, self.previous, self.image, self.image])
         self.assertEqual(self.gate.call_count, 2)
 
     def test_new_patch_is_refused_if_current_standby_is_running(self):
@@ -461,6 +485,25 @@ class RefreshTests(TestCase):
         with self.assertRaisesRegex(RuntimeError, "changed before refresh"):
             self.invoke()
         self.write.assert_not_called()
+
+    def test_app_response_defaults_do_not_fail_the_same_revision_template(self):
+        top = self.new["properties"]["template"]
+        top["scale"].update(cooldownPeriod=300, pollingInterval=30)
+        top["containers"][0]["resources"] = {"ephemeralStorage": "2Gi"}
+        self.after.active_template.pop("revisionSuffix")
+        self.invoke()
+        self.write.assert_called_once()
+        self.power.assert_called_once()
+
+    def test_actual_ready_revision_difference_never_triggers_power_action(self):
+        actual = deepcopy(self.after.active_template)
+        actual["containers"][1]["image"] = "unexpected-vendor"
+        first_read = self.after._replace(active_template=actual)
+        self.inspect.side_effect = [self.before, self.before, first_read]
+        with self.assertRaisesRegex(RuntimeError, "differs from the image-only request"):
+            self.invoke()
+        self.write.assert_called_once()
+        self.power.assert_not_called()
 
     def test_changed_configuration_after_patch_does_not_trigger_another_action(self):
         self.new["properties"]["configuration"]["ingress"] = {"external": True}

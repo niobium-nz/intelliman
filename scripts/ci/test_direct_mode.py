@@ -66,7 +66,11 @@ class ModeTests(StandbyFixture):
         delta = payload["properties"]
         self.requests.append(delta)
         self.assertLessEqual(delta.keys(), {"template", "configuration"})
-        self.assertEqual(delta["template"].keys(), {"containers", "scale"})
+        inherited = self.props["template"].get("revisionSuffix")
+        self.assertEqual(delta["template"].keys(), {"containers", "scale", "revisionSuffix"} if inherited
+                         else {"containers", "scale"})
+        if inherited:
+            self.assertIsNone(delta["template"]["revisionSuffix"])
         self.assertEqual(delta["template"]["scale"].keys(), {"minReplicas", "rules"})
         if "configuration" in delta:
             self.assertEqual(delta["configuration"].keys(), {"dapr"})
@@ -82,6 +86,8 @@ class ModeTests(StandbyFixture):
         target = self.props["template"]
         target["scale"].update(delta["template"]["scale"])
         target["containers"] = delta["template"]["containers"]
+        if "revisionSuffix" in delta["template"]:
+            target.pop("revisionSuffix", None)
         name = sender.APP + "--mode-" + str(len(self.requests))
         count = target["scale"]["minReplicas"]
         self.props.update(latestRevisionName=name, latestReadyRevisionName=name)
@@ -113,6 +119,22 @@ class ModeTests(StandbyFixture):
         if self.power_status in (200, 202):
             self.props["runningStatus"] = "Running"
             self.replica_inventory(self.props["template"]["scale"]["minReplicas"])
+
+    def test_existing_refresh_suffix_is_cleared_for_an_ordinary_mode_update(self):
+        suffix = "r-" + self.settings["CHECKED_IMAGE"].rsplit(":", 1)[1][:16]
+        old_path = self.revision["id"]
+        name = sender.APP + "--" + suffix
+        self.props.update(latestRevisionName=name, latestReadyRevisionName=name)
+        self.revision.update(id=self.app + "/" + name, name=name)
+        self.resources[self.revision["id"]] = self.resources.pop(old_path)
+        self.props["template"]["revisionSuffix"] = suffix
+        self.active["template"]["revisionSuffix"] = suffix
+        self.props["runningStatus"] = "Stopped"
+        self.replica_inventory(0, active=False)
+        self.select(OPEN)
+        self.assertEqual(len(self.requests), 1)
+        self.assertIsNone(self.requests[0]["template"]["revisionSuffix"])
+        self.assertNotIn("revisionSuffix", self.props["template"])
 
     def test_resume_stopped_standby_only_after_authorized_new_mode(self):
         self.props["runningStatus"] = "Stopped"
