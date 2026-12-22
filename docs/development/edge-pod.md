@@ -290,6 +290,9 @@ If a result is uncertain, preserve the trial and stop all writes. After reconcil
 
 ## Stage and check
 
+The checked public queue YAML must be readable by the unprivileged Dapr container user. A fresh checkout created with a restrictive umask can leave the file at `600`, which lets the sidecar start without loading the queue. Use `0444` (or `0644`) on only the selected environment's non-secret `queues.yaml`. Staging rejects an unreadable component before creating the pod. Do not change the permissions on tokens, provider credentials, account files, or other secrets.
+
+
 The following example is for TEST. Supply the already verified digest reference in `SERVER_IMAGE` and the absolute binary path in `DAPRD`. Select exactly one profile. Use `pages` for Facebook only, `reader` for WhatsApp only or `both`.
 
 ```sh

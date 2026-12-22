@@ -116,6 +116,20 @@ class RouteCheckError(ValueError):
     pass
 
 
+class ComponentCheckError(ValueError):
+    pass
+
+
+def checked_queue_component(path):
+    if not path.is_file() or path.is_symlink() or ":" in str(path):
+        raise ComponentCheckError("Expected the checked local Dapr queue component file.")
+    if not path.stat().st_mode & stat.S_IROTH:
+        raise ComponentCheckError(
+            "The Dapr user cannot read the checked non-secret queue component. "
+            "Set only that queue YAML to mode 0444 or 0644, then stage again.")
+    return path
+
+
 def configuration_object(items):
     # The .NET provider flattens keys with ":" and compares paths without regard to case.
     folded = {}
@@ -203,9 +217,9 @@ def stage(environment, profile, image, daprd, *, offline=False):
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
     binary = checked_binary(daprd)
-    component = Path(__file__).resolve().parent / suffix / "queues.yaml"
-    if not component.is_file() or component.is_symlink() or any(":" in str(p) for p in (binary, component)):
-        raise ValueError("Invalid local component or mount path.")
+    if ":" in str(binary):
+        raise ValueError("Invalid daprd mount path.")
+    component = checked_queue_component(Path(__file__).resolve().parent / suffix / "queues.yaml")
     check_local_image(image, server_id, trial)
     pages = profile in ("pages", "pages-trial", "both")
     reader = profile in ("reader", "both")
@@ -287,7 +301,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         stage(args.environment, args.profile, args.image, args.daprd)
-    except RouteCheckError as error:
+    except (ComponentCheckError, RouteCheckError) as error:
         sys.exit(str(error))
     except (ValueError, OSError, subprocess.SubprocessError):
         sys.exit("Edge staging incomplete. Keep the pod stopped and inspect prerequisites and local state before any further action.")

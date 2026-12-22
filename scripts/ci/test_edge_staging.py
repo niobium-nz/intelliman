@@ -106,6 +106,25 @@ class EdgeStagingTests(unittest.TestCase):
         self.assertNotIn("private-marker", str(self.run.call_args_list))
         self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
 
+    def test_owner_only_queue_component_is_rejected_before_podman(self):
+        component = self.root / "test" / "queues.yaml"
+        component.parent.mkdir()
+        component.write_text("# fixture only")
+        component.chmod(0o600)
+        with patch.object(edge, "__file__", str(self.root / "stage_edge.py")):
+            with self.assertRaisesRegex(edge.ComponentCheckError, "Dapr user cannot read"):
+                self.stage()
+        self.run.assert_not_called()
+
+    def test_read_only_component_can_be_bound_for_the_mapped_dapr_user(self):
+        component = self.root / "test" / "queues.yaml"
+        component.parent.mkdir()
+        component.write_text("# fixture only")
+        component.chmod(0o444)
+        with patch.object(edge, "__file__", str(self.root / "stage_edge.py")):
+            sidecar, _ = self.stage()
+        self.assertIn(f"{component}:/opt/components/queues.yaml:ro", sidecar)
+
     def test_mount_checked_settings_id_and_allow_a_subset_per_route(self):
         sidecar, reader, server = self.stage(profile="both")
         self.assertIn("--secret=" + SETTINGS_ID + ",type=mount,target=/app/appsettings.Production.json,", server)
