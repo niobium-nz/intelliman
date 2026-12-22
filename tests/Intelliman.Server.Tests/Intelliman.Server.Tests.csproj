@@ -8,5 +8,6 @@
     <ProjectReference Include="../../src/Intelliman.Server/Intelliman.Server.csproj" />
     <Reference Include="Intelliman.EdgeStorageCheck" HintPath="$(StorageCheckAssembly)" Condition="'$(DirectRelayLab)' == 'true'" />
     <Compile Include="../../scripts/direct/local/DirectRelayLab.cs" Condition="'$(DirectRelayLab)' == 'true'" />
+    <Compile Include="../../scripts/direct/local/ReaderReadbackChecks.cs" Condition="'$(DirectRelayLab)' == 'true'" />
   </ItemGroup>
 </Project>

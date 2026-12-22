@@ -19,6 +19,9 @@ POD = "intelliman-edge-test"
 NAME = "Intelliman.EdgeStorageCheck.dll"
 ASSEMBLY = ROOT / "storage" / "bin" / "Release" / "net10.0" / NAME
 TARGETS = ("SourceObservations", "FacebookPollProgress", "media")
+READER_MODE = "reader-readback"
+READER_SUCCESS = "Reader readback verified: two TEST observations and one exact image."
+READER_REQUEST_MAX = 8192
 
 
 def verified_assembly(digest):
@@ -46,7 +49,13 @@ def request(args):
 
 
 def check(args):
-    run, allowed = request(args)
+    reader = len(args) == 2 and args[0] == READER_MODE
+    if reader:
+        criteria = sys.stdin.buffer.read(READER_REQUEST_MAX + 1)
+        if not 0 < len(criteria) <= READER_REQUEST_MAX:
+            raise ValueError()
+    else:
+        run, allowed = request(args)
     verified = verified_assembly(args[1])
     image, image_id = edge.release()
     edge.check_local_image(image, image_id)
@@ -61,8 +70,16 @@ def check(args):
         with snapshot.open("xb") as handle:
             handle.write(verified)
         snapshot.chmod(0o444)
-        result = run_check(snapshot, image, args[0], run)
-    print(report(result, allowed))
+        if reader:
+            result = run_reader_readback(snapshot, image, criteria)
+        else:
+            result = run_check(snapshot, image, args[0], run)
+    if reader:
+        if result not in (READER_SUCCESS, READER_SUCCESS + "\n"):
+            raise ValueError()
+        print(READER_SUCCESS)
+    else:
+        print(report(result, allowed))
 
 
 def report(result, allowed):
@@ -73,15 +90,31 @@ def report(result, allowed):
     return "\n".join(lines)
 
 
+def container_args(snapshot, image):
+    return (
+        "--network=pasta:-t,none,-u,none,-T,none,-U,none", "--user=1654:1654",
+        *edge.azure(POD, "storage"), "--volume", f"{snapshot}:/app/{NAME}:ro",
+        "--entrypoint=dotnet", image, "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
+        "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + NAME, "TEST")
+
+
 def run_check(snapshot, image, mode, run):
     # Print before starting so an interrupted write can always be inspected by ID.
     print("Run " + run, flush=True)
     return edge.podman(
         "run", "--rm", "--name=" + POD + "-storage-check", *edge.COMMON,
-        "--network=pasta:-t,none,-u,none,-T,none,-U,none", "--user=1654:1654",
-        *edge.azure(POD, "storage"), "--volume", f"{snapshot}:/app/{NAME}:ro",
-        "--entrypoint=dotnet", image, "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
-        "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + NAME, "TEST", mode, run)
+        *container_args(snapshot, image), mode, run)
+
+
+def run_reader_readback(snapshot, image, criteria):
+    # Put the private criteria on stdin only. This container mounts no reader
+    # volume, provider API key, broker identity, or runtime settings.
+    result = subprocess.run(
+        ["podman", "--remote=false", "run", "--rm", "--interactive",
+         "--name=" + POD + "-reader-readback", *edge.COMMON,
+         *container_args(snapshot, image), READER_MODE],
+        input=criteria, capture_output=True, check=True, timeout=90)
+    return result.stdout.decode("ascii")
 
 
 def failed_stage(error):
@@ -100,7 +133,10 @@ def main(args):
     try:
         check(args)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        print(failed_stage(error) + ". If a run ID was printed, inspect only. Do not repeat a write.", file=sys.stderr)
+        if args[:1] == [READER_MODE]:
+            print("STOP TEST reader readback. No write was requested.", file=sys.stderr)
+        else:
+            print(failed_stage(error) + ". If a run ID was printed, inspect only. Do not repeat a write.", file=sys.stderr)
         return 2
     return 0
 

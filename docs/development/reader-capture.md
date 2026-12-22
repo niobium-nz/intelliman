@@ -111,3 +111,30 @@ The receiver accepts only a loopback JSON POST with a bounded content length and
 Keep webhook retries at zero. Investigate a rejected payload (422), failed operation (503) or missing response privately. At publication the queue write can be uncertain. At observation the publisher already acknowledged the command. Inspect the queue, Blob and Table before deciding how to recover. Do not replay the event. There is no outbox, history import or local media spool.
 
 The automated tests use synthetic events, an isolated HTTP transport and in-memory storage and queue substitutes. Live member-only capture, real queue and Blob verification and recreation with a still-linked account need separate controlled TEST evidence. Do not start a paused reader for the automated checks.
+
+
+### Read back the two TEST observations and image
+
+After the bounded live run, use the existing [TEST Edge storage projection](edge-pod.md#project-the-two-azure-identities) for an independent readback. The helper starts only a short-lived verification process. It does not mount the Reader B volume or have a broker identity. Keep the criteria on the operator host, outside the repository, with mode 0600. Use the configured logical WhatsApp source alias, the opaque provider IDs of the approved text and captioned photo, the exact UTC capture window (at most 15 minutes), and the SHA-256 and supported content type of the photo bytes returned by the reader. WhatsApp may transform the uploaded image; do not substitute a digest of the original upload.
+
+Build and check the [storage helper](../../scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj) against the reviewed revision. Use its verified DLL digest as in the [existing TEST storage check](edge-pod.md#verify-test-edge-storage). This example assumes the private criteria path and that digest have already been assigned:
+
+```sh
+python3 -I -B scripts/direct/edge/check_storage.py reader-readback "$STORAGE_CHECK_SHA256" < "$PRIVATE_READER_CRITERIA"
+```
+
+The input is a JSON object with exactly the following case-sensitive fields. This is an example only, not a runnable sample:
+
+```json
+{
+  "sourceAlias": "test-reader-source",
+  "textId": "opaque-text-id",
+  "photoId": "opaque-photo-id",
+  "fromUtc": "2026-12-22T03:00:00Z",
+  "throughUtc": "2026-12-22T03:10:00Z",
+  "mediaSha256": "<lowercase digest of the received image>",
+  "mediaContentType": "image/jpeg"
+}
+```
+
+The helper point-reads the two observations using the released key rules, rejects skipped or out-of-window records, and reads the content-addressed image once against its Blob version. It verifies the received bytes against the image reference and prints only a fixed verdict. The observation follows the queue publisher's return; it is not proof of queue settlement, destination receipt, body/caption fidelity, or valid authentication after recreation. Record those separately. Never retry a publish based on this diagnostic.

@@ -23,15 +23,17 @@ internal static partial class Program
                 return 0;
             }
 
+            bool readReader = args is ["TEST", "reader-readback"] && Console.IsInputRedirected;
             bool piped = args is ["TEST", "mac-storage", "verify" or "inspect", _] && Console.IsInputRedirected;
             if (!OperatingSystem.IsLinux()
-                || (!piped && args is not ["TEST", "verify" or "inspect", _])
-                || !Guid.TryParseExact(args[^1], "N", out Guid id) || id.Version != 4 || id.Variant is < 8 or > 11)
+                || (!readReader && ((!piped && args is not ["TEST", "verify" or "inspect", _])
+                    || !ValidProbe(args[^1]))))
             {
                 return 2;
             }
 
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
+            ReaderTrial? trial = readReader ? await ReaderTrial.ReadAsync(Console.OpenStandardInput(), deadline.Token) : null;
             using HttpClientTransport transport = CreateTransport();
             TokenCredential credential;
             if (piped)
@@ -57,7 +59,15 @@ internal static partial class Program
                     Transport = transport
                 });
             }
-            check = CreateCheck(credential, transport, id);
+            if (trial is not null)
+            {
+                using HttpClientTransport reads = CreateReadOnlyTransport();
+                var (tables, media) = CreateClients(credential, reads);
+                await ReaderReadback.CheckAsync(trial, tables, media, deadline.Token);
+                Console.WriteLine(ReaderReadback.Success);
+                return 0;
+            }
+            check = CreateCheck(credential, transport, Guid.ParseExact(args[^1], "N"));
             await check.RunAsync(args[^2] == "inspect", Console.Out, deadline.Token);
             return 0;
         }
@@ -68,6 +78,9 @@ internal static partial class Program
             return 2;
         }
     }
+
+    private static bool ValidProbe(string value)
+        => Guid.TryParseExact(value, "N", out Guid id) && id.Version == 4 && id.Variant is >= 8 and <= 11;
 
     private static string RequiredId(string name)
         => Guid.TryParseExact(Environment.GetEnvironmentVariable(name), "D", out Guid id) && id != Guid.Empty

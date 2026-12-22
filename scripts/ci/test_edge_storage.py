@@ -2,10 +2,11 @@
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +55,42 @@ class StorageCheckTests(unittest.TestCase):
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
+
+    def reader(self, data, result, ok=False):
+        with (patch.object(probe.sys, "stdin", SimpleNamespace(buffer=BytesIO(data))),
+              patch.object(probe.subprocess, "run", side_effect=result if isinstance(result, Exception) else None,
+                           return_value=SimpleNamespace(stdout=result)) as runner,
+              redirect_stderr(StringIO()) as error, redirect_stdout(StringIO()) as out):
+            self.assertEqual(probe.main([probe.READER_MODE, SHA]), 0 if ok else 2)
+        return runner, out.getvalue(), error.getvalue()
+
+    def test_reader_readback_passes_private_criteria_through_stdin_only(self):
+        data = b'{"trial":"secret-private-input"}'
+        runner, out, error = self.reader(data, (probe.READER_SUCCESS + "\n").encode(), True)
+        self.assertEqual(out, probe.READER_SUCCESS + "\n")
+        self.assertEqual(error, "")
+        argv, = runner.call_args.args
+        self.assertEqual(argv[-2:], ["TEST", "reader-readback"])
+        self.assertIn("--interactive", argv)
+        self.assertIn(self.image, argv)
+        self.assertEqual(runner.call_args.kwargs["input"], data)
+        self.assertEqual(argv.count("--volume"), 2)
+        self.assertNotIn("secret-private-input", " ".join(argv))
+        for marker in ("bus-", "reader-auth", "waha", "settings", "--publish", "--pod"):
+            self.assertNotIn(marker, " ".join(argv).lower())
+        self.assertEqual(len(self.runs), 0)
+
+    def test_reader_readback_rejects_overflow_and_never_echoes_failure_content(self):
+        runner, out, err = self.reader(b"x" * (probe.READER_REQUEST_MAX + 1), b"anything")
+        runner.assert_not_called()
+        self.assertEqual(out, "")
+        self.assertEqual(err, "STOP TEST reader readback. No write was requested.\n")
+        runner, out, err = self.reader(b"{}", subprocess.CalledProcessError(
+            2, "private", output=b"should-not-leak", stderr=b"private"))
+        runner.assert_called_once()
+        self.assertEqual(out, "")
+        self.assertNotIn("should-not-leak", err)
+        self.assertEqual(err, "STOP TEST reader readback. No write was requested.\n")
 
     def invoke(self, args, ok=False):
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as error:

@@ -35,6 +35,16 @@ internal static partial class Program
     internal static HttpClientTransport CreateTransport(HttpMessageHandler? inner = null)
         => new(new SingleAttemptHandler(inner ?? NoRedirectHandler()));
 
+    internal static HttpClientTransport CreateReadOnlyTransport(HttpMessageHandler? inner = null)
+        => new(new ReadOnlyHandler(inner ?? NoRedirectHandler()));
+
+    internal sealed class ReadOnlyHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => request.Method == HttpMethod.Get || request.Method == HttpMethod.Head
+                ? base.SendAsync(request, token) : throw new InvalidDataException();
+    }
+
     // A zero Azure retry budget alone does not stop SocketsHttpHandler from replaying
     // a bodyless DELETE on EOF. Use an explicit empty body and no 100-continue handshake.
     private sealed class SingleAttemptHandler(HttpMessageHandler inner) : DelegatingHandler(inner)

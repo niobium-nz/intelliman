@@ -25,6 +25,21 @@ for suite in Core Server AppHost; do
     set -- --merge-with "$results/$suite/coverage.json"
 done
 python3 scripts/ci/coverage_gate.py "$results/AppHost/coverage.cobertura.xml" | tee "$results/coverage.md"
+# Test the standalone Edge evidence reader after normal coverage. No Azure login,
+# watcher, broker, or real account is used by this filtered test class.
+reader_workspace=$(mktemp -d "${TMPDIR:-/tmp}/intelli-reader-readback.XXXXXXXX")
+trap 'rm -rf -- "$reader_workspace"' EXIT
+reader_probe=scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj
+reader_tests=tests/Intelliman.Server.Tests/Intelliman.Server.Tests.csproj
+dotnet restore "$reader_probe" --locked-mode --artifacts-path "$reader_workspace"
+dotnet build "$reader_probe" -c Release --no-restore --artifacts-path "$reader_workspace"
+reader_assembly="$reader_workspace/bin/Intelliman.EdgeStorageCheck/release/Intelliman.EdgeStorageCheck.dll"
+dotnet restore "$reader_tests" --locked-mode --artifacts-path "$reader_workspace"
+dotnet build "$reader_tests" -c Release --no-restore --artifacts-path "$reader_workspace" \
+    -p:DirectRelayLab=true -p:StorageCheckAssembly="$reader_assembly"
+dotnet "$reader_workspace/bin/Intelliman.Server.Tests/release/Intelliman.Server.Tests.dll" \
+    --filter 'FullyQualifiedName~ReaderReadbackChecks'
+
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
         printf '## Intelliman verification\n\nCommit `%s` · Tree `%s`\n\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
