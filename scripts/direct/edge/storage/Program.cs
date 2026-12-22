@@ -23,6 +23,11 @@ internal static partial class Program
                 return 0;
             }
 
+            if (args is ["TEST", "page-preflight"] && Console.IsInputRedirected && OperatingSystem.IsLinux())
+            {
+                return await PagePreflight.RunAsync(Console.OpenStandardInput());
+            }
+
             bool readReader = args is ["TEST", "reader-readback"] && Console.IsInputRedirected;
             bool readPage = args is ["TEST", "page-readback"] && Console.IsInputRedirected;
             bool piped = args is ["TEST", "mac-storage", "verify" or "inspect", _] && Console.IsInputRedirected;

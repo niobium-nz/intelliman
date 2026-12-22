@@ -6,7 +6,10 @@ using System.Text.Json;
 using Azure.Core;
 using Intelliman.Contracts.Direct;
 using Intelliman.EdgeStorageCheck;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Facebook;
+using Niobium.Facebook.ScrapeCreators;
 
 namespace Intelliman.Server.Tests;
 
@@ -23,6 +26,88 @@ public sealed class ReaderReadbackChecks
     private static readonly MediaReference PngMedia = MediaReference.Create("image/png", Png);
     private static readonly PageTrial Page = new(new(SourceKind.FacebookPage, "page-test"),
         "public/album#fixture", From, Through, [Media, PngMedia]);
+
+    [TestMethod]
+    public async Task PublicPagePreflightUsesThePinnedReaderAndOnlyTheExactOriginalPhoto()
+    {
+        const string url = "https://www.facebook.com/Example/";
+        const string timestamp = "2025-02-11T09:10:11Z";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            pageUrl = url, pageId = "125", postId = "target", publishedUtc = timestamp
+        })));
+        var selection = await PagePreflight.ReadAsync(input, default);
+        var transport = new PublicPageFixture(url, timestamp);
+        ServiceCollection services = new();
+        services.AddScrapeCreatorsFacebook("synthetic");
+        services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
+            .AddHttpMessageHandler(() => transport);
+        await using var host = services.BuildServiceProvider();
+        var receipt = await selection.VerifyAsync(host.GetRequiredService<IFacebookPageReader>(), default);
+        Assert.AreEqual(Media.Sha256, receipt.Image.Sha256);
+        Assert.AreEqual(Media.ContentType, receipt.Image.ContentType);
+        Assert.AreEqual(Media.BlobName, receipt.Image.BlobName);
+        Assert.AreEqual(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("Original caption"u8)),
+            receipt.CaptionSha256);
+        Assert.AreEqual(3, transport.Calls);
+    }
+
+    [TestMethod]
+    public async Task PublicPagePreflightRefusesWrongIdentityOrTimeBeforeFetchingMedia()
+    {
+        const string url = "https://www.facebook.com/Example/";
+        const string timestamp = "2025-02-11T09:10:11Z";
+        foreach (var selection in new[] { new PagePreflight(url, "126", "target", DateTimeOffset.Parse(timestamp)),
+            new PagePreflight(url, "125", "target", DateTimeOffset.Parse(timestamp).AddSeconds(1)) })
+        {
+            var transport = new PublicPageFixture(url, timestamp);
+            ServiceCollection services = new();
+            services.AddScrapeCreatorsFacebook("synthetic");
+            services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
+                .AddHttpMessageHandler(() => transport);
+            await using var host = services.BuildServiceProvider();
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                selection.VerifyAsync(host.GetRequiredService<IFacebookPageReader>(), default));
+            Assert.IsLessThanOrEqualTo(2, transport.Calls);
+        }
+    }
+
+    private sealed class PublicPageFixture(string url, string timestamp) : DelegatingHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Calls++;
+            Assert.AreEqual(HttpMethod.Get, req.Method);
+            const string image = "https://public.fbcdn.net/fixture.jpg";
+            if (req.RequestUri?.AbsoluteUri == image)
+            {
+                Assert.IsFalse(req.Headers.Contains("x-api-key"));
+                var photo = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Photo) };
+                photo.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+                return Task.FromResult(photo);
+            }
+            Assert.AreEqual("api.scrapecreators.com", req.RequestUri?.Host);
+            Assert.AreEqual("synthetic", req.Headers.GetValues("x-api-key").Single());
+            object payload = req.RequestUri?.AbsolutePath switch
+            {
+                "/v1/facebook/profile" => new { success = true, id = "125", url, isBusinessPageActive = true },
+                "/v1/facebook/profile/posts" => new { success = true, posts = new[] {
+                    new { id = "other", parent_publication_time = timestamp, text = "Not requested", url = url + "posts/56",
+                        author = new { id = "125" }, image = "https://public.fbcdn.net/undesired.jpg" },
+                    new { id = "target", parent_publication_time = timestamp, text = "Original caption", url = url + "posts/57",
+                        author = new { id = "125" }, image } } },
+                _ => throw new InvalidOperationException()
+            };
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+            };
+            return Task.FromResult(response);
+        }
+    }
 
     private static string PageCriteria() => JsonSerializer.Serialize(new
     {
