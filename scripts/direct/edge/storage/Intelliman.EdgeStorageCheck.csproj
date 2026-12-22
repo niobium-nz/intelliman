@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Hosted*.cs" />
-    <Compile Remove="Program.cs;EdgeSignIn.cs" Condition="'$(StorageJob)' == 'true'" />
+    <Compile Remove="Program.cs;EdgeSignIn.cs;ReaderReadback.cs" Condition="'$(StorageJob)' == 'true'" />
     <Compile Include="Hosted*.cs" Condition="'$(StorageJob)' == 'true'" />
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <!-- Only the verification DLL runs alongside the released Server dependencies. -->

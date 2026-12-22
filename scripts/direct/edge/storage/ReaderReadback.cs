@@ -1,6 +1,7 @@
 // IM-108 (#14). Read only the two TEST observations and one content-addressed image.
 using System.Text.Json;
 using Azure;
+using Azure.Core.Pipeline;
 using Azure.Data.Tables;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -111,5 +112,19 @@ internal static class ReaderReadback
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,
             string table, string? partition = null, CancellationToken cancellationToken = default)
             => table == SourceObservation.Table ? Task.FromResult(client) : throw new InvalidDataException();
+    }
+}
+
+// This transport is exclusive to the standalone Edge verifier, not the hosted write probe.
+internal static partial class Program
+{
+    internal static HttpClientTransport CreateReadOnlyTransport(HttpMessageHandler? inner = null)
+        => new(new ReadOnlyHandler(inner ?? NoRedirectHandler()));
+
+    internal sealed class ReadOnlyHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => request.Method == HttpMethod.Get || request.Method == HttpMethod.Head
+                ? base.SendAsync(request, token) : throw new InvalidDataException();
     }
 }
