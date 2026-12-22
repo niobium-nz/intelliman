@@ -56,12 +56,12 @@ class StorageCheckTests(unittest.TestCase):
             raise self.result
         return self.result
 
-    def reader(self, data, result, ok=False):
+    def reader(self, data, result, ok=False, mode=probe.READER_MODE):
         with (patch.object(probe.sys, "stdin", SimpleNamespace(buffer=BytesIO(data))),
               patch.object(probe.subprocess, "run", side_effect=result if isinstance(result, Exception) else None,
                            return_value=SimpleNamespace(stdout=result)) as runner,
               redirect_stderr(StringIO()) as error, redirect_stdout(StringIO()) as out):
-            self.assertEqual(probe.main([probe.READER_MODE, SHA]), 0 if ok else 2)
+            self.assertEqual(probe.main([mode, SHA]), 0 if ok else 2)
         return runner, out.getvalue(), error.getvalue()
 
     def test_reader_readback_passes_private_criteria_through_stdin_only(self):
@@ -91,6 +91,25 @@ class StorageCheckTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertNotIn("should-not-leak", err)
         self.assertEqual(err, "STOP TEST reader readback. No write was requested.\n")
+
+    def test_page_readback_has_only_the_test_storage_projection_and_stdio(self):
+        data = b'{"postId":"private-test-criteria"}'
+        runner, out, err = self.reader(data, probe.PAGE_SUCCESS.encode(), True, probe.PAGE_MODE)
+        argv, = runner.call_args.args
+        self.assertEqual(argv[-2:], ["TEST", "page-readback"])
+        self.assertEqual(runner.call_args.kwargs["input"], data)
+        self.assertEqual(argv.count("--volume"), 2)
+        self.assertEqual(out, probe.PAGE_SUCCESS + "\n")
+        self.assertEqual(err, "")
+        self.assertNotIn(data.decode(), " ".join(argv))
+        for marker in ("bus-", "reader-auth", "waha", "settings", "--publish", "--pod"):
+            self.assertNotIn(marker, " ".join(argv).lower())
+        self.assertEqual(len(self.runs), 0)
+
+    def test_page_readback_never_echoes_an_unexpected_storage_result(self):
+        _, out, err = self.reader(b"{}", b"private unexpected output", mode=probe.PAGE_MODE)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "STOP TEST Page readback. No write was requested.\n")
 
     def invoke(self, args, ok=False):
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as error:

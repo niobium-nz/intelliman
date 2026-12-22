@@ -24,9 +24,10 @@ internal static partial class Program
             }
 
             bool readReader = args is ["TEST", "reader-readback"] && Console.IsInputRedirected;
+            bool readPage = args is ["TEST", "page-readback"] && Console.IsInputRedirected;
             bool piped = args is ["TEST", "mac-storage", "verify" or "inspect", _] && Console.IsInputRedirected;
             if (!OperatingSystem.IsLinux()
-                || (!readReader && ((!piped && args is not ["TEST", "verify" or "inspect", _])
+                || (!readReader && !readPage && ((!piped && args is not ["TEST", "verify" or "inspect", _])
                     || !ValidProbe(args[^1]))))
             {
                 return 2;
@@ -34,6 +35,7 @@ internal static partial class Program
 
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
             ReaderTrial? trial = readReader ? await ReaderTrial.ReadAsync(Console.OpenStandardInput(), deadline.Token) : null;
+            PageTrial? page = readPage ? await PageTrial.ReadAsync(Console.OpenStandardInput(), deadline.Token) : null;
             using HttpClientTransport transport = CreateTransport();
             TokenCredential credential;
             if (piped)
@@ -59,12 +61,20 @@ internal static partial class Program
                     Transport = transport
                 });
             }
-            if (trial is not null)
+            if (trial is not null || page is not null)
             {
                 using HttpClientTransport reads = CreateReadOnlyTransport();
                 var (tables, media) = CreateClients(credential, reads);
-                await ReaderReadback.CheckAsync(trial, tables, media, deadline.Token);
-                Console.WriteLine(ReaderReadback.Success);
+                if (trial is not null)
+                {
+                    await ReaderReadback.CheckAsync(trial, tables, media, deadline.Token);
+                    Console.WriteLine(ReaderReadback.Success);
+                }
+                else
+                {
+                    await ReaderReadback.CheckAsync(page!, tables, media, deadline.Token);
+                    Console.WriteLine(ReaderReadback.PageSuccess);
+                }
                 return 0;
             }
             check = CreateCheck(credential, transport, Guid.ParseExact(args[^1], "N"));

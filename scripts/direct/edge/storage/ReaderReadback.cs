@@ -6,11 +6,6 @@ using Azure.Data.Tables;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Intelliman.Contracts.Direct;
-using Intelliman.Core.Direct;
-using Microsoft.Extensions.DependencyInjection;
-using Niobium;
-using Niobium.Database.StorageTable;
-using Niobium.Platform;
 using static Intelliman.EdgeStorageCheck.StorageCheck;
 
 namespace Intelliman.EdgeStorageCheck;
@@ -57,37 +52,64 @@ internal static class ReaderReadback
 {
     internal const string Success = "Reader readback verified: two TEST observations and one exact image.";
 
-    internal static async Task CheckAsync(ReaderTrial trial, TableServiceClient tables, BlobContainerClient media,
-        CancellationToken token)
+    internal const string PageSuccess = "Page readback verified: one TEST observation and the expected images.";
+
+    internal static Task CheckAsync(ReaderTrial trial, TableServiceClient tables, BlobContainerClient media,
+        CancellationToken token) => CheckAsync(trial.Source, [trial.TextId, trial.PhotoId], trial.From, trial.Through,
+            [trial.Media], tables, media, token);
+
+    internal static Task CheckAsync(PageTrial trial, TableServiceClient tables, BlobContainerClient media,
+        CancellationToken token) => CheckAsync(trial.Source, [trial.PostId], trial.From, trial.Through,
+            trial.Media, tables, media, token);
+
+    private static async Task CheckAsync(SourceIdentity identity, string[] ids, DateTimeOffset from, DateTimeOffset through,
+        IReadOnlyList<MediaReference> expectedMedia, TableServiceClient tables, BlobContainerClient media, CancellationToken token)
     {
-        ServiceCollection services = new();
-        services.AddLogging();
-        services.AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>));
-        services.AddDatabase();
-        services.AddSingleton<IAzureTableClientFactory>(new ObservationTable(tables));
-        services.AddRepository<SourceObservation>(SourceObservation.Table);
-        services.AddDomain<ObservationDomain, SourceObservation>();
-        await using var host = services.BuildServiceProvider();
-        var observations = host.GetRequiredService<IDomainRepository<ObservationDomain, SourceObservation>>();
-        await VerifyAsync(trial, async (source, post, ct) =>
+        TableClient observations = tables.GetTableClient(SourceObservation.Table);
+        await VerifyAsync(identity, ids, from, through, expectedMedia, async (source, post, ct) =>
         {
-            var domain = await observations.GetAsync(source, post, cancellationToken: ct);
-            return await domain.TryGetEntityAsync(ct);
+            var result = await observations.GetEntityIfExistsAsync<TableEntity>(source, post, cancellationToken: ct);
+            if (!result.HasValue)
+            {
+                return null;
+            }
+            TableEntity row = result.Value!;
+            return new SourceObservation
+            {
+                Source = row.PartitionKey,
+                Post = row.RowKey,
+                ObservedAt = row.GetDateTimeOffset(nameof(SourceObservation.ObservedAt)) ?? throw new InvalidDataException(),
+                SkippedUnsupported = row.GetBoolean(nameof(SourceObservation.SkippedUnsupported)) ?? throw new InvalidDataException()
+            };
         }, (reference, ct) => ReadImageAsync(media.GetBlobClient(reference.BlobName), ct), token);
     }
 
-    internal static async Task VerifyAsync(ReaderTrial trial,
+    internal static Task VerifyAsync(ReaderTrial trial,
         Func<string, string, CancellationToken, Task<SourceObservation?>> readObservation,
         Func<MediaReference, CancellationToken, Task<byte[]>> readImage, CancellationToken token)
+        => VerifyAsync(trial.Source, [trial.TextId, trial.PhotoId], trial.From, trial.Through, [trial.Media],
+            readObservation, readImage, token);
+
+    internal static Task VerifyAsync(PageTrial trial,
+        Func<string, string, CancellationToken, Task<SourceObservation?>> readObservation,
+        Func<MediaReference, CancellationToken, Task<byte[]>> readImage, CancellationToken token)
+        => VerifyAsync(trial.Source, [trial.PostId], trial.From, trial.Through, trial.Media, readObservation, readImage, token);
+
+    private static async Task VerifyAsync(SourceIdentity identity, string[] ids, DateTimeOffset from, DateTimeOffset through,
+        IReadOnlyList<MediaReference> media, Func<string, string, CancellationToken, Task<SourceObservation?>> readObservation,
+        Func<MediaReference, CancellationToken, Task<byte[]>> readImage, CancellationToken token)
     {
-        foreach (string id in new[] { trial.TextId, trial.PhotoId })
+        foreach (string id in ids)
         {
-            var (source, post) = SourceObservation.Identity(trial.Source, id);
+            var (source, post) = SourceObservation.Identity(identity, id);
             var observed = await readObservation(source, post, token);
             Require(observed is not null && observed.Source == source && observed.Post == post
-                && !observed.SkippedUnsupported && observed.ObservedAt >= trial.From && observed.ObservedAt <= trial.Through);
+                && !observed.SkippedUnsupported && observed.ObservedAt >= from && observed.ObservedAt <= through);
         }
-        trial.Media.Verify(await readImage(trial.Media, token));
+        foreach (MediaReference reference in media.Distinct())
+        {
+            reference.Verify(await readImage(reference, token));
+        }
     }
 
     private static async Task<byte[]> ReadImageAsync(BlobClient blob, CancellationToken token)
@@ -105,13 +127,6 @@ internal static class ReaderReadback
         await stream.ReadExactlyAsync(result, token);
         Require(await stream.ReadAsync(new byte[1], token) == 0);
         return result;
-    }
-
-    private sealed class ObservationTable(TableServiceClient client) : IAzureTableClientFactory
-    {
-        public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,
-            string table, string? partition = null, CancellationToken cancellationToken = default)
-            => table == SourceObservation.Table ? Task.FromResult(client) : throw new InvalidDataException();
     }
 }
 

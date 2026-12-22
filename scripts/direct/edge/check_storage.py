@@ -21,6 +21,9 @@ ASSEMBLY = ROOT / "storage" / "bin" / "Release" / "net10.0" / NAME
 TARGETS = ("SourceObservations", "FacebookPollProgress", "media")
 READER_MODE = "reader-readback"
 READER_SUCCESS = "Reader readback verified: two TEST observations and one exact image."
+PAGE_MODE = "page-readback"
+PAGE_SUCCESS = "Page readback verified: one TEST observation and the expected images."
+READBACK = {READER_MODE: READER_SUCCESS, PAGE_MODE: PAGE_SUCCESS}
 READER_REQUEST_MAX = 8192
 
 
@@ -49,8 +52,8 @@ def request(args):
 
 
 def check(args):
-    reader = len(args) == 2 and args[0] == READER_MODE
-    if reader:
+    mode = args[0] if len(args) == 2 and args[0] in READBACK else None
+    if mode:
         criteria = sys.stdin.buffer.read(READER_REQUEST_MAX + 1)
         if not 0 < len(criteria) <= READER_REQUEST_MAX:
             raise ValueError()
@@ -70,14 +73,15 @@ def check(args):
         with snapshot.open("xb") as handle:
             handle.write(verified)
         snapshot.chmod(0o444)
-        if reader:
-            result = run_reader_readback(snapshot, image, criteria)
+        if mode:
+            result = run_readback(snapshot, image, mode, criteria)
         else:
             result = run_check(snapshot, image, args[0], run)
-    if reader:
-        if result not in (READER_SUCCESS, READER_SUCCESS + "\n"):
+    if mode:
+        success = READBACK[mode]
+        if result not in (success, success + "\n"):
             raise ValueError()
-        print(READER_SUCCESS)
+        print(success)
     else:
         print(report(result, allowed))
 
@@ -106,13 +110,13 @@ def run_check(snapshot, image, mode, run):
         *container_args(snapshot, image), mode, run)
 
 
-def run_reader_readback(snapshot, image, criteria):
+def run_readback(snapshot, image, mode, criteria):
     # Put the private criteria on stdin only. This container mounts no reader
     # volume, provider API key, broker identity, or runtime settings.
     result = subprocess.run(
         ["podman", "--remote=false", "run", "--rm", "--interactive",
-         "--name=" + POD + "-reader-readback", *edge.COMMON,
-         *container_args(snapshot, image), READER_MODE],
+         "--name=" + POD + "-" + mode, *edge.COMMON,
+         *container_args(snapshot, image), mode],
         input=criteria, capture_output=True, check=True, timeout=90)
     return result.stdout.decode("ascii")
 
@@ -135,6 +139,8 @@ def main(args):
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         if args[:1] == [READER_MODE]:
             print("STOP TEST reader readback. No write was requested.", file=sys.stderr)
+        elif args[:1] == [PAGE_MODE]:
+            print("STOP TEST Page readback. No write was requested.", file=sys.stderr)
         else:
             print(failed_stage(error) + ". If a run ID was printed, inspect only. Do not repeat a write.", file=sys.stderr)
         return 2

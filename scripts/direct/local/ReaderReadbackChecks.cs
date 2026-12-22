@@ -19,6 +19,19 @@ public sealed class ReaderReadbackChecks
     private static readonly MediaReference Media = MediaReference.Create("image/jpeg", Photo);
     private static readonly ReaderTrial Trial = new(new(SourceKind.WhatsApp, "trial"),
         "opaque/text", "opaque/photo", From, Through, Media);
+    private static readonly byte[] Png = [137, 80, 78, 71, 13, 10, 26, 10, 1];
+    private static readonly MediaReference PngMedia = MediaReference.Create("image/png", Png);
+    private static readonly PageTrial Page = new(new(SourceKind.FacebookPage, "page-test"),
+        "public/album#fixture", From, Through, [Media, PngMedia]);
+
+    private static string PageCriteria() => JsonSerializer.Serialize(new
+    {
+        sourceAlias = Page.Source.SourceId,
+        postId = Page.PostId,
+        fromUtc = From,
+        throughUtc = Through,
+        media = Page.Media.Select(photo => new { sha256 = photo.Sha256, contentType = photo.ContentType })
+    });
 
     private static string Criteria() => JsonSerializer.Serialize(new
     {
@@ -132,6 +145,75 @@ public sealed class ReaderReadbackChecks
         CollectionAssert.AreEqual(new[] { "text row", "photo row", "blob properties", "blob bytes" }, fake.Reads);
     }
 
+    [TestMethod]
+    public async Task PageUsesOnePageObservationAndVersionPinnedBlobReadsInTheRealSdk()
+    {
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(PageCriteria()));
+        var requested = await PageTrial.ReadAsync(input, default);
+        using var fake = new StorageTransport(page: true);
+        using var transport = Intelliman.EdgeStorageCheck.Program.CreateReadOnlyTransport(fake);
+        var (tables, blobs) = Intelliman.EdgeStorageCheck.Program.CreateClients(new FixtureCredential(), transport);
+        await ReaderReadback.CheckAsync(requested, tables, blobs, default);
+        CollectionAssert.AreEqual(new[] { "page row", "blob properties", "blob bytes", "blob properties", "blob bytes" },
+            fake.Reads);
+    }
+
+    [TestMethod]
+    public async Task PageRejectsInvalidScopeAndExtraOrDuplicateFields()
+    {
+        string valid = PageCriteria();
+        string image = JsonSerializer.Serialize(new { sha256 = Media.Sha256, contentType = Media.ContentType });
+        foreach (string bad in new[]
+        {
+            valid.Replace("page-test", "elsewhere/role", StringComparison.Ordinal),
+            valid.Replace(Page.PostId, " ", StringComparison.Ordinal),
+            valid.Replace("03:05:00", "03:25:00", StringComparison.Ordinal),
+            valid.Replace("image/png", "image/gif", StringComparison.Ordinal),
+            "{\"sourceAlias\":\"duplicate\"," + valid[1..],
+            valid.Replace("{\"sha256\":", "{\"contentType\":\"image/jpeg\",\"sha256\":", StringComparison.Ordinal),
+            valid[..(valid.IndexOf("\"media\":", StringComparison.Ordinal) + 8)] + "[]}",
+            valid[..(valid.IndexOf("\"media\":", StringComparison.Ordinal) + 8)] + "[" +
+                string.Join(",", Enumerable.Repeat(image, PageTrial.MaximumImages + 1)) + "]}",
+            valid + new string(' ', ReaderTrial.MaximumRequest),
+        })
+        {
+            Assert.AreNotEqual(valid, bad);
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(bad));
+            bool rejected = false;
+            try { await PageTrial.ReadAsync(input, default); }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { rejected = true; }
+            Assert.IsTrue(rejected, "Invalid Page example was accepted.");
+        }
+    }
+
+    [TestMethod]
+    public async Task PageWillNotReadPhotosWithoutTheExactFreshPageObservation()
+    {
+        var (source, post) = SourceObservation.Identity(Page.Source, Page.PostId);
+        SourceObservation?[] invalid = [null, Observation(source, post, skipped: true),
+            Observation(source, post, From.AddTicks(-1)), Observation("1-page-test", post)];
+        foreach (var row in invalid)
+        {
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => ReaderReadback.VerifyAsync(Page,
+                (actualSource, actualPost, _) =>
+                {
+                    Assert.AreEqual("2-page-test", actualSource);
+                    Assert.AreEqual(post, actualPost);
+                    return Task.FromResult(row);
+                }, (_, _) => throw new AssertFailedException("Read media without the exact Page observation."), default));
+        }
+    }
+
+    [TestMethod]
+    public async Task PageRejectsMismatchedBytesOnTheSecondImage()
+    {
+        int images = 0;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => ReaderReadback.VerifyAsync(Page,
+            (source, post, _) => Task.FromResult<SourceObservation?>(Observation(source, post)),
+            (_, _) => { images++; return Task.FromResult(Photo); }, default));
+        Assert.AreEqual(2, images);
+    }
+
     private sealed class FixtureCredential : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext context, CancellationToken token)
@@ -141,7 +223,7 @@ public sealed class ReaderReadbackChecks
             => ValueTask.FromResult(GetToken(context, token));
     }
 
-    private sealed class StorageTransport : HttpMessageHandler
+    private sealed class StorageTransport(bool page = false) : HttpMessageHandler
     {
         internal List<string> Reads { get; } = [];
 
@@ -152,13 +234,13 @@ public sealed class ReaderReadbackChecks
             if (uri.Host == "intellimanstdtest.table.core.windows.net")
             {
                 Assert.AreEqual(HttpMethod.Get, request.Method);
-                var (source, post) = SourceObservation.Identity(Trial.Source,
-                    Reads.Count == 0 ? Trial.TextId : Trial.PhotoId);
+                var (source, post) = page ? SourceObservation.Identity(Page.Source, Page.PostId)
+                    : SourceObservation.Identity(Trial.Source, Reads.Count == 0 ? Trial.TextId : Trial.PhotoId);
                 var path = Uri.UnescapeDataString(uri.AbsolutePath);
                 StringAssert.StartsWith(path, "/SourceObservations(");
                 StringAssert.Contains(path, source);
                 StringAssert.Contains(path, post);
-                Reads.Add(Reads.Count == 0 ? "text row" : "photo row");
+                Reads.Add(page ? "page row" : Reads.Count == 0 ? "text row" : "photo row");
                 var body = JsonSerializer.Serialize(new Dictionary<string, object>
                 {
                     ["PartitionKey"] = source, ["RowKey"] = post,
@@ -173,7 +255,9 @@ public sealed class ReaderReadbackChecks
 
             Assert.AreEqual("intellimanstdtest.blob.core.windows.net", uri.Host);
             StringAssert.StartsWith(uri.AbsolutePath, "/intelliman-media/");
-            StringAssert.EndsWith(uri.AbsolutePath, Media.BlobName);
+            bool second = page && Reads.Count >= 3;
+            StringAssert.EndsWith(uri.AbsolutePath, second ? PngMedia.BlobName : Media.BlobName);
+            byte[] bytes = second ? Png : Photo;
             bool head = request.Method == HttpMethod.Head;
             if (!head)
             {
@@ -184,10 +268,10 @@ public sealed class ReaderReadbackChecks
             Reads.Add(head ? "blob properties" : "blob bytes");
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new ByteArrayContent(head ? [] : Photo)
+                Content = new ByteArrayContent(head ? [] : bytes)
             };
             response.Headers.ETag = new EntityTagHeaderValue("\"test-etag\"");
-            response.Content.Headers.ContentLength = Photo.Length;
+            response.Content.Headers.ContentLength = bytes.Length;
             response.Content.Headers.LastModified = From;
             response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             response.Headers.Add("x-ms-blob-type", "BlockBlob");
