@@ -66,6 +66,11 @@ on:
         required: false
         default: ''
         type: string
+      test_page_trial:
+        description: Optional TEST single-photo trial JSON. Use the same specification to restore standby.
+        required: false
+        default: ''
+        type: string
       queue_run:
         description: Public UUID for approval checks, retirement and worker operations. Leave blank for preparation or observer-only stop, restoration or start.
         required: false
@@ -354,6 +359,7 @@ jobs:
           EDGE_FEDERATION: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ inputs.operation != 'inspect-direct-mode' && github.token || '' }}
+          TEST_PAGE_TRIAL: ${{ inputs.test_page_trial }}
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_direct_mode.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"

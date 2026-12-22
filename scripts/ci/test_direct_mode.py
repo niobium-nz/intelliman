@@ -1,10 +1,12 @@
 """IM-111. In-memory Container Apps mode transitions. No Azure or account connection."""
 from copy import deepcopy
+import hashlib
 import json
 import os
 from unittest.mock import patch
 
 import azure_direct_mode as modes
+from azure_page_trial import parse as parse_page_trial
 from azure_direct_mode import access, host, preview, sender
 from test_direct_standby import StandbyFixture
 
@@ -119,6 +121,46 @@ class ModeTests(StandbyFixture):
         if self.power_status in (200, 202):
             self.props["runningStatus"] = "Running"
             self.replica_inventory(self.props["template"]["scale"]["minReplicas"])
+
+    def test_single_photo_worker_round_trip_restores_original_guard_and_stopped_power(self):
+        now = 1900000000
+        trial = json.dumps({"selection": "a"*64, "caption": "d"*64, "photo": "e"*64,
+                            "expires": now + 600})
+        self.props["runningStatus"] = "Stopped"
+        self.replica_inventory(0, active=False)
+        # The regular fixture's script is a small stand-in for the app-host export.
+        self.settings["DIRECT_DESTINATION_ALIASES"] = '["north"]'
+        self.config["secrets"] = [item for item in self.config["secrets"] if item["name"] != "destination-1"]
+        def supervisor(template):
+            return next(c for c in template["containers"] if c["name"] == "supervisor")
+
+        baseline = supervisor(self.props["template"])["args"][1]
+        script = baseline + "\n" + modes.page_trial.ANCHOR
+        model = self.root / "intelliman-direct.json"
+        model_value = json.loads(model.read_text())
+        self.assertEqual(model_value["variables"]["script"], baseline)
+        model_value["variables"]["script"] = script
+        model.write_text(json.dumps(model_value))
+        for template in (self.props["template"], self.active["template"]):
+            supervisor(template)["args"][1] = script
+            dispatcher = next(c for c in template["containers"] if c["name"] == "dispatcher")
+            dispatcher["env"] = [item for item in dispatcher["env"] if item.get("secretRef") != "destination-1"]
+        before = deepcopy(self.props["template"])
+        digest = hashlib.sha256(model.read_bytes()).hexdigest()
+        with (patch.object(preview, "TEMPLATE", (preview.TEMPLATE[0], digest)),
+              patch.object(modes.page_trial, "parse", wraps=lambda raw, op, aliases:
+                           parse_page_trial(raw, op, aliases, now=lambda: now))):
+            self.select(ENABLE, TEST_PAGE_TRIAL=trial)
+            self.assertEqual(self.props["runningStatus"], "Running")
+            self.assertIn(".page-trial-" + "a"*64, supervisor(self.props["template"])["args"][1])
+            with self.assertRaises(RuntimeError):
+                self.select(DISABLE)
+            self.assertEqual(len(self.requests), 1)
+            self.select(DISABLE, TEST_PAGE_TRIAL=trial)
+        self.assertEqual(self.props["template"], before)
+        self.assertEqual(self.props["runningStatus"], "Stopped")
+        self.assertEqual(self.calls.count("start"), 1)
+        self.assertEqual(self.calls.count("stop"), 1)
 
     def test_existing_refresh_suffix_is_cleared_for_an_ordinary_mode_update(self):
         suffix = "r-" + self.settings["CHECKED_IMAGE"].rsplit(":", 1)[1][:16]

@@ -7,6 +7,7 @@ import time
 
 import azure_direct_access as access
 import azure_direct_preview as preview
+import azure_page_trial as page_trial
 import azure_direct_standby as standby
 import azure_resolver as resolver
 import azure_sender as sender
@@ -23,7 +24,7 @@ TRANSITIONS = {
 }
 
 
-def change(scope, installed, target, image, model, version, aliases):
+def change(scope, installed, target, image, model, version, aliases, trial=None):
     """Only mode-dependent fields of the checked DirectWorker model may change."""
     require((installed.mode, target) in TRANSITIONS.values(), "Unsupported Direct transition.")
     item = deepcopy(installed.app)
@@ -50,6 +51,10 @@ def change(scope, installed, target, image, model, version, aliases):
             row["value"] = str(target != "standby")
         elif row["name"] == "Intelliman__Dispatch__Enabled":
             row["value"] = str(consuming)
+    if trial is not None:
+        # The exact old variant was checked by inspect_installed. Only this
+        # TEST trial may replace the guard, and its exact predecessor is restored.
+        supervisor["args"] = ["--eval", model["script"]]
     for row in supervisor["env"]:
         if row["name"] == "INTELLIMAN_SENDER_MODE":
             row["value"] = "worker" if consuming else "operator"
@@ -169,7 +174,7 @@ def run(directory):
     operation = os.getenv("OPERATION")
     require((operation == INSPECT or operation in TRANSITIONS)
             and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
-            "Use a fresh Direct mode selection without a trial.")
+            "Use a fresh Direct mode selection without a queue trial.")
     token = os.environ.pop("GH_TOKEN", "")
     trust = os.environ.pop("EDGE_FEDERATION", "")
     require(not any(os.environ.pop(k, "") for k in (
@@ -179,7 +184,8 @@ def run(directory):
     _, template = standby.checked_template(directory)
     scope = host.checked_scope()
     if operation == INSPECT:
-        require(not token and not trust, "Unexpected Direct inspection inputs.")
+        require(not token and not trust and not os.getenv("TEST_PAGE_TRIAL"),
+                "Unexpected Direct inspection inputs.")
         if not standby.history():
             access.baseline(scope, allow_detached=True)
             print("NOT INSTALLED - original TEST resolver verified at zero. No mode change available.")
@@ -193,14 +199,22 @@ def run(directory):
     enabling = target != "standby"
     expected = access.expected_trust(trust)
     require(token and bool(expected) == enabling, "Unexpected Direct release or access settings.")
-    inputs = (scope, image, template["variables"], *standby.settings())
+    version, aliases = standby.settings()
+    base_model = template["variables"]
+    trial = page_trial.parse(os.environ.pop("TEST_PAGE_TRIAL", ""), operation, aliases)
+    trial_model = page_trial.worker_model(base_model, trial)
+
+    def for_mode(mode):
+        return (scope, image, trial_model if mode == "worker" else base_model, version, aliases)
+
+    source_inputs, target_inputs = for_mode(source), for_mode(target)
     resolver.release_gate(token)
-    before = standby.inspect_installed(*inputs, source)
+    before = standby.inspect_installed(*source_inputs, source)
     if enabling:
         check_access(scope, expected)
-    patch = change(scope, before, target, *inputs[1:])
+    patch = change(scope, before, target, *target_inputs[1:], **({"trial": trial} if trial else {}))
     require(host.checked_scope() == scope, "Changed TEST scope.")
-    require(standby.inspect_installed(*inputs, source) == before, "Direct source changed.")
+    require(standby.inspect_installed(*source_inputs, source) == before, "Direct source changed.")
     if enabling:
         check_access(scope, expected)
     resolver.release_gate(token)
@@ -215,15 +229,20 @@ def run(directory):
         def recheck():
             check_access(scope, expected)
             resolver.release_gate(token)
-        resume_mode(scope, before, target, *inputs[1:], recheck)
+        resume_mode(scope, before, target, *target_inputs[1:], recheck)
     name = wait_for_revision(scope, previous, target)
     if target == "standby":
-        standby.quiesce(*inputs, recheck=lambda: resolver.release_gate(token))
-    after = standby.inspect_installed(*inputs, target)
+        standby.quiesce(*target_inputs, recheck=lambda: resolver.release_gate(token),
+                        **({"restore_stopped": True} if trial else {}))
+    after = standby.inspect_installed(*target_inputs, target)
     require(after.app["properties"]["latestRevisionName"] == name and after.client == before.client
             and after.storage == before.storage, "Different Direct target.")
     if enabling:
         check_access(scope, expected)
+    if trial:
+        require(target != "standby" or after.app["properties"]["runningStatus"] == "Stopped",
+                "TEST trial standby did not stop.")
+        print("The TEST one-photo guard was enabled." if target == "worker" else "Stopped TEST standby restored.")
     print(f"PASS - private TEST {target} mode verified. Replicas {int(target == 'operator')}.")
     print("No session request or publication. Keep publishers paused until independently verified.")
 
