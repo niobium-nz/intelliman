@@ -14,6 +14,9 @@
     <!-- Aspire 17.0.1 brings 10.0.15; 10.0.16 fixes GHSA-jhxf-6qff-p2jg.
          Remove this override once the hosting dependency graph includes the fix. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <!-- Aspire 17.0.1 brings 18.1.0; 18.1.2 fixes GHSA-r5w3-c3gf-w53h.
+         Remove this override once the hosting dependency graph includes the fix. -->
+    <PackageReference Include="YamlDotNet" Version="[18.1.2]" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
