@@ -358,6 +358,68 @@ def exercise(binary, profile, created, key, marker, signer, prepared=False):
     print(f"PASS - offline {profile} pod, queue component, reader policy and shutdown.", flush=True)
 
 
+def exercise_reader_trial(binary, created):
+    """Boot only the TEST filter in the exact image, on loopback without any account."""
+    since = int(time.time()) + 50
+    install_secrets(**{"reader-trial": json.dumps({
+        "group": "111@g.us", "challenge": secrets.token_hex(6), "since": since, "expires": since + 15})})
+    edge.stage("TEST", "reader-trial", IMAGE, binary, offline=True)
+    pod = inspect("pod", POD)
+    owner, infra = pod["Id"], pod["InfraContainerID"]
+    require(all(re.fullmatch("[a-f0-9]{64}", item) for item in (owner, infra))
+            and len(pod["Containers"]) == 5, "Unexpected trial pod inventory.")
+    parent = inspect("container", infra)
+    check_stopped(parent, owner)
+    require(parent["HostConfig"]["NetworkMode"] == "none", "Unexpected TEST trial networking.")
+    for role in ("reader", "reader-gate", "server", "dapr"):
+        row = inspect("container", POD + "-" + role)
+        check_stopped(row, owner)
+        require(row["HostConfig"]["NetworkMode"] == "container:" + infra,
+                "Expected TEST trial shared loopback.")
+        if role == "reader":
+            require("WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader" in row["Config"]["Env"],
+                    "TEST reader webhook missed the filter.")
+        if role == "reader-gate":
+            gate = row["Id"]
+            require(re.fullmatch("[a-f0-9]{64}", gate)
+                    and row["Image"].removeprefix("sha256:") == READER_ID
+                    and row["HostConfig"]["ReadonlyRootfs"] is True, "Unexpected TEST filter runtime.")
+            check_identity_mount(row, "reader")
+            mounts = [(item["Destination"], item["RW"]) for item in row["Mounts"] or []]
+            require(len(mounts) == 2 and set(mounts) == {
+                ("/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs", False),
+                ("/opt/intelliman/scripts/poc/whatsapp-reader.cjs", False),
+            }, "Unexpected TEST filter mounts.")
+    require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected trial volume replacement.")
+    podman("start", gate)
+
+    def ready():
+        return podman("exec", gate, "/usr/local/bin/node", "-e", """
+            (async () => {
+                const base = 'http://127.0.0.1:8088';
+                const options = {signal: AbortSignal.timeout(3000), redirect:'error'};
+                const status = await fetch(base + '/status', options);
+                if (!status.ok) throw Error();
+                const state = await status.json();
+                if (state.attempted !== 0 || state.listenerAcknowledged !== 0 || state.uncertain !== false) throw Error();
+                const receipt = await fetch(base + '/receipt', options);
+                if (receipt.status !== 404) throw Error();
+                process.stdout.write('ready');
+            })().catch(() => process.exit(1));
+        """) == "ready"
+
+    wait_ready(gate, "TEST filter", ready)
+    for role in ("reader", "server", "dapr"):
+        check_stopped(inspect("container", POD + "-" + role), owner)
+    podman("stop", "--time", "15", gate)
+    require(not inspect("container", gate)["State"]["Running"], "Unconfirmed TEST filter stop.")
+    podman("pod", "stop", owner)
+    podman("pod", "rm", owner)
+    podman("secret", "rm", POD + "-reader-trial")
+    require(inspect("volume", VOLUME)["CreatedAt"] == created, "Trial cleanup changed the synthetic volume.")
+    print("PASS - exact TEST filter ran on loopback; reader, Edge and Dapr were never started in this pod.", flush=True)
+
+
 def install_secrets(names, **fixed):
     for name in names:
         value = str(uuid.uuid4()) if name.endswith(("-tenant", "-client")) else secrets.token_hex(32)
@@ -437,6 +499,7 @@ def fixtures(binary, prepared):
     created = inspect("volume", VOLUME)["CreatedAt"]
     if prepared:
         initialize()
+    exercise_reader_trial(binary, created)
     for profile in ("reader", "both"):
         edge.stage("TEST", profile, IMAGE, binary)
         current = check_profile(profile)

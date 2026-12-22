@@ -75,6 +75,28 @@ class NativeEdgeTests(unittest.TestCase):
             stage.assert_called_once_with("TEST", "both", probe.IMAGE, None, offline=True)
             cli.assert_called_once_with("start", "2" * 64)
 
+    def test_trial_refuses_account_mount_or_connectivity_before_start(self):
+        self.offline_network()
+        pod = self.rows[probe.POD]
+        gate = probe.POD + "-reader-gate"
+        pod["Containers"].append(gate)
+        self.reader["Config"]["Env"].append(
+            "WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader")
+        self.rows[gate] = {
+            **self.reader, "Id": "5" * 64, "Mounts": [dict(self.reader["Mounts"][0], RW=True)],
+            "Config": {"Env": []},
+        }
+
+        with patch.object(probe, "install_secrets"), patch.object(probe.edge, "stage") as stage, \
+                patch.object(probe, "podman") as cli:
+            with self.assertRaisesRegex(RuntimeError, "filter mounts"):
+                probe.exercise_reader_trial(None, "before")
+            stage.assert_called_once_with("TEST", "reader-trial", probe.IMAGE, None, offline=True)
+            with patch.dict(self.rows["1" * 64]["HostConfig"], NetworkMode="pasta"):
+                with self.assertRaisesRegex(RuntimeError, "trial networking"):
+                    probe.exercise_reader_trial(None, "before")
+            cli.assert_not_called()
+
     def test_reject_shared_or_writable_identity_and_fallback(self):
         changed = [(self.server["Mounts"][0], "RW", True),
                    (self.sidecar["Mounts"][-1], "Source", self.server["Mounts"][0]["Source"]),
