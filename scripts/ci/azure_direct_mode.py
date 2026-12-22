@@ -68,7 +68,11 @@ def check_access(scope, expected):
 
 def wait_for_revision(scope, previous, target):
     path = scope + preview.APP
-    for _ in range(60):
+    revisions = path + "/revisions"
+    # Worker startup may leave one replica until the 300s Azure scale-to-zero
+    # cooldown ends. Give it two further minutes for polls and provider readback.
+    attempts = 84 if target == "worker" else 60
+    for _ in range(attempts):
         time.sleep(5)
         props = host.read_resource(path, host.APP_VERSION)["properties"]
         require(props["provisioningState"] not in ("Canceled", "Failed")
@@ -77,18 +81,33 @@ def wait_for_revision(scope, previous, target):
         if (props["provisioningState"] != "Succeeded" or name == previous
                 or name != props.get("latestReadyRevisionName")):
             continue
-        rows = host.get_list(path + "/revisions")
-        # An old revision must drain. A new inert standby can need an explicit power-down.
-        active = [r["name"] for r in rows if r["properties"]["active"]]
+        require(bindings.matches(sender.APP + "--[a-z0-9-]+", name), "Unexpected TEST revision.")
         stopped = props.get("runningStatus") == "Stopped"
+        if props.get("runningStatus") != "Running" and not (target == "standby" and stopped):
+            continue
+        rows = host.get_list(revisions)
+        # An old revision must drain. A new inert standby can need an explicit power-down.
+        require(all(type(r["properties"]["active"]) is bool and type(r["properties"]["replicas"]) is int
+                    for r in rows), "Unexpected TEST revision inventory.")
+        ready = [r for r in rows if r["name"] == name]
+        active = [r for r in rows if r["properties"]["active"]]
+        if len(ready) != 1 or (active != ready and not (target == "standby" and stopped and not active)):
+            continue
+        current, = ready
+        count = current["properties"]["replicas"]
         counts = (0, 1) if target == "standby" and not stopped else (int(target == "operator"),)
-        if (any(r["name"] == name for r in rows)
-                and (active == [name] or (target == "standby" and stopped and not active))
-                and all(type(r["properties"]["replicas"]) is int
-                        and r["properties"]["replicas"] in (counts if r["name"] == name else (0,))
-                        for r in rows)):
-            return name
-    raise RuntimeError("Direct mode did not settle.")
+        if count not in counts or any(r["properties"]["replicas"] for r in rows if r is not current):
+            continue
+        revision = revisions + "/" + name
+        require(current["id"].lower() == revision.lower(), "Unexpected TEST revision ID.")
+        instances = revision + "/replicas"
+        running = host.get_list(instances)
+        if len(running) != count:
+            continue
+        if target == "operator" and not preview.operator_replica_ready(running[0], instances, name):
+            continue
+        return name
+    raise RuntimeError("Direct mode did not settle; inspect only.")
 
 
 def resume_mode(scope, before, target, image, model, version, aliases, recheck):

@@ -20,6 +20,14 @@ QUEUE = host.BUS + "/queues/dispatchpostcommand"
 VERSION = "synthetic-check"
 
 
+def operator_replica_ready(item, path, revision):
+    containers = item["properties"]["containers"]
+    return (bindings.matches(revision + "-[a-z0-9-]+", item["name"])
+            and item["id"].lower() == (path + "/" + item["name"]).lower()
+            and sorted(c["name"] for c in containers) == ["dispatcher", "supervisor"]
+            and all(c["ready"] is True for c in containers))
+
+
 def snapshot(scope, *, application=None, replicas=0, stopped=False):
     props = host.read_resource(scope + QUEUE, "2024-01-01")["properties"]
     azure_direct.check_broker(props)
@@ -51,11 +59,7 @@ def snapshot(scope, *, application=None, replicas=0, stopped=False):
     require(len(running) == replicas, "Inconsistent TEST replica inventory.")
     if replicas:
         item, = running
-        containers = item["properties"]["containers"]
-        require(bindings.matches(name + "-[a-z0-9-]+", item["name"])
-                and item["id"].lower() == (path + "/" + item["name"]).lower()
-                and sorted(c["name"] for c in containers) == ["dispatcher", "supervisor"]
-                and all(c["ready"] is True for c in containers), "Operator replica is unready.")
+        require(operator_replica_ready(item, path, name), "Operator replica is unready.")
     return ready[0]["id"]
 
 

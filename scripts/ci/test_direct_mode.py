@@ -175,6 +175,50 @@ class ModeTests(StandbyFixture):
         self.assertEqual(before["configuration"], self.config)
         self.assertEqual(len(self.wires), 2)
 
+    def test_worker_waits_past_nominal_cooldown_and_lagging_replica_inventory(self):
+        prev = self.props["latestRevisionName"]
+
+        def idle_slowly():
+            poll = sleeper.call_count
+            if poll == 1:
+                self.replica_inventory(1)
+            if poll == 61:
+                self.revision["properties"]["replicas"] = 0  # List replicas not updated yet.
+            if poll == 63:
+                self.replica_inventory(0)
+
+        with patch.object(modes.time, "sleep", side_effect=lambda _: idle_slowly()) as sleeper:
+            self.select(ENABLE)
+        self.assertEqual(sleeper.call_count, 63)
+        self.assertNotEqual(prev, self.props["latestRevisionName"])
+        self.assertIn("private TEST worker mode verified", self.log.getvalue())
+        self.assertEqual(len(self.wires), 1)
+
+    def test_worker_with_an_undrained_replica_never_passes_or_replays_write(self):
+        with patch.object(modes.time, "sleep", side_effect=lambda _: self.replica_inventory(1)) as sleeper:
+            with self.assertRaisesRegex(RuntimeError, "did not settle; inspect only"):
+                self.select(ENABLE)
+        self.assertEqual(sleeper.call_count, 84)
+        self.assertNotIn("mode verified", self.log.getvalue())
+        self.assertEqual(len(self.wires), 1)
+
+    def test_operator_waits_for_replica_list_and_both_containers(self):
+        def boot_step():
+            poll = sleeper.call_count
+            if poll == 1:
+                self.replicas.clear()  # Revision already counted one.
+            if poll == 2:
+                self.replica_inventory(1)
+                self.replicas[0]["properties"]["containers"][1]["ready"] = False
+            if poll == 4:
+                self.replicas[0]["properties"]["containers"][1]["ready"] = True
+
+        with patch.object(modes.time, "sleep", side_effect=lambda _: boot_step()) as sleeper:
+            self.select(OPEN)
+        self.assertEqual(sleeper.call_count, 4)
+        self.assertIn("private TEST operator mode verified", self.log.getvalue())
+        self.assertEqual(len(self.wires), 1)
+
     def test_inspection_before_install_needs_no_mode_inputs_or_write(self):
         self.records.clear()
         self.select(modes.INSPECT, DIRECT_DESTINATION_ALIASES="", DIRECT_CONFIGURATION_VERSION="")
