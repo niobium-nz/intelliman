@@ -24,6 +24,7 @@ NAME = "intelliman-test-direct-standby"
 INSTALL = "install-standby"
 INSPECT = "inspect-standby"
 REFRESH = "refresh-standby"
+ROLLBACK = "rollback-standby"
 
 
 def history():
@@ -204,7 +205,7 @@ def checked_template(directory):
     return path, template
 
 
-def refresh(scope, previous, image, model, version, aliases, token):
+def refresh(scope, previous, image, model, version, aliases, token, *, rollback=False):
     """Replace only the dispatcher image; never open ingress or restore active power."""
     pattern = r"docker[.]io/niobiumnz/intelliman@sha256:[a-f0-9]{64}"
     require(token and bindings.matches(pattern, previous) and bindings.matches(pattern, image) and previous != image,
@@ -217,10 +218,36 @@ def refresh(scope, previous, image, model, version, aliases, token):
     properties = before.app["properties"]
     require(properties["runningStatus"] == "Stopped", "Refresh requires an explicitly stopped standby.")
     app_path = scope + preview.APP
-    suffix = "r-" + image.rsplit(":", 1)[1][:16]
+    digest = image.rsplit(":", 1)[1][:16]
+    suffix = ("b-" + digest + "-" + previous.rsplit(":", 1)[1][:12]) if rollback else "r-" + digest
     revision_name = sender.APP + "--" + suffix
-    require(all(r["name"] != revision_name for r in host.get_list(app_path + "/revisions")),
-            "A refresh to that revision was already attempted. Inspect only.")
+
+    def history_check():
+        rows = host.get_list(app_path + "/revisions")
+        require(all(r["name"].lower() != revision_name for r in rows),
+                "An image change to that revision was already attempted. Inspect only.")
+        if rollback:
+            # Verify the rollback target was previously installed on this exact stopped sender.
+            # Do not activate or reuse its old configuration. The current standby stays authoritative.
+            retired_name = sender.APP + "--r-" + digest
+            records = [r for r in rows if r["name"] == retired_name]
+            require(len(records) == 1, "Missing the previous installed TEST image revision.")
+            path = app_path + "/revisions/" + retired_name
+            retired = host.read_resource(path, host.APP_VERSION)
+            props = retired["properties"]
+            dispatcher = [c for c in props["template"]["containers"] if c["name"] == "dispatcher"]
+            require(retired["id"].lower() == path.lower() and retired["name"] == retired_name
+                    and props["provisioningState"] == "Provisioned" and props["active"] is False
+                    and type(props["replicas"]) is int and props["replicas"] == 0
+                    and len(dispatcher) == 1 and dispatcher[0]["image"] == image,
+                    "Previous TEST image revision is not the verified inactive target.")
+        else:
+            # Preserve the original no-retry rule after any ambiguous image update.
+            # A prior rollback to this digest does not make the normal path eligible.
+            require(not any(bindings.matches(sender.APP + "--b-" + digest + "-[a-f0-9]{12}", r["name"])
+                            for r in rows), "A rollback to that image was already attempted. Inspect only.")
+
+    history_check()
     def with_image(template):
         result = deepcopy(template)
         dispatcher, = [c for c in result["containers"] if c["name"] == "dispatcher"]
@@ -241,6 +268,7 @@ def refresh(scope, previous, image, model, version, aliases, token):
     recheck()
     require(host.checked_scope() == scope and inspect_installed(*old) == before,
             "TEST standby changed before refresh.")
+    history_check()
     status = write_once("PATCH", app_path, host.APP_VERSION, {"template": desired}, before.app.get("etag"))
     require(status in (200, 202), "Image refresh outcome unconfirmed. Inspect only.")
     for _ in range(48):
@@ -272,8 +300,11 @@ def refresh(scope, previous, image, model, version, aliases, token):
 
 def run(directory):
     operation = os.environ.get("OPERATION")
-    require(operation in (INSPECT, INSTALL, REFRESH) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
+    require(operation in (INSPECT, INSTALL, REFRESH, ROLLBACK) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
             "Use a fresh standby operation without a queue run.")
+    if operation == ROLLBACK:
+        require(os.environ.get("GITHUB_REF_PROTECTED") == "true" and not os.environ.get("TEST_CANDIDATE_SHA"),
+                "A TEST rollback requires protected main.")
     # Remove private deployment inputs before any child process, including read-only checks.
     token = os.environ.pop("GH_TOKEN", "")
     trust = os.environ.pop("EDGE_FEDERATION", "")
@@ -294,10 +325,11 @@ def run(directory):
         verify_installed(scope, image, model, *settings())
         return
 
-    if operation == REFRESH:
+    if operation in (REFRESH, ROLLBACK):
         require(prior == ["Succeeded"] and not any((trust, groups, guard, operator)),
                 "Expected an installed TEST standby, without installation inputs.")
-        refresh(scope, os.environ.pop("PREVIOUS_CHECKED_IMAGE", ""), image, model, *settings(), token)
+        refresh(scope, os.environ.pop("PREVIOUS_CHECKED_IMAGE", ""), image, model, *settings(), token,
+                rollback=operation == ROLLBACK)
         return
 
     require(not prior, "Previous standby attempt. Inspect only.")

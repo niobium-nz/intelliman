@@ -422,6 +422,16 @@ class InstalledRefreshNameTests(StandbyFixture):
             self.inspect_name("r-" + "0" * 16)
         self.assertEqual(self.wires, [])
 
+    def test_read_only_inspection_accepts_the_matching_rollback_name(self):
+        self.inspect_name("b-" + fixture.IMAGE.rsplit(":", 1)[1][:16] + "-" + "a" * 12)
+        self.assertIn("Direct standby installed", self.log.getvalue())
+        self.assertEqual(self.wires, [])
+
+    def test_read_only_inspection_rejects_rollback_name_for_a_different_digest(self):
+        with self.assertRaisesRegex(RuntimeError, "Unexpected service binding or fixed revision suffix"):
+            self.inspect_name("b-" + "0" * 16 + "-" + "a" * 12)
+        self.assertEqual(self.wires, [])
+
 
 class RefreshTests(TestCase):
     def setUp(self):
@@ -519,3 +529,86 @@ class RefreshTests(TestCase):
         self.write.assert_called_once()
         self.read.assert_not_called()
         self.power.assert_not_called()
+
+    def arrange_rollback(self):
+        previous_digest, target_digest = self.previous.split(":")[-1], self.image.split(":")[-1]
+        old_name = sender.APP + "--r-" + target_digest[:16]
+        self.old_path = self.path + "/revisions/" + old_name
+        self.retired = {"name": old_name, "id": self.old_path,
+                        "properties": {"active": False, "replicas": 0, "provisioningState": "Provisioned",
+                                       "template": {"containers": [{"name": "dispatcher", "image": self.image}]}}}
+        suffix = "b-" + target_digest[:16] + "-" + previous_digest[:12]
+        self.desired["revisionSuffix"] = suffix
+        self.name = sender.APP + "--" + suffix
+        self.new["properties"].update(latestRevisionName=self.name, latestReadyRevisionName=self.name)
+        self.rows.return_value = [{"name": old_name}, {"name": sender.APP + "--r-" + previous_digest[:16]}]
+        self.read.side_effect = [self.retired, self.retired, self.old, self.new]
+
+    def invoke_rollback(self):
+        standby.refresh(self.scope, self.previous, self.image, {}, "v1", ["test"], "synthetic-token", rollback=True)
+
+    def test_rollback_to_a_retained_old_image_creates_an_inert_new_revision_only(self):
+        self.arrange_rollback()
+        self.invoke_rollback()
+        self.write.assert_called_once_with("PATCH", self.path, host.APP_VERSION, {"template": self.desired}, "observed-etag")
+        self.assertTrue(self.power.call_args.kwargs["restore_stopped"])
+        self.assertEqual([c.args[0] for c in self.read.call_args_list],
+                         [self.old_path, self.old_path, self.path, self.path])
+        self.assertEqual(self.new["properties"]["configuration"], self.config)
+        self.assertEqual(self.rows.call_count, 2)
+
+    def test_rollback_requires_the_earlier_target_revision(self):
+        self.arrange_rollback()
+        self.rows.return_value = []
+        with self.assertRaisesRegex(RuntimeError, "Missing the previous installed TEST image revision"):
+            self.invoke_rollback()
+        self.write.assert_not_called()
+        self.power.assert_not_called()
+
+    def test_rollback_rejects_an_active_or_unverified_old_revision(self):
+        self.arrange_rollback()
+        for bad in ({"active": True}, {"replicas": 1}, {"provisioningState": "Failed"},
+                    {"template": {"containers": [{"name": "dispatcher", "image": self.previous}]}}):
+            with self.subTest(bad=bad):
+                retired = deepcopy(self.retired)
+                retired["properties"].update(bad)
+                self.read.side_effect = [retired]
+                self.inspect.side_effect = [self.before]
+                with self.assertRaisesRegex(RuntimeError, "not the verified inactive target"):
+                    self.invoke_rollback()
+        self.write.assert_not_called()
+        self.power.assert_not_called()
+
+    def test_duplicate_rollback_detected_before_any_image_write_or_power_action(self):
+        self.arrange_rollback()
+        self.rows.side_effect = [self.rows.return_value, [*self.rows.return_value, {"name": self.name}]]
+        with self.assertRaisesRegex(RuntimeError, "already attempted"):
+            self.invoke_rollback()
+        self.write.assert_not_called()
+        self.power.assert_not_called()
+
+    def test_existing_legacy_refresh_name_is_still_refused_by_normal_refresh(self):
+        self.arrange_rollback()
+        with self.assertRaisesRegex(RuntimeError, "already attempted"):
+            self.invoke()
+        self.write.assert_not_called()
+        self.power.assert_not_called()
+
+    def test_rollback_write_outcome_uncertain_is_not_retried(self):
+        self.arrange_rollback()
+        self.write.return_value = 500
+        with self.assertRaisesRegex(RuntimeError, "outcome unconfirmed"):
+            self.invoke_rollback()
+        self.write.assert_called_once()
+        self.assertEqual(self.read.call_count, 2)  # Only the prior inactive revision was read.
+        self.power.assert_not_called()
+
+    def test_rollback_cannot_use_the_temporary_unprotected_path(self):
+        for flags in ({"GITHUB_REF_PROTECTED": "false"}, {"GITHUB_REF_PROTECTED": "true",
+                                                         "TEST_CANDIDATE_SHA": "a" * 40}):
+            with self.subTest(flags=flags), patch.dict(os.environ,
+                    {"OPERATION": standby.ROLLBACK, "ATTEMPT": "1", **flags}, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "requires protected main"):
+                    standby.run("unused")
+        self.scope_check.assert_not_called()
+        self.write.assert_not_called()
