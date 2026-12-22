@@ -123,7 +123,15 @@ The [Reader B recovery check](https://github.com/niobium-nz/intelliman/issues/14
 
 The reader requires Podman's local engine, with the named-volume `nocreate` option. A newer remote client against an older local engine does not add the missing server-side mount check. For a dedicated Ubuntu 24.04 x64 TEST operator, the [Edge staging workflow](../../.github/workflows/edge-staging.yml) can build the same pinned Podman 6.2.1 engine as the fixture jobs. Select `operator_engine` on a GitHub-hosted run, download the checked artifact and validate its checksum. Use it only in the TEST operator's PATH; keep the system engine and existing Podman store unchanged.
 
-Verify the build is usable in its own disposable rootless store before staging any reader. The first test must refuse to create an absent named volume and leave no container or volume. Then repeat the offline session initialization with an empty, disposable volume. This build and rehearsal do not pair a device, transfer a session, open a recipient route, or replace the original TEST reader volume.
+Keep the operator's normal `XDG_RUNTIME_DIR` and rootless UID/GID mapping. Give the new engine its own graph, runroot and temporary directories; put the runroot under the existing operator runtime directory. Do not replace the system engine, its storage, or that runtime directory. Use a supported local OCI runtime. The stock crun 1.14.1 on the admitted Ubuntu 24.04 TEST host refused the newer OCI configuration; [crun 1.31](https://github.com/containers/crun/releases/tag/1.31) passed alongside the new Podman binary. Verify the official runtime artifact too and select it only in the local TEST engine wrapper. Do not change the host security policy to make a rehearsal pass.
+
+Verify the build is usable in its own disposable rootless store before staging any reader:
+
+1. Start a harmless container against an explicit disposable volume with networking disabled. Confirm a separate run with an absent volume and `nocreate` refuses the mount without creating that volume or leaving a container.
+2. Run [offline session initialization](#prepare-a-new-stopped-reader) against a fresh disposable volume and the pinned WAHA image. Require `New reader configuration verified stopped.` Remove only the disposable fixtures and verify the isolated store again.
+3. Record the compatible Podman and OCI runtime versions, the store used and the released WAHA image identity. The [TEST admission receipt](https://github.com/niobium-nz/intelliman/issues/14#issuecomment-7949773397) records a successful rehearsal on Ubuntu 24.04 x64.
+
+A host admission pass leaves the original paired session untouched. It is not authority to copy authentication, pair a second device or enable routing. If the known reader cannot be reused on its original host, use the owner's private pairing path for the new volume, leave the earlier reader paused and verify the new device before enabling the approved source. Keep the source and receiving group distinct. Treat pairing, session recreation and the two controlled TEST capture events as separate checks.
 
 ### Read back the two TEST observations and image
 
