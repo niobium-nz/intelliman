@@ -8,6 +8,7 @@ const {select} = require('../../poc/whatsapp-reader.cjs');
 
 const route = '/events/whatsapp/reader';
 const maxBody = 2 * 1024 * 1024;
+const maxWindowSeconds = 30 * 60;
 
 function checked(raw, now) {
     if (!raw || Object.getPrototypeOf(raw) !== Object.prototype ||
@@ -16,17 +17,20 @@ function checked(raw, now) {
         typeof raw.challenge !== 'string' || !/^[a-f0-9]{12}$/.test(raw.challenge) ||
         !Number.isSafeInteger(raw.since) || !Number.isSafeInteger(raw.expires) ||
         raw.since < now || raw.since > now + 60 || raw.expires - raw.since < 15 ||
-        raw.expires - raw.since > 240) {
+        raw.expires - raw.since > maxWindowSeconds) {
         throw Error('Expected one future, bounded TEST reader rehearsal.');
     }
     return Object.freeze({...raw});
 }
 
-function gate(env, forward, clock = () => Math.floor(Date.now() / 1000)) {
+function gate(env, forward, clock = () => Date.now() / 1000, elapsed = () => performance.now() / 1000) {
     if (env.stage !== 'TEST' || typeof env.key !== 'string' || !/^[!-~]{32,128}$/.test(env.key)) {
         throw Error('Expected a private TEST reader guard.');
     }
-    const plan = checked(env.plan, clock());
+    const opened = clock();
+    const plan = checked(env.plan, opened);
+    // A backwards wall-clock correction cannot extend the posting window.
+    const cutoff = elapsed() + (plan.expires - opened);
     const tokens = new Set();
     const providerIds = new Set();
     const records = [];
@@ -35,7 +39,7 @@ function gate(env, forward, clock = () => Math.floor(Date.now() / 1000)) {
     let delivering = false;
     async function offer(bytes, algorithm, mac) {
         const now = clock();
-        if (uncertain || now < plan.since || now > plan.expires || tokens.size === 2) return 410;
+        if (uncertain || now < plan.since || now >= plan.expires || elapsed() >= cutoff || tokens.size === 2) return 410;
         if (!Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > maxBody ||
             algorithm !== 'sha512' || typeof mac !== 'string' || !/^[a-fA-F0-9]{128}$/.test(mac)) return 404;
         const got = Buffer.from(mac, 'hex');
@@ -48,7 +52,7 @@ function gate(env, forward, clock = () => Math.floor(Date.now() / 1000)) {
         } catch {
             return 204;
         }
-        if (!picked || picked.result.timestamp > plan.expires || picked.result.timestamp > now + 5 ||
+        if (!picked || picked.result.timestamp >= plan.expires || picked.result.timestamp > now + 5 ||
             tokens.has(picked.kind) || providerIds.has(picked.result.messageId)) return 204;
 
         if (delivering) return 409;

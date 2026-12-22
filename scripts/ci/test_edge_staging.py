@@ -141,7 +141,7 @@ class EdgeStagingTests(unittest.TestCase):
         group = "12345@g.us"
         self.settings["Intelliman"]["Watchers"] = {"WhatsApp": {"Sources": {"inbox": {"GroupId": group}}}}
         now = int(time.time())
-        plan = {"group": group, "challenge": "123456abcdef", "since": now + 15, "expires": now + 90}
+        plan = {"group": group, "challenge": "123456abcdef", "since": now + 15, "expires": now + 15 + 1800}
         self.trial = plan
 
         def with_plan(command, **kwargs):
@@ -169,7 +169,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.assertNotIn("start", [c[0] for c in commands])
         self.assertEqual(commands[-1][-1], "intelliman-edge-test-reader-trial")
 
-        for invalid in ({**plan, "group": "54321@g.us"}, {**plan, "expires": now + 400}, {**plan, "extra": 1}):
+        for invalid in ({**plan, "group": "54321@g.us"}, {**plan, "expires": plan["since"] + 1801}, {**plan, "extra": 1}):
             self.trial = invalid
             self.refused_routes("reader-trial")
         self.trial = plan
@@ -178,6 +178,30 @@ class EdgeStagingTests(unittest.TestCase):
         self.run.reset_mock()
         with self.assertRaisesRegex(ValueError, "require TEST"):
             edge.stage("PROD", "reader-trial", IMAGE, self.binary)
+        self.run.assert_not_called()
+
+    def test_reader_window_needs_fresh_separate_assertions_and_is_test_only(self):
+        pod = "intelliman-edge-test"
+        now = 2_000_000_000
+        bus, storage = (edge.identity_dir(pod, name) / "token" for name in ("bus", "storage"))
+        for item in (bus, storage):
+            item.chmod(0o400)
+            os.utime(item, (now, now))
+        edge.check_reader_trial_assertions(pod, at=now + 239)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            edge.check_reader_trial_assertions(pod, at=now + 240)
+        # An advance of one file must not hide a stalled second workload.
+        os.utime(bus, (now + 180, now + 180))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            edge.check_reader_trial_assertions(pod, at=now + 240)
+        os.utime(storage, (now + 180, now + 180))
+        edge.check_reader_trial_assertions(pod, at=now + 240)
+        with self.assertRaisesRegex(ValueError, "TEST"):
+            edge.check_reader_trial_assertions("intelliman-edge-prod", at=now)
+        bus.unlink()
+        bus.symlink_to(storage)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            edge.check_reader_trial_assertions(pod, at=now + 240)
         self.run.assert_not_called()
 
     def test_replaced_or_missing_settings_after_server_create_leave_the_pod_stopped(self):

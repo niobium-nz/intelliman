@@ -27,7 +27,7 @@ test('requires TEST, a valid group, a bounded window and exactly one challenge',
     for (const env of [
         {...scope,stage:'PROD'}, {...scope,key:'short'},
         {...scope,plan:{...scope.plan,group:'not-a-group'}},
-        {...scope,plan:{...scope.plan,expires:since+241}},
+        {...scope,plan:{...scope.plan,expires:since+1801}},
         {...scope,plan:{...scope.plan,another:true}},
         {...scope,plan:{...scope.plan,since:since-1}}
     ]) assert.throws(()=>gate(env, async()=>204, ()=>since));
@@ -71,6 +71,28 @@ test('outside its closed time window or after uncertain upstream result it never
     now=since+91;
     assert.equal(await offer(fresh,entry()),410);
     assert.equal(calls,1);
+});
+
+test('allows two samples near the full limit, with a hard cutoff even after a clock correction', async()=>{
+    const wide = {...scope, plan:{...scope.plan, expires:since+1800}};
+    let now=since,elapsed=0;
+    const guard=gate(wide,async()=>204,()=>now,()=>elapsed);
+    assert.equal(await offer(guard,entry()),204);
+    now=since+1799; elapsed=1799;
+    assert.equal(await offer(guard,entry('photo',{timestamp:since+1800})),204);
+    assert.equal(guard.status().listenerAcknowledged,1);
+    assert.equal(await offer(guard,entry('photo',{timestamp:since+1799})),204);
+    assert.equal(guard.status().listenerAcknowledged,2);
+
+    now=since; elapsed=0;
+    const wall=gate(wide,async()=>204,()=>now,()=>elapsed);
+    now=since+1800;
+    assert.equal(await offer(wall,entry()),410);
+    now=since; elapsed=0;
+    const rollback=gate(wide,async()=>204,()=>now,()=>elapsed);
+    now=since+1799; elapsed=1800;
+    assert.equal(await offer(rollback,entry()),410);
+    assert.equal(rollback.status().attempted,0);
 });
 
 test('claims the event before I/O and does not publish a duplicate while the first is pending', async()=>{

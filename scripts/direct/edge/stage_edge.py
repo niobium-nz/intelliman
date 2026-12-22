@@ -68,6 +68,8 @@ def checked_binary(path):
 
 TOKEN_DIR = "/run/intelliman-identity"
 TOKEN_PATH = TOKEN_DIR + "/token"
+READER_TRIAL_MAX_SECONDS = 30 * 60
+READER_TRIAL_ASSERTION_MAX_AGE = 4 * 60
 
 
 def identity_dir(pod, purpose):
@@ -111,6 +113,20 @@ def check_identities(pod):
     owners = podman("unshare", "stat", "-c", "%u:%a", *tokens).splitlines()
     if owners != ["1654:400", "1654:400"]:
         raise ValueError("Expected read-only files owned by the mapped application UID.")
+
+
+def check_reader_trial_assertions(pod, *, at=None):
+    """A missing renewal must stop an operator-owned TEST posting window."""
+    if pod != "intelliman-edge-test":
+        raise ValueError("The assertion freshness check belongs to the TEST reader trial.")
+    now = time.time() if at is None else at
+    for directory in identity_directories(pod):
+        token = directory / "token"
+        item = token.lstat()
+        if (not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or not item.st_size
+                or stat.S_IMODE(item.st_mode) != 0o400
+                or not 0 <= now - item.st_mtime < READER_TRIAL_ASSERTION_MAX_AGE):
+            raise ValueError("Missing or stale TEST workload assertion. Pause the reader.")
 
 
 class RouteCheckError(ValueError):
@@ -208,7 +224,7 @@ def checked_reader_trial(pod, group_id):
             or values["group"] != group_id or not bindings.matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", group_id)
             or not bindings.matches("[a-f0-9]{12}", values["challenge"])
             or type(values["since"]) is not int or type(values["expires"]) is not int
-            or not now <= values["since"] <= now + 60 or not 15 <= values["expires"] - values["since"] <= 240):
+            or not now <= values["since"] <= now + 60 or not 15 <= values["expires"] - values["since"] <= READER_TRIAL_MAX_SECONDS):
         raise ValueError("Expected one matching bounded TEST reader trial.")
     return secret_id
 

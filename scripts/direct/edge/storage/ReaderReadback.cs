@@ -42,7 +42,8 @@ internal sealed record ReaderTrial(SourceIdentity Source, string TextId, string 
             && first.Length <= 512 && second.Length <= 512 && first != second);
         var from = Time("fromUtc");
         var through = Time("throughUtc");
-        Require(through > from && through - from <= TimeSpan.FromMinutes(15));
+        // The posting gate remains at 30 minutes. An already accepted request can finish its observation write.
+        Require(through > from && through - from <= TimeSpan.FromMinutes(31));
         return new(new(SourceKind.WhatsApp, Value("sourceAlias")), first, second, from, through,
             new(Value("mediaSha256"), Value("mediaContentType")));
     }

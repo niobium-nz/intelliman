@@ -154,6 +154,15 @@ public sealed class ReaderReadbackChecks
     }
 
     [TestMethod]
+    public async Task ReadbackAllowsTheFullPostingWindowAndAnInFlightObservation()
+    {
+        string criteria = Criteria().Replace("03:05:00", "03:31:00", StringComparison.Ordinal);
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(criteria));
+        ReaderTrial requested = await ReaderTrial.ReadAsync(input, default);
+        Assert.AreEqual(From.AddMinutes(31), requested.Through);
+    }
+
+    [TestMethod]
     public async Task CheckRejectsBadCriteriaBeforeAnyRead()
     {
         string valid = Criteria();
@@ -161,7 +170,7 @@ public sealed class ReaderReadbackChecks
         {
             valid.Replace("opaque/photo", "opaque/text", StringComparison.Ordinal),
             valid.Replace("\"trial\"", "\"elsewhere/role\"", StringComparison.Ordinal),
-            valid.Replace("03:05:00", "03:25:00", StringComparison.Ordinal),
+            valid.Replace("03:05:00", "03:31:01", StringComparison.Ordinal),
             valid.Replace("+00:00", "", StringComparison.Ordinal),
             valid.Replace("image/jpeg", "image/gif", StringComparison.Ordinal),
             "{\"textId\":\"duplicate\"," + valid[1..],
