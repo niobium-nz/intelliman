@@ -30,7 +30,7 @@ def release_gate(token):
                 and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
                 and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
                 and re.fullmatch("[1-9][0-9]{0,19}", run_id)
-                and os.environ.get("OPERATION") in ("detach-resolver", "install-standby"),
+                and os.environ.get("OPERATION") in ("detach-resolver", "install-standby", "refresh-standby"),
                 "Expected the exact owner-dispatched TEST standby change.")
     else:
         require(protected, "Expected protected main.")

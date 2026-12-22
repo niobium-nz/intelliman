@@ -279,6 +279,12 @@ If Azure retains a replica on the **original detached resolver** after the scale
 
 The first install replaces the original resolver configuration. A successful standby check establishes neither a working WhatsApp session nor delivery. Operator activation, queue consumption, real TEST messages and the production pilot remain separate.
 
+## Refresh an already-stopped TEST standby
+
+Run the protected TEST services workflow with `operation=refresh-standby` only after the new published image is pinned and verification passes on main. Leave the queue run empty. This operation uses the preceding image recorded in main history, and applies only when that exact image is the verified installed standby, stopped with no replicas or queued work. Do not rerun the first installation to upgrade an existing sender.
+
+The refresh submits one image-only update to the existing Dispatcher container and gives it a deterministic revision name. It retains the supervisor, private settings, storage, identity, networking and inactive scale configuration. It does not enable a worker or operator, publish to a queue, start WhatsApp, or touch PROD. Require the new exact revision to be stopped at zero. If Azure does not confirm that result, inspect the app and queues before deciding what to do; do not repeat the update or assume the old image is still active.
+
 ## Change the installed TEST mode
 
 Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on verified, protected main with the queue run blank. Use one operation per fresh run. Keep Edge publishers and other writers paused for the entire change. Never go directly from operator to worker or worker to operator. Verify standby between them.

@@ -1,4 +1,4 @@
-"""IM-111 (#17). First Direct standby installation and read-only reconciliation in TEST."""
+"""IM-111 (#17). First installation, image-only refresh and reconciliation in TEST standby."""
 from copy import deepcopy
 import hashlib
 import http.client
@@ -23,6 +23,7 @@ from check_worker_parameters import route_settings as settings
 NAME = "intelliman-test-direct-standby"
 INSTALL = "install-standby"
 INSPECT = "inspect-standby"
+REFRESH = "refresh-standby"
 
 
 def history():
@@ -169,12 +170,12 @@ def submit_once(scope, template, parameters):
     raise RuntimeError("Standby deployment still pending.")
 
 
-def quiesce(scope, image, model, version, aliases, *, recheck=None):
+def quiesce(scope, image, model, version, aliases, *, recheck=None, restore_stopped=False):
     """Stop only a fully checked inert standby that Azure otherwise leaves running."""
     args = (scope, image, model, version, aliases, "standby")
     first = inspect_installed(*args, allow_inert_replica=True)
-    if not first.replicas:
-        return  # A stopped app or a naturally idle Running app already meets the goal.
+    if not first.replicas and (not restore_stopped or first.app["properties"]["runningStatus"] == "Stopped"):
+        return  # A stopped app or an accepted naturally idle Running app already meets the goal.
     if recheck is not None:
         recheck()
     require(inspect_installed(*args, allow_inert_replica=True) == first,
@@ -203,9 +204,57 @@ def checked_template(directory):
     return path, template
 
 
+def refresh(scope, previous, image, model, version, aliases, token):
+    """Replace only the dispatcher image; never open ingress or restore active power."""
+    pattern = r"docker[.]io/niobiumnz/intelliman@sha256:[a-f0-9]{64}"
+    require(token and bindings.matches(pattern, previous) and bindings.matches(pattern, image) and previous != image,
+            "Expected adjacent verified TEST release image digests.")
+    old = (scope, previous, model, version, aliases, "standby")
+    new = (scope, image, model, version, aliases, "standby")
+    recheck = lambda: resolver.release_gate(token)
+    recheck()
+    before = inspect_installed(*old)
+    properties = before.app["properties"]
+    require(properties["runningStatus"] == "Stopped", "Refresh requires an explicitly stopped standby.")
+    app_path = scope + preview.APP
+    suffix = "r-" + image.rsplit(":", 1)[1][:16]
+    revision_name = sender.APP + "--" + suffix
+    require(all(r["name"] != revision_name for r in host.get_list(app_path + "/revisions")),
+            "A refresh to that revision was already attempted. Inspect only.")
+    desired = deepcopy(properties["template"])
+    dispatcher, = [c for c in desired["containers"] if c["name"] == "dispatcher"]
+    dispatcher["image"] = image
+    desired["revisionSuffix"] = suffix
+
+    recheck()
+    require(host.checked_scope() == scope and inspect_installed(*old) == before,
+            "TEST standby changed before refresh.")
+    status = write_once("PATCH", app_path, host.APP_VERSION, {"template": desired}, before.app.get("etag"))
+    require(status in (200, 202), "Image refresh outcome unconfirmed. Inspect only.")
+    for _ in range(48):
+        time.sleep(5)
+        item = host.read_resource(app_path, host.APP_VERSION)
+        current = item["properties"]
+        require(current["provisioningState"] not in ("Failed", "Canceled")
+                and current["configuration"] == properties["configuration"]
+                and current["latestRevisionName"] in (properties["latestRevisionName"], revision_name),
+                "Unexpected TEST state after the image-only refresh. Inspect only.")
+        if (current["provisioningState"] != "Succeeded" or current["latestReadyRevisionName"] != revision_name):
+            continue
+        require(current["template"] == desired, "The completed TEST revision differs from the image-only request.")
+        quiesce(scope, image, model, version, aliases, recheck=recheck, restore_stopped=True)
+        verified = inspect_installed(*new)
+        require(verified.app["properties"]["runningStatus"] == "Stopped"
+                and verified.app["properties"]["latestReadyRevisionName"] == revision_name
+                and verified.app["properties"]["template"] == desired, "The refreshed standby did not remain stopped.")
+        print("PASS - changed only the TEST dispatcher image and revision name; verified stopped at zero.")
+        return
+    raise RuntimeError("TEST image refresh is still pending. Inspect only.")
+
+
 def run(directory):
     operation = os.environ.get("OPERATION")
-    require(operation in (INSPECT, INSTALL) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
+    require(operation in (INSPECT, INSTALL, REFRESH) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
             "Use a fresh standby operation without a queue run.")
     # Remove private deployment inputs before any child process, including read-only checks.
     token = os.environ.pop("GH_TOKEN", "")
@@ -225,6 +274,12 @@ def run(directory):
             print("NOT INSTALLED - no standby deployment found. Original resolver verified at zero.")
             return
         verify_installed(scope, image, model, *settings())
+        return
+
+    if operation == REFRESH:
+        require(prior == ["Succeeded"] and not any((trust, groups, guard, operator)),
+                "Expected an installed TEST standby, without installation inputs.")
+        refresh(scope, os.environ.pop("PREVIOUS_CHECKED_IMAGE", ""), image, model, *settings(), token)
         return
 
     require(not prior, "Previous standby attempt. Inspect only.")

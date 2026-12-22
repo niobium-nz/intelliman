@@ -5,6 +5,7 @@ from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import azure_direct_standby as standby
@@ -396,3 +397,82 @@ class StandbyTests(StandbyFixture):
             self.invoke()
         self.assertEqual(self.calls.count("create"), 1)
         self.assertNotIn("Direct standby installed", self.log.getvalue())
+
+
+class RefreshTests(TestCase):
+    def setUp(self):
+        self.scope = "/subscriptions/test/resourceGroups/rg-intelliman-test/providers/"
+        self.path = self.scope + preview.APP
+        repo = "docker.io/niobiumnz/intelliman@sha256:"
+        self.previous, self.image = repo + "1" * 64, repo + "2" * 64
+        self.name = sender.APP + "--r-" + "2" * 16
+        self.config = {"ingress": None, "dapr": {"enabled": False}, "secrets": [{"name": "existing"}]}
+        old = {"containers": [{"name": "dispatcher", "image": self.previous},
+                              {"name": "supervisor", "image": "existing-vendor"}],
+               "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "revisionSuffix": "old"}
+        self.desired = deepcopy(old)
+        self.desired["containers"][0]["image"] = self.image
+        self.desired["revisionSuffix"] = "r-" + "2" * 16
+        self.old = self.app(sender.APP + "--old", old)
+        self.new = self.app(self.name, self.desired)
+        self.before = standby.Installed("standby", self.old, old, "existing-client", "existing-storage", 0)
+        self.after = standby.Installed("standby", self.new, self.desired, "existing-client", "existing-storage", 0)
+        self.gate = self.enterContext(patch.object(standby.resolver, "release_gate"))
+        self.inspect = self.enterContext(patch.object(standby, "inspect_installed", side_effect=[self.before, self.before, self.after]))
+        self.write = self.enterContext(patch.object(standby, "write_once", return_value=202))
+        self.power = self.enterContext(patch.object(standby, "quiesce"))
+        self.rows = self.enterContext(patch.object(host, "get_list", return_value=[{"name": sender.APP + "--old"}]))
+        self.scope_check = self.enterContext(patch.object(host, "checked_scope", return_value=self.scope))
+        self.read = self.enterContext(patch.object(host, "read_resource", side_effect=[self.old, self.new]))
+        self.enterContext(patch.object(standby.time, "sleep"))
+        self.enterContext(redirect_stdout(StringIO()))
+
+    def app(self, revision, template):
+        return {"etag": "observed-etag", "properties": {"runningStatus": "Stopped", "provisioningState": "Succeeded",
+                "latestRevisionName": revision, "latestReadyRevisionName": revision,
+                "configuration": deepcopy(self.config), "template": deepcopy(template)}}
+
+    def invoke(self):
+        standby.refresh(self.scope, self.previous, self.image, {}, "v1", ["test"], "synthetic-token")
+
+    def test_image_only_patch_preserves_stopped_mode(self):
+        self.invoke()
+        self.write.assert_called_once_with("PATCH", self.path, host.APP_VERSION, {"template": self.desired}, "observed-etag")
+        self.assertTrue(self.power.call_args.kwargs["restore_stopped"])
+        self.assertEqual(self.read.call_count, 2)
+        self.assertEqual([c.args[1] for c in self.inspect.call_args_list], [self.previous, self.previous, self.image])
+        self.assertEqual(self.gate.call_count, 2)
+
+    def test_new_patch_is_refused_if_current_standby_is_running(self):
+        self.old["properties"]["runningStatus"] = "Running"
+        with self.assertRaisesRegex(RuntimeError, "explicitly stopped"):
+            self.invoke()
+        self.write.assert_not_called()
+        self.power.assert_not_called()
+
+    def test_previously_attempted_revision_is_not_replayed(self):
+        self.rows.return_value = [{"name": self.name}]
+        with self.assertRaisesRegex(RuntimeError, "already attempted"):
+            self.invoke()
+        self.write.assert_not_called()
+
+    def test_changed_before_snapshot_is_not_overwritten(self):
+        self.inspect.side_effect = [self.before, self.after]
+        with self.assertRaisesRegex(RuntimeError, "changed before refresh"):
+            self.invoke()
+        self.write.assert_not_called()
+
+    def test_changed_configuration_after_patch_does_not_trigger_another_action(self):
+        self.new["properties"]["configuration"]["ingress"] = {"external": True}
+        with self.assertRaisesRegex(RuntimeError, "Unexpected TEST state"):
+            self.invoke()
+        self.write.assert_called_once()
+        self.power.assert_not_called()
+
+    def test_unconfirmed_response_is_not_retried_or_powered(self):
+        self.write.return_value = 500
+        with self.assertRaisesRegex(RuntimeError, "outcome unconfirmed"):
+            self.invoke()
+        self.write.assert_called_once()
+        self.read.assert_not_called()
+        self.power.assert_not_called()

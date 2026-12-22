@@ -20,6 +20,7 @@ on:
           - detach-resolver
           - inspect-standby
           - install-standby
+          - refresh-standby
           - inspect-direct-mode
           - open-operator-mode
           - close-operator-mode
@@ -88,7 +89,7 @@ jobs:
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","refresh-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     environment: test
     timeout-minutes: 15
@@ -170,7 +171,7 @@ jobs:
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","refresh-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation)))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -178,6 +179,7 @@ jobs:
       actions: read
     outputs:
       image: ${{ steps.checked.outputs.image }}
+      previous_image: ${{ steps.checked.outputs.previous_image }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -191,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$QUEUE_RUN"
-          if [[ "$OPERATION" == inspect-release || "$OPERATION" == install-standby || "$OPERATION" == prepare-selection-sender || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
+          if [[ "$OPERATION" == inspect-release || "$OPERATION" == install-standby || "$OPERATION" == refresh-standby || "$OPERATION" == prepare-selection-sender || ( "$OPERATION" == *-mode && "$OPERATION" != inspect-direct-mode ) ]]; then
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs" \
               -f event=push -f branch=main -f head_sha="$GITHUB_SHA" |
               jq -e --arg sha "$GITHUB_SHA" '
@@ -206,6 +208,8 @@ jobs:
           global-json-file: global.json
       - name: Pull the reviewed digest anonymously and exercise it without networking
         id: checked
+        env:
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
           record=scripts/ci/direct-release.json
@@ -221,6 +225,13 @@ jobs:
           bash scripts/ci/check_image.sh "$image_id"
           bash scripts/ci/check_relay.sh "$image_id"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          if [[ "$OPERATION" == refresh-standby ]]; then
+            mapfile -t pins < <(git log -2 --first-parent --format=%H -- "$record")
+            test "${#pins[@]}" = 2
+            previous=$(git show "${pins[1]}:$record" | jq -er '.image | select(test("^docker[.]io/niobiumnz/intelliman@sha256:[a-f0-9]{64}$"))')
+            test "$previous" != "$image"
+            echo "previous_image=$previous" >> "$GITHUB_OUTPUT"
+          fi
           echo "Verified 14 profiles and the isolated Direct relay on $image ($image_id) from $tag." >> "$GITHUB_STEP_SUMMARY"
 
   services:
@@ -234,7 +245,7 @@ jobs:
       ((github.ref_protected && inputs.test_candidate_sha == '') ||
        (github.run_attempt == '1' && github.actor == github.repository_owner &&
         inputs.test_candidate_sha == github.sha &&
-        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation))) &&
+        contains(fromJSON('["inspect-release","inspect-resolver","detach-resolver","inspect-standby","install-standby","refresh-standby","prepare-selection-sender","check-selection-sender","retire-selection-sender"]'), inputs.operation))) &&
       (((inputs.operation == 'inspect-release' || inputs.operation == 'detach-resolver' || inputs.operation == 'prepare-selection-sender' || endsWith(inputs.operation, '-standby') || endsWith(inputs.operation, '-mode')) && needs.release.result == 'success') ||
        (inputs.operation != 'inspect-release' && inputs.operation != 'detach-resolver' && inputs.operation != 'prepare-selection-sender' && !endsWith(inputs.operation, '-standby') && !endsWith(inputs.operation, '-mode') && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-24.04
@@ -303,11 +314,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_resolver.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Install or inspect the first Direct TEST standby
-        if: inputs.operation == 'install-standby' || inputs.operation == 'inspect-standby'
+      - name: Install, refresh or inspect Direct TEST standby
+        if: endsWith(inputs.operation, '-standby')
         env:
           ATTEMPT: ${{ github.run_attempt }}
           CHECKED_IMAGE: ${{ needs.release.outputs.image }}
+          PREVIOUS_CHECKED_IMAGE: ${{ needs.release.outputs.previous_image }}
           QUEUE_RUN: ${{ inputs.queue_run }}
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -318,7 +330,7 @@ jobs:
           DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
           EDGE_FEDERATION: ${{ inputs.operation == 'install-standby' && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'install-standby' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
-          GH_TOKEN: ${{ inputs.operation == 'install-standby' && github.token || '' }}
+          GH_TOKEN: ${{ (inputs.operation == 'install-standby' || inputs.operation == 'refresh-standby') && github.token || '' }}
           TEST_CANDIDATE_SHA: ${{ inputs.test_candidate_sha }}
           DIRECT_DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_DESTINATION_GROUPS || '' }}
           DIRECT_GUARD_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_GUARD_KEY || '' }}
