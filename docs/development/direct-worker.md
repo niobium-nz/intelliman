@@ -211,7 +211,7 @@ Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml
 
 Neither resolver operation installs a worker, starts a session, changes permissions or publishes a command.
 
-Removing ingress can briefly leave one live replica during the provider's scale-down window. The detachment job now waits for a bounded, stable zero readback without replaying the update. If it stops before verification, use the read-only inspection to reconcile the actual ingress and replica count before taking another action.
+Removing ingress can briefly leave one live replica during the provider's scale-down window. The detachment job waits up to 12 minutes for stable zero readback without replaying the update. This allows for both documented Azure scale-down windows. If it stops before verification, use the read-only inspection to reconcile the actual ingress and replica count before taking another action.
 
 ## Check real inputs offline
 

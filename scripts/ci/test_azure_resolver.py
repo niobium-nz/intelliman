@@ -141,7 +141,7 @@ class ResolverTests(unittest.TestCase):
             self.count = 1
 
         self.submit.side_effect = apply_with_replica
-        with patch.object(resolver.time, "monotonic", side_effect=[5, 6, 425]):
+        with patch.object(resolver.time, "monotonic", side_effect=[5, 6, 725]):
             with self.assertRaisesRegex(RuntimeError, "Inspect before any further write"):
                 self.invoke()
         self.submit.assert_called_once()

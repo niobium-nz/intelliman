@@ -94,8 +94,8 @@ def run(directory):
     sender.patch_app(scope, current, {"configuration": {"ingress": None}})
     # Removing an HTTP scaler can briefly start a replica even though the template remains at min=0.
     # Provider readiness is not scale-down completion. Only re-read, never submit another update.
-    deadline = time.monotonic() + 420
-    for _ in range(84):
+    deadline = time.monotonic() + 720
+    for _ in range(144):
         if time.monotonic() >= deadline:
             break
         time.sleep(5)
