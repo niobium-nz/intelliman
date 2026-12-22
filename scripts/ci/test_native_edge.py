@@ -87,7 +87,7 @@ class NativeEdgeTests(unittest.TestCase):
             "Config": {"Env": []},
         }
 
-        with patch.object(probe, "install_secrets"), patch.object(probe.edge, "stage") as stage, \
+        with patch.object(probe.edge, "stage") as stage, \
                 patch.object(probe, "podman") as cli:
             with self.assertRaisesRegex(RuntimeError, "filter mounts"):
                 probe.exercise_reader_trial(None, "before")
@@ -95,7 +95,10 @@ class NativeEdgeTests(unittest.TestCase):
             with patch.dict(self.rows["1" * 64]["HostConfig"], NetworkMode="pasta"):
                 with self.assertRaisesRegex(RuntimeError, "trial networking"):
                     probe.exercise_reader_trial(None, "before")
-            cli.assert_not_called()
+            self.assertEqual([c.args for c in cli.call_args_list],
+                             [("secret", "create", probe.POD + "-reader-trial", "-")] * 2)
+            for call in cli.call_args_list:
+                self.assertEqual(json.loads(call.kwargs["data"])["group"], "111@g.us")
 
     def test_reject_shared_or_writable_identity_and_fallback(self):
         changed = [(self.server["Mounts"][0], "RW", True),

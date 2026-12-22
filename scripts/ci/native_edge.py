@@ -361,7 +361,7 @@ def exercise(binary, profile, created, key, marker, signer, prepared=False):
 def exercise_reader_trial(binary, created):
     """Boot only the TEST filter in the exact image, on loopback without any account."""
     since = int(time.time()) + 50
-    install_secrets(**{"reader-trial": json.dumps({
+    install_secrets([], **{"reader-trial": json.dumps({
         "group": "111@g.us", "challenge": secrets.token_hex(6), "since": since, "expires": since + 15})})
     edge.stage("TEST", "reader-trial", IMAGE, binary, offline=True)
     pod = inspect("pod", POD)
