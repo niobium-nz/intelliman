@@ -15,7 +15,7 @@ The following illustrative fragment extends the Direct Facebook-only example und
       "Backend": "ScrapeCreatorsPublic",
       "Polling": {
         "Enabled": true,
-        "IntervalSeconds": 600,
+        "IntervalSeconds": 1800,
         "TimeoutSeconds": 90,
         "BatchLimit": 4
       },
@@ -23,7 +23,8 @@ The following illustrative fragment extends the Direct Facebook-only example und
         "example": {
           "PageId": "125",
           "Url": "https://www.facebook.com/Example/",
-          "StartUtc": "2026-12-18T00:00:00Z"
+          "StartUtc": "2026-12-18T00:00:00Z",
+          "IntervalSeconds": 3600
         }
       }
     }
@@ -31,7 +32,7 @@ The following illustrative fragment extends the Direct Facebook-only example und
 }
 ```
 
-The polling switch defaults to off. An enabled watcher polls each Page independently, with one active poll per Page and a delay after completion. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. Direct mode leaves Preprocessor inactive. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
+The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watcher-wide default (1800 seconds if omitted). An individual Page can override it with `Sources.<alias>.IntervalSeconds`, as shown above. Both accept whole seconds from 1 to 86400. Existing explicit polling intervals are preserved. Changes take effect when the Edge host restarts. Each enabled Page polls independently, with one active poll per Page and its own delay after completion. A single-post trial still exits after one attempt. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. Direct mode leaves Preprocessor inactive. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
 
 ## Poll behavior
 
@@ -40,6 +41,10 @@ The shared reader verifies the active public Page, matches post authors and uses
 Each poll starts at the public feed and follows temporary cursors. The configured start is inclusive. Edge uses normal Table observations to avoid reposting known items. A batch containing only content before the start or previously completed observations can end the scan. An empty filtered batch with a continuation still advances. Check the read budget and interval against expected activity before enabling polling.
 
 On a normal path, Edge stores images, publishes the command, records the observation and advances the completed poll in Table. Those writes are separate. An interrupted handoff can lose or duplicate a post. An incomplete poll stops that Page for manual review. Inspect the affected source, storage, queue and downstream outcome before restarting it. No automatic replay is provided. Disable polling and redeploy to stop without deleting credentials or stored content.
+
+## Evaluate the official Meta alternative
+
+The [Meta PPCA evaluation](meta-ppca-evaluation.md) describes a separate read-only proof. ScrapeCreators remains the implemented backend. An approved Graph read would not itself authorize forwarding Graph content to WhatsApp.
 
 ## Verification
 

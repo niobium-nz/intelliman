@@ -15,11 +15,10 @@ internal static class PagePolling
         IConfigurationSection root = builder.Configuration.GetSection("Intelliman");
         IConfigurationSection watcher = root.GetSection("Watchers:FacebookPage");
         IConfigurationSection poll = watcher.GetSection("Polling");
-        int interval = poll.GetValue<int>("IntervalSeconds");
+        TimeSpan interval = ReadInterval(poll.GetSection("IntervalSeconds"), TimeSpan.FromMinutes(30));
         int limit = poll.GetValue<int>("BatchLimit");
         int timeout = poll.GetValue<int>("TimeoutSeconds");
-        if (watcher["Backend"] != "ScrapeCreatorsPublic" || interval <= 0 || limit <= 0 || timeout <= 0
-            || interval > 86400 || timeout > 86400)
+        if (watcher["Backend"] != "ScrapeCreatorsPublic" || limit <= 0 || timeout <= 0 || timeout > 86400)
         {
             throw new InvalidOperationException("Select a supported public Page backend and bounded polling settings.");
         }
@@ -35,7 +34,7 @@ internal static class PagePolling
             throw new InvalidOperationException("A public Page trial requires TEST, one Page, one destination and a bounded post selection.");
         }
 
-        List<PageSelection> pages = [];
+        List<ScheduledPage> pages = [];
         HashSet<string> configured = routes.Where(route => route.Source.Provider == SourceKind.FacebookPage)
             .Select(route => route.Source.SourceId).ToHashSet(StringComparer.Ordinal);
         foreach (IConfigurationSection source in watcher.GetSection("Sources").GetChildren())
@@ -49,33 +48,53 @@ internal static class PagePolling
                 throw new InvalidOperationException("A routed Page and explicit UTC start time are required.");
             }
 
-            pages.Add(new PageSelection(source.Key, source["PageId"] ?? "", url, start, trialPostId));
+            var selection = new PageSelection(source.Key, source["PageId"] ?? "", url, start, trialPostId);
+            pages.Add(new ScheduledPage(selection, ReadInterval(source.GetSection("IntervalSeconds"), interval)));
         }
 
-        if (pages.Count == 0 || configured.Count > 0 || pages.Select(p => p.PageId).Distinct().Count() != pages.Count)
+        if (pages.Count == 0 || configured.Count > 0 || pages.Select(p => p.Selection.PageId).Distinct().Count() != pages.Count)
         {
             throw new InvalidOperationException("Expected one unique Page per enabled route.");
         }
 
         IServiceCollection services = builder.Services;
-        services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(interval),
-            TimeSpan.FromSeconds(timeout)));
+        services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(timeout)));
         services.AddScrapeCreatorsFacebook(builder.Configuration["SCRAPECREATORS_API_KEY"] ?? "");
         services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }
+
+    private static TimeSpan ReadInterval(IConfigurationSection setting, TimeSpan fallback)
+    {
+        if (!setting.Exists())
+        {
+            return fallback;
+        }
+
+        if (setting.GetChildren().Any() || !int.TryParse(setting.Value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out int seconds) || seconds is < 1 or > 86400)
+        {
+            throw new InvalidOperationException("Page polling intervals must be whole seconds between 1 and 86400.");
+        }
+
+        return TimeSpan.FromSeconds(seconds);
+    }
 }
 
-internal sealed record PageSchedule(IReadOnlyList<PageSelection> Pages, int Limit, TimeSpan Interval, TimeSpan Timeout);
+internal sealed record ScheduledPage(PageSelection Selection, TimeSpan Interval);
 
-internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory scopes, ILogger<PageWatcher> logger)
+internal sealed record PageSchedule(IReadOnlyList<ScheduledPage> Pages, int Limit, TimeSpan Timeout);
+
+internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory scopes, ILogger<PageWatcher> logger,
+    TimeProvider clock)
     : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => Task.WhenAll(schedule.Pages.Select(page => WatchAsync(page, stoppingToken)));
 
-    private async Task WatchAsync(PageSelection page, CancellationToken token)
+    private async Task WatchAsync(ScheduledPage entry, CancellationToken token)
     {
+        PageSelection page = entry.Selection;
         while (!token.IsCancellationRequested)
         {
             try
@@ -111,7 +130,7 @@ internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory sc
                 return;
             }
 
-            await Task.Delay(schedule.Interval, token);
+            await Task.Delay(entry.Interval, clock, token);
         }
     }
 }

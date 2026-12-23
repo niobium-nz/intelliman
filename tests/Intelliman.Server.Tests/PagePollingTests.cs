@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Channels;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.AspNetCore.Hosting;
@@ -377,7 +378,73 @@ public sealed partial class PagePollingTests
         Assert.HasCount(failure == "publish" ? 1 : 0, sink.Messages);
     }
 
+    private sealed class ScheduledTimer : TimeProvider
+    {
+        public Channel<TimeSpan> Delays { get; } = Channel.CreateUnbounded<TimeSpan>();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Delays.Writer.TryWrite(dueTime);
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    private sealed class EmptySchedulerProvider : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Uri uri = request.RequestUri!;
+            Assert.AreEqual("api.scrapecreators.com", uri.Host);
+            string? id = uri.Query.Contains("126", StringComparison.Ordinal) ? "126"
+                : uri.Query.Contains("125", StringComparison.Ordinal) ? "125" : null;
+            Assert.IsNotNull(id);
+            object result = uri.AbsolutePath == "/v1/facebook/profile"
+                ? new { success = true, id, url = $"https://www.facebook.com/{id}/" }
+                : new { success = true, posts = Array.Empty<object>() };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+        }
+    }
+
     [TestMethod]
+    [DataRow(false, 1800)]
+    [DataRow(true, 300)]
+    public async Task HostedSourcesWaitForTheirOwnIntervalAfterPolling(bool configuredDefault, int inheritedSeconds)
+    {
+        var settings = Settings();
+        if (!configuredDefault)
+        {
+            settings.Remove(Watch + "Polling:IntervalSeconds");
+        }
+        settings.Remove(Watch + "Sources:page:Url");
+        settings["Intelliman:Routes:FacebookPage:news:SourceId"] = "second";
+        settings["Intelliman:Routes:FacebookPage:news:Destinations:0"] = "no-send";
+        settings[Watch + "Sources:second:PageId"] = "126";
+        settings[Watch + "Sources:second:StartUtc"] = "2025-01-01T00:00:00Z";
+        settings[Watch + "Sources:second:IntervalSeconds"] = "120";
+        using EmptySchedulerProvider provider = new();
+        using DirectHostTests.TableTransport tables = new();
+        ScheduledTimer clock = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Create(factory, null, tables, new MemoryFiles(), new Sink(), background: true,
+            configure: services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
+            });
+        using HttpClient client = app.CreateClient();
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(8));
+        TimeSpan first = await clock.Delays.Reader.ReadAsync(deadline.Token);
+        TimeSpan second = await clock.Delays.Reader.ReadAsync(deadline.Token);
+        CollectionAssert.AreEquivalent(new[] { TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(inheritedSeconds) },
+            new[] { first, second });
+    }
+
+    [TestMethod]
+    [DataRow("Polling:IntervalSeconds", "0")]
+    [DataRow("Polling:IntervalSeconds", "86401")]
+    [DataRow("Sources:page:IntervalSeconds", "1.5")]
+    [DataRow("Sources:page:IntervalSeconds", "-1")]
+    [DataRow("Sources:page:IntervalSeconds:extra", "10")]
     [DataRow("Sources:page:StartUtc", "2025-01-01")]
     [DataRow("Sources:page:Url", "https://elsewhere.example/")]
     [DataRow("Sources:missing:PageId", "125")]
