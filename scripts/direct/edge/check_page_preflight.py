@@ -16,11 +16,12 @@ NAME = "intelliman-edge-test-public-preflight"
 FAILURE = re.compile(r"STOP TEST Page preflight: provider (Access|Response|Pagination|Media)\.")
 
 
-def command(snapshot, image):
+def command(snapshot, image, backend="ScrapeCreatorsPublic"):
     return (
         "podman", "--remote=false", "run", "--rm", "--interactive", "--name=" + NAME,
         *edge.COMMON, "--http-proxy=false", "--network=pasta:-t,none,-u,none,-T,none,-U,none",
-        "--user=1654:1654", edge.secret(storage.POD, "pages-key", "SCRAPECREATORS_API_KEY"),
+        "--user=1654:1654", edge.secret(storage.POD, *edge.PAGE_CREDENTIALS[backend]),
+        "--env=INTELLIMAN_PAGE_PREFLIGHT_BACKEND=" + backend,
         "--volume", f"{snapshot}:/app/{storage.NAME}:ro",
         "--entrypoint=dotnet", image, "exec", "--runtimeconfig", "/app/Intelliman.Server.runtimeconfig.json",
         "--depsfile", "/app/Intelliman.Server.deps.json", "/app/" + storage.NAME, "TEST", "page-preflight")
@@ -39,21 +40,25 @@ def checked_output(raw):
 
 
 def run(args, stream):
-    if len(args) != 1 or stream.isatty():
+    if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--lurkapi") or stream.isatty():
         raise ValueError()
+    backend = "LurkApiPublic" if len(args) == 2 else "ScrapeCreatorsPublic"
     criteria = stream.read(storage.READER_REQUEST_MAX + 1)
     if not 0 < len(criteria) <= storage.READER_REQUEST_MAX:
         raise ValueError()
     checked = storage.verified_assembly(args[0])
     image, image_id = edge.release()
-    edge.check_local_image(image, image_id, trial=True)
-    edge.podman("secret", "exists", storage.POD + "-pages-key")
+    if backend == "LurkApiPublic":
+        edge.check_local_image(image, image_id, trial=True, lurk=True)
+    else:
+        edge.check_local_image(image, image_id, trial=True)
+    edge.podman("secret", "exists", storage.POD + "-" + edge.PAGE_CREDENTIALS[backend][0])
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="intelliman-page-preflight-") as folder:
         snapshot = Path(folder) / storage.NAME
         with snapshot.open("xb") as fd:
             fd.write(checked)
         snapshot.chmod(0o444)
-        result = subprocess.run(command(snapshot, image), input=criteria, capture_output=True, timeout=100)
+        result = subprocess.run(command(snapshot, image, backend), input=criteria, capture_output=True, timeout=100)
     if result.returncode:
         label = result.stdout.decode("ascii", errors="replace").strip()
         if result.returncode == 2 and FAILURE.fullmatch(label):

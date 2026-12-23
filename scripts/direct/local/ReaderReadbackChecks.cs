@@ -8,8 +8,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.EdgeStorageCheck;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Niobium.Facebook;
-using Niobium.Facebook.ScrapeCreators;
+using Niobium.SNS.Facebook;
 
 namespace Intelliman.Server.Tests;
 
@@ -39,7 +38,7 @@ public sealed class ReaderReadbackChecks
         var selection = await PagePreflight.ReadAsync(input, default);
         var transport = new PublicPageFixture(url, timestamp);
         ServiceCollection services = new();
-        services.AddScrapeCreatorsFacebook("synthetic");
+        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
         services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
             .AddHttpMessageHandler(() => transport);
         await using var host = services.BuildServiceProvider();
@@ -62,7 +61,7 @@ public sealed class ReaderReadbackChecks
         {
             var transport = new PublicPageFixture(url, timestamp);
             ServiceCollection services = new();
-            services.AddScrapeCreatorsFacebook("synthetic");
+            services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
             services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
                 .AddHttpMessageHandler(() => transport);
             await using var host = services.BuildServiceProvider();

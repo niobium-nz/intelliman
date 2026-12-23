@@ -10,8 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Niobium;
 using Niobium.Database.StorageTable;
-using Niobium.Facebook;
-using Niobium.Facebook.ScrapeCreators;
+using Niobium.SNS.Facebook;
 using Niobium.Platform;
 using static Intelliman.EdgeStorageCheck.StorageCheck;
 
@@ -47,7 +46,7 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
         services.AddDomain<PollDomain, FacebookPollProgress>();
         services.AddTransient<SourceTracking>();
-        services.AddScrapeCreatorsFacebook("synthetic");
+        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
         services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
             .AddHttpMessageHandler(sp => sp.GetRequiredService<Fixture>());
 

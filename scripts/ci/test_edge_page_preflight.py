@@ -42,6 +42,15 @@ class PagePreflightTests(unittest.TestCase):
             checked.assert_called_once_with("pinned", "verified", trial=True)
             podman.assert_called_once_with("secret", "exists", "intelliman-edge-test-pages-key")
 
+    def test_lurk_preflight_loads_only_lurk_credential_and_no_azure_access(self):
+        command = source.command(Path("/tmp/dll"), "pinned", "LurkApiPublic")
+        rendered = " ".join(command)
+        self.assertIn("intelliman-edge-test-lurk-pages-key,type=env,target=LURKAPI_API_KEY", rendered)
+        self.assertIn("INTELLIMAN_PAGE_PREFLIGHT_BACKEND=LurkApiPublic", rendered)
+        self.assertEqual(rendered.count("--secret="), 1)
+        for unwanted in ("SCRAPECREATORS_API_KEY", "AZURE_", "DAPR_", "destination", "/app/.sessions"):
+            self.assertNotIn(unwanted, rendered)
+
     def test_unexpected_content_never_echoes_a_value(self):
         for result in (b"<unexpected>", b'{"captionSha256":"a","url":"sensitive"}',
                        json.dumps({"captionSha256":"a"*64,"photoSha256":"b"*64,

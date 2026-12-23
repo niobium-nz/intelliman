@@ -68,6 +68,10 @@ def checked_binary(path):
 
 TOKEN_DIR = "/run/intelliman-identity"
 TOKEN_PATH = TOKEN_DIR + "/token"
+PAGE_CREDENTIALS = {
+    "ScrapeCreatorsPublic": ("pages-key", "SCRAPECREATORS_API_KEY"),
+    "LurkApiPublic": ("lurk-pages-key", "LURKAPI_API_KEY"),
+}
 READER_TRIAL_MAX_SECONDS = 30 * 60
 READER_TRIAL_ASSERTION_MAX_AGE = 4 * 60
 
@@ -171,8 +175,10 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         if root["configurationversion"] != version:
             raise ValueError("Incorrect route version.")
         allowed = set(aliases)
+        page_credential = None
         if pages:
             settings = root.get("watchers", {}).get("facebookpage", {})
+            page_credential = PAGE_CREDENTIALS[settings.get("backend", "ScrapeCreatorsPublic")]
             post_id = settings.get("trialpostid")
             if trial:
                 routes = root["routes"]["facebookpage"]
@@ -203,8 +209,8 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
             route = next(iter(routes.values()))
             if route["sourceid"] != alias or len(route["destinations"]) != 1:
                 raise ValueError("The TEST WhatsApp scope must match its only route.")
-            return settings_id, checked_reader_trial(pod, group["groupid"])
-        return settings_id
+            return settings_id, page_credential, checked_reader_trial(pod, group["groupid"])
+        return settings_id, page_credential, None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, subprocess.SubprocessError):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
@@ -243,7 +249,7 @@ def reader_trial_files():
     return mounts
 
 
-def check_local_image(image, image_id, trial=False):
+def check_local_image(image, image_id, trial=False, lurk=False):
     if podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}") != "true linux amd64":
         raise ValueError("Use a local rootless Linux amd64 Podman engine.")
     details = podman("image", "inspect", "--format", "{{.Id}} {{.Os}} {{.Architecture}}", image)
@@ -252,6 +258,14 @@ def check_local_image(image, image_id, trial=False):
     if trial and podman("image", "inspect", "--format",
                         '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}', image) != "1":
         raise ValueError("The reviewed image does not implement bounded Page trials.")
+    if lurk:
+        check_page_provider_image(image)
+
+
+def check_page_provider_image(image):
+    if podman("image", "inspect", "--format",
+                       '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}', image) != "1":
+        raise ValueError("The reviewed image does not implement Facebook provider selection.")
 
 
 def secret(pod, name, target):
@@ -288,8 +302,11 @@ def stage(environment, profile, image, daprd, *, offline=False):
     volume = pod + "-reader-auth"
     check_identities(pod)
     names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
-    if pages:
-        names.append("pages-key")
+    settings_id, page_credential, reader_trial_id = checked_settings(pod, pages, reader, trial, reader_trial)
+    if page_credential == PAGE_CREDENTIALS["LurkApiPublic"]:
+        check_page_provider_image(image)
+    if page_credential:
+        names.append(page_credential[0])
     if reader:
         names.extend(["reader-key", "reader-key-hash", "reader-hook", "reader-operator"])
         podman("volume", "exists", volume)
@@ -297,10 +314,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
     for name in names:
         podman("secret", "exists", pod + "-" + name)
     if reader_trial:
-        settings_id, reader_trial_id = checked_settings(pod, pages, reader, trial, reader_trial)
         trial_mounts = reader_trial_files()
-    else:
-        settings_id = checked_settings(pod, pages, reader, trial)
 
     # Do not replace a pod or clean up after an uncertain write. The operator can
     # inspect the stopped pod and reconcile it without losing reader credentials.
@@ -317,8 +331,8 @@ def stage(environment, profile, image, daprd, *, offline=False):
            "--resources-path", "/opt/components", "--enable-metrics=false")
 
     watcher = []
-    if pages:
-        watcher.append(secret(pod, "pages-key", "SCRAPECREATORS_API_KEY"))
+    if page_credential:
+        watcher.append(secret(pod, *page_credential))
     if reader_trial:
         podman(*create, "--name", pod + "-reader-gate", "--user=1654:1654", *trial_mounts,
                "--secret=" + reader_trial_id + ",type=env,target=INTELLIMAN_READER_TRIAL",

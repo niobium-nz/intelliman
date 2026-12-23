@@ -5,6 +5,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <ContainerLabel Include="nz.co.niobium.intelliman.page-trial" Value="1" />
+    <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />

@@ -1,0 +1,89 @@
+name: Verify unpublished Facebook provider integration
+
+on:
+  push:
+    branches: ["wip/intelliman-facebook-provider-proof"]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      SCRAPECREATORS_API_KEY: ''
+      LURKAPI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: niobium-nz/Niobium
+          ref: 0a3ea3ab9a3fb84e3ed3ccfbde6dcbb892bf363f
+          path: .proof-framework
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Build the candidate package locally without any publish credentials
+        run: |
+          set -euo pipefail
+          test "$(git -C .proof-framework rev-parse HEAD)" = "0a3ea3ab9a3fb84e3ed3ccfbde6dcbb892bf363f"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('.proof-framework/Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj')
+          before = '<ProjectReference Include="../Niobium.Helper/Niobium.Helper.csproj" />'
+          after = '<PackageReference Include="Niobium.Helper" Version="5.0.0" />'
+          text = path.read_text()
+          assert text.count(before) == 1
+          path.write_text(text.replace(before, after))
+          PY
+          dotnet pack .proof-framework/Niobium.SNS.Facebook -c Release \
+            -p:Version=5.0.0-intelliman-offline.1 -p:GeneratePackageOnBuild=false -o "$RUNNER_TEMP/feed"
+          find "$RUNNER_TEMP/feed" -name '*.nupkg' -printf 'LOCAL PACKAGE %f\n'
+      - name: Build application and Edge tools from the local candidate
+        run: |
+          set -euo pipefail
+          dotnet nuget add source "$RUNNER_TEMP/feed" --name pinned-offline-proof
+          dotnet restore Intelliman.slnx --force-evaluate -p:RestoreLockedMode=false
+          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --force-evaluate -p:RestoreLockedMode=false -p:StorageJob=true
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+          old_id, new_id = 'Niobium.Facebook.ScrapeCreators', 'Niobium.SNS.Facebook'
+          changed = []
+          for name in subprocess.check_output(['git', 'ls-files', '*packages.lock.json'], text=True).splitlines():
+              old = json.loads(subprocess.check_output(['git', 'show', 'HEAD:' + name], text=True))
+              candidate = json.loads(Path(name).read_text())
+              for tf, deps in old['dependencies'].items():
+                  if old_id in deps:
+                      entry = candidate['dependencies'][tf][new_id]
+                      assert entry['resolved'] == '5.0.0-intelliman-offline.1'
+                      assert deps[old_id]['dependencies'] == entry['dependencies']
+                      assert len(entry['contentHash']) == 88
+                      assert old_id not in candidate['dependencies'][tf]
+                      deps.pop(old_id)
+                      deps[new_id] = entry
+                      for value in deps.values():
+                          if old_id in value.get('dependencies', {}):
+                              value['dependencies'].pop(old_id)
+                              value['dependencies'][new_id] = '5.0.0-intelliman-offline.1'
+                      changed.append(name)
+              assert old == candidate, f'Unexpected lock delta in {name}'
+          assert len(changed) == 5, changed
+          print('Candidate-only dependency changes: ' + ', '.join(changed))
+          PY
+          dotnet restore Intelliman.slnx --locked-mode
+          dotnet build Intelliman.slnx -c Release --no-restore
+          dotnet build scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj -c Release --no-restore -p:StorageJob=true
+      - name: Test both providers against the same application and persisted history
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/ci -p 'test_edge_staging.py'
+          python3 -m unittest discover -s scripts/ci -p 'test_edge_page_preflight.py'
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+            --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 47 --output Detailed

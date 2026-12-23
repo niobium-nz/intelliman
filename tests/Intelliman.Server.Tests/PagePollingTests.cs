@@ -12,8 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
-using Niobium.Facebook;
-using Niobium.Facebook.ScrapeCreators;
+using Niobium.SNS.Facebook;
 using Niobium.File;
 using Niobium.Messaging.Dapr;
 
@@ -134,7 +133,7 @@ public sealed partial class PagePollingTests
         }
     }
 
-    private static WebApplicationFactory<Program> Create(ScaffoldServerFactory factory, Provider? provider,
+    private static WebApplicationFactory<Program> Create(ScaffoldServerFactory factory, DelegatingHandler? provider,
         DirectHostTests.TableTransport tables, IFileService files, Sink? sink, bool background = false,
         Action<IServiceCollection>? configure = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -158,6 +157,78 @@ public sealed partial class PagePollingTests
             }
             configure?.Invoke(services);
         }));
+
+    [TestMethod]
+    public async Task BackendSwitchKeepsOneDeliveryAndReadsAnUnseenPhoto()
+    {
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+
+        // Recreate the Edge host while preserving the simulated external repositories.
+        foreach (bool lurk in new[] { false, true })
+        {
+            var settings = Settings();
+            settings["SCRAPECREATORS_API_KEY"] = lurk ? "never-forward-this-key" : "fixture-scrape";
+            settings["LURKAPI_API_KEY"] = lurk ? "fixture-lurk" : "never-forward-this-key";
+            settings[Watch + "Backend"] = lurk ? "LurkApiPublic" : "ScrapeCreatorsPublic";
+            using SwitchFixture provider = new(lurk);
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, provider, tables, files, sink);
+            var poller = app.Services.GetRequiredService<PagePoller>();
+            PagePollResult result = await poller.PollAsync(Selection, 2, default);
+            Assert.AreEqual(1, result.Published);
+            Assert.AreEqual(lurk ? 1 : 0, result.Known);
+            Assert.AreEqual(1, provider.FeedReads);
+            Assert.AreEqual(1, provider.PhotoReads);
+        }
+
+        CollectionAssert.AreEqual(new[] { "991", "992" }, sink.Messages.Select(post => post.Post.ProviderPostId).ToArray());
+        Assert.IsTrue(sink.Messages.All(message => message.Post.Source == Selection.Source && message.Post.Media.Count == 1));
+        Assert.AreEqual(2, files.Count);
+    }
+
+    private sealed class SwitchFixture(bool lurk) : DelegatingHandler
+    {
+        public int FeedReads { get; private set; }
+        public int PhotoReads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Uri address = request.RequestUri!;
+            if (address.Host == "photos.fbcdn.net")
+            {
+                PhotoReads++;
+                Assert.IsFalse(request.Headers.Contains("x-api-key"));
+                Assert.AreEqual(lurk ? "/new" : "/old", address.AbsolutePath);
+                ByteArrayContent image = new([255, 216, 255, lurk ? (byte)9 : (byte)8]);
+                image.Headers.ContentType = new("image/jpeg");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
+            }
+
+            FeedReads++;
+            Assert.AreEqual(lurk ? "api.lurkapi.com" : "api.scrapecreators.com", address.Host);
+            Assert.AreEqual(lurk ? "fixture-lurk" : "fixture-scrape", request.Headers.GetValues("x-api-key").Single());
+            Assert.AreEqual("/v1/facebook/profile/posts?pageId=125", address.PathAndQuery);
+            var author = new { id = "125" };
+            long time = Selection.StartUtc.ToUnixTimeSeconds();
+            const string oldLink = "https://www.facebook.com/125/posts/991";
+            const string oldPhoto = "https://photos.fbcdn.net/old";
+            object[] posts = lurk
+                ? [
+                    new { author, post_id = "992", created_at = time + 1, url = "https://www.facebook.com/125/posts/992",
+                        text = "new entry", media = new[] { new { type = "image", image_url = "https://photos.fbcdn.net/new" } } },
+                    new { author, post_id = "991", created_at = time, url = "https://www.facebook.com/a/posts/pfbidSameStory",
+                        text = "existing entry", media = new[] { new { type = "image", image_url = oldPhoto } } }
+                ]
+                : [new { author, id = "991", parent_publication_time = Selection.StartUtc, url = oldLink, text = "existing entry", image = oldPhoto }];
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { success = true, posts })
+            });
+        }
+    }
 
     // Leave the real queue publisher installed. Only the test sidecar listens on this port.
     internal static async Task PublishForRelayAsync(MemoryFiles files, string port)
@@ -539,7 +610,7 @@ public sealed partial class PagePollingTests
         using Provider synthetic = new(rolling: true);
         ServiceCollection services = new();
         string key = live ? Environment.GetEnvironmentVariable("SCRAPECREATORS_API_KEY") ?? "" : "synthetic";
-        services.AddScrapeCreatorsFacebook(key);
+        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, key);
         if (!live)
         {
             services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => synthetic);
@@ -671,7 +742,7 @@ public sealed partial class PagePollingTests
                 Assert.AreEqual("synthetic", key);
             }
         }
-        services.AddScrapeCreatorsFacebook(key);
+        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, key);
         var http = services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
             .AddHttpMessageHandler(() => new AlbumTransport());
         if (!live)
@@ -992,7 +1063,7 @@ public sealed partial class PagePollingTests
     private static ServiceProvider SyntheticReader(Provider provider)
     {
         ServiceCollection services = new();
-        services.AddScrapeCreatorsFacebook("synthetic");
+        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
         services.AddHttpClient(typeof(IFacebookPageReader).FullName!).AddHttpMessageHandler(() => provider);
         return services.BuildServiceProvider();
     }

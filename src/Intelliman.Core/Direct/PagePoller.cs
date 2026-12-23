@@ -1,5 +1,5 @@
 using Intelliman.Contracts.Direct;
-using Niobium.Facebook;
+using Niobium.SNS.Facebook;
 
 namespace Intelliman.Core.Direct;
 

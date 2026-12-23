@@ -5,8 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Intelliman.Contracts.Direct;
 using Microsoft.Extensions.DependencyInjection;
-using Niobium.Facebook;
-using Niobium.Facebook.ScrapeCreators;
+using Niobium.SNS.Facebook;
 using static Intelliman.EdgeStorageCheck.StorageCheck;
 
 namespace Intelliman.EdgeStorageCheck;
@@ -50,11 +49,17 @@ internal sealed record PagePreflight(string Address, string PageId, string PostI
     {
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(90));
         var selection = await ReadAsync(input, deadline.Token);
-        string key = Environment.GetEnvironmentVariable("SCRAPECREATORS_API_KEY") ?? "";
+        (FacebookPageProvider provider, string keyName) = Environment.GetEnvironmentVariable("INTELLIMAN_PAGE_PREFLIGHT_BACKEND") switch
+        {
+            null or "ScrapeCreatorsPublic" => (FacebookPageProvider.ScrapeCreators, "SCRAPECREATORS_API_KEY"),
+            "LurkApiPublic" => (FacebookPageProvider.LurkApi, "LURKAPI_API_KEY"),
+            _ => throw new InvalidDataException()
+        };
+        string key = Environment.GetEnvironmentVariable(keyName) ?? "";
         Require(key.Length is > 0 and <= 512 && !key.Any(char.IsControl));
         ServiceCollection services = new();
         services.AddLogging();
-        services.AddScrapeCreatorsFacebook(key);
+        services.AddFacebookPageReader(provider, key);
         await using ServiceProvider host = services.BuildServiceProvider();
 
         try
