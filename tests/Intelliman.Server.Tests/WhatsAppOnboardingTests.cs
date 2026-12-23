@@ -118,6 +118,7 @@ public sealed class WhatsAppOnboardingTests
         runtime.RefuseStart = false;
         string slot = await LinkAsync(ui, runtime, "failed");
         runtime.Accounts[slot] = new(RuntimeState.Stopped, "failed");
+        runtime.ExistingStartingReads = 1;
         Assert.AreEqual("Linked", (await ui.ListAsync(Token)).Single().Status);
         Assert.AreEqual(0, runtime.ExistingStarts);
         _ = await ui.GroupsAsync("failed", Token);
@@ -195,9 +196,19 @@ public sealed class WhatsAppOnboardingTests
         internal int NewStarts { get; private set; }
         internal int ExistingStarts { get; private set; }
         internal bool RefuseStart { get; set; }
+        internal int ExistingStartingReads { get; set; }
 
         public Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token)
-            => Task.FromResult(Accounts.GetValueOrDefault(slot) ?? new RuntimeAccount(RuntimeState.Missing, null));
+        {
+            RuntimeAccount current = Accounts.GetValueOrDefault(slot) ?? new RuntimeAccount(RuntimeState.Missing, null);
+            if (current.State == RuntimeState.Starting && ExistingStartingReads-- <= 0)
+            {
+                current = current with { State = RuntimeState.Working };
+                Accounts[slot] = current;
+            }
+
+            return Task.FromResult(current);
+        }
 
         public Task StartNewAsync(string slot, CancellationToken token)
         {
@@ -215,7 +226,7 @@ public sealed class WhatsAppOnboardingTests
         public Task StartExistingAsync(string slot, CancellationToken token)
         {
             ExistingStarts++;
-            Accounts[slot] = Accounts[slot] with { State = RuntimeState.Working };
+            Accounts[slot] = Accounts[slot] with { State = ExistingStartingReads > 0 ? RuntimeState.Starting : RuntimeState.Working };
             return Task.CompletedTask;
         }
 

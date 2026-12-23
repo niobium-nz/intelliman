@@ -235,12 +235,18 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             throw new OnboardingException(OnboardingProblem.Conflict);
         }
 
+
         RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
-        if (current.State == RuntimeState.Stopped)
+        bool resume = current.State == RuntimeState.Stopped;
+        if (resume)
         {
             // This is the selected linked account and an explicit metadata action, never a send.
             await runtime.StartExistingAsync(account.Slot, token);
-            current = await runtime.ReadAsync(account.Slot, token);
+        }
+
+        if (resume || current.State == RuntimeState.Starting)
+        {
+            current = await AwaitConnectionAsync(account.Slot, resume, token);
         }
 
         if (current is not { State: RuntimeState.Working } || current.Identity != account.Identity)
@@ -258,6 +264,29 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return groups.GroupBy(g => (g.Label, g.MemberCount, g.CreatedAt))
             .Where(g => g.Count() == 1).Select(g => g.Single())
             .OrderBy(g => g.Label, StringComparer.Ordinal).ThenBy(g => g.Address, StringComparer.Ordinal).ToArray();
+    }
+
+    private async Task<RuntimeAccount> AwaitConnectionAsync(string slot, bool startingStopped, CancellationToken token)
+    {
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(14));
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
+        try
+        {
+            while (true)
+            {
+                RuntimeAccount state = await runtime.ReadAsync(slot, wait.Token);
+                if (state.State != RuntimeState.Starting && (!startingStopped || state.State != RuntimeState.Stopped))
+                {
+                    return state;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(400), wait.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && limit.IsCancellationRequested)
+        {
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        }
     }
 
     private string Choice(AccountBinding account, RuntimeGroup group)
