@@ -1,4 +1,4 @@
-name: Verify unpublished Facebook provider integration
+name: Verify signed Facebook provider release for Intelliman
 
 on:
   push:
@@ -10,51 +10,80 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       SCRAPECREATORS_API_KEY: ''
       LURKAPI_API_KEY: ''
+      RELEASE_VERSION: "5.0.115"
+      FRAMEWORK_HEAD: "ae839114fbda52f938664608589fcafb6d101d24"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          repository: niobium-nz/Niobium
-          ref: 0932bead4c3140dd5ee1b0169bd753df3ce16eee
-          path: .proof-framework
-          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
-      - name: Build the candidate package locally without any publish credentials
+      - name: Verify exact signed public release and package payload
         run: |
           set -euo pipefail
-          test "$(git -C .proof-framework rev-parse HEAD)" = "0932bead4c3140dd5ee1b0169bd753df3ce16eee"
-          python3 - <<'PY'
+          [[ "$RELEASE_VERSION" =~ ^5[.]0[.][0-9]+$ ]]
+          [[ "$FRAMEWORK_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          id=niobium.sns.facebook
+          mkdir "$RUNNER_TEMP/official"
+          archive="$RUNNER_TEMP/official/$id.$RELEASE_VERSION.nupkg"
+          url="https://api.nuget.org/v3-flatcontainer/$id/$RELEASE_VERSION/$id.$RELEASE_VERSION.nupkg"
+          deadline=$((SECONDS + 900))
+          while true; do
+            code=$(curl -sS --max-time 15 -w '%{http_code}' -o "$archive" "$url" || true)
+            if [[ "$code" == 200 ]]; then break; fi
+            case "$code" in
+              000|404|429|5??) ;;
+              *) echo "Unexpected NuGet download result: $code" >&2; exit 1 ;;
+            esac
+            if (( SECONDS >= deadline )); then echo "The signed release was not indexed in the bounded window"; exit 1; fi
+            sleep 20
+          done
+          dotnet nuget verify "$archive" --all
+          python3 - "$archive" <<'PY'
           from pathlib import Path
-          path = Path('.proof-framework/Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj')
-          before = '<ProjectReference Include="../Niobium.Helper/Niobium.Helper.csproj" />'
-          after = '<PackageReference Include="Niobium.Helper" Version="5.0.0" />'
-          text = path.read_text()
-          assert text.count(before) == 1
-          path.write_text(text.replace(before, after))
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from zipfile import ZipFile
+          package = 'Niobium.SNS.Facebook'
+          with ZipFile(sys.argv[1]) as f:
+              names = f.namelist()
+              assert set(names) == {
+                  '_rels/.rels', package + '.nuspec', '[Content_Types].xml', '.signature.p7s',
+                  'README.md', 'lib/net10.0/' + package + '.dll', 'lib/net10.0/' + package + '.pdb',
+                  *[x for x in names if x.startswith('package/services/metadata/core-properties/') and x.endswith('.psmdcp')]
+              }
+              meta = ET.fromstring(f.read(package + '.nuspec')).find('{*}metadata')
+              assert meta.findtext('{*}id') == package
+              assert meta.findtext('{*}version') == os.environ['RELEASE_VERSION']
+              assert meta.find('{*}repository').attrib['commit'] == os.environ['FRAMEWORK_HEAD']
+              items = {x.attrib['id']: x.attrib['version'] for x in meta.findall('.//{*}dependency')}
+              assert items == {'Microsoft.Extensions.Http.Resilience': '10.9.0', 'Niobium.Helper': '5.0.0'}, items
+          p = Path('src/Intelliman.Core/Intelliman.Core.csproj')
+          before = 'Version="5.0.0-intelliman-offline.1"'
+          src = p.read_text()
+          assert src.count(before) == 1
+          p.write_text(src.replace(before, 'Version="' + os.environ['RELEASE_VERSION'] + '"'))
           PY
-          dotnet pack .proof-framework/Niobium.SNS.Facebook -c Release \
-            -p:Version=5.0.0-intelliman-offline.1 -p:GeneratePackageOnBuild=false -o "$RUNNER_TEMP/feed"
-          find "$RUNNER_TEMP/feed" -name '*.nupkg' -printf 'LOCAL PACKAGE %f\n'
-      - name: Build application and Edge tools from the local candidate
+      - name: Build application and Edge tools from the signed release
         run: |
           set -euo pipefail
-          dotnet nuget add source "$RUNNER_TEMP/feed" --name pinned-offline-proof
           dotnet restore Intelliman.slnx --force-evaluate -p:RestoreLockedMode=false
           dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --force-evaluate -p:RestoreLockedMode=false -p:StorageJob=true
           python3 - <<'PY'
           import json
+          import os
           import subprocess
           from pathlib import Path
           old_id, new_id = 'Niobium.Facebook.ScrapeCreators', 'Niobium.SNS.Facebook'
+          version = os.environ['RELEASE_VERSION']
+          hashes = set()
           changed = []
           for name in subprocess.check_output(['git', 'ls-files', '*packages.lock.json'], text=True).splitlines():
               old = json.loads(subprocess.check_output(['git', 'show', 'HEAD:' + name], text=True))
@@ -62,16 +91,17 @@ jobs:
               for tf, deps in old['dependencies'].items():
                   if old_id in deps:
                       entry = candidate['dependencies'][tf][new_id]
-                      assert entry['resolved'] == '5.0.0-intelliman-offline.1'
+                      assert entry['resolved'] == version
                       assert deps[old_id]['dependencies'] == entry['dependencies']
                       assert len(entry['contentHash']) == 88
+                      hashes.add(entry['contentHash'])
                       assert old_id not in candidate['dependencies'][tf]
                       deps.pop(old_id)
                       deps[new_id] = entry
                       for value in deps.values():
                           if old_id in value.get('dependencies', {}):
                               value['dependencies'].pop(old_id)
-                              value['dependencies'][new_id] = '[5.0.0-intelliman-offline.1, )'
+                              value['dependencies'][new_id] = f'[{version}, )'
                       changed.append(name)
               if old != candidate:
                   from difflib import unified_diff
@@ -79,7 +109,8 @@ jobs:
                   got = json.dumps(candidate, indent=2, sort_keys=True).splitlines()
                   print('\n'.join(unified_diff(want, got, 'expected', name)))
                   raise AssertionError(f'Unexpected lock delta in {name}')
-          assert len(changed) == 5, changed
+          assert len(changed) == 5 and len(hashes) == 1, (changed, hashes)
+          print('LOCK_RECEIPT ' + json.dumps({'version': version, 'contentHash': hashes.pop(), 'paths': changed}))
           print('Candidate-only dependency changes: ' + ', '.join(changed))
           PY
           dotnet restore Intelliman.slnx --locked-mode
