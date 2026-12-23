@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import time
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from uuid import UUID
 
 import azure_direct
 import azure_direct_preview as direct
+from azure_direct_standby import write_once
 import azure_test as host
 from azure_test import require
 import check_worker_parameters as bindings
@@ -174,6 +176,39 @@ def plan(env, scope, release, params):
     check(release, scope, app, creates[(scope + hosting.COMPONENT).lower()])
 
 
+def power_down(scope):
+    """The first inert deployment may start one replica despite minReplicas=0."""
+    path = scope + hosting.APP
+    app = host.read_resource(path, host.APP_VERSION)
+    before = app["properties"]
+    name = before["latestReadyRevisionName"]
+    require(before["provisioningState"] == "Succeeded"
+            and name == before["latestRevisionName"]
+            and bindings.matches("intelliman-sender-prod--[a-z0-9-]+", name),
+            "Unconfirmed first standby revision.")
+    revision = path + "/revisions/" + name
+    if before["runningStatus"] == "Running":
+        status = write_once("POST", path + "/stop", host.APP_VERSION, None, app.get("etag"))
+        require(status in (200, 202), "Power stop unconfirmed; inspect only.")
+    else:
+        require(before["runningStatus"] == "Stopped", "Unexpected initial power state.")
+    for _ in range(36):
+        props = host.read_resource(path, host.APP_VERSION)["properties"]
+        require(all(props[k] == before[k] for k in ("template", "configuration", "latestRevisionName",
+                                                   "latestReadyRevisionName"))
+                and props["provisioningState"] == "Succeeded"
+                and props["runningStatus"] in ("Running", "Stopped"),
+                "Standby changed during power down.")
+        if props["runningStatus"] == "Stopped":
+            row, = host.get_list(path + "/revisions")
+            require(row["id"].lower() == revision.lower(), "Unexpected draining revision.")
+            count = row["properties"]["replicas"]
+            if type(count) is int and count == 0 and host.get_list(revision + "/replicas") == []:
+                return
+        time.sleep(5)
+    raise RuntimeError("Standby power-down did not settle; inspect only.")
+
+
 def read(env, scope, release, previous):
     require(preview.checked_group(env) == scope, "Production target changed.")
     observed = baseline(env, scope, release, installed=True)
@@ -192,7 +227,7 @@ def read(env, scope, release, previous):
             "Unexpected live Dispatcher identity.")
     props = app["properties"]
     name = props["latestRevisionName"]
-    require(props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Running"
+    require(props["provisioningState"] == "Succeeded" and props["runningStatus"] == "Stopped"
             and props["latestReadyRevisionName"] == name
             and bindings.matches("intelliman-sender-prod--[a-z0-9-]+", name), "Unready app.")
     row, = host.get_list(path + "/revisions")
@@ -200,11 +235,10 @@ def read(env, scope, release, previous):
     require(row["id"].lower() == revision.lower() and row["name"] == name, "Unexpected revision.")
     active = host.read_resource(revision, host.APP_VERSION)["properties"]
     for item in (row["properties"], active):
-        # An activating or failed revision can report zero replicas too. Check both
-        # views against the idle state observed with the pinned TEST API.
+        # Zero alone is not enough: the app and both revision views must be stopped.
         require(item["active"] is True and type(item["replicas"]) is int and item["replicas"] == 0
                 and item["provisioningState"] == "Provisioned" and not item.get("provisioningError")
-                and item["runningState"] == "ScaledToZero" and item["healthState"] in ("Healthy", "None"),
+                and item["runningState"] == "Stopped" and item["healthState"] in ("Healthy", "None"),
                 "Unready or running revision.")
     require(host.get_list(revision + "/replicas") == [], "Unexpected replica.")
     for item in (app, dict(app, properties=dict(props, template=active["template"]))):
@@ -228,10 +262,11 @@ def run(env, operation, release, private):
             return
         require(operation == preview.STANDBY_INSTALL, "Installation not requested.")
         foundation.submit(scope, release.worker, params, preview.STANDBY_INSPECT)
+        power_down(scope)
     first = read(env, scope, release, previous)
     require(admitted(env, operation) == release and read(env, scope, release, previous) == first,
             "Unstable production standby.")
-    print("PASS - the pinned PROD standby has one ready revision, zero replicas and no activation.")
+    print("PASS - the pinned PROD standby is power-stopped, with one provisioned revision and zero replicas.")
 
 
 def main(args):

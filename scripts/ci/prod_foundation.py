@@ -205,6 +205,11 @@ def exported_template_matches(stage, exported):
                 value = params.get(name)
                 if isinstance(value, dict) and value.get("type") == wire:
                     params[name] = dict(value, type=compiler)
+            aliases = params.get("destinationAliases")
+            if stage.name == STANDBY_NAME and isinstance(aliases, dict):
+                items = aliases.get("items")
+                if isinstance(items, dict) and items.get("type") == "String":
+                    params["destinationAliases"] = dict(aliases, items=dict(items, type="string"))
             exported = dict(exported, parameters=params)
         # ARM omits Bicep's compiler provenance from the deployed standby export.
         # The package still pins the original bytes, including this metadata.

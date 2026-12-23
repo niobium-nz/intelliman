@@ -52,6 +52,19 @@ class StandbyTests(HostingFixture):
                                                for p in foundation.TARGETS | foundation.TABLES | hosting.TARGETS]
         self.model_export = deepcopy(self.model)
         self.temp = None
+        self.power = self.enterContext(patch.object(app, "write_once", side_effect=self.stop))
+
+    def stopped(self):
+        self.resources[self.app]["runningStatus"] = "Stopped"
+        for state in (self.lists[self.app + "/revisions"][0]["properties"], self.resources[self.revision]):
+            state.update(replicas=0, runningState="Stopped")
+        self.lists[self.revision + "/replicas"] = []
+
+    def stop(self, method, path, version, properties, etag):
+        self.assertEqual((method, path, version, properties, etag),
+                         ("POST", self.app + "/stop", "2025-07-01", None, None))
+        self.stopped()
+        return 202
 
     def test_valid_test_candidate_does_not_replace_the_approved_prod_pin(self):
         data = self.files[standby.WORKER]
@@ -109,11 +122,11 @@ class StandbyTests(HostingFixture):
                 entry["value"] = client
             if entry["name"] == "Intelliman__Storage__Media":
                 entry["value"] = self.blob
-        state = dict(active=True, replicas=0, provisioningState="Provisioned", healthState="Healthy",
-                     runningState="ScaledToZero")
+        state = dict(active=True, replicas=1, provisioningState="Provisioned", healthState="Healthy",
+                     runningState="RunningAtMaxScale")
         self.lists[self.app + "/revisions"] = [dict(name=self.rev_name, id=self.revision, properties=state)]
         self.resources[self.revision] = dict(state, template=deepcopy(props["template"]))
-        self.lists[self.revision + "/replicas"] = []
+        self.lists[self.revision + "/replicas"] = [{"id": self.revision + "/replicas/fixture"}]
         return 201
 
     def request(self, action, expected=0, **private):
@@ -136,6 +149,7 @@ class StandbyTests(HostingFixture):
         self.env.update(OPERATION=preview.STANDBY_INSPECT, RELEASE_REVISION="")
         self.request("inspect")
         self.once.assert_called_once()
+        self.power.assert_called_once()
 
     def test_standby_export_matches_observed_arm_format_without_accepting_drift(self):
         observed = {"configurationVersion": "String", "destinationAliases": "Array",
@@ -144,6 +158,7 @@ class StandbyTests(HostingFixture):
         del self.model_export["metadata"]
         for name, exported_type in observed.items():
             self.model_export["parameters"][name]["type"] = exported_type
+        self.model_export["parameters"]["destinationAliases"]["items"]["type"] = "String"
         self.request("install")
         self.env.update(OPERATION=preview.STANDBY_INSPECT, RELEASE_REVISION="")
         self.request("inspect")
@@ -154,6 +169,9 @@ class StandbyTests(HostingFixture):
                             ("destinationAliases", {"allowedValues": [["unexpected"]]}),
                             ("mode", {"defaultValue": "worker"})):
             with self.subTest(name=name, drift=drift), patch.dict(self.model_export["parameters"][name], drift):
+                self.request("inspect", 1)
+        for item_type in ("Number", "STRING"):
+            with patch.dict(self.model_export["parameters"]["destinationAliases"]["items"], {"type": item_type}):
                 self.request("inspect", 1)
         with patch.dict(self.model_export, {"metadata": {"unexpected": True}}):
             self.request("inspect", 1)
@@ -301,7 +319,37 @@ class StandbyTests(HostingFixture):
         self.request("install", 1)
         self.request("install", 1)
         self.env["OPERATION"] = preview.STANDBY_INSPECT
+        self.request("inspect", 1)  # Read-only inspection must not stop the leftover replica.
+        self.power.assert_not_called()
+        self.stopped()  # Independently authorized operator recovery.
         self.request("inspect")
+        self.once.assert_called_once()
+        self.power.assert_not_called()
+
+    def test_power_down_waits_for_replica_drain_without_retry(self):
+        def stop_with_drain(*args):
+            self.assertEqual(args[:4], ("POST", self.app + "/stop", "2025-07-01", None))
+            self.resources[self.app]["runningStatus"] = "Stopped"
+            return 202
+
+        self.power.side_effect = stop_with_drain
+        with patch.object(app.time, "sleep", side_effect=lambda _: self.stopped()) as wait:
+            self.request("install")
+        wait.assert_called_once_with(5)
+        self.power.assert_called_once()
+        self.once.assert_called_once()
+
+    def test_lost_stop_response_does_not_repeat_stop_or_deploy(self):
+        def lost(*args):
+            self.stop(*args)
+            raise TimeoutError("synthetic")
+
+        self.power.side_effect = lost
+        self.request("install", 1)
+        self.request("install", 1)
+        self.env["OPERATION"] = preview.STANDBY_INSPECT
+        self.request("inspect")
+        self.power.assert_called_once()
         self.once.assert_called_once()
 
     def test_readback_requires_exact_history_desired_and_active_templates(self):
@@ -328,6 +376,7 @@ class StandbyTests(HostingFixture):
         for state in (self.lists[self.app + "/revisions"][0]["properties"], self.resources[self.revision]):
             for key, value in (("provisioningState", "Failed"), ("provisioningError", "synthetic"),
                                ("runningState", "Failed"), ("runningState", "Activating"),
+                               ("runningState", "ScaledToZero"),
                                ("healthState", "Unhealthy"), ("healthState", None)):
                 with self.subTest(key=key, value=value), patch.dict(state, {key: value}):
                     self.request("inspect", 1)
