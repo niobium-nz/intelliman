@@ -25,6 +25,14 @@ class RoutingReferencesTests(unittest.TestCase):
             self.assertEqual(bindings.route_settings({"south": "123@g.us", "north": "456@g.us"}),
                              ("r3", ["north", "south"]))
 
+    def test_workflow_credentials_do_not_silently_choose_a_different_group_map(self):
+        env = {"DESTINATION_GROUPS": '{"north":"123@g.us"}',
+               "DIRECT_DESTINATION_GROUPS": '{"north":"456@g.us"}'}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(ValueError, "Conflicting old and new settings"):
+                bindings.compatible_env("DESTINATION_GROUPS", "DIRECT_DESTINATION_GROUPS", pop=True)
+            self.assertFalse(set(env).intersection(os.environ))
+
     def test_rejects_inconsistent_or_unknown_group_binding(self):
         refs = {"routingRevision": "r3", "destinationAliases": ["south"]}
         with patch.dict(os.environ, {"ROUTING_REVISION": "r4", "ROUTING_REFERENCES": json.dumps(refs)}, clear=True):

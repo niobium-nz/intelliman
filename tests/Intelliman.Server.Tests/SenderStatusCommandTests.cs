@@ -48,6 +48,23 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
+    [DataRow(null, "true", 0, 1)]
+    [DataRow("true", "true", 0, 1)]
+    [DataRow("true", "false", 2, 0)]
+    [DataRow(null, "broken", 2, 0)]
+    public async Task RenamedRelaySwitchKeepsThePrivateSenderStatusContract(
+        string? previous, string current, int exit, int calls)
+    {
+        using LocalStatus handler = new("{\"status\":\"Working\"}");
+        using HttpClient client = new(handler);
+        var settings = OperatorProfile();
+        settings["Intelliman:Direct:Enabled"] = previous;
+        settings["Intelliman:Relay:Enabled"] = current;
+        Assert.AreEqual(exit, (await StatusAsync(client, settings, "--sender-session", "TEST", "status")).Item1);
+        Assert.AreEqual(calls, handler.Calls);
+    }
+
+    [TestMethod]
     public async Task SenderStatusRequiresAnOwnershipWitness()
     {
         using Supervisor guard = new() { Owned = false };

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 
@@ -86,7 +87,9 @@ internal static class RelaySettings
         }
 
         IConfigurationSection[] entries = targets.GetChildren().ToArray();
-        if (nextHop.Exists() && (!string.IsNullOrEmpty(targets.Value) || entries.Any(child => child.GetChildren().Any())))
+        if (nextHop.Exists() && (!string.IsNullOrEmpty(targets.Value)
+            || entries.Where((child, index) => child.Key != index.ToString(CultureInfo.InvariantCulture)
+                || child.GetChildren().Any()).Any()))
         {
             throw new InvalidOperationException("Supply destination aliases as an array.");
         }

@@ -21,9 +21,19 @@ internal static class SenderStatusCommand
     internal static async Task<int> RunAsync(string[] args, IConfiguration settings, HttpClient local, TextWriter output)
     {
         IConfiguration root = settings.GetSection("Intelliman");
+        bool enabled;
+        try
+        {
+            enabled = RelaySettings.Enabled(root);
+        }
+        catch (InvalidOperationException)
+        {
+            enabled = false;
+        }
+
         if (args is not ["--sender-session", "TEST" or "PROD", "status"]
             || root["Environment"] != args[1] || root["Role"] != "Dispatcher"
-            || root["Direct:Enabled"] != "true" || root["PipelineMode"] is not (null or "Direct")
+            || !enabled || root["PipelineMode"] is not (null or "Direct")
             || root["WhatsApp:AccountAlias"] != "sender"
             || !string.Equals(root["WhatsApp:Runtime:Enabled"], bool.TrueString, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(root["Dispatch:Enabled"], bool.FalseString, StringComparison.OrdinalIgnoreCase)

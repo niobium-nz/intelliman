@@ -57,6 +57,7 @@ public sealed class RelaySettingsTests
     [DataRow("Other", "NextHop:Destinations:0", "north")]
     [DataRow("Destination", "Destinations:0", "north")]
     [DataRow("Destination", "NextHop:Destinations", "not-an-array")]
+    [DataRow("Destination", "NextHop:Destinations:arbitrary", "north")]
     public void MixedOrUnknownNextHopsNeverSelectAConsumer(string kind, string setting, string value)
     {
         IConfigurationSection input = Section(new()
