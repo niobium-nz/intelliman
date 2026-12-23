@@ -332,15 +332,16 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
-          DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+          ROUTING_REVISION: ${{ (vars.ROUTING_REVISION || vars.DIRECT_CONFIGURATION_VERSION) }}
+          ROUTING_REFERENCES: ${{ vars.ROUTING_REFERENCES }}
           DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
           EDGE_FEDERATION: ${{ inputs.operation == 'install-standby' && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ inputs.operation == 'install-standby' && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
           GH_TOKEN: ${{ (inputs.operation == 'install-standby' || inputs.operation == 'refresh-standby' || inputs.operation == 'rollback-standby') && github.token || '' }}
           TEST_CANDIDATE_SHA: ${{ inputs.test_candidate_sha }}
-          DIRECT_DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_DESTINATION_GROUPS || '' }}
-          DIRECT_GUARD_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_GUARD_KEY || '' }}
-          DIRECT_OPERATOR_KEY: ${{ inputs.operation == 'install-standby' && secrets.DIRECT_OPERATOR_KEY || '' }}
+          DESTINATION_GROUPS: ${{ inputs.operation == 'install-standby' && (secrets.DESTINATION_GROUPS || secrets.DIRECT_DESTINATION_GROUPS) || '' }}
+          SENDER_GUARD_KEY: ${{ inputs.operation == 'install-standby' && (secrets.SENDER_GUARD_KEY || secrets.DIRECT_GUARD_KEY) || '' }}
+          SENDER_OPERATOR_KEY: ${{ inputs.operation == 'install-standby' && (secrets.SENDER_OPERATOR_KEY || secrets.DIRECT_OPERATOR_KEY) || '' }}
         run: |
           set -euo pipefail
           python3 -B -E -s -u scripts/ci/azure_direct_standby.py "$RUNNER_TEMP/model" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -355,7 +356,8 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
-          DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
+          ROUTING_REVISION: ${{ (vars.ROUTING_REVISION || vars.DIRECT_CONFIGURATION_VERSION) }}
+          ROUTING_REFERENCES: ${{ vars.ROUTING_REFERENCES }}
           DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
           EDGE_FEDERATION: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.EDGE_FEDERATION || '' }}
           TEST_QUEUE_ADMIN_GRANT: ${{ (inputs.operation == 'open-operator-mode' || inputs.operation == 'enable-worker-mode') && secrets.TEST_QUEUE_ADMIN_GRANT || '' }}
@@ -376,7 +378,8 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           OPERATION: ${{ inputs.operation }}
-          DIRECT_CONFIGURATION_VERSION: ${{ inputs.operation == 'inspect-release' && vars.DIRECT_CONFIGURATION_VERSION || '' }}
+          ROUTING_REVISION: ${{ inputs.operation == 'inspect-release' && (vars.ROUTING_REVISION || vars.DIRECT_CONFIGURATION_VERSION) || '' }}
+          ROUTING_REFERENCES: ${{ inputs.operation == 'inspect-release' && vars.ROUTING_REFERENCES || '' }}
           DIRECT_DESTINATION_ALIASES: ${{ inputs.operation == 'inspect-release' && vars.DIRECT_DESTINATION_ALIASES || '' }}
         run: |
           set -euo pipefail

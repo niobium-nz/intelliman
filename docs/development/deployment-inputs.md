@@ -243,7 +243,7 @@ For the [first standby](direct-worker.md#install-and-inspect-the-first-productio
 
 | Names | Source and use |
 | --- | --- |
-| `DIRECT_GUARD_KEY`, `DIRECT_OPERATOR_KEY` | Independent environment secrets. Use 64 lowercase hexadecimal characters for the guard and 32 to 128 printable non-space ASCII characters for the operator. |
+| `SENDER_GUARD_KEY`, `SENDER_OPERATOR_KEY` | Independent environment secrets. Use 64 lowercase hexadecimal characters for the guard and 32 to 128 printable non-space ASCII characters for the operator. |
 
 Only the approved standby installation step receives these two secrets. The preview and read-only inspection need neither. The first standby has no destinations: the model permits only an empty alias list, the installer always supplies an empty group map, and the application starts with Direct dispatch disabled. Do not add production group addresses or copy TEST values for this stage. Installing standby grants no data access and authorizes no messages. A separate pilot must approve and configure its actual destinations before any sending.
 

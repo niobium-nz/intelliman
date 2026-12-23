@@ -25,11 +25,11 @@ Provision Podman secrets privately under the exact prefix `intelliman-edge-test-
 | `reader-key`, `reader-key-hash` | Reader | Private API key for Server and its matching `sha512:` prefixed hex digest for WAHA |
 | `reader-hook`, `reader-operator` | Reader | Shared webhook HMAC key and a separate Server-only operator credential |
 
-Build the private JSON from the [Page](page-polling.md) and [reader](reader-capture.md) examples, with one top-level `Intelliman` section. Supply only approved sources, distinct route names and destination aliases and the exact `ConfigurationVersion` accepted by the dispatcher. Keep account IDs, group addresses and routes out of shell history. Store no sender settings or sign-in files here. Use one webhook path, with session-specific hooks and the NOWEB message store disabled.
+Build the private JSON from the [Page](page-polling.md) and [reader](reader-capture.md) examples, with one top-level `Intelliman` section. Supply only approved sources, distinct route names and destination aliases and the exact `RoutingRevision` accepted by the Dispatcher. Keep account IDs, group addresses and routes out of shell history. Store no sender settings or sign-in files here. Use one webhook path, with session-specific hooks and the NOWEB message store disabled.
 
 Use ordinary nested JSON with ASCII keys, one spelling per field and no colon in a key. The check rejects duplicate paths including case variants. Use arrays for destinations.
 
-Before staging, load the two nonsecret references from the approved [Dispatcher settings](direct-worker.md#install-and-verify-the-first-test-standby) for this environment into the operator shell. Set `DIRECT_CONFIGURATION_VERSION` to the exact version and `DIRECT_DESTINATION_ALIASES` to the JSON array of logical IDs. Keep the Dispatcher group map and credentials off Edge. Do not derive either reference from the local route file.
+Before staging, load `ROUTING_REFERENCES` generated from the approved [Dispatcher bindings](routing-configuration.md#routing-revision-and-destination-references) for this environment. It contains the revision and destination alias list, not group addresses. Keep the Dispatcher group map and credentials off Edge; do not derive references from the local route file.
 
 Staging compares the version and every destination of each enabled route before creating a pod. A route can use any nonempty subset of the approved aliases in its own order. Spelling and case must match. A Pages-only profile needs no WhatsApp route. Staging supplies the inspected settings by full Podman secret ID. If the check fails, reconcile the two configurations before staging.
 

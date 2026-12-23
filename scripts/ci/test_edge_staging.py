@@ -338,6 +338,25 @@ class EdgeStagingTests(unittest.TestCase):
         self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"Backend": "unknown"}}
         self.refused_routes("pages")
 
+    def test_explicit_destination_route_with_generated_references(self):
+        root = self.settings["Intelliman"]
+        root.pop("ConfigurationVersion")
+        root["RoutingRevision"] = "r1"
+        page = self.routes["FacebookPage"]["pages"]
+        targets = page.pop("Destinations")
+        page["NextHop"] = {"Kind": "Destination", "Destinations": targets}
+        os.environ.pop("DIRECT_CONFIGURATION_VERSION")
+        os.environ.pop("DIRECT_DESTINATION_ALIASES")
+        os.environ["ROUTING_REFERENCES"] = '{"routingRevision":"r1","destinationAliases":["north","south"]}'
+        self.stage()
+        self.assertNotIn("DIRECT_DESTINATION_ALIASES", str(self.run.call_args_list))
+
+    def test_no_staging_for_queue_next_hop_without_preprocessor(self):
+        page = self.routes["FacebookPage"]["pages"]
+        page.pop("Destinations")
+        page["NextHop"] = {"Kind": "Queue", "Queue": "preprocesspostcommand"}
+        self.refused_routes("pages")
+
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()
         self.assertNotIn("DAPR_HOST_IP", sidecar)

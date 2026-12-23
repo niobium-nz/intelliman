@@ -48,10 +48,10 @@ internal static class PagePolling
             bool matched = configured.Remove(source.Key);
             string? url = source["Url"];
             if (!matched || (url != null && !Regex.IsMatch(url, @"\Ahttps://www\.facebook\.com/[a-zA-Z0-9._-]{1,128}/?\z"))
-                || !DateTimeOffset.TryParseExact(source["StartUtc"], "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                || !DateTimeOffset.TryParseExact(RelaySettings.RenamedValue(source, "WatchStartUtc", "StartUtc"), "yyyy-MM-dd'T'HH:mm:ss'Z'",
                     CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset start))
             {
-                throw new InvalidOperationException("A routed Page and explicit UTC start time are required.");
+                throw new InvalidOperationException("A routed Page and explicit WatchStartUtc are required.");
             }
 
             var selection = new PageSelection(source.Key, source["PageId"] ?? "", url, start, trialPostId);

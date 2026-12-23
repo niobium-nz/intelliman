@@ -21,7 +21,7 @@ internal static class DirectComposition
     public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
-        if (!root.GetValue<bool>("Direct:Enabled"))
+        if (!RelaySettings.Enabled(root))
         {
             return false;
         }
@@ -69,7 +69,7 @@ internal static class DirectComposition
             routes.AddRange(ReadRoutes(root, SourceKind.WhatsApp));
         }
 
-        services.AddSingleton(new EdgeRoutes(root["ConfigurationVersion"] ?? "", routes));
+        services.AddSingleton(new EdgeRoutes(RelaySettings.RoutingRevision(root), routes));
         services.AddTransient<ImageWriter>();
         string table = Endpoint(root, "ApplicationState", "table");
         foreach (ServiceDescriptor item in Table.Value)
@@ -113,8 +113,7 @@ internal static class DirectComposition
         List<DirectRoute> routes = [];
         foreach (IConfigurationSection route in root.GetSection($"Routes:{kind}").GetChildren())
         {
-            routes.Add(new DirectRoute(new SourceIdentity(kind, route["SourceId"] ?? ""), route.Key,
-                route.GetSection("Destinations").GetChildren().Select(child => child.Value ?? "")));
+            routes.Add(RelaySettings.ReadRoute(route, kind));
         }
 
         return routes.Count > 0 ? routes : throw new InvalidOperationException("Missing routes for enabled source.");

@@ -8,7 +8,13 @@ The following illustrative fragment extends the Direct Facebook-only example und
 
 ```json
 {
+  "RoutingRevision": "r1",
   "Dapr": { "PubSubName": "example-publisher" },
+  "Routes": {
+    "FacebookPage": {
+      "updates": { "SourceId": "example", "NextHop": { "Kind": "Destination", "Destinations": ["north"] } }
+    }
+  },
   "Watchers": {
     "FacebookPage": {
       "Enabled": true,
@@ -23,7 +29,7 @@ The following illustrative fragment extends the Direct Facebook-only example und
         "example": {
           "PageId": "125",
           "Url": "https://www.facebook.com/Example/",
-          "StartUtc": "2026-12-18T00:00:00Z",
+          "WatchStartUtc": "2026-12-18T00:00:00Z",
           "IntervalSeconds": 3600
         }
       }
@@ -32,13 +38,13 @@ The following illustrative fragment extends the Direct Facebook-only example und
 }
 ```
 
-The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watcher-wide default (1800 seconds if omitted). An individual Page can override it with `Sources.<alias>.IntervalSeconds`, as shown above. Both accept whole seconds from 1 to 86400. Existing explicit polling intervals are preserved. Changes take effect when the Edge host restarts. Each enabled Page polls independently, with one active poll per Page and its own delay after completion. A single-post trial still exits after one attempt. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. Direct mode leaves Preprocessor inactive. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
+The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watcher-wide default (1800 seconds if omitted). An individual Page can override it with `Sources.<alias>.IntervalSeconds`, as shown above. Both accept whole seconds from 1 to 86400. Existing explicit polling intervals are preserved. Changes take effect when the Edge host restarts. Each enabled Page polls independently, with one active poll per Page and its own delay after completion. A single-post trial still exits after one attempt. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. A destination next hop does not use the Preprocessor. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
 
 ## Poll behavior
 
 The shared reader requests only the pinned public Page and matches each returned post author to that ID and uses the [Page timeline timestamp](https://docs.scrapecreators.com/v1/facebook/profile/posts/openapi.json). A missing timestamp excludes the post and increments a warning count. Only original text and supported photos are forwarded. A mixed post retains its explicit album after known thumbnails and link previews are removed. Unsupported attachments are counted. A post with no supported content receives an observation marked `SkippedUnsupported`. It has no publication. Failed photo reads and uncertain handoffs never get this marker. A failed photo retrieval stops the publication of that job.
 
-Each poll starts at the public feed and follows temporary cursors. The configured start is inclusive. Edge uses normal Table observations to avoid reposting known items. A batch containing only content before the start or previously completed observations can end the scan. An empty filtered batch with a continuation still advances. Check the read budget and interval against expected activity before enabling polling.
+Each poll starts at the public feed and follows temporary cursors. The configured `WatchStartUtc` is an inclusive publication cutoff. Older `StartUtc` settings remain readable during migration. Edge uses normal Table observations to avoid reposting known items. A batch containing only content before the start or previously completed observations can end the scan. An empty filtered batch with a continuation still advances. Check the read budget and interval against expected activity before enabling polling.
 
 On a normal path, Edge stores images, publishes the command, records the observation and advances the completed poll in Table. Those writes are separate. An interrupted handoff can lose or duplicate a post. An incomplete poll stops that Page for manual review. Inspect the affected source, storage, queue and downstream outcome before restarting it. No automatic replay is provided. Disable polling and redeploy to stop without deleting credentials or stored content.
 
@@ -74,7 +80,7 @@ The [test](../../tests/Intelliman.Server.Tests/PagePollingTests.cs) feeds one co
 
 ## Select one public post for a TEST trial
 
-The normal watcher is continuous and its start time is only a lower bound. Do not aim that mode at a test group when only one post is in scope. For [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18), stage the `TEST pages-trial` Edge profile with one configured public Page and one approved TEST destination alias. Verify the public Page ID, exact post ID and its publication time before staging. Add `TrialPostId` to `Intelliman:Watchers:FacebookPage` in the private settings; in that profile set the source's `StartUtc` to **the exact provider publication UTC**, and cap `Polling:BatchLimit` at eight. The staging command requires a reviewed Server image that implements the trial mode, then sets its explicit switch. An older pinned image cannot silently use continuous polling instead. A trial without the selected ID or an ordinary Page profile with that ID refuses to stage. Do not copy the trial profile into a normal release.
+The normal watcher is continuous and its start time is only a lower bound. Do not aim that mode at a test group when only one post is in scope. For [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18), stage the `TEST pages-trial` Edge profile with one configured public Page and one approved TEST destination alias. Verify the public Page ID, exact post ID and its publication time before staging. Add `TrialPostId` to `Intelliman:Watchers:FacebookPage` in the private settings; in that profile set the source's `WatchStartUtc` to **the exact provider publication UTC**, and cap `Polling:BatchLimit` at eight. The staging command requires a reviewed Server image that implements the trial mode, then sets its explicit switch. An older pinned image cannot silently use continuous polling instead. A trial without the selected ID or an ordinary Page profile with that ID refuses to stage. Do not copy the trial profile into a normal release.
 
 The watcher looks for just that ID, checks the Page and timestamp, transfers one to eight supported images in the provider's original order and attempts one queue publication. It neither downloads neighbouring posts' photos nor advances normal poll progress. A missing, ambiguous, mismatched or oversized selection causes no publication. An existing observation is not published again. The worker exits after the attempt; it does not wait for another poll. The setting does not authorize activation or a send, and the content at the public provider can change. Verify the sample and recipient privately in the approved window and do not restart after an uncertain outcome. If disabled or absent from a normal Page profile, the usual polling behavior applies.
 

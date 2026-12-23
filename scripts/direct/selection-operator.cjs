@@ -32,7 +32,7 @@ function selectionFile(file) {
 }
 
 function store(value, run = spawnSync) {
-    const result = run('gh', ['secret','set','DIRECT_DESTINATION_GROUPS','--repo','niobium-nz/intelliman','--env','test'], {
+    const result = run('gh', ['secret','set','DESTINATION_GROUPS','--repo','niobium-nz/intelliman','--env','test'], {
         input:value, encoding:'utf8', timeout:30000, stdio:['pipe','pipe','pipe'],
         env:{PATH:process.env.PATH, HOME:process.env.HOME, GH_HOST:'github.com',
             GH_PROMPT_DISABLED:'1', GH_NO_UPDATE_NOTIFIER:'1'}

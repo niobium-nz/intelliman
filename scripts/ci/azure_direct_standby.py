@@ -308,9 +308,9 @@ def run(directory):
     # Remove private deployment inputs before any child process, including read-only checks.
     token = os.environ.pop("GH_TOKEN", "")
     trust = os.environ.pop("EDGE_FEDERATION", "")
-    groups = os.environ.pop("DIRECT_DESTINATION_GROUPS", "")
-    guard = os.environ.pop("DIRECT_GUARD_KEY", "")
-    operator = os.environ.pop("DIRECT_OPERATOR_KEY", "")
+    groups = bindings.compatible_env("DESTINATION_GROUPS", "DIRECT_DESTINATION_GROUPS", pop=True)
+    guard = bindings.compatible_env("SENDER_GUARD_KEY", "DIRECT_GUARD_KEY", pop=True)
+    operator = bindings.compatible_env("SENDER_OPERATOR_KEY", "DIRECT_OPERATOR_KEY", pop=True)
     image = preview.candidate()
     path, template = checked_template(directory)
     model = template["variables"]
@@ -335,9 +335,10 @@ def run(directory):
     require(not prior, "Previous standby attempt. Inspect only.")
     expected = access.expected_trust(trust)
     require(expected and token, "Missing release or workload bindings.")
-    version, aliases = settings()
+    destination_groups = json.loads(groups, object_pairs_hook=bindings.unique)
+    version, aliases = settings(destination_groups)
     params = dict(mode="standby", configurationVersion=version, serverDigest=image.split(":")[-1],
-                  destinationAliases=aliases, destinationGroups=json.loads(groups, object_pairs_hook=bindings.unique),
+                  destinationAliases=aliases, destinationGroups=destination_groups,
                   operatorKey=operator, guardKey=guard)
     bindings.check(params, mode="standby", version=version, image=image)
     resolver.release_gate(token)

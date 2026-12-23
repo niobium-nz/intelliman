@@ -290,7 +290,7 @@ test('offline rehearsal fixes the repository, environment and no-store and uses 
     await rehearse((exe, args, options) => {
         calls++;
         assert.equal(exe, 'gh');
-        assert.deepEqual(args, ['secret','set','DIRECT_DESTINATION_GROUPS','--repo','niobium-nz/intelliman',
+        assert.deepEqual(args, ['secret','set','DESTINATION_GROUPS','--repo','niobium-nz/intelliman',
             '--env','test','--no-store']);
         assert.equal(options.env.GH_HOST, 'github.com');
         assert.equal(options.env.GH_PROMPT_DISABLED, '1');

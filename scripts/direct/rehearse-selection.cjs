@@ -35,7 +35,7 @@ async function rehearse(run = spawnSync) {
     const mac = operator(file, 'test-group', value => {
         if (value !== JSON.stringify({'test-group':group.id})) return false;
         // The environment public key is public metadata. The CLI prints the sealed value into a private pipe.
-        const result = run('gh', ['secret', 'set', 'DIRECT_DESTINATION_GROUPS', '--repo', 'niobium-nz/intelliman',
+        const result = run('gh', ['secret', 'set', 'DESTINATION_GROUPS', '--repo', 'niobium-nz/intelliman',
             '--env', 'test', '--no-store'], {
             input:value, encoding:'utf8', timeout:30000, stdio:['pipe','pipe','pipe'],
             env:{...process.env, GH_HOST:'github.com', GH_PROMPT_DISABLED:'1', GH_NO_UPDATE_NOTIFIER:'1'}

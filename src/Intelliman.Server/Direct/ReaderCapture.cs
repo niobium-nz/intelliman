@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -11,10 +10,10 @@ namespace Intelliman.Server.Direct;
 internal sealed class ReaderCapture
 {
     private const int MaxEnvelope = 2 * 1024 * 1024;
-    private readonly Dictionary<string, SourceIdentity> sources = new(StringComparer.Ordinal);
+    private readonly IReadOnlyDictionary<string, SourceIdentity> sources;
     private readonly byte[] webhookKey;
 
-    private ReaderCapture(IConfiguration watcher, IReadOnlyList<DirectRoute> routes, string apiKey,
+    private ReaderCapture(ReaderSources selection, string apiKey,
         string hookKey, string operatorKey)
     {
         if (!SessionOperator.IsSecret(apiKey) || !SessionOperator.IsSecret(hookKey)
@@ -24,29 +23,7 @@ internal sealed class ReaderCapture
         }
 
         webhookKey = Encoding.ASCII.GetBytes(hookKey);
-        Dictionary<string, SourceIdentity> bindings = routes
-            .Where(r => r.Source.Provider == SourceKind.WhatsApp)
-            .ToDictionary(r => r.Source.SourceId, r => r.Source, StringComparer.Ordinal);
-        foreach (IConfigurationSection group in watcher.GetSection("Sources").GetChildren())
-        {
-            string id = group["GroupId"] ?? "";
-            bool matched = bindings.Remove(group.Key, out SourceIdentity? source);
-            if (!matched || !Regex.IsMatch(id, @"\A[0-9]{1,32}(-[0-9]{1,32})?@g\.us\z"))
-            {
-                throw new InvalidOperationException("Expected a routed reader group.");
-            }
-
-            bool added = sources.TryAdd(id, source!);
-            if (!added)
-            {
-                throw new InvalidOperationException("Duplicate reader group.");
-            }
-        }
-
-        if (bindings.Count > 0 || sources.Count == 0)
-        {
-            throw new InvalidOperationException("Configure one approved group per reader source.");
-        }
+        sources = selection.Groups;
     }
 
     public static void Register(WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
@@ -54,9 +31,10 @@ internal sealed class ReaderCapture
         IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:WhatsApp");
         string apiKey = builder.Configuration["WHATSAPP_READER_WAHA_API_KEY"] ?? "";
         string operatorKey = builder.Configuration["WHATSAPP_READER_OPERATOR_KEY"] ?? "";
-        builder.Services.AddSingleton(new SessionOperator(watcher["AccountAlias"] ?? "", operatorKey));
+        ReaderSources selection = ReaderSources.Select(watcher, routes);
+        builder.Services.AddSingleton(new SessionOperator(selection.AccountAlias, operatorKey));
         builder.Services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaReader>());
-        ReaderCapture settings = new(watcher, routes, apiKey,
+        ReaderCapture settings = new(selection, apiKey,
             builder.Configuration["WHATSAPP_READER_WEBHOOK_KEY"] ?? "",
             operatorKey);
         builder.Services.AddSingleton(settings);

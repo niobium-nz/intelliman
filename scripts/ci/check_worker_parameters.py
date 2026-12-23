@@ -65,13 +65,66 @@ def check_aliases(aliases):
     require(len({name.lower() for name in aliases}) == len(aliases), "destination keys")
 
 
-def route_settings():
-    """Shared nonsecret Dispatcher references for installation and Edge staging."""
-    version = os.environ["DIRECT_CONFIGURATION_VERSION"]
-    aliases = json.loads(os.environ["DIRECT_DESTINATION_ALIASES"])
-    require(matches("[0-9A-Za-z_.-]{1,128}", version), "Invalid configuration version.")
+PRIVATE_SENDER_KEYS = ("DESTINATION_GROUPS", "SENDER_GUARD_KEY", "SENDER_OPERATOR_KEY",
+                       "DIRECT_DESTINATION_GROUPS", "DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")
+
+
+def compatible_env(name, legacy, *, pop=False):
+    read = os.environ.pop if pop else os.environ.get
+    current, previous = read(name, ""), read(legacy, "")
+    require(not (current and previous) or current == previous, "Conflicting old and new settings.")
+    return current or previous
+
+
+def check_revision(version):
+    require(matches("[0-9A-Za-z_.-]{1,128}", version), "Invalid routing revision.")
+    return version
+
+
+def group_aliases(groups):
+    require(isinstance(groups, dict), "destination groups")
+    aliases = list(groups)
     check_aliases(aliases)
-    return version, aliases
+    require(all(matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", group) for group in groups.values())
+            and len(set(groups.values())) == len(aliases), "group bindings")
+    return aliases
+
+
+def route_settings(groups=None):
+    """Use generated public references for readback/Edge and the private map for installs."""
+    revision = compatible_env("ROUTING_REVISION", "DIRECT_CONFIGURATION_VERSION")
+    public = os.getenv("ROUTING_REFERENCES")
+    legacy = os.getenv("DIRECT_DESTINATION_ALIASES")
+    aliases = None
+    if public:
+        references = json.loads(public, object_pairs_hook=unique)
+        require(isinstance(references, dict) and set(references) == {"routingRevision", "destinationAliases"},
+                "Unexpected routing references.")
+        require(not revision or revision == references["routingRevision"], "Mismatched routing revision.")
+        revision = references["routingRevision"]
+        aliases = references["destinationAliases"]
+        check_aliases(aliases)
+    if legacy:
+        old_aliases = json.loads(legacy)
+        check_aliases(old_aliases)
+        require(aliases is None or aliases == old_aliases, "Mismatched destination references.")
+        aliases = old_aliases
+    if groups is not None:
+        keys = group_aliases(groups)
+        require(aliases is None or set(aliases) == set(keys), "Mismatched destination keys.")
+        # Preserve existing secret-index ordering where approved references exist.
+        aliases = keys if aliases is None else aliases
+    check_aliases(aliases)
+    return check_revision(revision), aliases
+
+
+def public_references(stream):
+    """Derive operator-safe references without emitting any group addresses."""
+    raw = stream.read(65537)
+    require(0 < len(raw) <= 65536, "input size")
+    revision = compatible_env("ROUTING_REVISION", "DIRECT_CONFIGURATION_VERSION")
+    names = group_aliases(json.loads(raw.decode("utf-8"), object_pairs_hook=unique))
+    return {"routingRevision": check_revision(revision), "destinationAliases": names}
 
 
 def check(parameters, *, mode, image, version, unbound_prod=False):
@@ -120,6 +173,9 @@ def read(stream):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["routing-references"]:
+            print(json.dumps(public_references(sys.stdin.buffer), separators=(",", ":")))
+            sys.exit(0)
         _, mode, image, version = sys.argv
         check(read(sys.stdin.buffer), mode=mode, image=image, version=version)
     except Exception:

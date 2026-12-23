@@ -212,7 +212,7 @@ public sealed partial class PagePollingTests
             Assert.AreEqual(lurk ? "fixture-lurk" : "fixture-scrape", request.Headers.GetValues("x-api-key").Single());
             Assert.AreEqual("/v1/facebook/profile/posts?pageId=125", address.PathAndQuery);
             var author = new { id = "125" };
-            long time = Selection.StartUtc.ToUnixTimeSeconds();
+            long time = Selection.WatchStartUtc.ToUnixTimeSeconds();
             const string oldLink = "https://www.facebook.com/125/posts/991";
             const string oldPhoto = "https://photos.fbcdn.net/old";
             object[] posts = lurk
@@ -222,7 +222,7 @@ public sealed partial class PagePollingTests
                     new { author, post_id = "991", created_at = time, url = "https://www.facebook.com/a/posts/pfbidSameStory",
                         text = "existing entry", media = new[] { new { type = "image", image_url = oldPhoto } } }
                 ]
-                : [new { author, id = "991", parent_publication_time = Selection.StartUtc, url = oldLink, text = "existing entry", image = oldPhoto }];
+                : [new { author, id = "991", parent_publication_time = Selection.WatchStartUtc, url = oldLink, text = "existing entry", image = oldPhoto }];
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(new { success = true, posts })
@@ -252,6 +252,32 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
+    public async Task WatchStartUtcConfigKeepsTheTaggedRouteAndPublicationIdentity()
+    {
+        var settings = Settings();
+        string value = settings[Watch + "Sources:page:StartUtc"]!;
+        settings.Remove(Watch + "Sources:page:StartUtc");
+        settings[Watch + "Sources:page:WatchStartUtc"] = value;
+        settings["Intelliman:RoutingRevision"] = settings["Intelliman:ConfigurationVersion"];
+        settings.Remove("Intelliman:ConfigurationVersion");
+        settings.Remove("Intelliman:Routes:FacebookPage:pages:Destinations:0");
+        settings["Intelliman:Routes:FacebookPage:pages:NextHop:Kind"] = "Destination";
+        settings["Intelliman:Routes:FacebookPage:pages:NextHop:Destinations:0"] = "no-send";
+        using Provider source = new();
+        using DirectHostTests.TableTransport tables = new();
+        MemoryFiles files = new();
+        Sink sink = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Create(factory, source, tables, files, sink, background: true);
+        using HttpClient client = app.CreateClient();
+        await sink.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        var command = sink.Messages.Single();
+        Assert.AreEqual("pages", command.RouteId);
+        Assert.AreEqual("v1", command.ConfigurationVersion);
+        Assert.AreEqual(Selection.WatchStartUtc, command.Post.CreatedAt);
+    }
+
+    [TestMethod]
     public async Task FreshPollFollowsEmptyFilteredBatchAndSuppressesRepeatedPhotos()
     {
         using Provider source = new();
@@ -273,7 +299,7 @@ public sealed partial class PagePollingTests
         Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
         Assert.AreEqual("caption 🌿", command.Post.Text);
         Assert.AreEqual(Selection.Source, command.Post.Source);
-        Assert.AreEqual(Selection.StartUtc, command.Post.CreatedAt);
+        Assert.AreEqual(Selection.WatchStartUtc, command.Post.CreatedAt);
         Assert.HasCount(2, command.Post.Media);
         Assert.DoesNotContain("fbcdn.net", JsonSerializer.Serialize(command));
         Assert.DoesNotContain("synthetic", JsonSerializer.Serialize(command));
@@ -338,7 +364,7 @@ public sealed partial class PagePollingTests
         Assert.AreEqual(2, files.Count);
         Assert.AreEqual(1, tables.Count, "The trial must not advance the timeline checkpoint.");
 
-        PageSelection selection = new("page", "125", Page, Selection.StartUtc, "album");
+        PageSelection selection = new("page", "125", Page, Selection.WatchStartUtc, "album");
         await using var scope = app.Services.CreateAsyncScope();
         var repeat = await scope.ServiceProvider.GetRequiredService<PagePoller>().PollAsync(selection, 3, default);
         Assert.AreEqual(1, repeat.Known);
@@ -378,7 +404,7 @@ public sealed partial class PagePollingTests
         }
 
         PageSelection selection = new("page", failure == "wrong-page" ? "999" : "125", Page,
-            failure == "changed-time" ? Selection.StartUtc.AddSeconds(1) : Selection.StartUtc,
+            failure == "changed-time" ? Selection.WatchStartUtc.AddSeconds(1) : Selection.WatchStartUtc,
             failure == "missing" ? "unlisted" : failure == "no-photo" ? "preview" : "album");
         await Assert.ThrowsAsync<InvalidDataException>(() => poller.PollAsync(selection,
             failure == "out-of-budget" ? 1 : 2, default));
@@ -445,7 +471,7 @@ public sealed partial class PagePollingTests
         await using ScaffoldServerFactory factory = new("Staging", Settings());
         await using var app = Create(factory, source, tables, files, sink);
         PagePoller poller = app.Services.GetRequiredService<PagePoller>();
-        PageSelection page = failure == "source" ? new("page", "999", Page, Selection.StartUtc) : Selection;
+        PageSelection page = failure == "source" ? new("page", "999", Page, Selection.WatchStartUtc) : Selection;
         if (failure == "source")
         {
             var liveReader = app.Services.GetRequiredService<IFacebookPageReader>();
@@ -582,9 +608,9 @@ public sealed partial class PagePollingTests
     [TestMethod]
     public void RejectUnpinnedSourceOrMissingBoundary()
     {
-        Assert.Throws<ArgumentException>(() => new PageSelection("page", "unknown", Page, Selection.StartUtc));
+        Assert.Throws<ArgumentException>(() => new PageSelection("page", "unknown", Page, Selection.WatchStartUtc));
         Assert.Throws<ArgumentException>(() => new PageSelection("page", "125", Page, default));
-        Assert.AreEqual("125", new PageSelection("page", "125", null, Selection.StartUtc).Address);
+        Assert.AreEqual("125", new PageSelection("page", "125", null, Selection.WatchStartUtc).Address);
     }
 
     // The real reader is selected only by the protected manual TEST job. Synthetic CI
@@ -1031,10 +1057,10 @@ public sealed partial class PagePollingTests
         FacebookPublication Copy(string id, int count) => new(id, album.PublishedAt, Page, "caption 🌿",
             album.Photos.Take(count).ToArray(), false);
         var six = Enumerable.Range(1, 6).Select(i => Copy($"album{i}", 2)).ToArray();
-        Assert.HasCount(6, CheckSample([.. six, Copy("album1", 2)], Selection.StartUtc));
-        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([.. six, Copy("extra", 1)], Selection.StartUtc));
-        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([.. six, Copy("album1", 1)], Selection.StartUtc));
-        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([Copy("album1", 1), .. six], Selection.StartUtc));
+        Assert.HasCount(6, CheckSample([.. six, Copy("album1", 2)], Selection.WatchStartUtc));
+        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([.. six, Copy("extra", 1)], Selection.WatchStartUtc));
+        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([.. six, Copy("album1", 1)], Selection.WatchStartUtc));
+        Assert.ThrowsExactly<AssertFailedException>(() => CheckSample([Copy("album1", 1), .. six], Selection.WatchStartUtc));
         Assert.AreEqual(0, provider.Photos);
     }
 
@@ -1046,7 +1072,7 @@ public sealed partial class PagePollingTests
         var reader = host.GetRequiredService<IFacebookPageReader>();
         var first = await reader.ReadAsync(Page).LastAsync();
         var repeat = await reader.ReadAsync(Page).LastAsync();
-        var sample = new Sample(reader, CheckSample(first.Posts.Concat(repeat.Posts), Selection.StartUtc));
+        var sample = new Sample(reader, CheckSample(first.Posts.Concat(repeat.Posts), Selection.WatchStartUtc));
         using DirectHostTests.TableTransport table = new();
         MemoryFiles files = new();
         using Sidecar sidecar = new();
@@ -1100,9 +1126,9 @@ public sealed partial class PagePollingTests
         Sink sink = new();
         await using ScaffoldServerFactory factory = new("Staging", Settings());
         await using var app = Create(factory, source, tables, files, sink);
-        FacebookPublication video = new("video", Selection.StartUtc, Page, "", [], true);
-        FacebookPublication old = new("old", Selection.StartUtc.AddSeconds(-1), Page, "past", [], false);
-        FacebookPublication current = new("new", Selection.StartUtc.AddHours(1), Page, "current", [], false);
+        FacebookPublication video = new("video", Selection.WatchStartUtc, Page, "", [], true);
+        FacebookPublication old = new("old", Selection.WatchStartUtc.AddSeconds(-1), Page, "past", [], false);
+        FacebookPublication current = new("new", Selection.WatchStartUtc.AddHours(1), Page, "current", [], false);
         PagePoller Poller(params FacebookPublication[] posts)
             => new(new Timeline(posts), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
                 app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
