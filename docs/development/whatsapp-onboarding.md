@@ -60,13 +60,14 @@ legacy session lifecycles are unchanged.
   Never use existing Reader/Dispatcher auth mounts or copy sessions. Linking the
   same underlying account in both roles is supported by separate devices and
   storage, not by sharing one login.
-- **Not delivered by this checkpoint:** installing the operator in TEST,
-
-  integrating existing linked legacy slots into the catalog, or replacing the
-  explicitly reviewed private sender allowlist at activation. Existing plain
-  aliases and v1 messages stay unchanged. Scoped references are v2 messages,
-  so an old binary rejects them rather than silently sending to another account.
-  Tests use fictional accounts, groups and media.
+- The [actual TEST acceptance](https://github.com/niobium-nz/intelliman/issues/171#issuecomment-8011832161)
+  established a saved link, cold restart, group-alias save/readback and route
+  reference. The optional individual pause still requires live verification
+  ([#173](https://github.com/niobium-nz/intelliman/issues/173)). The PROD model
+  below is separate, and replacing the reviewed private sender allowlist at
+  activation is not yet delivered. Existing plain aliases and v1 messages
+  stay unchanged. Scoped references are v2 messages, so an old binary rejects
+  them rather than silently sending to another account.
 
 ## Private TEST Sender bring-up without image publication
 
@@ -99,6 +100,39 @@ setup. The local proxy closes when the command exits; it forwards only the
 onboarding page and its authenticated API through the existing Azure console.
 It cannot access any other application or send a message. Do not scan a QR,
 wake an old account, or enable delivery to verify the app started.
+
+## Prepare the private PROD Sender operator (offline model)
+
+[PROD catalog](../../src/Intelliman.AppHost/OnboardingCatalogProd.bicep)
+creates only the chosen role's table and table-scoped data grant on the existing
+`intellimanstdprod` account. [PROD host](../../src/Intelliman.AppHost/OnboardingHostProd.bicep)
+creates a dedicated `onboarding-sender-prod` share and mount in the existing
+`intellimansendprod` account and an operator-only Container App. The default is
+zero replicas, no ingress, Dapr or queue scaling rule. Neither template modifies
+or starts the existing `intelliman-sender-prod` Dispatcher. Both are models,
+not evidence of installation. The operator is distinct from the live worker.
+
+Unlike the private TEST source-build host, PROD uses a checked, published
+Server image selected by the exact immutable `serverDigest` (64 hex digits,
+without `sha256:`) and the same pinned WAHA backend. Use a fresh independent
+operator/runtime key pair supplied through a protected parameter file.
+Do not use the old standby image to test this feature. After the separate
+PROD owner deployment/verification and an explicitly opened private operator
+replica, run on your own machine with the authorized Azure CLI session:
+
+```sh
+python3 -B scripts/direct/onboarding_test_proxy.py --environment PROD --subscription "$PROD_SUBSCRIPTION_ID"
+```
+
+The script requires an explicit subscription and targets the fixed PROD host
+and image location; the legacy TEST sender bridge is excluded. Verify the page
+header says `PROD / Sender`. The same UI actions above apply. Closing the proxy
+closes the private browser connection, not the app. Return the isolated app to
+stopped standby and verify zero before transferring ownership or changing the
+image. The group alias is an inert catalog binding: the current live Dispatcher
+still uses its separately reviewed sender session and receiving-group map.
+Do not copy session files between mounts or start competing owners. The
+catalog-to-worker selection and launch path remains separate #17/#18 work.
 
 ## Verify before moving past onboarding
 

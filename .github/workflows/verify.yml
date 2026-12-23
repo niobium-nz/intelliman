@@ -97,6 +97,30 @@ jobs:
                 and ([.properties.template.containers[].name] | sort) == ["onboarding-waha","operator"]] == [true])
             and ([.resources[] | select(.type == "Microsoft.App/managedEnvironments/storages")
               | .properties.azureFile.accountName == "intellimanpocfilestest"] == [true])' "$root/onboarding-host-test.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/OnboardingCatalogProd.bicep --stdout --no-restore > "$root/onboarding-prod-catalog.json"
+          jq -e '([.resources[] | .type] | sort)
+            == (["Microsoft.Authorization/roleAssignments","Microsoft.Storage/storageAccounts/tableServices/tables"] | sort)
+            and (.parameters.workload.allowedValues | sort) == ["reader", "sender"]
+            and ((.variables | tostring) | contains("intelliman-edge-storage-prod-identity") and contains("intelliman-dispatcher-prod-identity"))
+            and (tostring | contains("intellimanstdprod") and (contains("intellimanstdtest") | not))' "$root/onboarding-prod-catalog.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/OnboardingHostProd.bicep --stdout --no-restore > "$root/onboarding-prod-host.json"
+          jq -e '
+            ([.resources[] | .type] | sort) == (["Microsoft.App/containerApps",
+              "Microsoft.App/managedEnvironments/storages","Microsoft.Storage/storageAccounts/fileServices/shares"] | sort)
+            and .parameters.openOperator.defaultValue == false
+            and ([.parameters.operatorKey.type,.parameters.runtimeKey.type] == ["securestring","securestring"])
+            and .parameters.serverDigest.minLength == 64 and .parameters.serverDigest.maxLength == 64
+            and ([.resources[] | select(.type == "Microsoft.App/containerApps")
+              | .name == "intelliman-onboarding-prod" and .properties.configuration.ingress == null
+                and .properties.configuration.dapr == null and .properties.template.scale.maxReplicas == 1
+                and .properties.template.scale.rules == []
+                and ([.properties.template.containers[].name] | sort) == ["onboarding-waha","operator"]
+                and ([.properties.template.containers[] | select(.name == "operator") | .env[]
+                     | select(.name == "Intelliman__Environment") | .value] == ["PROD"])] == [true])
+            and ([.resources[] | select(.type == "Microsoft.App/managedEnvironments/storages")
+              | .properties.azureFile.accountName == "intellimansendprod"] == [true])
+            and (tostring | contains("onboarding-sender-prod") and (contains("intellimanstdtest") | not)
+              and (contains("intellimanpocfilestest") | not) and (contains("intelliman-sender-prod") | not))' "$root/onboarding-prod-host.json" >/dev/null
           bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \

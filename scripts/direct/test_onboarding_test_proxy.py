@@ -43,6 +43,21 @@ class PrivateProxyTests(unittest.TestCase):
         self.assertEqual(argv[-2:], ["--command", "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"])
         self.assertNotIn("bash", argv[-1])
 
+    def test_prod_requires_explicit_subscription_and_excludes_test_or_legacy_target(self):
+        fixture = "01234567-89ab-cdef-0123-456789abcdef"
+        with self.assertRaises(ValueError):
+            local.console_args(environment="PROD")
+        with self.assertRaises(ValueError):
+            local.console_args(legacy=True, environment="PROD", subscription=fixture)
+        with self.assertRaises(ValueError):
+            local.console_args(environment="PROD", subscription="test")
+        args = local.console_args(environment="PROD", subscription=fixture)
+        self.assertEqual(args[args.index("--resource-group") + 1], "rg-intelliman-prod")
+        self.assertEqual(args[args.index("--name") + 1], "intelliman-onboarding-prod")
+        self.assertEqual(args[args.index("--subscription") + 1], fixture)
+        self.assertEqual(args[-2:], ["--command", "dotnet /app/Intelliman.Server.dll --onboarding-console-bridge"])
+        self.assertNotIn("test", " ".join(args))
+
     def test_private_proxy_preserves_auth_and_no_store(self):
         alias = local.BASE + "/api/accounts/reader/groups"
         headers = {

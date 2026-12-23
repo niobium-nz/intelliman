@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Intelliman.Server.Onboarding;
 
-// TEST operator console over an authenticated Azure exec session. This is not
+// Environment-bound private operator console over an authenticated Azure exec session. This is not
 // a general tunnel: no service, account lifecycle, or request outside this UI.
 internal sealed partial class OnboardingConsoleBridge(HttpClient client, string? owningOperatorKey = null)
 {
@@ -23,11 +23,7 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client, string?
         string? legacyEnabled = Environment.GetEnvironmentVariable("Intelliman__WhatsApp__LegacyCatalog__Enabled");
         string? dispatch = Environment.GetEnvironmentVariable("Intelliman__Dispatch__Enabled");
         string? oldKey = legacy ? Environment.GetEnvironmentVariable("WHATSAPP_SENDER_OPERATOR_KEY") : null;
-        if (!string.Equals(environment, "TEST", StringComparison.OrdinalIgnoreCase) || role != "Dispatcher"
-            || (legacy ? !bool.TryParse(legacyEnabled, out bool catalogActive) || !catalogActive
-                    || !bool.TryParse(dispatch, out bool consuming) || consuming
-                    || oldKey is null || !Intelliman.Server.Direct.SessionOperator.IsSecret(oldKey)
-                : !bool.TryParse(enabled, out bool active) || !active))
+        if (!ValidProfile(environment, role, enabled, legacyEnabled, dispatch, legacy, oldKey))
         {
             return 2;
         }
@@ -74,6 +70,27 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client, string?
         }
 
         return 0;
+    }
+
+    internal static bool ValidProfile(string? environment, string? role, string? enabled,
+        string? legacyEnabled, string? dispatch, bool legacy, string? oldKey)
+    {
+        bool test = string.Equals(environment, "TEST", StringComparison.OrdinalIgnoreCase);
+        bool prod = string.Equals(environment, "PROD", StringComparison.OrdinalIgnoreCase);
+        if ((!test && !prod) || role != "Dispatcher")
+        {
+            return false;
+        }
+
+        if (legacy)
+        {
+            return test && bool.TryParse(legacyEnabled, out bool catalogActive) && catalogActive
+                && bool.TryParse(dispatch, out bool consuming) && !consuming && oldKey is not null
+                && Intelliman.Server.Direct.SessionOperator.IsSecret(oldKey);
+        }
+
+        return bool.TryParse(enabled, out bool active) && active
+            && (dispatch is null || bool.TryParse(dispatch, out bool queue) && !queue);
     }
 
     internal async Task<BridgeResponse> ForwardAsync(string line, CancellationToken token)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private loopback browser connection to the TEST operator, over Azure exec."""
+"""Private loopback browser connection to an explicitly selected TEST or PROD operator over Azure exec."""
 import argparse
 import base64
 import json
@@ -29,19 +29,31 @@ TYPES = {"text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript
          "application/problem+json; charset=utf-8"}
 
 
-def console_args(legacy=False):
+def console_args(legacy=False, environment="TEST", subscription=None):
+    if environment not in ("TEST", "PROD") or legacy and environment != "TEST":
+        raise ValueError("Invalid private operator scope")
+    if subscription is not None and not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", subscription):
+        raise ValueError("Invalid subscription ID")
+    if environment == "PROD" and subscription is None:
+        raise ValueError("PROD requires the explicit target subscription")
+    stage = environment.lower()
+    result = ["az", "containerapp", "exec", "--resource-group", f"rg-intelliman-{stage}",
+              "--name", "intelliman-sender-test" if legacy else f"intelliman-onboarding-{stage}",
+              "--container", "dispatcher" if legacy else "operator", "--only-show-errors"]
+    if subscription is not None:
+        result += ["--subscription", subscription]
+    # Azure exec splits argv; do not wrap the fixed command in shell quotes.
     if legacy:
-        return ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
-                "--name", "intelliman-sender-test", "--container", "dispatcher", "--only-show-errors",
-                "--command", "dotnet /app/Intelliman.Server.dll --onboarding-legacy-console-bridge"]
-    # Azure exec splits argv; don't wrap the transport in a quoted shell command.
-    return ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
-            "--name", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
-            "--command", "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"]
+        command = "dotnet /app/Intelliman.Server.dll --onboarding-legacy-console-bridge"
+    elif environment == "TEST":
+        command = "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"
+    else:
+        command = "dotnet /app/Intelliman.Server.dll --onboarding-console-bridge"
+    return result + ["--command", command]
 
 
 class Console:
-    def __init__(self, legacy=False):
+    def __init__(self, legacy=False, environment="TEST", subscription=None):
         self.lock = threading.Lock()
         self.buffer = bytearray()
         self.fd, slave = pty.openpty()
@@ -49,7 +61,7 @@ class Console:
         self.process = None
         try:
             # This executable and all remote identifiers are fixed. Console data never becomes shell arguments.
-            self.process = subprocess.Popen(console_args(legacy), stdin=slave, stdout=slave, stderr=slave)
+            self.process = subprocess.Popen(console_args(legacy, environment, subscription), stdin=slave, stdout=slave, stderr=slave)
         except BaseException:
             os.close(self.fd)
             raise
@@ -86,7 +98,7 @@ class Console:
             if not chunk:
                 break
             self.buffer.extend(chunk)
-        raise TimeoutError("The private TEST console did not return its expected frame.")
+        raise TimeoutError("The private operator console did not return its expected frame.")
 
     def wait_ready(self):
         self.wait_frame(lambda line: True if line == READY else None, 40)
@@ -117,7 +129,7 @@ class Console:
             while data:
                 sent = os.write(self.fd, data)
                 if sent <= 0:
-                    raise OSError("Private TEST console pipe is closed")
+                    raise OSError("Private operator console pipe is closed")
                 data = data[sent:]
             return self.wait_frame(parse, 34)
 
@@ -235,19 +247,27 @@ class LegacyConsole:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="Local loopback port; 0 chooses a free port.")
+    parser.add_argument("--environment", choices=("TEST", "PROD"), default="TEST")
+    parser.add_argument("--subscription", help="Explicit Azure subscription UUID; required for PROD.")
     parser.add_argument("--with-existing-sender", action="store_true",
                         help="Allow private group edits through the already active original TEST operator.")
     options = parser.parse_args()
     if not 0 <= options.port <= 65535:
         parser.error("port must be 0 through 65535")
-    console = Console()
+    if options.with_existing_sender and (options.environment != "TEST" or options.subscription is not None):
+        parser.error("The historical TEST sender bridge uses the existing TEST-only CLI target.")
+    try:
+        console_args(environment=options.environment, subscription=options.subscription)
+    except ValueError as error:
+        parser.error(str(error))
+    console = Console(environment=options.environment, subscription=options.subscription)
     old = LegacyConsole() if options.with_existing_sender else None
     try:
         console.wait_ready()
         with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
             server.console = console
             server.legacy = old
-            print(f"Private TEST operator: http://127.0.0.1:{server.server_port}{BASE}", flush=True)
+            print(f"Private {options.environment} operator: http://127.0.0.1:{server.server_port}{BASE}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

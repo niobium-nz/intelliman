@@ -14,6 +14,22 @@ public sealed class OnboardingConsoleBridgeTests
     private readonly string key = "Bearer " + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 
     [TestMethod]
+    [DataRow("TEST", "Dispatcher", "true", null, false, true)]
+    [DataRow("PROD", "Dispatcher", "true", null, false, true)]
+    [DataRow("PROD", "Dispatcher", "true", "true", false, false)]
+    [DataRow("PROD", "Dispatcher", "false", "false", false, false)]
+    [DataRow("LOCAL", "Dispatcher", "true", "false", false, false)]
+    [DataRow("PROD", "Edge", "true", "false", false, false)]
+    [DataRow("TEST", "Dispatcher", null, "false", true, true)]
+    [DataRow("PROD", "Dispatcher", null, "false", true, false)]
+    public void ConsoleOnlyAcceptsTheSelectedPrivateRole(string environment, string role,
+        string? enabled, string? dispatch, bool legacy, bool expected)
+    {
+        Assert.AreEqual(expected, OnboardingConsoleBridge.ValidProfile(environment, role, enabled, "true",
+            dispatch, legacy, key[7..]));
+    }
+
+    [TestMethod]
     public async Task PassesOnlyTheOperatorApiAndCorrelatesThePrivateQr()
     {
         byte[] image = [137, 80, 78, 71, 13, 10, 26, 10, 44];
