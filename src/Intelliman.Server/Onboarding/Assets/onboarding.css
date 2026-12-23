@@ -27,6 +27,7 @@ p { color: var(--muted); margin: .65rem 0 1rem; }
 label { font-weight: 650; margin: .45rem 0 .2rem; }
 input, select, textarea, button { font: inherit; padding: .55rem .75rem; min-height: 2.75rem; border-radius: .5rem; border: 1px solid var(--line); }
 input, select, textarea { color: var(--ink); background: white; min-width: 0; width: 100%; }
+input.binding-choice { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; padding: 0; flex: none; }
 .actions input { flex: 1 1 11rem; }
 button { background: var(--accent); color: white; border-color: var(--accent); cursor: pointer; font-weight: 650; }
 button:hover { background: var(--accent-hover); }

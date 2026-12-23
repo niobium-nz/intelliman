@@ -88,6 +88,39 @@ public sealed class WhatsAppOnboardingTests
     }
 
     [TestMethod]
+    public async Task ExplicitSenderExportContainsOnlySelectedAliasesFromTheSameVerifiedAccount()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        WhatsAppOnboarding ui = new(store, runtime);
+        string first = await LinkAsync(ui, runtime, "first");
+        string second = await LinkAsync(ui, runtime, "second");
+        runtime.Groups[first] = [Group("101", "News"), Group("102", "Sports")];
+        runtime.Groups[second] = [Group("201", "Other account")];
+        foreach (GroupChoice choice in (await ui.GroupsAsync("first", Token)).Available)
+        {
+            await ui.AddGroupAsync("first", choice.Name, choice.Choice, Token);
+        }
+        await ui.AddGroupAsync("second", "news", (await ui.GroupsAsync("second", Token)).Available.Single().Choice, Token);
+
+        SenderBindingExport export = await ui.ExportSenderBindingsAsync("first", "NEWS", Token);
+        Assert.AreEqual("first", export.AccountAlias);
+        Assert.AreEqual(first, export.Slot);
+        Assert.AreEqual(64, export.AccountFingerprint.Length);
+        Assert.AreEqual("101", export.DestinationGroups.Single().Value);
+        CollectionAssert.AreEquivalent(new[] { "news", "sports" },
+            (await ui.ExportSenderBindingsAsync("first", "news,sports", Token)).DestinationGroups.Keys.ToArray());
+        Assert.AreEqual("201", (await ui.ExportSenderBindingsAsync("second", "news", Token)).DestinationGroups["news"]);
+        await RejectedAsync(OnboardingProblem.Invalid, () => ui.ExportSenderBindingsAsync("first", "news,NEWS", Token));
+        await RejectedAsync(OnboardingProblem.Missing, () => ui.ExportSenderBindingsAsync("second", "sports", Token));
+        runtime.Groups[first] = [Group("102", "Sports")];
+        await RejectedAsync(OnboardingProblem.Conflict, () => ui.ExportSenderBindingsAsync("first", "news,sports", Token));
+        runtime.Accounts[first] = new(RuntimeState.Working, "changed-account");
+        await RejectedAsync(OnboardingProblem.Unavailable, () => ui.ExportSenderBindingsAsync("first", "sports", Token));
+        Assert.AreEqual(2, runtime.NewStarts);
+    }
+
+    [TestMethod]
     public async Task ChangedGroupAccessIsNeverSelectableOrRebound()
     {
         Store store = new();

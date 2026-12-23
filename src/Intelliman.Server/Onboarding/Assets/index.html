@@ -102,6 +102,10 @@
             <textarea id="reference" rows="4" readonly spellcheck="false"></textarea>
           </div>
           <button type="button" id="load-groups">Check groups</button>
+          <section id="export-panel" hidden>
+            <p class="field-help">Select the verified aliases you want in this sender's private deployment file. Export does not publish or start a route.</p>
+            <button type="button" id="export-bindings" class="quiet">Export selected sender bindings</button>
+          </section>
           <form id="add-group" class="stack" hidden>
             <h3>Add a receiving group</h3>
             <label for="group-choice">Available group</label>

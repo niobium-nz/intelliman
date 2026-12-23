@@ -20,6 +20,9 @@ internal sealed record AccountView(string Alias, string Status);
 internal sealed record GroupView(string Alias, string Name, bool Selectable);
 internal sealed record GroupChoice(string Choice, string Name, int MemberCount, long? CreatedAt);
 internal sealed record GroupInventory(GroupView[] Saved, GroupChoice[] Available);
+// Explicit owner export only: private deployment binding, never an active route.
+internal sealed record SenderBindingExport(string AccountAlias, string Slot, string AccountFingerprint,
+    Dictionary<string, string> DestinationGroups);
 
 // A store instance is bound to exactly one environment and runtime role.
 internal interface IOnboardingStore
@@ -330,6 +333,43 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             }
 
             return saved;
+        }, token);
+
+    internal Task<SenderBindingExport> ExportSenderBindingsAsync(string alias, string aliases, CancellationToken token)
+        => SerializedAsync(async () =>
+        {
+            string[] requested = aliases.Split(',').Select(RequireAlias).ToArray();
+            if (requested.Length == 0 || requested.Distinct(StringComparer.Ordinal).Count() != requested.Length)
+            {
+                throw new OnboardingException(OnboardingProblem.Invalid);
+            }
+
+            AccountBinding account = await RequireAccountAsync(alias, token);
+            IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
+            Dictionary<string, string> selected = new(StringComparer.Ordinal);
+            foreach (string name in requested)
+            {
+                GroupBinding? binding = saved.SingleOrDefault(s => s.Alias == name && s.AccountAlias == account.Alias);
+                if (binding is null)
+                {
+                    throw new OnboardingException(OnboardingProblem.Missing);
+                }
+
+                if (selected.ContainsValue(binding.Address))
+                {
+                    throw new OnboardingException(OnboardingProblem.Conflict);
+                }
+                selected.Add(name, binding.Address);
+            }
+
+            IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token);
+            if (selected.Values.Any(address => !current.Any(g => g.Address == address)))
+            {
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            string fingerprint = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(account.Identity!)));
+            return new SenderBindingExport(account.Alias, account.Slot, fingerprint, selected);
         }, token);
 
     private async Task<AccountBinding> RequireAccountAsync(string alias, CancellationToken token)

@@ -29,7 +29,12 @@ reach it. Do not expose it as public Container Apps ingress.
    another account can reuse the group alias. If membership or posting access
    changes, the old alias stays listed but cannot be selected as verified.
    **Show route reference** rechecks one binding and returns only the
-   `AccountAlias` and `GroupAlias` for the Destination next-hop array. The
+   `AccountAlias` and `GroupAlias` for the Destination next-hop array.
+   After Check groups, select the verified aliases and choose **Export selected
+   sender bindings**. The private JSON contains its environment, selected account alias,
+   saved provider slot, identity fingerprint and selected receiving map. It is
+   an explicit private deployment input, not a live route. Keep the file out
+   of source and logs, and use only in the matching environment. The
    current Dispatcher is still one sender per route; don't combine accounts in
    one fanout or run competing consumers in an attempt to do it.
 4. **Pause this account** stops the selected runtime without logging out, while

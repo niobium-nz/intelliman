@@ -54,6 +54,9 @@ public sealed class OnboardingConsoleBridgeTests
             CancellationToken.None);
         Assert.AreEqual("onboarding", handler.Operation);
         Assert.AreEqual("{}", handler.Body);
+        _ = await bridge.ForwardAsync(Frame("POST", Base + "/api/accounts/private/groups/export", key,
+            """{"aliases":"news"}"""), CancellationToken.None);
+        Assert.AreEqual(Base + "/api/accounts/private/groups/export", handler.Path);
     }
 
     [TestMethod]

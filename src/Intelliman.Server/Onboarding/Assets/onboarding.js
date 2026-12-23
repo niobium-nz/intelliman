@@ -7,7 +7,7 @@
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
     Missing: 'Not started', AccountChanged: 'Different account'
   };
-  let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null;
+  let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null, senderScope = false, scopeEnvironment = null;
   const panel = () => by('workspace');
   const selectedAccount = () => accounts.find(account => account.alias === selected);
   const path = (alias, suffix) => '/accounts/' + encodeURIComponent(alias) + suffix;
@@ -138,6 +138,7 @@
     clearQr();
     by('pairing-status').textContent = '';
     by('saved').replaceChildren();
+    by('export-panel').hidden = true;
     clearReference();
     by('group-empty').textContent = 'No aliases have been loaded. Check groups to see settings and current WhatsApp access.';
     by('group-empty').hidden = false;
@@ -252,6 +253,8 @@
     by('account-empty').textContent = snapshot.legacyAccounts?.length
       ? 'There are no links managed by this console yet.' : 'No accounts are linked yet.';
     by('scope').textContent = snapshot.environment + ' · ' + snapshot.role;
+    senderScope = snapshot.role === 'Sender';
+    scopeEnvironment = snapshot.environment;
     const next = options.alias ?? selected;
     setSelected(accounts.some(account => account.alias === next) ? next : null);
     if (selectedAccount()?.status === 'Pending' && options.check !== false && await checkLink()) scheduleCheck();
@@ -304,6 +307,7 @@
     clearReference();
     const saved = by('saved');
     saved.replaceChildren();
+    by('export-panel').hidden = !senderScope || !groups.some(group => group.selectable);
     for (const group of groups) {
       const item = document.createElement('li');
       const alias = document.createElement('strong');
@@ -315,6 +319,14 @@
       label.append(alias, document.createElement('br'), status);
       item.append(label);
       if (group.selectable) {
+        if (senderScope) {
+          const choice = document.createElement('input');
+          choice.type = 'checkbox';
+          choice.className = 'binding-choice';
+          choice.value = group.alias;
+          choice.setAttribute('aria-label', 'Export ' + group.alias);
+          item.append(choice);
+        }
         const reference = document.createElement('button');
         reference.type = 'button';
         reference.className = 'quiet';
@@ -455,6 +467,23 @@
     await loadSaved();
     alert('Account paused. Its saved link was kept.');
   }));
+  by('export-bindings').addEventListener('click', () => void run(async () => {
+    const aliases = Array.from(by('saved').querySelectorAll('.binding-choice:checked'), box => box.value);
+    if (!senderScope || aliases.length === 0) throw new Error('Select at least one verified receiving alias.');
+    const value = await request(path(selected, '/groups/export'), {body: {aliases: aliases.join(',')}});
+    if (value.environment !== scopeEnvironment || value.accountAlias !== selected || !value.destinationGroups ||
+        Object.keys(value.destinationGroups).length !== aliases.length ||
+        !aliases.every(alias => Object.hasOwn(value.destinationGroups, alias))) {
+      throw new Error('The exported account or alias selection did not match.');
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], {type: 'application/json'}));
+    const file = document.createElement('a');
+    file.href = url;
+    file.download = 'intelliman-private-sender-bindings.json';
+    file.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    alert('Exported private bindings for the selected aliases. No route was started. Keep the file private.');
+  }));
   by('load-groups').addEventListener('click', () => void run(displayGroups));
   by('add-group').addEventListener('submit', event => {
     event.preventDefault();
@@ -487,6 +516,8 @@
     if (busy) return;
     key = '';
     accounts = [];
+    senderScope = false;
+    scopeEnvironment = null;
     legacyView([]);
     setSelected(null);
     panel().hidden = true;
@@ -500,6 +531,8 @@
     clearQr();
     key = '';
     accounts = [];
+    senderScope = false;
+    scopeEnvironment = null;
     selected = null;
     legacySelected = null;
   });

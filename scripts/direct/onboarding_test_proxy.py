@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 BASE = "/operator/whatsapp/onboarding"
 ALIAS = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 ALLOWED = re.compile(BASE + rf"(?:/(?:style\.css|app\.js|api/accounts(?:/{ALIAS}/"
-                     rf"(?:qr|status|refresh|cancel|pause|groups(?:/check|/{ALIAS}/reference)?))?))?")
+                     rf"(?:qr|status|refresh|cancel|pause|groups(?:/check|/export|/{ALIAS}/reference)?))?))?")
 LEGACY = re.compile(BASE + r"/api/legacy/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/groups")
 READY = b"INTELLIMAN_171_BRIDGE_READY"
 PREFIX = b"I171 "

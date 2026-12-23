@@ -152,6 +152,19 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 GroupBinding group = await Ui(http).ResolveAsync(alias, groupAlias, token);
                 return Results.Json(new { group.AccountAlias, GroupAlias = group.Alias });
             }, token));
+        if (role == "Sender")
+        {
+            // Only the operator's explicit export includes selected private addresses.
+            // Lists, saved aliases and route references remain logical-only.
+            app.MapPost(Api + "/accounts/{alias}/groups/export", (HttpContext http, string alias, CancellationToken token) =>
+                InvokeAsync(http, async () =>
+                {
+                    Dictionary<string, string> body = await BodyAsync(http.Request, ["aliases"], token, maximumValueLength: 1024);
+                    SenderBindingExport binding = await Ui(http).ExportSenderBindingsAsync(alias, body["aliases"], token);
+                    return Results.Json(new { environment, binding.AccountAlias, binding.Slot,
+                        binding.AccountFingerprint, binding.DestinationGroups });
+                }, token));
+        }
         app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
@@ -220,7 +233,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         _ => 503
     });
 
-    internal static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token)
+    internal static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token, int maximumValueLength = 128)
     {
         if (!request.HasJsonContentType() || request.ContentLength is not (>= 2 and <= 1024)
             || request.Headers["X-Intelliman-Operation"].ToString() != "onboarding")
@@ -240,7 +253,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             foreach (JsonProperty item in json.RootElement.EnumerateObject())
             {
                 if (!keys.Contains(item.Name, StringComparer.Ordinal) || item.Value.ValueKind != JsonValueKind.String
-                    || item.Value.GetString() is not { Length: > 0 and <= 128 } value || !body.TryAdd(item.Name, value))
+                    || item.Value.GetString() is not { Length: > 0 } value || value.Length > maximumValueLength || !body.TryAdd(item.Name, value))
                 {
                     throw new OnboardingException(OnboardingProblem.Invalid);
                 }

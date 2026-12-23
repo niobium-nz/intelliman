@@ -136,6 +136,13 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         assert.equal(name, 'second');
         return reply(res, 200, {accountAlias: name, groupAlias: subaction});
       }
+      if (subaction === 'export') {
+        assert.ok(active);
+        assert.equal(name, 'second');
+        assert.deepEqual(body, {aliases: 'news'});
+        return reply(res, 200, {environment: 'TEST', accountAlias: name, slot: 'im-0123456789abcdef0123456789abcdef',
+          accountFingerprint: 'a'.repeat(64), destinationGroups: {news: '123456789@g.us'}});
+      }
       if (subaction === 'check') {
         if (groupConnecting) {
           groupConnecting = false;
@@ -231,6 +238,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return !!document.querySelector('#saved button')"), 'verified route selection');
     await run("document.querySelector('#saved button').click()");
     await until(() => run("return !document.querySelector('#reference-box').hidden && JSON.parse(document.querySelector('#reference').value).AccountAlias === 'second'"), 'scoped route reference');
+    // Capture the fictional download in-memory; no actual private browser file or ID in the page.
+    await run("const create = URL.createObjectURL; URL.createObjectURL = function(blob) { URL.createObjectURL = create; blob.text().then(value => window.fixtureBindingFile = JSON.parse(value)); return create.call(this, blob); }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function() { HTMLAnchorElement.prototype.click = click; window.fixtureBindingName = this.download; }; document.querySelector('.binding-choice').checked = true; document.querySelector('#export-bindings').click()");
+    await until(() => run("return window.fixtureBindingName === 'intelliman-private-sender-bindings.json' && window.fixtureBindingFile?.destinationGroups?.news === '123456789@g.us'"), 'explicit private selected-binding download');
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/export').length, 1);
+    assert.equal(await run("return document.body.textContent.includes('123456789@g.us')"), false);
     if (process.env.IM171_FIXTURE_ARTIFACT) {
       await mkdir('artifacts/verification', {recursive: true});
       const snapshot = await rpc('GET', prefix + '/screenshot');
