@@ -237,39 +237,3 @@ test('direct path rejects individual, remote media, unexpected field and invalid
     assert.throws(() => validate('/api/sendImage', {...image, file: {...image.file, data: 'invalid'}}));
     assert.throws(() => validate('/api/sendImage', {...image, session: 'other'}));
 });
-
-test('legacy inventory is scoped, read-only and never starts the original sender', async () => {
-    const route = '/api/intelliman/legacy-catalog-inventory';
-    const calls = [];
-    let starts = 0, changed = false, n = 0, ready = true;
-    const options = {worker: false, legacyCatalog: true, start: () => { starts++; }, ready: () => ready,
-        vendor: async (path, method) => {
-            assert.equal(method, 'GET');
-            calls.push(path);
-            if (path === '/api/sessions/default') return Response.json({name: 'default', status: 'WORKING'});
-            if (path === '/api/sessions/default/me') {
-                return Response.json({id: changed && ++n === 2 ? '55@c.us' : '44@c.us', displayName: 'not returned'});
-            }
-            if (path === '/api/default/groups') return Response.json({'111@g.us': {id: '111@g.us'}});
-            assert.equal(path, '/api/default/groups/count');
-            return Response.json({count: 1});
-        }};
-    const app = runtime(options);
-    assert.equal((await runtime({...options, worker: true}).call(route)).code, 403);
-    assert.equal((await runtime({...options, legacyCatalog: false}).call(route)).code, 403);
-    assert.equal((await app.call(route, null, 'f'.repeat(64))).code, 403);
-    ready = false;
-    assert.equal((await app.call(route)).code, 503);
-    assert.deepEqual(calls, []);
-    assert.equal(starts, 0);
-    ready = true;
-    const response = await app.call(route);
-    assert.equal(response.code, 200);
-    assert.deepEqual(JSON.parse(response.body), {account: {id: '44@c.us', lid: null},
-        groups: {'111@g.us': {id: '111@g.us'}}, count: {count: 1}});
-    assert.ok(calls.every(path => !path.includes('send') && !path.includes('messages')));
-    assert.equal(starts, 0);
-    changed = true;
-    await assert.rejects(app.call(route));
-    assert.equal(starts, 0);
-});

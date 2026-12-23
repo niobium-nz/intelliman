@@ -1,0 +1,128 @@
+diff --git a/scripts/direct/guard.cjs b/scripts/direct/guard.cjs
+--- a/scripts/direct/guard.cjs
++++ b/scripts/direct/guard.cjs
+@@ -12,6 +12,7 @@
+ const statusPath = '/api/sessions/default';
+ const qrPath = '/api/default/auth/qr';
+ const versionPath = '/api/server/version';
++const legacyCatalogPath = '/api/intelliman/legacy-catalog-inventory';
+ const groups = /^[0-9]{1,32}(-[0-9]{1,32})?@g\.us$/;
+ 
+ async function exclusive(path, token) {
+@@ -172,7 +173,19 @@
+     }
+ }
+ 
+-function handler({secret, worker, start, ready, verify, vendor}) {
++async function boundedJson(response, maximum) {
++    const chunks = [];
++    let size = 0;
++    for await (const raw of response.body) {
++        const chunk = Buffer.from(raw);
++        size += chunk.length;
++        assert.ok(size <= maximum);
++        chunks.push(chunk);
++    }
++    return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
++}
++
++function handler({secret, worker, legacyCatalog = false, start, ready, verify, vendor}) {
+     return async function handle(req, res) {
+         const supplied = Buffer.from(req.headers['x-api-key'] || '');
+         const fail = code => res.writeHead(code, {'Cache-Control': 'no-store'}).end();
+@@ -182,7 +195,13 @@
+         if (post) {
+             if (!worker || !['/api/sendText', '/api/sendImage'].includes(path)) return fail(403);
+             if (!/^application\/json(;|$)/i.test(req.headers['content-type'] || '')) return fail(400);
+-        } else if (req.method !== 'GET' || ![statusPath, versionPath, qrPath].includes(path)) {
++        } else if (req.method !== 'GET') {
++            return fail(403);
++        } else if (path === legacyCatalogPath) {
++            // Explicitly enabled while the existing private operator owns the
++            // running session. A catalog read never wakes a stopped sender.
++            if (worker || !legacyCatalog) return fail(403);
++        } else if (![statusPath, versionPath, qrPath].includes(path)) {
+             return fail(403);
+         } else if (path !== qrPath) {
+             start();
+@@ -220,6 +239,26 @@
+             assert.equal(result.key.fromMe, true);
+             assert.ok(typeof result.key.id === 'string' && result.key.id.trim());
+             data = {key: {id: result.key.id, remoteJid: body.chatId, fromMe: true}};
++        } else if (path === legacyCatalogPath) {
++            const get = (route, maximum) => vendor(route, 'GET', undefined, signal)
++                .then(response => boundedJson(response, maximum));
++            const account = async () => {
++                assert.equal((await state()).status, 'WORKING');
++                await owned();
++                const me = await get('/api/sessions/default/me', 64 * 1024);
++                assert.ok(/^[0-9]{1,32}@(c\.us|s\.whatsapp\.net|lid)$/.test(me.id || ''));
++                assert.ok(me.lid == null || /^[0-9]{1,32}@lid$/.test(me.lid));
++                return {id: me.id, lid: me.lid ?? null};
++            };
++            const before = await account();
++            const groups = await get('/api/default/groups', 4 * 1024 * 1024);
++            const count = await get('/api/default/groups/count', 64 * 1024);
++            assert.deepEqual(await account(), before);
++            assert.ok(Number.isInteger(count.count) && count.count >= 0 && count.count <= 2000);
++            assert.ok(groups && typeof groups === 'object' && !Array.isArray(groups) && Object.keys(groups).length === count.count);
++            // This response stays on the authenticated owning host. The UI
++            // maps it to logical aliases and opaque choices, never these IDs.
++            data = {account: before, groups, count: {count: count.count}};
+         } else if (path === statusPath) {
+             data = await state();
+         } else if (path === versionPath) {
+@@ -333,7 +372,9 @@
+ 
+     process.on('SIGTERM', () => stop(false));
+     process.on('SIGINT', () => stop(false));
+-    const handle = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
++    const handle = handler({secret, worker: mode === 'worker',
++        legacyCatalog: mode === 'operator' && process.env.INTELLIMAN_LEGACY_GROUP_INVENTORY === 'TEST',
++        start, ready, verify, vendor});
+     createServer((req, res) => {
+         handle(req, res).catch(() => {
+             if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
+diff --git a/scripts/direct/test-guard.cjs b/scripts/direct/test-guard.cjs
+--- a/scripts/direct/test-guard.cjs
++++ b/scripts/direct/test-guard.cjs
+@@ -237,3 +237,39 @@
+     assert.throws(() => validate('/api/sendImage', {...image, file: {...image.file, data: 'invalid'}}));
+     assert.throws(() => validate('/api/sendImage', {...image, session: 'other'}));
+ });
++
++test('legacy inventory is scoped, read-only and never starts the original sender', async () => {
++    const route = '/api/intelliman/legacy-catalog-inventory';
++    const calls = [];
++    let starts = 0, changed = false, n = 0, ready = true;
++    const options = {worker: false, legacyCatalog: true, start: () => { starts++; }, ready: () => ready,
++        vendor: async (path, method) => {
++            assert.equal(method, 'GET');
++            calls.push(path);
++            if (path === '/api/sessions/default') return Response.json({name: 'default', status: 'WORKING'});
++            if (path === '/api/sessions/default/me') {
++                return Response.json({id: changed && ++n === 2 ? '55@c.us' : '44@c.us', displayName: 'not returned'});
++            }
++            if (path === '/api/default/groups') return Response.json({'111@g.us': {id: '111@g.us'}});
++            assert.equal(path, '/api/default/groups/count');
++            return Response.json({count: 1});
++        }};
++    const app = runtime(options);
++    assert.equal((await runtime({...options, worker: true}).call(route)).code, 403);
++    assert.equal((await runtime({...options, legacyCatalog: false}).call(route)).code, 403);
++    assert.equal((await app.call(route, null, 'f'.repeat(64))).code, 403);
++    ready = false;
++    assert.equal((await app.call(route)).code, 503);
++    assert.deepEqual(calls, []);
++    assert.equal(starts, 0);
++    ready = true;
++    const response = await app.call(route);
++    assert.equal(response.code, 200);
++    assert.deepEqual(JSON.parse(response.body), {account: {id: '44@c.us', lid: null},
++        groups: {'111@g.us': {id: '111@g.us'}}, count: {count: 1}});
++    assert.ok(calls.every(path => !path.includes('send') && !path.includes('messages')));
++    assert.equal(starts, 0);
++    changed = true;
++    await assert.rejects(app.call(route));
++    assert.equal(starts, 0);
++});

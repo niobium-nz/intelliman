@@ -24,6 +24,14 @@ current access before displaying only its account and group alias. It does
 not publish a route. This UI preserves the installed alias and cannot
 overwrite an existing one.
 
+Keep the normal Direct worker guard identical to its reviewed capture.
+The catalog-only variant is built from the existing guard plus
+[`legacy-catalog-guard.patch`](../../scripts/direct/legacy-catalog-guard.patch)
+in isolated staging. [Hosted verification](../../scripts/ci/verify_legacy_catalog_guard.sh)
+applies and exercises the variant in disposable scratch, never on the
+worker source or any deployment. It leaves the known standby template, normal
+worker, pairing and production guard byte for byte unchanged.
+
 This branch and its tests use fictional accounts. No deployment, session
 start, account move, recipient change, message or production work is part of
 the checkpoint.
