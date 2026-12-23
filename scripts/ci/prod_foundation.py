@@ -193,6 +193,15 @@ def deployment(env, scope, stage):
                 "Hosting was not explicitly enabled.")
     exported = host.az("deployment", "group", "export", "--subscription", env["EXPECTED_SUBSCRIPTION"],
                        "--resource-group", preview.GROUP, "--name", stage.name)
+    # ARM's deployment export writes the pinned hosting parameter type as "Bool".
+    # Accept only that spelling difference; preserve the default, other parameters and every resource.
+    if stage.name == hosting.NAME and isinstance(exported, dict):
+        parameters = exported.get("parameters")
+        provision = parameters.get("provision") if isinstance(parameters, dict) else None
+        if isinstance(provision, dict) and provision.get("type") == "Bool":
+            exported = {**exported, "parameters": {
+                **parameters, "provision": {**provision, "type": "bool"},
+            }}
     require(standby.canonical(exported) == standby.canonical(stage.arm), "Different installed template.")
     return name, first
 

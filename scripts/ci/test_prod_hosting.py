@@ -110,6 +110,24 @@ class HostingTests(HostingFixture):
         self.once.assert_called_once()
         self.assertNotIn("listKeys", str(self.azure.call_args_list))
 
+    def test_arm_hosting_bool_export_round_trips_without_relaxing_template_check(self):
+        self.host_export["parameters"]["provision"]["type"] = "Bool"
+        self.assertEqual(foundation.main(["install"]), 0)
+        self.env.update(OPERATION=preview.HOSTING_INSPECT, RELEASE_REVISION="")
+        self.assertEqual(foundation.main(["inspect"]), 0)
+        self.assertEqual(self.host_export["parameters"]["provision"]["type"], "Bool")
+        self.assertEqual(self.host_arm["parameters"]["provision"]["type"], "bool")
+
+        for drift in ({"type": "BOOL"}, {"type": "string"}, {"defaultValue": True},
+                      {"defaultValue": 0}, {"allowedValues": [True]}):
+            with self.subTest(drift=drift), patch.dict(self.host_export["parameters"]["provision"], drift):
+                self.rejected("inspect")
+        with patch.dict(self.host_export["resources"][0], {"name": "unexpected-host"}):
+            self.rejected("inspect")
+        with patch.dict(self.export, {"parameters": {"provision": {"type": "Bool", "defaultValue": False}}}):
+            self.rejected("inspect")
+        self.once.assert_called_once()
+
     def test_authorization_and_both_pins_are_required_before_login(self):
         for target, changes in ((self.env, dict(RELEASE_REVISION="")), (self.env, dict(GITHUB_RUN_ATTEMPT="2")),
                                 (self.review, dict(prevent_self_review=False)), (self.archive, dict(expired=True))):
