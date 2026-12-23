@@ -10,7 +10,7 @@ permissions:
 jobs:
   published:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -26,7 +26,21 @@ jobs:
           [[ "$PACKAGE_VERSION" =~ ^5[.]0[.][0-9]+$ ]]
           id=niobium.facebook.scrapecreators
           archive="$RUNNER_TEMP/$id.$PACKAGE_VERSION.nupkg"
-          curl -fsS --retry 8 --retry-all-errors --retry-delay 5 --max-time 20 -o "$archive" "https://api.nuget.org/v3-flatcontainer/$id/$PACKAGE_VERSION/$id.$PACKAGE_VERSION.nupkg"
+          url="https://api.nuget.org/v3-flatcontainer/$id/$PACKAGE_VERSION/$id.$PACKAGE_VERSION.nupkg"
+          deadline=$((SECONDS + 900))
+          while true; do
+            code=$(curl -sS --max-time 15 -w '%{http_code}' -o "$archive" "$url" || true)
+            if [[ "$code" == 200 ]]; then break; fi
+            case "$code" in
+              000|404|429|5??) ;;
+              *) echo "Unexpected NuGet download result: $code" >&2; exit 1 ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              echo "NuGet did not serve the signed release during the bounded readback window." >&2
+              exit 1
+            fi
+            sleep 20
+          done
           dotnet nuget verify "$archive" --all
           python3 - <<'PY'
           from pathlib import Path
