@@ -308,6 +308,13 @@
     by('selected-status').textContent = labels[result.status] || result.status;
     if (result.status !== 'Linked') await loadSaved();
   }));
+  by('pause-link').addEventListener('click', () => void run(async () => {
+    const result = await request(path(selected, '/pause'), {body: {}});
+    by('selected-status').textContent = labels[result.status] || result.status;
+    by('add-group').hidden = true;
+    await loadSaved();
+    alert('Account paused. Its saved link was kept.');
+  }));
   by('load-groups').addEventListener('click', () => void run(displayGroups));
   by('add-group').addEventListener('submit', event => {
     event.preventDefault();

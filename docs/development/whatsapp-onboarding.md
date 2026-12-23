@@ -26,7 +26,9 @@ reach it. Do not expose it as public Container Apps ingress.
    `AccountAlias` and `GroupAlias` for the Destination next-hop array. The
    current Dispatcher is still one sender per route; don't combine accounts in
    one fanout or run competing consumers in an attempt to do it.
-4. Lock the console when done. No action on this screen publishes or starts
+4. **Pause this account** stops the selected runtime without logging out, while
+   keeping both its link and saved aliases. **Check groups** can later reconnect
+   that same saved link. Lock the console when done. No action on this screen publishes or starts
    a route, changes membership, or logs out another linked account.
 
 ## Deployment wiring

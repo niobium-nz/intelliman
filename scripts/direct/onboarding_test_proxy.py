@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 BASE = "/operator/whatsapp/onboarding"
 ALIAS = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 ALLOWED = re.compile(BASE + rf"(?:/(?:style\.css|app\.js|api/accounts(?:/{ALIAS}/"
-                     rf"(?:qr|status|cancel|groups(?:/check|/{ALIAS}/reference)?))?))?")
+                     rf"(?:qr|status|cancel|pause|groups(?:/check|/{ALIAS}/reference)?))?))?")
 READY = b"INTELLIMAN_171_BRIDGE_READY"
 PREFIX = b"I171 "
 CONTENT_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "

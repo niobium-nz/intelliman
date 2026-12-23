@@ -97,6 +97,19 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         }
     }
 
+    public async Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token)
+    {
+        RequireSlot(slot);
+        await VerifyAsync(token);
+        RuntimeAccount current = await ReadAccountAsync(slot, token);
+        if (current.State != RuntimeState.Working || current.Identity != expectedIdentity)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        await LifecycleAsync($"api/sessions/{slot}/stop", token);
+    }
+
     public async Task<byte[]> QrAsync(string slot, CancellationToken token)
     {
         RequireSlot(slot);

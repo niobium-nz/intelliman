@@ -105,12 +105,15 @@ public sealed class OnboardingEndpointTests
         Assert.IsFalse(reference.Contains("@g.us", StringComparison.Ordinal));
         runtime.Groups[slot] = [];
         Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/groups/news/reference", "{}")).StatusCode);
+        using HttpResponseMessage paused = await PostAsync(client, account + "/pause", "{}");
+        Assert.AreEqual(HttpStatusCode.OK, paused.StatusCode);
+        StringAssert.Contains(await paused.Content.ReadAsStringAsync(), "Stopped");
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Page + "/api/sendText")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/dapr/subscribe")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/operator/whatsapp/sender/status")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, (await PostAsync(client, Accounts, """{"alias":"second"}""")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, (await PostAsync(client, Accounts + "/second/cancel", "{}")).StatusCode);
-        Assert.AreEqual(1, runtime.Stopped.Count);
+        Assert.AreEqual(2, runtime.Stopped.Count);
     }
 
     [TestMethod]

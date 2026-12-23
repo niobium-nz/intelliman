@@ -123,6 +123,12 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 await Ui(http).CancelAsync(alias, token);
                 return Results.NoContent();
             }, token));
+        app.MapPost(Api + "/accounts/{alias}/pause", (HttpContext http, string alias, CancellationToken token) =>
+            InvokeAsync(http, async () =>
+            {
+                _ = await BodyAsync(http.Request, [], token);
+                return Results.Json(await Ui(http).PauseAsync(alias, token));
+            }, token));
         app.MapGet(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () => Results.Json(await Ui(http).SavedGroupsAsync(alias, token)), token));
         app.MapPost(Api + "/accounts/{alias}/groups/check", (HttpContext http, string alias, CancellationToken token) =>

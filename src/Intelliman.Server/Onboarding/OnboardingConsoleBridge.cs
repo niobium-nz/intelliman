@@ -136,7 +136,7 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
         }
     }
 
-    [GeneratedRegex(@"\A/operator/whatsapp/onboarding(?:/(?:style\.css|app\.js|api/accounts(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/(?:qr|status|cancel|groups(?:/check|/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/reference)?))?))?\z")]
+    [GeneratedRegex(@"\A/operator/whatsapp/onboarding(?:/(?:style\.css|app\.js|api/accounts(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/(?:qr|status|cancel|pause|groups(?:/check|/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/reference)?))?))?\z")]
     private static partial Regex AllowedPath();
 
     internal sealed record BridgeRequest(string Method, string Path, string? Authorization, string? Body, string RequestId);

@@ -125,6 +125,25 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual(1, runtime.ExistingStarts);
     }
 
+    [TestMethod]
+    public async Task PausingAnExistingLinkKeepsItsAccountAndAliases()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        WhatsAppOnboarding ui = new(store, runtime);
+        string slot = await LinkAsync(ui, runtime, "sender");
+        runtime.Groups[slot] = [Group("109", "Community")];
+        GroupChoice group = (await ui.GroupsAsync("sender", Token)).Available.Single();
+        await ui.AddGroupAsync("sender", "community", group.Choice, Token);
+        Assert.AreEqual("Stopped", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual("Linked", (await ui.ListAsync(Token)).Single().Status);
+        CollectionAssert.AreEqual(new[] { slot }, runtime.Stopped.ToArray());
+        WhatsAppOnboarding restarted = new(store, runtime);
+        Assert.IsTrue((await restarted.GroupsAsync("sender", Token)).Saved.Single().Selectable);
+        Assert.AreEqual(1, runtime.NewStarts);
+        Assert.AreEqual(1, runtime.ExistingStarts);
+    }
+
     private static RuntimeGroup Group(string address, string name) => new(address, name, 3, 1);
 
     private static async Task<string> LinkAsync(WhatsAppOnboarding ui, Runtime runtime, string alias)
@@ -234,6 +253,18 @@ public sealed class WhatsAppOnboardingTests
         {
             Stopped.Add(slot);
             Accounts[slot] = new(RuntimeState.Stopped, null);
+            return Task.CompletedTask;
+        }
+
+        public Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token)
+        {
+            if (Accounts[slot].Identity != expectedIdentity)
+            {
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            Stopped.Add(slot);
+            Accounts[slot] = Accounts[slot] with { State = RuntimeState.Stopped };
             return Task.CompletedTask;
         }
 

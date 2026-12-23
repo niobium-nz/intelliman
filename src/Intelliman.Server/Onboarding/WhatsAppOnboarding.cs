@@ -39,6 +39,7 @@ internal interface IOnboardingRuntime
     Task StartNewAsync(string slot, CancellationToken token);
     Task StartExistingAsync(string slot, CancellationToken token);
     Task StopAsync(string slot, CancellationToken token);
+    Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token);
     Task<byte[]> QrAsync(string slot, CancellationToken token);
     Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token);
 }
@@ -151,6 +152,49 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 
         await store.UpdateAccountAsync(account, account with { State = LinkState.Cancelled }, token);
         return true;
+    }, token);
+
+    internal Task<AccountView> PauseAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        if (account.State != LinkState.Linked || account.Identity is null)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
+        if (current.State == RuntimeState.Stopped)
+        {
+            return new AccountView(account.Alias, "Stopped");
+        }
+
+        if (current.State != RuntimeState.Working || current.Identity != account.Identity)
+        {
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        }
+
+        await runtime.PauseLinkedAsync(account.Slot, account.Identity, token);
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(12));
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
+        try
+        {
+            while ((await runtime.ReadAsync(account.Slot, deadline.Token)).State == RuntimeState.Working)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(400), deadline.Token);
+            }
+
+            // The credential is still in its original mount. A missing slot is not a stopped link.
+            if ((await runtime.ReadAsync(account.Slot, deadline.Token)).State != RuntimeState.Stopped)
+            {
+                throw new OnboardingException(OnboardingProblem.Unavailable);
+            }
+
+            return new AccountView(account.Alias, "Stopped");
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && limit.IsCancellationRequested)
+        {
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        }
     }, token);
 
     internal async Task<GroupView[]> SavedGroupsAsync(string alias, CancellationToken token)

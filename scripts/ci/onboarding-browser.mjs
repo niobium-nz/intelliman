@@ -68,7 +68,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       assert.equal(resource, 'accounts');
       const saved = aliases.get(name);
       if (!name) {
-        if (req.method === 'GET') return reply(res, 200, {environment: 'TEST', role: 'Sender', accounts: [...linked.values()]});
+        if (req.method === 'GET') return reply(res, 200, {
+          environment: 'TEST', role: 'Sender', accounts: [...linked.values()],
+          legacyAccounts: [{alias: 'historical', lastVerifiedAtUtc: '2026-12-22T00:00:00Z',
+            drafts: [{accountAlias: 'historical', groupAlias: 'Original-News'}]}]
+        });
         assert.equal(linked.has(body.alias), false);
         linked.set(body.alias, {alias: body.alias, status: 'Pending'});
         return reply(res, 204);
@@ -80,6 +84,10 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' : 'ScanQrCode'});
       }
       if (action === 'qr') return reply(res, 200, image, 'image/png');
+      if (action === 'pause') {
+        assert.equal(linked.get(name).status, 'Linked');
+        return reply(res, 200, {alias: name, status: 'Stopped'});
+      }
       if (action === 'cancel') {
         assert.equal(linked.get(name).status, 'Pending');
         linked.delete(name);
@@ -138,6 +146,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return !!document.querySelector('#unlock')"), 'operator page');
     await run("document.querySelector('#operator-key').value = arguments[0]; document.querySelector('#unlock').requestSubmit()", [key]);
     await until(() => run("return document.querySelector('#scope').textContent === 'TEST · Sender'"), 'authenticated scope');
+    assert.equal(await run("return document.querySelector('#legacy-accounts').textContent.includes('Original-News')"), true);
     await run("document.querySelector('#account-alias').value = 'second'; document.querySelector('#add-account').requestSubmit()");
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR');
     scanned = true;
@@ -160,6 +169,8 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     active = false;
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');
+    await run("document.querySelector('#pause-link').click()");
+    await until(() => run("return document.querySelector('#notice').textContent.includes('Account paused.')"), 'paused account');
     assert.equal(await run("return document.documentElement.scrollWidth <= innerWidth"), true);
     await run("document.querySelector('#lock').click()");
     await until(() => run("return document.querySelector('#workspace').hidden && !document.querySelector('#access').hidden"), 'locked console');
