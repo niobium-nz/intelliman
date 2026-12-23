@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Azure;
+using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
 using Intelliman.Server.Onboarding;
@@ -167,7 +167,16 @@ public sealed class AzureOnboardingStoreTests
         var options = new TableClientOptions { Transport = new HttpClientTransport(transport) };
         options.Retry.MaxRetries = 0;
         return new AzureOnboardingStore(new TableClient(new Uri("https://" + Host), Table,
-            new AzureSasCredential("sig=fixture-only"), options), scope);
+            new FixtureToken(), options), scope);
+    }
+
+    private sealed class FixtureToken : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => new("fixture-only", DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext,
+            CancellationToken cancellationToken) => ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
     private static string Page(params string[] rows) => "{\"value\":[" + string.Join(',', rows) + "]}";
