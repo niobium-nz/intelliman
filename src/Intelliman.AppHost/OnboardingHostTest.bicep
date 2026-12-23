@@ -16,6 +16,9 @@ param runtimeKey string
 
 param openOperator bool = false
 
+// Historical logical names from the authenticated original owner only.
+param legacyLinks object = {}
+
 var location = 'westus2'
 var startup = loadTextContent('onboarding-test-start.sh')
 var sdk = 'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17'
@@ -112,6 +115,7 @@ resource onboardingApp 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'Intelliman__WhatsAppOnboarding__Enabled', value: 'true' }
             { name: 'Intelliman__WhatsAppOnboarding__Test__TableEndpoint', value: state.properties.primaryEndpoints.table }
             { name: 'Intelliman__WhatsAppOnboarding__Test__ClientId', value: identity.properties.clientId }
+            { name: 'Intelliman__WhatsAppOnboarding__Test__LegacyLinksJson', value: string(legacyLinks) }
             { name: 'Intelliman__WhatsAppOnboarding__Test__OperatorKey', secretRef: 'onboarding-operator' }
             { name: 'Intelliman__WhatsAppOnboarding__Test__RuntimeKey', secretRef: 'onboarding-runtime' }
           ]

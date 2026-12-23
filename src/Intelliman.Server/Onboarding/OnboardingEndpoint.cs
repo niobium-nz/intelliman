@@ -12,7 +12,7 @@ using Intelliman.Server.Direct;
 
 namespace Intelliman.Server.Onboarding;
 
-internal sealed partial class OnboardingEndpoint(string key, string environment, string role)
+internal sealed partial class OnboardingEndpoint(string key, string environment, string role, IReadOnlyList<LegacyLinkView> legacy)
 {
     internal const string Page = "/operator/whatsapp/onboarding";
     private const string Api = Page + "/api";
@@ -62,7 +62,9 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             throw new InvalidOperationException("Configure the owning reader's standard Azure workload identity.");
         }
 
-        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role));
+        IReadOnlyList<LegacyLinkView> snapshots = LegacyOnboardingSettings.Read(target, profile.Environment,
+            profile.Role, DateTimeOffset.UtcNow);
+        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots));
         builder.Services.AddSingleton<IOnboardingStore>(_ =>
         {
             TokenCredential credential = reader
@@ -90,11 +92,19 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         app.MapGet(Page + "/app.js", (HttpContext http) => Asset(http, "onboarding.js", "text/javascript; charset=utf-8"));
 
         app.MapGet(Api + "/accounts", (HttpContext http, CancellationToken token) =>
-            InvokeAsync(http, async () => Results.Json(new { environment, role, Accounts = await Ui(http).ListAsync(token) }), token));
+            InvokeAsync(http, async () => Results.Json(new
+            {
+                environment, role, Accounts = await Ui(http).ListAsync(token), LegacyAccounts = legacy
+            }), token));
         app.MapPost(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 Dictionary<string, string> body = await BodyAsync(http.Request, ["alias"], token);
+                if (legacy.Any(a => a.Alias.Equals(body["alias"], StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new OnboardingException(OnboardingProblem.Conflict);
+                }
+
                 await Ui(http).BeginAsync(body["alias"], token);
                 return Results.NoContent();
             }, token));

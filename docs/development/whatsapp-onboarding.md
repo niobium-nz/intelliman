@@ -63,7 +63,7 @@ legacy session lifecycles are unchanged.
 ## Private TEST Sender bring-up without image publication
 
 [The operator-only test template](../../src/Intelliman.AppHost/OnboardingHostTest.bicep)
-reuses the verified TEST catalog, Consume-only Container Apps environment,
+reuses the verified TEST catalog, Consumption Container Apps environment,
 Dispatcher identity, and TEST Files account. It allocates a new auth share and
 mount: never reuse the old Dispatcher or Edge mount. The template sets neither
 ingress nor Dapr, creates no queue or grants, and never configures a route. The

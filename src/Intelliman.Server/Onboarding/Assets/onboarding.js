@@ -137,9 +137,34 @@
     accountsView();
   }
 
+  function legacyView(items) {
+    const list = by('legacy-accounts');
+    list.replaceChildren();
+    by('legacy-panel').hidden = items.length === 0;
+    for (const snapshot of items) {
+      const li = document.createElement('li');
+      const entry = document.createElement('div');
+      const alias = document.createElement('strong');
+      alias.textContent = snapshot.alias;
+      const checked = document.createElement('span');
+      checked.textContent = 'Last verified ' + formatter.format(new Date(snapshot.lastVerifiedAtUtc));
+      entry.append(alias, document.createElement('br'), checked);
+      if (snapshot.drafts.length) {
+        const draft = document.createElement('div');
+        draft.textContent = 'Existing aliases: ' + snapshot.drafts.map(item => item.groupAlias).join(', ');
+        entry.append(draft);
+      }
+      li.append(entry);
+      list.append(li);
+    }
+  }
+
   async function reload(options = {}) {
     const snapshot = await request('/accounts');
     accounts = snapshot.accounts;
+    legacyView(snapshot.legacyAccounts ?? []);
+    by('account-empty').textContent = snapshot.legacyAccounts?.length
+      ? 'There are no links managed by this console yet.' : 'No accounts are linked yet.';
     by('scope').textContent = snapshot.environment + ' · ' + snapshot.role;
     const next = options.alias ?? selected;
     setSelected(accounts.some(account => account.alias === next) ? next : null);
@@ -300,6 +325,7 @@
     if (busy) return;
     key = '';
     accounts = [];
+    legacyView([]);
     setSelected(null);
     panel().hidden = true;
     by('access').hidden = false;

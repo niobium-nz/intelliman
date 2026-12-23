@@ -114,6 +114,28 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
+    public async Task ListsLegacyOwnerHistoryWithoutStartingOrRelinkingTheAccount()
+    {
+        Runtime runtime = new();
+        Dictionary<string, string?> settings = Settings();
+        settings[Section + "Test:LegacyLinksJson"] =
+            """{"old-sender":{"VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00","GroupAliases":["LegacyNews"]}}""";
+        await using ScaffoldServerFactory origin = new("Production", settings);
+        await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime);
+        using HttpClient client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using JsonDocument result = JsonDocument.Parse(await client.GetStringAsync(Accounts));
+        JsonElement prior = result.RootElement.GetProperty("legacyAccounts")[0];
+        Assert.AreEqual("old-sender", prior.GetProperty("alias").GetString());
+        Assert.AreEqual("LegacyNews", prior.GetProperty("drafts")[0].GetProperty("groupAlias").GetString());
+        Assert.AreEqual(HttpStatusCode.Conflict,
+            (await PostAsync(client, Accounts, """{"alias":"Old-Sender"}""")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await client.GetAsync(Accounts + "/old-sender/qr")).StatusCode);
+        Assert.AreEqual(0, runtime.NewStarts);
+    }
+
+    [TestMethod]
     [DataRow("Intelliman:Role", "Preprocessor")]
     [DataRow("Intelliman:Environment", "Local")]
     [DataRow("Intelliman:Environment", "Prod")]

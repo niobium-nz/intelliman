@@ -37,6 +37,11 @@
         </div>
         <p id="account-empty">No accounts are linked yet.</p>
         <ul class="accounts" id="accounts" aria-label="WhatsApp accounts"></ul>
+        <section id="legacy-panel" hidden aria-labelledby="legacy-title">
+          <h3 id="legacy-title">Linked in the existing runtime</h3>
+          <p class="field-help">Last verified only. The existing runtime still owns these accounts; this page won’t start or relink them.</p>
+          <ul class="groups" id="legacy-accounts"></ul>
+        </section>
         <form id="add-account" class="stack">
           <label for="account-alias">New account alias</label>
           <p class="field-help" id="account-help">Use a short name such as north-team.</p>
