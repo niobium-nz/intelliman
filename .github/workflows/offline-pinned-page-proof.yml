@@ -1,4 +1,4 @@
-name: Offline pinned Page integration proof
+name: Verify the published pinned Page package
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  offline:
+  published:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -18,37 +18,67 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
-      - name: Build exact unpublished adapter source and run the offline Edge fixtures
+      - name: Verify package signature and restore only the adapter update
         env:
-          PINNED_ADAPTER: 788acedeeca97881d2438eb343e98ea34e84c647
+          PACKAGE_VERSION: "5.0.111"
         run: |
           set -euo pipefail
-          readonly source="$RUNNER_TEMP/niobium-pinned"
-          git init --quiet "$source"
-          git -C "$source" fetch --no-tags --depth 1 https://github.com/niobium-nz/Niobium.git "$PINNED_ADAPTER"
-          git -C "$source" checkout --quiet --detach FETCH_HEAD
-          test "$(git -C "$source" rev-parse HEAD)" = "$PINNED_ADAPTER"
-          export PINNED_ADAPTER_PROJECT="$source/Niobium.Facebook.ScrapeCreators/Niobium.Facebook.ScrapeCreators.csproj"
-          readonly feed="$RUNNER_TEMP/intelliman-local-feed"
-          mkdir -p "$feed"
+          [[ "$PACKAGE_VERSION" =~ ^5[.]0[.][0-9]+$ ]]
+          id=niobium.facebook.scrapecreators
+          archive="$RUNNER_TEMP/$id.$PACKAGE_VERSION.nupkg"
+          curl -fsS --retry 8 --retry-all-errors --retry-delay 5 --max-time 20 -o "$archive" "https://api.nuget.org/v3-flatcontainer/$id/$PACKAGE_VERSION/$id.$PACKAGE_VERSION.nupkg"
+          dotnet nuget verify "$archive" --all
           python3 - <<'PY'
           from pathlib import Path
           import os
-          adapter = Path(os.environ["PINNED_ADAPTER_PROJECT"])
-          text = adapter.read_text()
-          marker = '<ProjectReference Include="../Niobium.Helper/Niobium.Helper.csproj" />'
-          assert text.count(marker) == 1
-          adapter.write_text(text.replace(marker, '<PackageReference Include="Niobium.Helper" Version="5.0.0" />'))
           app = Path('src/Intelliman.Core/Intelliman.Core.csproj')
           text = app.read_text()
           marker = '<PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.108" />'
           assert text.count(marker) == 1
-          app.write_text(text.replace(marker, marker.replace('5.0.108', '5.0.108-pinned-ci')))
+          app.write_text(text.replace(marker, marker.replace('5.0.108', os.environ['PACKAGE_VERSION'])))
           PY
-          test -z "${SCRAPECREATORS_API_KEY-}"
-          dotnet pack "$PINNED_ADAPTER_PROJECT" -c Release -p:GeneratePackageOnBuild=false -p:Version=5.0.108-pinned-ci -o "$feed"
-          dotnet restore Intelliman.slnx --source "$feed" --source https://api.nuget.org/v3/index.json --force-evaluate -p:RestoreLockedMode=false
-          dotnet build Intelliman.slnx -c Release --no-restore -p:RestoreLockedMode=false
-          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 15
-          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --source "$feed" --source https://api.nuget.org/v3/index.json --force-evaluate -p:RestoreLockedMode=false -p:StorageJob=true
-          dotnet build scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj -c Release --no-restore -p:RestoreLockedMode=false -p:StorageJob=true
+          export SCRAPECREATORS_API_KEY=''
+          dotnet restore Intelliman.slnx --force-evaluate -p:RestoreLockedMode=false
+          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --force-evaluate -p:RestoreLockedMode=false -p:StorageJob=true
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          key = 'Niobium.Facebook.ScrapeCreators'
+          version = os.environ['PACKAGE_VERSION']
+          hashes, changed = set(), []
+          paths = subprocess.check_output(['git', 'ls-files', '*packages.lock.json'], text=True).splitlines()
+          unique = set(paths)
+          assert len(unique) == len(paths)
+          for path in paths:
+              old = json.loads(subprocess.check_output(['git', 'show', 'HEAD:' + path], text=True))
+              new = json.loads(Path(path).read_text())
+              expected = False
+              for framework, items in old['dependencies'].items():
+                  for name, entry in items.items():
+                      if name == key:
+                          expected = True
+                          received = new['dependencies'][framework][name]
+                          assert received['resolved'] == version
+                          h = received['contentHash']
+                          assert len(h) == 88
+                          hashes.add(h)
+                          assert entry['resolved'] == '5.0.108'
+                          entry['resolved'] = version
+                          entry['contentHash'] = h
+                          if 'requested' in entry:
+                              assert entry['requested'] == '[5.0.108, )'
+                              entry['requested'] = f'[{version}, )'
+                      if key in entry.get('dependencies', {}):
+                          assert entry['dependencies'][key] == '[5.0.108, )'
+                          entry['dependencies'][key] = f'[{version}, )'
+              assert old == new, f'Unexpected lockfile change in {path}'
+              if expected:
+                  changed.append(path)
+          assert len(changed) == 5 and len(hashes) == 1, (changed, len(hashes))
+          print('LOCK_RECEIPT ' + json.dumps({'version': version, 'contentHash': hashes.pop(), 'paths': changed}))
+          PY
+          dotnet restore Intelliman.slnx --locked-mode
+          dotnet build Intelliman.slnx -c Release --no-restore
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 46
