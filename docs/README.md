@@ -15,6 +15,7 @@ The [eight bounded checks](evidence/core-poc.md) include [queue delivery from ze
 ## Implemented scaffold
 
 - [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.
+- [Private WhatsApp onboarding](development/whatsapp-onboarding.md): account links and separately verified receiving-group aliases, without activating a route.
 - [AppHost](development/apphost.md): independent local processes and local-only Basic/Storage resource export.
 - [Dependency baseline](development/dependency-baseline.md): published Niobium/tooling versions and verified build corrections.
 - [Verification](development/verification.md): test/coverage results and execution limits.

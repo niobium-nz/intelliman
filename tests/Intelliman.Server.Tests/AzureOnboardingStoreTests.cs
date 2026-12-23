@@ -19,11 +19,18 @@ namespace Intelliman.Server.Tests;
 public sealed class AzureOnboardingStoreTests
 {
     private const string Host = "fixtures.invalid";
-    private const string Table = "WhatsAppOnboarding";
+    private const string Table = "WhatsAppSenderOnboarding";
     private const string Slot = "im-0000000000000000000000000000000a";
     private const string Tag = "W/\"datetime'2026-12-23T00%3A00%3A00.0000000Z'\"";
     private const string Key = "synthetic-operator-key-knows-no-real-account";
     private static readonly CancellationToken Token = CancellationToken.None;
+
+    [TestMethod]
+    public void HostingUsesTwoPhysicallySeparateRoleCatalogs()
+    {
+        Assert.AreEqual("WhatsAppReaderOnboarding", OnboardingEndpoint.CatalogTable(true));
+        Assert.AreEqual("WhatsAppSenderOnboarding", OnboardingEndpoint.CatalogTable(false));
+    }
 
     [TestMethod]
     public async Task HostedReadUsesOnlyTheSelectedPartitionAndDoesNotWakeAnyAccount()

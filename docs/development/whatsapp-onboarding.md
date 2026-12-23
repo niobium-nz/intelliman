@@ -33,10 +33,12 @@ reach it. Do not expose it as public Container Apps ingress.
 
 Use distinct TEST and PROD application state accounts, and distinct Reader and
 Sender private WAHA instances and persistent auth mounts. The control catalog
-is the `WhatsAppOnboarding` table in the selected environment's application
-state account. Provision that table explicitly, with Table data access granted
-only to the owning application's identity. Partitions are scoped to the
-environment and role; QR images and credentials are not stored in the catalog.
+uses separate `WhatsAppReaderOnboarding` and `WhatsAppSenderOnboarding` tables
+in the selected environment's application state account. This gives Azure a
+resource-level role boundary rather than relying on partition filters for
+access control. Grant Table data access only to the relevant role identity.
+Partitions also include the environment and role. No QR image or credential
+is stored in either table.
 Use a single active operator process per environment/role. Existing routes and
 legacy session lifecycles are unchanged.
 
@@ -69,8 +71,11 @@ real SDK with a local fixture for conditional writes, partition scope and
 readback.
 
 For the first private TEST deployment, reserve a named operator-only host and
-its own auth volume, create only the TEST catalog table in the existing TEST
-storage account, and verify the owning identity's access. With all relay flags
+its own auth volume, and use the [TEST catalog template](../../src/Intelliman.AppHost/OnboardingCatalogTest.bicep)
+to preview and create only the selected TEST role's table and table-scoped
+contributor assignment. It reuses the existing TEST account and identity; it
+does not start any app or touch PROD. Verify access for the owning identity.
+With all relay flags
 off, inspect the loopback health and console first. Use one intentionally
 selected TEST phone to link, verify a second account can be added or cancelled,
 save an accessible receiving alias, and recreate the owning process with the

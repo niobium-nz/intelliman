@@ -73,13 +73,15 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
             TableClientOptions client = new();
             client.Diagnostics.IsLoggingContentEnabled = false;
-            return new AzureOnboardingStore(new TableClient(new Uri(storage), "WhatsAppOnboarding", credential, client),
+            return new AzureOnboardingStore(new TableClient(new Uri(storage), CatalogTable(reader), credential, client),
                 stage + "-" + role);
         });
         builder.Services.AddSingleton<IOnboardingRuntime>(_ => new WahaOnboardingRuntime(wahaKey, 3108));
         builder.Services.AddSingleton<WhatsAppOnboarding>();
         return true;
     }
+
+    internal static string CatalogTable(bool reader) => reader ? "WhatsAppReaderOnboarding" : "WhatsAppSenderOnboarding";
 
     internal void Map(WebApplication app)
     {
