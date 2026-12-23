@@ -1,0 +1,72 @@
+name: Install stopped PROD onboarding operator
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_revision:
+        description: Exact main SHA containing the verified catalog release record
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  install:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 && inputs.release_revision == github.sha
+    name: Preview and install the stopped PROD catalog operator
+    environment: prod
+    concurrency: intelliman-prod-foundation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      RELEASE_REVISION: ${{ inputs.release_revision }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact published release and compile only the operator model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/ci/check_release.sh catalog
+          python3 -B -c 'import sys;sys.path.insert(0,"scripts/ci");import prod_preview;prod_preview.policy(install=True)'
+          root="$RUNNER_TEMP/catalog"
+          python3 -B scripts/ci/bundle_catalog_runtime.py "$root"
+          cp src/Intelliman.AppHost/{OnboardingCatalogProd,OnboardingHostProd}.bicep "$root/"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 --output "$RUNNER_TEMP/bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bicep" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bicep"
+          for model in OnboardingCatalogProd OnboardingHostProd; do
+            "$RUNNER_TEMP/bicep" build "$root/$model.bicep" --no-restore
+          done
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Preview exact creates and verify stopped state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/prod_catalog_setup.py "$RUNNER_TEMP/catalog" | tee -a "$GITHUB_STEP_SUMMARY"

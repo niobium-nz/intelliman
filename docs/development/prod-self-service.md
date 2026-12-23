@@ -24,7 +24,13 @@ SERVER_IMAGE=$(jq -er .image scripts/ci/catalog-release.json)
 SERVER_DIGEST=${SERVER_IMAGE##*:}
 ```
 
-In a fresh owner-private directory, compile
+The protected [stopped PROD operator workflow](../../.github/workflows/prod-catalog.yml) provisions
+only the sender catalog table and its scoped role, one share and mount, and
+the new private operator app. It generates the two private operator keys inside
+the protected run, verifies the actual stopped state and zero replicas, and
+checks the existing stopped Dispatcher and empty queue. No account or route
+is provided. Once this installation is verified, skip the manual catalog and
+operator installation steps below. In a fresh owner-private directory, compile
 the catalog worker and operator models using the repository-pinned Bicep and
 Node/Python tooling:
 
@@ -58,9 +64,19 @@ there must be no ingress, Dapr or queue rule. Review the Azure result. The
 existing `intelliman-sender-prod` remains stopped. The initial app should be
 power-stopped with zero actual replicas, not merely a desired `minReplicas=0`.
 
-Once the operator needs to be opened by its owner, use the same private inputs
-and the explicit `openOperator=true` mode, then verify its one active private
-replica (start it if Azure has left power stopped). Open the private operator
+Once the installed operator needs to be opened by its owner, use only the
+existing private app; there is no need to retrieve or regenerate its keys.
+For an installed stopped app, run these commands with your actual PROD
+subscription selected explicitly (the other Dispatcher stays stopped):
+
+```sh
+az containerapp update --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  -n intelliman-onboarding-prod --min-replicas 1 --output none
+az containerapp start --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  -n intelliman-onboarding-prod --output none
+```
+
+Check that the selected app has one active private replica. Open the private operator
 page using the procedure in [WhatsApp onboarding](whatsapp-onboarding.md#prepare-the-private-prod-sender-operator-offline-model).
 No public endpoint is needed. Add the chosen account, link from its intended
 phone, use Check groups, then save the chosen aliases. Select only the aliases
@@ -77,7 +93,10 @@ with one exclusive whole-share owner and a named slot. Each operator operation
 is private, and the selected worker checks the same account fingerprint before
 sending. The legacy default-session model remains unchanged.
 
-Close the operator page and stop only `intelliman-onboarding-prod`. Verify the
+Close the operator page and stop only `intelliman-onboarding-prod`. After it
+is stopped, return its desired minimum to zero (`az containerapp update` with
+`--min-replicas 0`) and verify actual power; if that creates a new running
+revision, stop the same app again. Verify the
 power state and actual replicas for every active revision; also verify the
 existing Dispatcher stopped at zero. Keep the publisher stopped and reconcile
 any previous outstanding queue jobs. The runtime's exclusive claim prevents a
