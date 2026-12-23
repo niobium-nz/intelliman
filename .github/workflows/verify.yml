@@ -38,6 +38,8 @@ jobs:
         run: node --test scripts/direct/edge/test-reader-trial-gate.cjs scripts/poc/test-whatsapp-reader.cjs
       - name: Check the Direct sender supervisor without a live account
         run: node --test scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
+      - name: Exercise private onboarding UI in Chrome with a loopback fixture
+        run: node --test scripts/ci/onboarding-browser.mjs
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh
       - name: Check Direct telemetry and private values on loopback

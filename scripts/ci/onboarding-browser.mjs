@@ -1,0 +1,164 @@
+// The actual shipped HTML/CSS/JS in Chrome, with only a loopback fictional API.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import {test} from 'node:test';
+
+const base = '/operator/whatsapp/onboarding';
+const boundary = base + '/api';
+const key = randomBytes(32).toString('hex');
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+const choose = 'a'.repeat(64);
+const assets = new URL('../../src/Intelliman.Server/Onboarding/Assets/', import.meta.url);
+const files = new Map([[base, ['index.html', 'text/html']], [base + '/style.css', ['onboarding.css', 'text/css']],
+  [base + '/app.js', ['onboarding.js', 'text/javascript']]]);
+
+function reply(res, code, body, type = 'application/json') {
+  res.writeHead(code, {'Content-Type': type, 'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"});
+  res.end(code === 204 ? undefined : type === 'application/json' ? JSON.stringify(body) : body);
+}
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+async function until(check, label) {
+  const end = Date.now() + 15000;
+  let last;
+  while (Date.now() < end) {
+    try {
+      if (await check()) return;
+    } catch (error) {
+      last = error;
+    }
+    await delay(150);
+  }
+  throw new Error('Did not reach ' + label, {cause: last});
+}
+
+test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
+  let scanned = false, active = true;
+  const calls = [];
+  const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
+  const aliases = new Map();
+  const fixture = createServer(async (req, res) => {
+    try {
+      const file = files.get(req.url);
+      if (file) return reply(res, 200, await readFile(new URL(file[0], assets)), file[1]);
+      if (!req.url?.startsWith(boundary + '/') || req.headers.authorization !== 'Bearer ' + key) {
+        return reply(res, req.url?.startsWith(boundary + '/') ? 401 : 404, {});
+      }
+      calls.push(req.method + ' ' + req.url.slice(boundary.length));
+      let body = {};
+      if (req.method === 'POST') {
+        assert.equal(req.headers['x-intelliman-operation'], 'onboarding');
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      }
+      const segments = req.url.slice(boundary.length + 1).split('/');
+      const [resource, name, action, subaction] = segments;
+      assert.equal(resource, 'accounts');
+      const saved = aliases.get(name);
+      if (!name) {
+        if (req.method === 'GET') return reply(res, 200, {environment: 'TEST', role: 'Sender', accounts: [...linked.values()]});
+        assert.equal(linked.has(body.alias), false);
+        linked.set(body.alias, {alias: body.alias, status: 'Pending'});
+        return reply(res, 204);
+      }
+      if (!linked.has(name)) return reply(res, 404, {});
+      if (action === 'status') {
+        assert.equal(req.method, 'POST');
+        if (scanned && name === 'second') linked.set(name, {alias: name, status: 'Linked'});
+        return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' : 'ScanQrCode'});
+      }
+      if (action === 'qr') return reply(res, 200, image, 'image/png');
+      if (action === 'cancel') {
+        assert.equal(linked.get(name).status, 'Pending');
+        linked.delete(name);
+        return reply(res, 204);
+      }
+      assert.equal(action, 'groups');
+      if (req.method === 'GET') return reply(res, 200, saved ? [{...saved, selectable: false}] : []);
+      if (subaction === 'check') return reply(res, 200, {
+        saved: saved ? [{...saved, selectable: active}] : [],
+        available: active ? [{choice: choose, name: '<Example group>', memberCount: 4, createdAt: null}] : []
+      });
+      assert.equal(body.choice, choose);
+      assert.equal(body.alias, 'news');
+      assert.equal(name, 'second');
+      const group = {alias: 'news', name: '<Example group>', selectable: true};
+      aliases.set(name, group);
+      reply(res, 200, group);
+    } catch {
+      reply(res, 500, {});
+    }
+  });
+
+  let driver, driverDone;
+  try {
+    const app = await listen(fixture);
+    const probe = createServer();
+    const webdriver = await listen(probe);
+    const port = probe.address().port;
+    await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+    driver = spawn(process.env.CHROMEWEBDRIVER ? process.env.CHROMEWEBDRIVER + '/chromedriver' : 'chromedriver',
+      ['--port=' + port, '--allowed-ips=127.0.0.1'], {stdio: 'ignore'});
+    driverDone = once(driver, 'exit').catch(() => {});
+    async function rpc(method, path, body) {
+      const response = await fetch(webdriver + path, {
+        method, headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(15000)
+      });
+      const result = await response.json();
+      assert.ok(response.ok, result.value?.message || 'WebDriver request failed');
+      return result.value;
+    }
+
+    await until(async () => (await rpc('GET', '/status')).ready, 'Chromedriver');
+    const response = await rpc('POST', '/session', {capabilities: {alwaysMatch: {
+      browserName: 'chrome', 'goog:chromeOptions': {args: ['--headless=new', '--disable-dev-shm-usage',
+        '--disable-background-networking', '--disable-sync', '--no-first-run', '--window-size=425,900']}
+    }}});
+    const prefix = '/session/' + response.sessionId;
+    const run = (script, args = []) => rpc('POST', prefix + '/execute/sync', {script, args});
+    await rpc('POST', prefix + '/url', {url: app + base});
+    await until(() => run("return !!document.querySelector('#unlock')"), 'operator page');
+    await run("document.querySelector('#operator-key').value = arguments[0]; document.querySelector('#unlock').requestSubmit()", [key]);
+    await until(() => run("return document.querySelector('#scope').textContent === 'TEST · Sender'"), 'authenticated scope');
+    await run("document.querySelector('#account-alias').value = 'second'; document.querySelector('#add-account').requestSubmit()");
+    await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR');
+    scanned = true;
+    await run("document.querySelector('#check-link').click()");
+    await until(() => run("return !document.querySelector('#group-panel').hidden && document.querySelector('#accounts').textContent.includes('existing')"), 'linked account');
+    await run("document.querySelector('#load-groups').click()");
+    await until(() => run("return !document.querySelector('#add-group').hidden"), 'group picker');
+    await run("document.querySelector('#group-choice').selectedIndex = 1; document.querySelector('#group-alias').value = 'news'; document.querySelector('#add-group').requestSubmit()");
+    await until(() => run("return document.querySelector('#notice').textContent.includes('Saved and verified second / news')"), 'saved alias');
+    assert.equal(await run("return document.querySelector('#saved').textContent.includes('<Example group>')"), true);
+    active = false;
+    await run("document.querySelector('#load-groups').click()");
+    await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');
+    assert.equal(await run("return document.documentElement.scrollWidth <= innerWidth"), true);
+    await run("document.querySelector('#lock').click()");
+    await until(() => run("return document.querySelector('#workspace').hidden && !document.querySelector('#access').hidden"), 'locked console');
+    assert.equal(await run("return document.querySelector('#operator-key').value === '' && localStorage.length === 0 && sessionStorage.length === 0"), true);
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/groups').length, 1);
+    assert.ok(calls.every(c => !/send|messages|history/.test(c)));
+    await rpc('DELETE', prefix);
+  } finally {
+    if (driver && driver.exitCode === null) {
+      driver.kill();
+      await Promise.race([driverDone, delay(3000)]);
+    }
+    fixture.closeAllConnections();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+});

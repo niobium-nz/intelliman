@@ -7,7 +7,7 @@
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
     Missing: 'Not started', AccountChanged: 'Different account'
   };
-  let key = '', selected = null, accounts = [], busy = false, polling = null, qrUrl = null;
+  let key = '', selected = null, accounts = [], busy = false, polling = null, qrUrl = null, qrAt = 0;
   const panel = () => by('workspace');
   const selectedAccount = () => accounts.find(account => account.alias === selected);
   const path = (alias, suffix) => '/accounts/' + encodeURIComponent(alias) + suffix;
