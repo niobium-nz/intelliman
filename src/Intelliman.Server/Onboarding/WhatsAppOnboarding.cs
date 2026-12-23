@@ -1,0 +1,270 @@
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace Intelliman.Server.Onboarding;
+
+internal enum LinkState { Pending, Linked, Cancelled }
+internal enum RuntimeState { Missing, Stopped, Starting, ScanQrCode, Working, Failed }
+internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable }
+
+internal sealed class OnboardingException(OnboardingProblem problem) : Exception("WhatsApp onboarding could not complete.")
+{
+    internal OnboardingProblem Problem { get; } = problem;
+}
+
+internal sealed record AccountBinding(string Alias, string Slot, LinkState State, string? Identity);
+internal sealed record GroupBinding(string AccountAlias, string Alias, string Address, string Label);
+internal sealed record RuntimeAccount(RuntimeState State, string? Identity);
+internal sealed record RuntimeGroup(string Address, string Label, int MemberCount, long? CreatedAt);
+internal sealed record AccountView(string Alias, string Status);
+internal sealed record GroupView(string Alias, string Name, bool Selectable);
+internal sealed record GroupChoice(string Choice, string Name, int MemberCount, long? CreatedAt);
+internal sealed record GroupInventory(GroupView[] Saved, GroupChoice[] Available);
+
+// A store instance is bound to exactly one environment and runtime role.
+internal interface IOnboardingStore
+{
+    Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token);
+    Task<AccountBinding?> AccountAsync(string alias, CancellationToken token);
+    Task InsertAccountAsync(AccountBinding account, CancellationToken token);
+    Task UpdateAccountAsync(AccountBinding current, AccountBinding next, CancellationToken token);
+    Task<IReadOnlyList<GroupBinding>> GroupsAsync(string accountAlias, CancellationToken token);
+    Task InsertGroupAsync(GroupBinding group, CancellationToken token);
+}
+
+// No dispatch, message history, arbitrary request, logout or session delete is exposed.
+internal interface IOnboardingRuntime
+{
+    Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token);
+    Task StartNewAsync(string slot, CancellationToken token);
+    Task StartExistingAsync(string slot, CancellationToken token);
+    Task StopAsync(string slot, CancellationToken token);
+    Task<byte[]> QrAsync(string slot, CancellationToken token);
+    Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token);
+}
+
+internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboardingRuntime runtime)
+{
+    private readonly byte[] choiceKey = RandomNumberGenerator.GetBytes(32);
+    private readonly SemaphoreSlim operations = new(1, 1);
+
+    internal static string RequireAlias(string? value)
+    {
+        if (value is null || !AliasPattern().IsMatch(value))
+        {
+            throw new OnboardingException(OnboardingProblem.Invalid);
+        }
+
+        return value.ToLowerInvariant();
+    }
+
+    [GeneratedRegex(@"\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\z")]
+    private static partial Regex AliasPattern();
+
+    internal async Task<AccountView[]> ListAsync(CancellationToken token)
+        => (await store.AccountsAsync(token)).Where(a => a.State != LinkState.Cancelled)
+            .OrderBy(a => a.Alias, StringComparer.Ordinal)
+            .Select(a => new AccountView(a.Alias, a.State.ToString())).ToArray();
+
+    internal Task BeginAsync(string? alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        string key = RequireAlias(alias);
+        AccountBinding? previous = await store.AccountAsync(key, token);
+        if (previous is { State: not LinkState.Cancelled })
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        // A generated slot is never chosen by the operator and cannot overlap a legacy/default slot.
+        AccountBinding pending = new(key, "im-" + Guid.NewGuid().ToString("N"), LinkState.Pending, null);
+        if (previous is null)
+        {
+            await store.InsertAccountAsync(pending, token);
+        }
+        else
+        {
+            await store.UpdateAccountAsync(previous, pending, token);
+        }
+
+        // Persist before changing the runtime. If startup fails, the same row can be inspected or cancelled.
+        await runtime.StartNewAsync(pending.Slot, token);
+        return true;
+    }, token);
+
+    // Poll only the selected attempt; never wake up every account in the list.
+    internal Task<AccountView> CheckAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        RuntimeAccount observed = await runtime.ReadAsync(account.Slot, token);
+        if (observed is { State: RuntimeState.Working, Identity: not null })
+        {
+            if (account.State == LinkState.Pending)
+            {
+                AccountBinding confirmed = account with { State = LinkState.Linked, Identity = observed.Identity };
+                await store.UpdateAccountAsync(account, confirmed, token);
+                AccountBinding? readback = await store.AccountAsync(account.Alias, token);
+                if (readback != confirmed)
+                {
+                    throw new OnboardingException(OnboardingProblem.Conflict);
+                }
+
+                return new AccountView(account.Alias, "Linked");
+            }
+
+            return new AccountView(account.Alias, account.Identity == observed.Identity ? "Linked" : "AccountChanged");
+        }
+
+        return new AccountView(account.Alias, observed.State.ToString());
+    }, token);
+
+    internal Task<byte[]> QrAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        RuntimeAccount observed = await runtime.ReadAsync(account.Slot, token);
+        if (account.State != LinkState.Pending || observed.State != RuntimeState.ScanQrCode)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        return await runtime.QrAsync(account.Slot, token);
+    }, token);
+
+    internal Task CancelAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        RuntimeAccount observed = await runtime.ReadAsync(account.Slot, token);
+        if (account.State != LinkState.Pending || observed.State == RuntimeState.Working)
+        {
+            // A scan may have just happened. Check and reconcile it rather than stopping a linked account.
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        if (observed.State is not (RuntimeState.Stopped or RuntimeState.Missing))
+        {
+            await runtime.StopAsync(account.Slot, token);
+            RuntimeState state = (await runtime.ReadAsync(account.Slot, token)).State;
+            if (state is not (RuntimeState.Stopped or RuntimeState.Missing))
+            {
+                throw new OnboardingException(OnboardingProblem.Unavailable);
+            }
+        }
+
+        await store.UpdateAccountAsync(account, account with { State = LinkState.Cancelled }, token);
+        return true;
+    }, token);
+
+    internal Task<GroupInventory> GroupsAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
+        IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token);
+        Dictionary<string, RuntimeGroup> known = current.ToDictionary(x => x.Address, StringComparer.Ordinal);
+        return new GroupInventory(saved.OrderBy(s => s.Alias, StringComparer.Ordinal)
+                .Select(s => new GroupView(s.Alias, known.TryGetValue(s.Address, out RuntimeGroup? group)
+                    ? group.Label : s.Label, group is not null)).ToArray(),
+            current.Select(g => new GroupChoice(Choice(account, g), g.Label, g.MemberCount, g.CreatedAt)).ToArray());
+    }, token);
+
+    internal Task<GroupView> AddGroupAsync(string alias, string? groupAlias, string? choice, CancellationToken token)
+        => SerializedAsync(async () =>
+        {
+            AccountBinding account = await RequireAccountAsync(alias, token);
+            string logicalAlias = RequireAlias(groupAlias);
+            IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token);
+            RuntimeGroup? group = current.SingleOrDefault(g => Choice(account, g) == choice);
+            if (group is null)
+            {
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            GroupBinding desired = new(account.Alias, logicalAlias, group.Address, group.Label);
+            await store.InsertGroupAsync(desired, token);
+            IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
+            if (saved.SingleOrDefault(s => s.Alias == logicalAlias) != desired)
+            {
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            return new GroupView(desired.Alias, desired.Label, true);
+        }, token);
+
+    // Route planning resolves the composite key, never a display label or a bare group alias.
+    internal Task<GroupBinding> ResolveAsync(string alias, string groupAlias, CancellationToken token)
+        => SerializedAsync(async () =>
+        {
+            AccountBinding account = await RequireAccountAsync(alias, token);
+            string logicalAlias = RequireAlias(groupAlias);
+            GroupBinding? saved = (await store.GroupsAsync(account.Alias, token))
+                .SingleOrDefault(s => s.Alias == logicalAlias);
+            if (saved is null)
+            {
+                throw new OnboardingException(OnboardingProblem.Missing);
+            }
+
+            if (!(await ReadGroupsAsync(account, token)).Any(g => g.Address == saved.Address))
+            {
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            return saved;
+        }, token);
+
+    private async Task<AccountBinding> RequireAccountAsync(string alias, CancellationToken token)
+    {
+        AccountBinding? account = await store.AccountAsync(RequireAlias(alias), token);
+        return account is { State: not LinkState.Cancelled } ? account
+            : throw new OnboardingException(OnboardingProblem.Missing);
+    }
+
+    private async Task<IReadOnlyList<RuntimeGroup>> ReadGroupsAsync(AccountBinding account, CancellationToken token)
+    {
+        if (account.State != LinkState.Linked || account.Identity is null)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
+        if (current.State == RuntimeState.Stopped)
+        {
+            // This is the selected linked account and an explicit metadata action, never a send.
+            await runtime.StartExistingAsync(account.Slot, token);
+            current = await runtime.ReadAsync(account.Slot, token);
+        }
+
+        if (current is not { State: RuntimeState.Working } || current.Identity != account.Identity)
+        {
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        }
+
+        IReadOnlyList<RuntimeGroup> groups = await runtime.EligibleGroupsAsync(account.Slot, token);
+        if (await runtime.ReadAsync(account.Slot, token) != current)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        // Identical presentation metadata cannot disambiguate two provider addresses.
+        return groups.GroupBy(g => (g.Label, g.MemberCount, g.CreatedAt))
+            .Where(g => g.Count() == 1).Select(g => g.Single())
+            .OrderBy(g => g.Label, StringComparer.Ordinal).ThenBy(g => g.Address, StringComparer.Ordinal).ToArray();
+    }
+
+    private string Choice(AccountBinding account, RuntimeGroup group)
+    {
+        byte[] payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { account.Alias, account.Identity, group.Address, group.Label, group.MemberCount, group.CreatedAt });
+        return Convert.ToHexStringLower(HMACSHA256.HashData(choiceKey, payload));
+    }
+
+    private async Task<T> SerializedAsync<T>(Func<Task<T>> action, CancellationToken token)
+    {
+        await operations.WaitAsync(token);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            operations.Release();
+        }
+    }
+}
