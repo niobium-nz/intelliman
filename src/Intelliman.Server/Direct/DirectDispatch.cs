@@ -10,11 +10,11 @@ internal sealed class DispatchSubscription
     private readonly DaprQueue<DispatchPostCommand> queue;
     private readonly string publisher;
     private readonly string component;
-    public string Version { get; }
+    public string RoutingRevision { get; }
 
     public DispatchSubscription(IConfiguration root)
     {
-        Version = SourceIdentity.RequireAlias(root["ConfigurationVersion"] ?? "");
+        RoutingRevision = RelaySettings.RoutingRevision(root);
         queue = new(root["Dapr:PubSubName"] ?? "");
         publisher = SourceIdentity.RequireAlias(root["Dapr:PublisherAppId"] ?? "");
         component = root["Dapr:PublisherComponent"] ?? "";
@@ -75,7 +75,7 @@ internal sealed class DirectDispatch(DispatchSubscription subscription, Dispatch
     {
         try
         {
-            await flow.SendAsync(message, subscription.Version, cancellationToken);
+            await flow.SendAsync(message, subscription.RoutingRevision, cancellationToken);
             logger.LogInformation("Sender accepted all requested operations for {Count} destinations.", message.Destinations.Count);
         }
         catch (Exception)

@@ -11,8 +11,8 @@ from azure_test import require
 def inspect(directory):
     require(os.environ.get("OPERATION") == "inspect-release" and os.environ["ATTEMPT"] == "1"
             and not os.getenv("QUEUE_RUN"), "Expected a fresh release inspection.")
-    require(not any(os.getenv(k) for k in ("DIRECT_DESTINATION_GROUPS", "DIRECT_OPERATOR_KEY",
-            "DIRECT_GUARD_KEY", "EDGE_FEDERATION", "GH_TOKEN")), "Unexpected private inputs.")
+    require(not any(os.getenv(k) for k in (*standby.bindings.PRIVATE_SENDER_KEYS, "EDGE_FEDERATION", "GH_TOKEN")),
+            "Unexpected private inputs.")
     image = preview.candidate()
     _, model = standby.checked_template(directory)
     scope = preview.host.checked_scope()

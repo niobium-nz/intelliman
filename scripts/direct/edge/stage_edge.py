@@ -157,6 +157,16 @@ def configuration_object(items):
     return folded
 
 
+def route_destinations(route):
+    if "nexthop" not in route:
+        return route["destinations"]
+    hop = route["nexthop"]
+    if ("destinations" in route or not isinstance(hop, dict)
+            or set(hop) != {"kind", "destinations"} or hop["kind"] != "Destination"):
+        raise ValueError("Expected an implemented destination next hop.")
+    return hop["destinations"]
+
+
 def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
@@ -168,7 +178,8 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         if report["Spec"]["Name"] != name or not bindings.matches("[a-z0-9]{25}", settings_id):
             raise ValueError("Unexpected settings identity.")
         root = json.loads(report["SecretData"], object_pairs_hook=configuration_object)["intelliman"]
-        if root["configurationversion"] != version:
+        configured = root.get("routingrevision", root.get("configurationversion"))
+        if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
             raise ValueError("Incorrect route version.")
         allowed = set(aliases)
         if pages:
@@ -178,7 +189,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 routes = root["routes"]["facebookpage"]
                 if (not isinstance(post_id, str) or not bindings.matches("[A-Za-z0-9_.:-]{1,256}", post_id)
                         or not isinstance(routes, dict) or len(routes) != 1
-                        or len(next(iter(routes.values()))["destinations"]) != 1):
+                        or len(route_destinations(next(iter(routes.values())))) != 1):
                     raise ValueError("Expected one bounded Page trial route.")
             elif "trialpostid" in settings:
                 raise ValueError("The trial post ID requires the Page trial profile.")
@@ -189,7 +200,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
             if not isinstance(routes, dict) or not routes:
                 raise ValueError("Missing enabled routes.")
             for route in routes.values():
-                targets = route["destinations"]
+                targets = route_destinations(route)
                 bindings.check_aliases(targets)
                 if not allowed.issuperset(targets):
                     raise ValueError("Unknown destination.")
@@ -201,7 +212,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 raise ValueError("Expected one WhatsApp test source and route.")
             alias, group = next(iter(sources.items()))
             route = next(iter(routes.values()))
-            if route["sourceid"] != alias or len(route["destinations"]) != 1:
+            if route["sourceid"] != alias or len(route_destinations(route)) != 1:
                 raise ValueError("The TEST WhatsApp scope must match its only route.")
             return settings_id, checked_reader_trial(pod, group["groupid"])
         return settings_id

@@ -252,8 +252,8 @@ jobs:
         if: inputs.operation == 'install-standby'
         env:
           GH_TOKEN: ${{ github.token }}
-          DIRECT_GUARD_KEY: ${{ secrets.DIRECT_GUARD_KEY }}
-          DIRECT_OPERATOR_KEY: ${{ secrets.DIRECT_OPERATOR_KEY }}
+          SENDER_GUARD_KEY: ${{ secrets.SENDER_GUARD_KEY || secrets.DIRECT_GUARD_KEY }}
+          SENDER_OPERATOR_KEY: ${{ secrets.SENDER_OPERATOR_KEY || secrets.DIRECT_OPERATOR_KEY }}
         run: |
           set -euo pipefail
           umask 077

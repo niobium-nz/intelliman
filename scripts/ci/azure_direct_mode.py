@@ -177,8 +177,7 @@ def run(directory):
             "Use a fresh Direct mode selection without a queue trial.")
     token = os.environ.pop("GH_TOKEN", "")
     trust = os.environ.pop("EDGE_FEDERATION", "")
-    require(not any(os.environ.pop(k, "") for k in (
-        "DIRECT_DESTINATION_GROUPS", "DIRECT_OPERATOR_KEY", "DIRECT_GUARD_KEY")),
+    require(not any([os.environ.pop(k, "") for k in standby.bindings.PRIVATE_SENDER_KEYS]),
         "Do not pass private installation inputs.")
     image = preview.candidate()
     _, template = standby.checked_template(directory)

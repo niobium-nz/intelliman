@@ -1,6 +1,6 @@
 # Optional WhatsApp reader
 
-[IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) extends the [Direct Edge profile](direct-storage.md) with live, inbound group capture. Keep the reader and cloud sender on separate accounts, API keys, session stores and networks. No sender client is registered on Edge. The ordinary profile and [Page-only watcher](page-polling.md) require no reader credentials.
+[IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) extends the [Direct Edge profile](direct-storage.md) with live, inbound group capture. The same underlying WhatsApp account may be chosen for watching and sending. The reader and cloud sender retain separate runtime sessions, API keys, session stores and networks. No sender client is registered on Edge. The ordinary profile and [Page-only watcher](page-polling.md) require no reader credentials.
 
 ## Edge settings
 
@@ -13,22 +13,21 @@ This illustrative fragment goes under `Intelliman` in a Direct Edge host with it
     "WhatsApp": {
       "Enabled": true,
       "Capture": { "Enabled": true },
-      "AccountAlias": "reader",
       "Waha": { "Port": 3000 },
       "Sources": {
-        "inbox": { "GroupId": "111@g.us" }
+        "inbox": { "AccountAlias": "reader", "GroupId": "111@g.us" }
       }
     }
   },
   "Routes": {
     "WhatsApp": {
-      "source-group": { "SourceId": "inbox", "Destinations": ["north"] }
+      "source-group": { "SourceId": "inbox", "NextHop": { "Kind": "Destination", "Destinations": ["north"] } }
     }
   }
 }
 ```
 
-Give each source one distinct group address and one stable source alias. Keep the account alias and route IDs non-identifying. Both watchers share the local Dapr publisher for `dispatchpostcommand`. Route keys must be unique across providers. The Dapr component and storage credentials belong to this environment only.
+Give each source one distinct group address and one stable source alias. Set the account alias for each source. Keep both account aliases and route IDs non-identifying. See [routing configuration](routing-configuration.md#sources) for existing reader pods and the multi-account onboarding scope. Both watchers share the local Dapr publisher for `dispatchpostcommand`. Route keys must be unique across providers. The Dapr component and storage credentials belong to this environment only.
 
 Inject three independent private credentials into the Edge server. Keep them outside configuration examples and source control. Use at least 32 random printable ASCII characters without spaces for each, up to 128.
 

@@ -31,7 +31,7 @@ internal static class ReaderSessionCommand
         {
             if (args is not ["--reader-session", "TEST" or "PROD", "status" or "resume" or "pause"]
                 || settings["Intelliman:Environment"] != args[1] || settings["Intelliman:Role"] != "Edge"
-                || settings["Intelliman:PipelineMode"] != "Direct" || settings["Intelliman:Direct:Enabled"] != "true"
+                || settings["Intelliman:PipelineMode"] != "Direct" || !RelaySettings.Enabled(settings.GetSection("Intelliman"))
                 || settings[Reader + "Enabled"] != "true" || settings[Reader + "Capture:Enabled"] != "true"
                 || settings[Reader + "Waha:Port"] != "3000"
                 || settings["ASPNETCORE_URLS"] != "http://127.0.0.1:8080"

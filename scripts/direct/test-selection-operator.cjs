@@ -43,7 +43,7 @@ test('the only CLI sink is the GitHub TEST environment and plaintext is provided
     const payload='{"original-test":"1-1@g.us"}';
     assert.equal(store(payload,(command,args,options) => {
         assert.equal(command,'gh');
-        assert.deepEqual(args,['secret','set','DIRECT_DESTINATION_GROUPS','--repo','niobium-nz/intelliman','--env','test']);
+        assert.deepEqual(args,['secret','set','DESTINATION_GROUPS','--repo','niobium-nz/intelliman','--env','test']);
         assert.equal(options.input,payload);
         assert.equal(args.includes(payload),false);
         assert.equal(options.env.GH_DEBUG,undefined);

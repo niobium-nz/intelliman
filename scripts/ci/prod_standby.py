@@ -24,7 +24,8 @@ import standby_candidate as standby
 NAME = foundation.STANDBY_NAME
 PIN = "84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682"
 TARGETS = {hosting.APP, hosting.COMPONENT}
-PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")
+PRIVATE = ("SENDER_GUARD_KEY", "SENDER_OPERATOR_KEY")
+LEGACY_PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")
 VERSION = "prod-standby-unbound-v1"
 PREVIEW_BINDINGS = "2dd617c0cb6932ae3c70605d40c4bf0a4369ece4be371e31587eb40efbaf578b"
 MASK = "*******"
@@ -272,7 +273,8 @@ def run(env, operation, release, private):
 def main(args):
     try:
         env = os.environ
-        private = tuple(env.pop(k, None) for k in PRIVATE)
+        private = tuple(standby.bindings.compatible_env(new, old, pop=True) or None
+                        for new, old in zip(PRIVATE, LEGACY_PRIVATE, strict=True))
         if len(args) == 2 and args[0] in ("check", "check-candidate"):
             data = (Path(args[1]) / standby.WORKER).read_bytes()
             if args[0] == "check":
@@ -284,7 +286,7 @@ def main(args):
             return 0
         operation = env["OPERATION"]
         install = args == ["install"] and operation == preview.STANDBY_INSTALL
-        require(not any(env.get(k) for k in ("DIRECT_DESTINATION_ALIASES", "DIRECT_DESTINATION_GROUPS")),
+        require(not any(env.get(k) for k in ("ROUTING_REFERENCES", "DESTINATION_GROUPS", "DIRECT_DESTINATION_ALIASES", "DIRECT_DESTINATION_GROUPS")),
                 "Unbound standby does not accept route settings.")
         require(args == ["preflight"] or args == [operation.split("-")[0]], "Unexpected action.")
         require(all(private) if install else all(v is None for v in private), "Unexpected private settings.")

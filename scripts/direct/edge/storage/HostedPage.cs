@@ -65,7 +65,7 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
                 {
                     captured.Add(JsonSerializer.SerializeToUtf8Bytes(command));
                     return Task.CompletedTask;
-                }, new Clock(page.StartUtc.AddMinutes(pass)));
+                }, new Clock(page.WatchStartUtc.AddMinutes(pass)));
             var result = await poller.PollAsync(page, 2, token);
             Require(result == (pass == 1 ? new PagePollResult(2, 1, 0, 0, 0) : new PagePollResult(1, 0, 1, 0, 0)));
             Require(fixture.Downloads == (pass == 1 ? 2 : 0) && captured.Count == 1);
@@ -75,13 +75,13 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
         await using (var verify = services.BuildServiceProvider())
         {
             var tracking = verify.GetRequiredService<SourceTracking>();
-            Require(await tracking.LastCompletedAsync(page.Source, token) == page.StartUtc.AddMinutes(2));
+            Require(await tracking.LastCompletedAsync(page.Source, token) == page.WatchStartUtc.AddMinutes(2));
             Require(await tracking.WasObservedAsync(page.Source, PostId, token));
         }
         var command = JsonSerializer.Deserialize<DispatchPostCommand>(captured.Single())!;
         RelayPost post = command.Post;
         Require(command.RouteId == "pages" && command.ConfigurationVersion == "test");
-        Require(post.Source == page.Source && post.ProviderPostId == PostId && post.CreatedAt == page.StartUtc
+        Require(post.Source == page.Source && post.ProviderPostId == PostId && post.CreatedAt == page.WatchStartUtc
             && post.Text == Caption && post.Media.Count == 2 && command.Destinations.Single().DestinationId == "no-send");
         ImageReader images = new(album);
         for (int i = 0; i < album.Photos.Length; i++)

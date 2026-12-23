@@ -253,7 +253,7 @@ node --test scripts/direct/test-selection.cjs
 node scripts/direct/rehearse-selection.cjs --github-no-store
 ```
 
-The first command runs offline. The second uses the signed-in [GitHub CLI](https://cli.github.com/manual/gh_secret_set) to read the public key for this repository's `test` environment. It feeds a single synthetic map through standard input to `gh secret set` with `--no-store`, checks the encrypted response in memory and discards it. It accepts no destination, file, repository or environment arguments. Success proves that the synthetic map reached the encryption step. It leaves `DIRECT_DESTINATION_GROUPS` unchanged.
+The first command runs offline. The second uses the signed-in [GitHub CLI](https://cli.github.com/manual/gh_secret_set) to read the public key for this repository's `test` environment. It feeds a single synthetic map through standard input to `gh secret set` with `--no-store`, checks the encrypted response in memory and discards it. It accepts no destination, file, repository or environment arguments. Success proves that the synthetic map reached the encryption step. It leaves `DESTINATION_GROUPS` unchanged.
 
 The [transfer library](../../scripts/direct/selection.cjs) separates the Mac from the existing [Sender A inventory](../../scripts/poc/sender-destinations.cjs). Its host must authenticate the operator, issue a fresh private grant, verify exclusive sender ownership and restrict the reader to the fixed inventory GETs. The original selection by itself grants no access.
 
@@ -265,6 +265,10 @@ This rehearsal adds no operator route, file reader or secret writer. Use the [se
 
 ## Install and verify the first TEST standby
 
+Use the [routing settings and reference generator](routing-configuration.md#routing-revision-and-destination-references).
+Previous environment names remain migration fallbacks. The format change does
+not rename an already installed secret or change a recipient.
+
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds two manual operations to the [TEST services workflow](../../.github/workflows/azure-test-services.yml). Both use the reviewed Server release and the compiled TEST worker model. Use protected main and leave the queue run blank. Keep Edge publishers paused. Neither operation starts a session or publishes a command.
 
 During the temporary direct-push workflow, the repository owner can supply `test_candidate_sha` equal to the current full `main` SHA for TEST release, resolver and standby checks and the two changes that keep the sender at zero. The first dispatch still runs the existing image and Azure checks. The write helper independently verifies the owner dispatch and current SHA; this path cannot start an operator, enable a worker, or create the PROD candidate. Leave the field blank on protected main.
@@ -275,10 +279,10 @@ During the temporary direct-push workflow, the repository owner can supply `test
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `DIRECT_CONFIGURATION_VERSION` | Variable | Exact configuration version shared with Edge |
-| `DIRECT_DESTINATION_ALIASES` | Variable | Ordered JSON array of logical destination IDs |
-| `DIRECT_DESTINATION_GROUPS` | Secret | Private JSON object mapping each alias to its approved group address |
-| `DIRECT_GUARD_KEY` and `DIRECT_OPERATOR_KEY` | Separate secrets | Independent credentials validated against the worker contract |
+| `ROUTING_REVISION` | Variable | Exact configuration version shared with Edge |
+| `ROUTING_REFERENCES` | Generated variable | Exact revision and ordered destination alias inventory, produced without the group addresses |
+| `DESTINATION_GROUPS` | Secret | Private JSON object mapping each alias to its approved group address |
+| `SENDER_GUARD_KEY` and `SENDER_OPERATOR_KEY` | Separate secrets | Independent credentials validated against the worker contract |
 | `EDGE_FEDERATION` | Secret | The reviewed [two-workload issuer bindings](deployment-inputs.md#inspect-access-before-the-first-direct-cutover) |
 
 Never upload an operator destination file or ARM parameter file. The [deployment helper](../../scripts/ci/azure_direct_standby.py) constructs the private parameters only inside the install step. It takes the digest from the checked release and fixes mode to `standby`. The group map and both keys use [secure ARM parameters](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/parameters#secure-parameters). Keep diagnostics and deployment history private.

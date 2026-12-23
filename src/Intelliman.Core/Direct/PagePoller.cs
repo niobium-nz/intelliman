@@ -5,12 +5,12 @@ namespace Intelliman.Core.Direct;
 
 public sealed class PageSelection
 {
-    public PageSelection(string sourceId, string pageId, string? pageUrl, DateTimeOffset startUtc,
+    public PageSelection(string sourceId, string pageId, string? pageUrl, DateTimeOffset watchStartUtc,
         string? trialPostId = null)
     {
         Source = new SourceIdentity(SourceKind.FacebookPage, sourceId);
         if (string.IsNullOrWhiteSpace(pageId) || !pageId.All(char.IsAsciiDigit) || pageId.Length > 32
-            || startUtc == default || startUtc.Offset != TimeSpan.Zero
+            || watchStartUtc == default || watchStartUtc.Offset != TimeSpan.Zero
             || (trialPostId is not null && (trialPostId.Length is < 1 or > 256
                 || trialPostId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.' or ':')))))
         {
@@ -19,14 +19,14 @@ public sealed class PageSelection
 
         PageId = pageId;
         Address = pageUrl ?? pageId;
-        StartUtc = startUtc;
+        WatchStartUtc = watchStartUtc;
         TrialPostId = trialPostId;
     }
 
     public SourceIdentity Source { get; }
     public string PageId { get; }
     public string Address { get; }
-    public DateTimeOffset StartUtc { get; }
+    public DateTimeOffset WatchStartUtc { get; }
     public string? TrialPostId { get; }
 }
 
@@ -63,7 +63,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
             bool reachedBoundary = batch.Posts.Count > 0;
             foreach (FacebookPublication entry in batch.Posts)
             {
-                if (entry.PublishedAt < page.StartUtc)
+                if (entry.PublishedAt < page.WatchStartUtc)
                 {
                     continue;
                 }
@@ -137,7 +137,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
             FacebookPublication[] selected = batch.Posts.Where(entry => entry.Id == page.TrialPostId).Take(2).ToArray();
             if (selected.Length != 0)
             {
-                if (selected.Length != 1 || selected[0].PublishedAt != page.StartUtc
+                if (selected.Length != 1 || selected[0].PublishedAt != page.WatchStartUtc
                     || selected[0].Photos.Count is < 1 or > 8)
                 {
                     throw new InvalidDataException("The selected trial publication did not match.");
