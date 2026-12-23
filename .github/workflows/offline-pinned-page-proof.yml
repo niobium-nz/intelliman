@@ -50,3 +50,5 @@ jobs:
           dotnet restore Intelliman.slnx --source "$feed" --source https://api.nuget.org/v3/index.json --force-evaluate -p:RestoreLockedMode=false
           dotnet build Intelliman.slnx -c Release --no-restore -p:RestoreLockedMode=false
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 15
+          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --source "$feed" --source https://api.nuget.org/v3/index.json --force-evaluate -p:RestoreLockedMode=false -p:StorageJob=true
+          dotnet build scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj -c Release --no-restore -p:RestoreLockedMode=false -p:StorageJob=true

@@ -1046,6 +1046,9 @@ public sealed partial class PagePollingTests
     private sealed class Timeline(FacebookPublication[] posts) : IFacebookPageReader
     {
         public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Fixture expects the runtime to use the pinned read.");
+
+        public IAsyncEnumerable<FacebookPostBatch> ReadByIdAsync(string pageId, CancellationToken cancellationToken = default)
             => posts.Select(p => new FacebookPostBatch(Selection.PageId, [p], true)).ToAsyncEnumerable();
 
         public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
