@@ -60,6 +60,29 @@ legacy session lifecycles are unchanged.
   so an old binary rejects them rather than silently sending to another account.
   Tests use fictional accounts, groups and media.
 
+## Private TEST Sender bring-up without image publication
+
+[The operator-only test template](../../src/Intelliman.AppHost/OnboardingHostTest.bicep)
+reuses the verified TEST catalog, Consume-only Container Apps environment,
+Dispatcher identity, and TEST Files account. It allocates a new auth share and
+mount: never reuse the old Dispatcher or Edge mount. The template sets neither
+ingress nor Dapr, creates no queue or grants, and never configures a route. The
+default is zero replicas. Stop the operator before applying any later revision
+over the same auth mount to keep one runtime owner.
+
+The operator host builds one exact, already-verified GitHub source revision with
+the pinned official .NET SDK image, passing locked restore. WAHA uses the
+existing pinned public vendor image. The Intelliman binary stays inside TEST;
+this does not push any GitHub or Docker registry release. Use two independent
+private keys through secure ARM inputs; don't place them in a workflow log or use
+an existing worker key.
+
+With an explicitly opened operator replica, inspect `/health` and the browser
+assets on that replica's loopback from its authorized console. No public
+browser URL or standing external access is created. A private browser link
+must stay within the operator's authenticated local connection. Do not scan a
+QR, wake an old account or enable delivery merely to verify the app started.
+
 ## Verify before moving past onboarding
 
 The normal verification workflow exercises the real HTML, CSS and JavaScript in

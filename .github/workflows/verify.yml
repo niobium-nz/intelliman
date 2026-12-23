@@ -80,6 +80,19 @@ jobs:
           jq -e '([.resources[] | .type] | sort)
             == (["Microsoft.Authorization/roleAssignments","Microsoft.Storage/storageAccounts/tableServices/tables"] | sort)
             and (.parameters.workload.allowedValues | sort) == ["reader", "sender"]' "$root/onboarding-test.json" >/dev/null
+          bash -n src/Intelliman.AppHost/onboarding-test-start.sh
+          "$root/bicep" build src/Intelliman.AppHost/OnboardingHostTest.bicep --stdout --no-restore > "$root/onboarding-host-test.json"
+          jq -e '
+            ([.resources[] | .type] | sort) == (["Microsoft.App/containerApps",
+              "Microsoft.App/managedEnvironments/storages","Microsoft.Storage/storageAccounts/fileServices/shares"] | sort)
+            and (.parameters.openOperator.defaultValue == false)
+            and ([.resources[] | select(.type == "Microsoft.App/containerApps")
+              | .name == "intelliman-onboarding-test" and .properties.configuration.ingress == null
+                and .properties.configuration.dapr == null and .properties.template.scale.maxReplicas == 1
+                and .properties.template.scale.rules == []
+                and ([.properties.template.containers[].name] | sort) == ["onboarding-waha","operator"]] == [true])
+            and ([.resources[] | select(.type == "Microsoft.App/managedEnvironments/storages")
+              | .properties.azureFile.accountName == "intellimanpocfilestest"] == [true])' "$root/onboarding-host-test.json" >/dev/null
           bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \
