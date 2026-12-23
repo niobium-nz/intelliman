@@ -8,9 +8,15 @@ after the bounded group/count read. The companion Server client reuses the
 normal group eligibility filters; contact and group addresses remain inside
 the owning runtime.
 
-This is **source-only**. No old app or credential mount was updated, no account
-started, and no sends. The next step is to bind this verified inventory to the
-legacy alias form and role-scoped TEST catalog while retaining the owning
-runtime. The new private operator's historical view must not stand in for a
-current inventory until that integration is verified. Do not copy or remount
-the existing authentication volume in the new standalone operator.
+When the original private operator explicitly enables it, the authenticated
+local endpoints under `/operator/whatsapp/{alias}/legacy-catalog/groups` can list
+eligible groups and save an alias to the TEST sender catalog after a fresh
+group and account check and durable readback. The original configured aliases
+cannot be overwritten. No QR, login transfer, route enablement, queue operation,
+or test post is part of this path.
+
+This branch is **source-only**. No old app or credential mount was updated, no
+account started, and no sends. Wiring the console's legacy account action to
+the known owning operator is separate; the current historical view is not
+proof of current access. Do not copy or remount the existing authentication
+volume in the new standalone operator.

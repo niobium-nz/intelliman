@@ -1,5 +1,8 @@
+using Azure.Data.Tables;
+using Azure.Identity;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Server.Onboarding;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -35,6 +38,11 @@ internal static class SenderRuntime
         services.AddWahaSender(key);
         services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new GuardProof());
         services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaSender>());
+        if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
+        {
+            RegisterLegacyCatalog(builder, root, consuming, key);
+        }
+
         if (consuming)
         {
             services.AddSingleton(TimeProvider.System);
@@ -42,5 +50,29 @@ internal static class SenderRuntime
             services.AddScoped<DispatchFlow>();
             services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DirectDispatch>();
         }
+    }
+
+    private static void RegisterLegacyCatalog(WebApplicationBuilder builder, IConfiguration root, bool consuming, string guard)
+    {
+        string clientId = builder.Configuration["AZURE_CLIENT_ID"] ?? "";
+        if (consuming || !string.Equals(root["Environment"], "TEST", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParseExact(clientId, "D", out Guid identity) || identity == Guid.Empty)
+        {
+            throw new InvalidOperationException("Legacy group management requires the private TEST sender operator.");
+        }
+
+        builder.Services.AddSingleton(_ => new LegacySenderCatalogInventory(guard));
+        builder.Services.AddSingleton(services =>
+        {
+            ManagedIdentityCredential credential = new(ManagedIdentityId.FromUserAssignedClientId(clientId));
+            TableClientOptions options = new();
+            options.Diagnostics.IsLoggingContentEnabled = false;
+            TableClient table = new(new Uri("https://intellimanstdtest.table.core.windows.net"),
+                OnboardingEndpoint.CatalogTable(false), credential, options);
+            AzureOnboardingStore store = new(table, "Test-Sender");
+            return new LegacyGroupManager(store, services.GetRequiredService<LegacySenderCatalogInventory>().ReadAsync,
+                root["WhatsApp:AccountAlias"] ?? "", root.GetSection("Destinations").GetChildren()
+                    .Select(d => KeyValuePair.Create(d.Key, d["GroupId"] ?? "")));
+        });
     }
 }

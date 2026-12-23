@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Intelliman.Contracts.Direct;
+using Intelliman.Server.Onboarding;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
@@ -32,6 +33,44 @@ internal sealed class SessionOperator
             app.MapGet($"/operator/whatsapp/{alias}/{operation}", (HttpContext context, IWahaSession session,
                 CancellationToken token) => ObserveAsync(context, session, operation, token));
         }
+
+        if (app.Services.GetService<LegacyGroupManager>() is LegacyGroupManager catalog)
+        {
+            string path = $"/operator/whatsapp/{alias}/legacy-catalog/groups";
+            app.MapGet(path, (HttpContext context, CancellationToken token) =>
+                ManageLegacyAsync(context, async () => Results.Json(await catalog.InventoryAsync(token)), token));
+            app.MapPost(path, (HttpContext context, CancellationToken token) =>
+                ManageLegacyAsync(context, async () =>
+                {
+                    Dictionary<string, string> body = await OnboardingEndpoint.BodyAsync(context.Request, ["alias", "choice"], token);
+                    return Results.Json(await catalog.AddAsync(body["alias"], body["choice"], token));
+                }, token));
+        }
+    }
+
+    private bool Authorized(HttpContext context) => PrivatePeer(context)
+        && CryptographicOperations.FixedTimeEquals(authorization,
+            Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()));
+
+    private async Task<IResult> ManageLegacyAsync(HttpContext context, Func<Task<IResult>> run, CancellationToken token)
+    {
+        if (!Authorized(context))
+        {
+            return Results.NotFound();
+        }
+
+        try
+        {
+            return await run();
+        }
+        catch (OnboardingException error)
+        {
+            return OnboardingEndpoint.Problem(error);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return Results.StatusCode(503);
+        }
     }
 
     internal static bool PrivatePeer(HttpContext context)
@@ -47,9 +86,7 @@ internal sealed class SessionOperator
 
     private async Task<IResult> ObserveAsync(HttpContext context, IWahaSession session, string operation, CancellationToken token)
     {
-        bool local = PrivatePeer(context);
-        if (!local || !CryptographicOperations.FixedTimeEquals(authorization,
-            Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString())))
+        if (!Authorized(context))
         {
             return Results.NotFound();
         }
