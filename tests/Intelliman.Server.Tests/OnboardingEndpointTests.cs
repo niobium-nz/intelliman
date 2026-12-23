@@ -97,6 +97,14 @@ public sealed class OnboardingEndpointTests
         Assert.AreEqual(HttpStatusCode.OK, save.StatusCode);
         StringAssert.Contains(await save.Content.ReadAsStringAsync(), "news");
         StringAssert.Contains(await client.GetStringAsync(account + "/groups"), "news");
+
+        using HttpResponseMessage verified = await PostAsync(client, account + "/groups/news/reference", "{}");
+        string reference = await verified.Content.ReadAsStringAsync();
+        StringAssert.Contains(reference, "\"accountAlias\":\"team\"");
+        StringAssert.Contains(reference, "\"groupAlias\":\"news\"");
+        Assert.IsFalse(reference.Contains("@g.us", StringComparison.Ordinal));
+        runtime.Groups[slot] = [];
+        Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/groups/news/reference", "{}")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Page + "/api/sendText")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/dapr/subscribe")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/operator/whatsapp/sender/status")).StatusCode);

@@ -87,6 +87,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       assert.equal(action, 'groups');
       if (req.method === 'GET') return reply(res, 200, saved ? [{...saved, selectable: false}] : []);
+      if (subaction === 'news' && segments[4] === 'reference') {
+        assert.ok(active);
+        assert.equal(name, 'second');
+        return reply(res, 200, {accountAlias: name, groupAlias: subaction});
+      }
       if (subaction === 'check') return reply(res, 200, {
         saved: saved ? [{...saved, selectable: active}] : [],
         available: active ? [{choice: choose, name: '<Example group>', memberCount: 4, createdAt: null}] : []
@@ -143,6 +148,10 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#group-choice').selectedIndex = 1; document.querySelector('#group-alias').value = 'news'; document.querySelector('#add-group').requestSubmit()");
     await until(() => run("return document.querySelector('#notice').textContent.includes('Saved and verified second / news')"), 'saved alias');
     assert.equal(await run("return document.querySelector('#saved').textContent.includes('<Example group>')"), true);
+    await run("document.querySelector('#load-groups').click()");
+    await until(() => run("return !!document.querySelector('#saved button')"), 'verified route selection');
+    await run("document.querySelector('#saved button').click()");
+    await until(() => run("return !document.querySelector('#reference-box').hidden && JSON.parse(document.querySelector('#reference').value).AccountAlias === 'second'"), 'scoped route reference');
     active = false;
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');

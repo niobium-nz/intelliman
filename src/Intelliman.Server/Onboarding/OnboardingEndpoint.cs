@@ -119,6 +119,14 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 _ = await BodyAsync(http.Request, [], token);
                 return Results.Json(await ui.GroupsAsync(alias, token));
             }, token));
+        app.MapPost(Api + "/accounts/{alias}/groups/{groupAlias}/reference", (HttpContext http, string alias,
+            string groupAlias, WhatsAppOnboarding ui, CancellationToken token) =>
+            InvokeAsync(http, async () =>
+            {
+                _ = await BodyAsync(http.Request, [], token);
+                GroupBinding group = await ui.ResolveAsync(alias, groupAlias, token);
+                return Results.Json(new { group.AccountAlias, GroupAlias = group.Alias });
+            }, token));
         app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {

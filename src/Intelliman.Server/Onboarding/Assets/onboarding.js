@@ -121,6 +121,7 @@
     clearQr();
     by('pairing-status').textContent = '';
     by('saved').replaceChildren();
+    clearReference();
     by('group-empty').textContent = 'No aliases have been loaded. Check groups to see settings and current WhatsApp access.';
     by('group-empty').hidden = false;
     by('add-group').hidden = true;
@@ -170,7 +171,13 @@
   }
 
   const formatter = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeZone: 'UTC'});
+  function clearReference() {
+    by('reference-box').hidden = true;
+    by('reference').value = '';
+  }
+
   function savedGroups(groups, checked) {
+    clearReference();
     const saved = by('saved');
     saved.replaceChildren();
     for (const group of groups) {
@@ -179,7 +186,25 @@
       alias.textContent = selected + ' / ' + group.alias;
       const status = document.createElement('span');
       status.textContent = group.name + (group.selectable ? ' · Verified' : checked ? ' · Access not verified' : ' · Not checked');
-      item.append(alias, status);
+      const label = document.createElement('div');
+      label.className = 'group-label';
+      label.append(alias, document.createElement('br'), status);
+      item.append(label);
+      if (group.selectable) {
+        const reference = document.createElement('button');
+        reference.type = 'button';
+        reference.className = 'quiet';
+        reference.textContent = 'Show route reference';
+        reference.addEventListener('click', () => void run(async () => {
+          clearReference();
+          const value = await request(path(selected, '/groups/' + encodeURIComponent(group.alias) + '/reference'), {body: {}});
+          by('reference').value = JSON.stringify({AccountAlias: value.accountAlias, GroupAlias: value.groupAlias}, null, 2);
+          by('reference-box').hidden = false;
+          by('reference').focus();
+          by('reference').select();
+        }));
+        item.append(reference);
+      }
       saved.append(item);
     }
     by('group-empty').textContent = 'No receiving aliases are saved for this account.';

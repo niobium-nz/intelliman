@@ -88,13 +88,42 @@ internal static class RelaySettings
 
         IConfigurationSection[] entries = targets.GetChildren().ToArray();
         if (nextHop.Exists() && (!string.IsNullOrEmpty(targets.Value)
-            || entries.Where((child, index) => child.Key != index.ToString(CultureInfo.InvariantCulture)
-                || child.GetChildren().Any()).Any()))
+            || entries.Where((child, index) => child.Key != index.ToString(CultureInfo.InvariantCulture)).Any()))
         {
             throw new InvalidOperationException("Supply destination aliases as an array.");
         }
 
-        return new DirectRoute(new SourceIdentity(kind, route["SourceId"] ?? ""), route.Key,
-            entries.Select(child => child.Value ?? ""));
+
+
+        SourceIdentity source = new(kind, route["SourceId"] ?? "");
+        if (!nextHop.Exists())
+        {
+            return new DirectRoute(source, route.Key, entries.Select(child => child.Value ?? ""));
+        }
+
+        DestinationReference[] selected = entries.Select(ReadDestination).ToArray();
+        if (selected.Select(d => d.AccountAlias).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            throw new InvalidOperationException("The current Dispatcher route must target one sender account.");
+        }
+
+        return DirectRoute.ForReferences(source, route.Key, selected);
+    }
+
+    private static DestinationReference ReadDestination(IConfigurationSection entry)
+    {
+        IConfigurationSection[] fields = entry.GetChildren().ToArray();
+        if (fields.Length == 0 && !string.IsNullOrEmpty(entry.Value))
+        {
+            return new DestinationReference(entry.Value);
+        }
+
+        if (!string.IsNullOrEmpty(entry.Value) || fields.Length != 2 || fields.Any(f => f.GetChildren().Any())
+            || entry["GroupAlias"] is not { Length: > 0 } group || entry["AccountAlias"] is not { Length: > 0 } account)
+        {
+            throw new InvalidOperationException("A scoped destination needs its account and group aliases.");
+        }
+
+        return new DestinationReference(group, account);
     }
 }

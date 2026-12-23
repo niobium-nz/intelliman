@@ -22,6 +22,10 @@ reach it. Do not expose it as public Container Apps ingress.
    give it a short alias and save. The pair `account / group` is the reference;
    another account can reuse the group alias. If membership or posting access
    changes, the old alias stays listed but cannot be selected as verified.
+   **Show route reference** rechecks one binding and returns only the
+   `AccountAlias` and `GroupAlias` for the Destination next-hop array. The
+   current Dispatcher is still one sender per route; don't combine accounts in
+   one fanout or run competing consumers in an attempt to do it.
 4. Lock the console when done. No action on this screen publishes or starts
    a route, changes membership, or logs out another linked account.
 
@@ -47,8 +51,11 @@ legacy session lifecycles are unchanged.
   same underlying account in both roles is supported by separate devices and
   storage, not by sharing one login.
 - **Not delivered by this checkpoint:** installing the operator in TEST,
-  integrating existing linked legacy slots into the catalog, or selecting
-  catalog entries in a separately activated route. The existing active-path
-  configuration is untouched. Tests use fictional accounts, groups and media.
+
+  integrating existing linked legacy slots into the catalog, or replacing the
+  explicitly reviewed private sender allowlist at activation. Existing plain
+  aliases and v1 messages stay unchanged. Scoped references are v2 messages,
+  so an old binary rejects them rather than silently sending to another account.
+  Tests use fictional accounts, groups and media.
 
 [Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).

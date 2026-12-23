@@ -108,7 +108,7 @@ internal sealed class AzureOnboardingStore(TableClient table, string scope) : IO
         };
         if (value.Identity is not null)
         {
-            row["AccountFingerprint"] = value.Identity;
+            row["VerifiedAccountId"] = value.Identity;
         }
 
         return row;
@@ -121,7 +121,7 @@ internal sealed class AzureOnboardingStore(TableClient table, string scope) : IO
             throw new OnboardingException(OnboardingProblem.Unavailable);
         }
 
-        string? fingerprint = row.GetString("AccountFingerprint");
+        string? fingerprint = row.GetString("VerifiedAccountId");
         if ((state == LinkState.Linked) != (fingerprint is { Length: > 0 }))
         {
             throw new OnboardingException(OnboardingProblem.Unavailable);

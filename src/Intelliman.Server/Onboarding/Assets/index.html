@@ -67,6 +67,11 @@
           <h3 id="group-title">Saved aliases</h3>
           <p id="group-empty">No aliases have been loaded. Check groups to see settings and current WhatsApp access.</p>
           <ul class="groups" id="saved"></ul>
+          <div id="reference-box" hidden>
+            <label for="reference">Verified route reference</label>
+            <p class="field-help">Copy this into a Destination next hop. Showing it does not publish the route.</p>
+            <textarea id="reference" rows="4" readonly spellcheck="false"></textarea>
+          </div>
           <button type="button" id="load-groups">Check groups</button>
           <form id="add-group" class="stack" hidden>
             <h3>Add a receiving group</h3>

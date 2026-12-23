@@ -6,15 +6,25 @@ namespace Intelliman.Core.Direct;
 public sealed class DirectRoute
 {
     public DirectRoute(SourceIdentity source, string routeId, IEnumerable<string> destinations)
+
+        : this(source, routeId, destinations.Select(id => new DestinationReference(id)))
+    {
+    }
+
+    private DirectRoute(SourceIdentity source, string routeId, IEnumerable<DestinationReference> destinations)
     {
         Source = source;
         RouteId = SourceIdentity.RequireAlias(routeId);
-        Destinations = Array.AsReadOnly(destinations.Select(id => new DestinationReference(id)).ToArray());
-        if (Destinations.Count == 0 || Destinations.Distinct().Count() != Destinations.Count)
+        Destinations = Array.AsReadOnly(destinations.ToArray());
+        if (Destinations.Count == 0 || Destinations.Distinct().Count() != Destinations.Count
+            || (Destinations.Any(d => d.AccountAlias is not null) && Destinations.Any(d => d.AccountAlias is null)))
         {
             throw new ArgumentException("A route requires unique destination IDs.", nameof(destinations));
         }
     }
+
+    public static DirectRoute ForReferences(SourceIdentity source, string routeId, IEnumerable<DestinationReference> destinations)
+        => new(source, routeId, destinations);
 
     public SourceIdentity Source { get; }
 
@@ -80,6 +90,15 @@ public sealed class SenderDestinations
 
     // Resolve the complete fanout before a caller can start the first send.
     public IReadOnlyList<string> Resolve(DispatchPostCommand command)
-        => command.Destinations.Select(d => groups.TryGetValue(d.DestinationId, out string? group)
-            ? group : throw new InvalidOperationException("Destination is not allowed.")).ToArray();
+    {
+        string[] selected = command.Destinations.Select(d => (d.AccountAlias is null || d.AccountAlias == AccountAlias)
+            && groups.TryGetValue(d.DestinationId, out string? group)
+            ? group : throw new InvalidOperationException("Destination is not allowed for this sender.")).ToArray();
+        if (selected.Distinct(StringComparer.Ordinal).Count() != selected.Length)
+        {
+            throw new InvalidOperationException("The route selects the same sender group more than once.");
+        }
+
+        return selected;
+    }
 }

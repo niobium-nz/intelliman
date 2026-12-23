@@ -94,6 +94,37 @@ public sealed class DirectTests
     }
 
     [TestMethod]
+    public void ScopedDestinationCannotSilentlyUseTheSameAliasOnAnotherSender()
+    {
+        SenderDestinations first = new("first", [new("news", "100@g.us")]);
+        SenderDestinations second = new("second", [new("news", "200@g.us")]);
+        RelayPost post = Post(Page);
+        DispatchPostCommand legacy = DispatchPostCommand.Create("pages", "rev", post, [new("news")]);
+        DispatchPostCommand scoped = DispatchPostCommand.Create("pages", "rev", post, [new("news", "second")]);
+        Assert.AreEqual(1, legacy.SchemaVersion);
+        Assert.AreEqual(2, scoped.SchemaVersion);
+        Assert.AreEqual(legacy.JobId, scoped.JobId);
+        string json = JsonSerializer.Serialize(scoped, JsonSerializerOptions.Web);
+        Assert.DoesNotContain("accountAlias", JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web));
+        Assert.IsFalse(json.Contains("@g.us", StringComparison.Ordinal));
+        DispatchPostCommand copy = JsonSerializer.Deserialize<DispatchPostCommand>(json, JsonSerializerOptions.Web)!;
+        Assert.AreEqual("second", copy.Destinations.Single().AccountAlias);
+        Assert.AreEqual("200@g.us", second.Resolve(copy).Single());
+        Assert.ThrowsExactly<InvalidOperationException>(() => first.Resolve(copy));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            JsonSerializer.Deserialize<DispatchPostCommand>(json.Replace("\"schemaVersion\":2", "\"schemaVersion\":1"), JsonSerializerOptions.Web));
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            DispatchPostCommand.Create("pages", "rev", post, [new("news"), new("news", "second")]));
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            DirectRoute.ForReferences(Page, "pages", [new("news"), new("news", "first")]));
+        DirectRoute both = DirectRoute.ForReferences(Page, "pages", [new("news", "first"), new("news", "second")]);
+        Assert.AreEqual(2, both.Destinations.Count);
+        EdgeRoutes routes = new("rev", [both]);
+        Assert.ThrowsExactly<InvalidOperationException>(() => first.Resolve(routes.Route(post)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => second.Resolve(routes.Route(post)));
+    }
+
+    [TestMethod]
     public void InvalidPostsAndPointersCannotEnterThePipeline()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new SourceIdentity(0, "s"));
