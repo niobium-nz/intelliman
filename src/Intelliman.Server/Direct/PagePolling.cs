@@ -4,7 +4,7 @@ using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
-using Niobium.Facebook.ScrapeCreators;
+using Niobium.SNS.Facebook;
 
 namespace Intelliman.Server.Direct;
 
@@ -18,7 +18,13 @@ internal static class PagePolling
         TimeSpan interval = ReadInterval(poll.GetSection("IntervalSeconds"), TimeSpan.FromMinutes(30));
         int limit = poll.GetValue<int>("BatchLimit");
         int timeout = poll.GetValue<int>("TimeoutSeconds");
-        if (watcher["Backend"] != "ScrapeCreatorsPublic" || limit <= 0 || timeout <= 0 || timeout > 86400)
+        (FacebookPageProvider provider, string keyName) = watcher["Backend"] switch
+        {
+            "ScrapeCreatorsPublic" => (FacebookPageProvider.ScrapeCreators, "SCRAPECREATORS_API_KEY"),
+            "LurkApiPublic" => (FacebookPageProvider.LurkApi, "LURKAPI_API_KEY"),
+            _ => throw new InvalidOperationException("Select a supported public Page backend.")
+        };
+        if (limit <= 0 || timeout <= 0 || timeout > 86400)
         {
             throw new InvalidOperationException("Select a supported public Page backend and bounded polling settings.");
         }
@@ -59,7 +65,7 @@ internal static class PagePolling
 
         IServiceCollection services = builder.Services;
         services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(timeout)));
-        services.AddScrapeCreatorsFacebook(builder.Configuration["SCRAPECREATORS_API_KEY"] ?? "");
+        services.AddFacebookPageReader(provider, builder.Configuration[keyName] ?? "");
         services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }

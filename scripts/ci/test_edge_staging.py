@@ -42,6 +42,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.settings = {"Intelliman": {"ConfigurationVersion": "r1", "Routes": self.routes}}
         self.report = None
         self.trial_label = "1"
+        self.facebook_provider_label = "1"
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -55,7 +56,12 @@ class EdgeStagingTests(unittest.TestCase):
         output = "1654:400\n1654:400" if command[2] == "unshare" else "true linux amd64"
         if command[2:4] == ["image", "inspect"]:
             labels = 'Labels "nz.co.niobium.intelliman.page-trial"'
-            output = self.trial_label if labels in command[5] else SERVER_ID + " linux amd64"
+            if labels in command[5]:
+                output = self.trial_label
+            elif 'Labels "nz.co.niobium.intelliman.page-provider-selection"' in command[5]:
+                output = self.facebook_provider_label
+            else:
+                output = SERVER_ID + " linux amd64"
         if command[2:5] == ["secret", "inspect", "--format"]:
             self.assertEqual(command[5], "{{.ID}} {{.Spec.Name}}")
             output = SETTINGS_ID + " " + command[-1]
@@ -76,7 +82,8 @@ class EdgeStagingTests(unittest.TestCase):
             if command[2:4] == ["image", "inspect"]:
                 self.assertEqual(command[4], "--format")
                 self.assertIn(command[5], ("{{.Id}} {{.Os}} {{.Architecture}}",
-                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}'))
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}',
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}'))
                 self.assertEqual(command[6:], [IMAGE])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
@@ -311,6 +318,25 @@ class EdgeStagingTests(unittest.TestCase):
         override, = [c for c in commands if "DAPR_HOST_IP=127.0.0.1" in c]
         self.assertIn("intelliman-edge-test-dapr", override)
         self.assertFalse(any(c[0] in ("run", "start") for c in commands))
+
+    def test_only_selected_page_secret_is_mounted(self):
+        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"Backend": "LurkApiPublic"}}
+        sidecar, server = self.stage()
+        self.assertIn("intelliman-edge-test-lurk-pages-key,type=env,target=LURKAPI_API_KEY", server)
+        self.assertNotIn("SCRAPECREATORS_API_KEY", server)
+        self.assertNotIn("LURKAPI_API_KEY", sidecar)
+        self.assertNotIn("intelliman-edge-test-pages-key", str(self.run.call_args_list))
+
+    def test_lurk_settings_require_an_image_that_supports_provider_selection(self):
+        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"Backend": "LurkApiPublic"}}
+        self.facebook_provider_label = "<no value>"
+        with self.assertRaisesRegex(ValueError, "does not implement Facebook provider selection"):
+            self.stage()
+        self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
+
+    def test_page_provider_must_be_known_before_staging(self):
+        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"Backend": "unknown"}}
+        self.refused_routes("pages")
 
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()

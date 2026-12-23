@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Niobium.Facebook;
+using Niobium.SNS.Facebook;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
 using Niobium.File;

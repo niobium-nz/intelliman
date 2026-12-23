@@ -1,10 +1,10 @@
 # Public Page polling
 
-[IM-109 (#15)](https://github.com/niobium-nz/intelliman/issues/15) adds an optional public Page watcher to the [Direct Edge profile](direct-storage.md). The reader uses ScrapeCreatorsPublic. It needs no WhatsApp account or Facebook user login.
+[IM-109 (#15)](https://github.com/niobium-nz/intelliman/issues/15) adds an optional public Page watcher to the [Direct Edge profile](direct-storage.md). The watcher uses a provider-neutral Facebook Page reader. Choose one backend when preparing a new Edge image. Existing installations can keep ScrapeCreators. It needs no WhatsApp account or Facebook user login.
 
 ## Configuration
 
-The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. Supply the service credential through `SCRAPECREATORS_API_KEY` outside this document. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. Verify the numeric identity when setting up a source; the optional canonical URL is a human reference, not a runtime lookup. The ordinary poll and one-shot watcher both read the pinned numeric ID directly. The separate single-post preflight can still independently reconcile the selected URL and numeric ID. If a Page becomes unavailable, reconcile the source without following a different URL; to replace a Page use a new source alias so it cannot inherit old progress. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
+The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. For `ScrapeCreatorsPublic`, keep the existing `intelliman-edge-<env>-pages-key` Podman secret, which staging maps to `SCRAPECREATORS_API_KEY`. For `LurkApiPublic`, create the separate `intelliman-edge-<env>-lurk-pages-key` secret, exposed only to the watcher as `LURKAPI_API_KEY`. Staging selects the secret from `Intelliman:Watchers:FacebookPage:Backend`; it never injects both keys. LurkAPI requires an image built with provider selection. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. Verify the numeric identity when setting up a source; the optional canonical URL is a human reference, not a runtime lookup. The ordinary poll and one-shot watcher both read the pinned numeric ID directly. The separate single-post preflight can still independently reconcile the selected URL and numeric ID. If a Page becomes unavailable, reconcile the source without following a different URL; to replace a Page use a new source alias so it cannot inherit old progress. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
 
 ```json
 {
@@ -44,7 +44,7 @@ On a normal path, Edge stores images, publishes the command, records the observa
 
 ## Evaluate alternative providers
 
-The [Meta PPCA evaluation](meta-ppca-evaluation.md) describes a separate read-only proof. An approved Graph read would not itself authorize forwarding Graph content to WhatsApp. The [LurkAPI comparison](lurkapi-compatibility.md) explains why the matching endpoint paths still require a separate parser. ScrapeCreators remains the implemented backend.
+The [Meta PPCA evaluation](meta-ppca-evaluation.md) describes a separate read-only proof. An approved Graph read would not itself authorize forwarding Graph content to WhatsApp. The [LurkAPI comparison](lurkapi-compatibility.md) explains why the matching endpoint paths still require a separate parser. Provider selection changes only the reader, not the route, Page identity or stored checkpoint. Before changing an active route, compare a bounded no-send sample of Page IDs, outer post IDs and timestamps, captions and ordered photos. Do not clear saved history to test a switch. Existing ScrapeCreators opaque IDs or differently represented posts may need reconciliation; the offline fixture only verifies matching Facebook post IDs. The standalone TEST Page preflight accepts `--lurkapi` after the assembly path to use only the chosen LurkAPI key.
 
 ## Verification
 
