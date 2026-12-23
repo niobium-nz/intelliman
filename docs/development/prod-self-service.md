@@ -65,7 +65,7 @@ existing `intelliman-sender-prod` remains stopped. The initial app should be
 power-stopped with zero actual replicas, not merely a desired `minReplicas=0`.
 
 Once the installed operator needs to be opened by its owner, use only the
-existing private app; there is no need to retrieve or regenerate its keys.
+existing private app; there is no need to regenerate or maintain its keys.
 For an installed stopped app, run these commands with your actual PROD
 subscription selected explicitly (the other Dispatcher stays stopped):
 
@@ -78,8 +78,20 @@ az containerapp start --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-pr
 
 Check that the selected app has one active private replica. Open the private operator
 page using the procedure in [WhatsApp onboarding](whatsapp-onboarding.md#prepare-the-private-prod-sender-operator-offline-model).
-No public endpoint is needed. Add the chosen account, link from its intended
-phone, use Check groups, then save the chosen aliases. Select only the aliases
+No public endpoint is needed. Enter the existing `onboarding-operator` key from
+that app's private Azure secret. For a Mac, an authorized owner can copy only
+that secret directly from Azure to the local clipboard, with no terminal output:
+
+```sh
+az containerapp secret show --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  -n intelliman-onboarding-prod --secret-name onboarding-operator --query value -o tsv | tr -d '\r\n' | pbcopy
+```
+
+Paste it into the private page, unlock, then clear the clipboard (`pbcopy </dev/null`).
+Do not send the key in chat or expose the internal runtime key. If the CLI does
+not return a value, retrieve that single named secret in the owner-only Azure
+portal. Add the chosen account, link from its intended phone, use Check groups,
+then save the chosen aliases. Select only the aliases
 intended for the current pilot and export their private sender bindings JSON.
 That file contains the PROD environment, selected logical account, generated
 slot, identity fingerprint and private destination map. It is not a route
