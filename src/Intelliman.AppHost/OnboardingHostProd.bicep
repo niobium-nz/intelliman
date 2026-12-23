@@ -17,7 +17,7 @@ param runtimeKey string
 param openOperator bool = false
 
 var location = 'westus2'
-var vendorStartup = loadTextContent('onboarding-waha-start.sh')
+var vendorStartup = loadTextContent('catalog-operator-bundle.cjs')
 var server = 'docker.io/niobiumnz/intelliman@sha256:${serverDigest}'
 var vendor = 'docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
 
@@ -88,6 +88,7 @@ resource onboardingApp 'Microsoft.App/containerApps@2025-07-01' = {
       ]
     }
     template: {
+      terminationGracePeriodSeconds: 60
       scale: {
         minReplicas: openOperator ? 1 : 0
         maxReplicas: 1
@@ -117,8 +118,8 @@ resource onboardingApp 'Microsoft.App/containerApps@2025-07-01' = {
         {
           name: 'onboarding-waha'
           image: vendor
-          command: ['/bin/sh', '-c']
-          args: [vendorStartup, 'onboarding-waha', 'cifs']
+          command: ['/usr/local/bin/node']
+          args: ['--eval', vendorStartup]
           probes: [
             {
               type: 'Startup'

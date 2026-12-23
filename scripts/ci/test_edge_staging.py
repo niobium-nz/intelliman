@@ -351,6 +351,21 @@ class EdgeStagingTests(unittest.TestCase):
         self.stage()
         self.assertNotIn("DIRECT_DESTINATION_ALIASES", str(self.run.call_args_list))
 
+    def test_scoped_catalog_route_must_match_the_selected_sender(self):
+        root = self.settings["Intelliman"]
+        root.pop("ConfigurationVersion")
+        root["RoutingRevision"] = "r1"
+        page = self.routes["FacebookPage"]["pages"]
+        page.pop("Destinations")
+        hop = {"Kind": "Destination", "Destinations": [{"AccountAlias": "sender-a", "GroupAlias": "north"}]}
+        page["NextHop"] = hop
+        os.environ.pop("DIRECT_CONFIGURATION_VERSION")
+        os.environ.pop("DIRECT_DESTINATION_ALIASES")
+        os.environ["ROUTING_REFERENCES"] = '{"routingRevision":"r1","destinationAliases":["north","south"],"senderAccountAlias":"sender-a"}'
+        self.stage()
+        hop["Destinations"][0]["AccountAlias"] = "another-sender"
+        self.refused_routes("pages")
+
     def test_no_staging_for_queue_next_hop_without_preprocessor(self):
         page = self.routes["FacebookPage"]["pages"]
         page.pop("Destinations")

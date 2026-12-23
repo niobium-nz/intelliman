@@ -37,13 +37,16 @@ function checked(item, name) {
     }
     assert.equal(runtime?.version, '2026.11.1');
     assert.equal(runtime?.engine, 'NOWEB');
-    const roots = fs.readdirSync('/tmp').filter(name => /^intelliman-onboarding-waha\.[A-Za-z0-9]{8}$/.test(name));
+    const catalogOwner = process.env.IM171_CATALOG_OWNER === '1';
+    const runtimePattern = catalogOwner ? /^intelliman-onboarding-waha\.[A-Za-z0-9]{6}$/ : /^intelliman-onboarding-waha\.[A-Za-z0-9]{8}$/;
+    const roots = fs.readdirSync('/tmp').filter(name => runtimePattern.test(name));
     assert.equal(roots.length, 1);
     const working = '/tmp/' + roots[0];
     const auth = '/mnt/onboarding/noweb';
     assert.equal(fs.realpathSync(working + '/noweb'), auth);
     assert.ok(fs.statSync(working + '/metadata/waha.sqlite3').isFile());
-    assert.deepEqual(fs.readdirSync('/mnt/onboarding'), ['noweb']);
+    assert.deepEqual(fs.readdirSync('/mnt/onboarding').sort(), catalogOwner ? ['noweb', 'owner'] : ['noweb']);
+    if (catalogOwner) assert.equal(fs.readdirSync('/mnt/onboarding/owner').filter(name => !name.startsWith('.check-')).length, 1);
     assert.equal(fs.readdirSync(auth).some(name => /^waha\.sqlite3(?:-|$)/.test(name)), false);
     assert.ok([401, 403].includes((await call('/api/sessions?all=true', 'GET', undefined, false)).status));
     assert.equal((await call('/api/sessions/default')).status, 404);

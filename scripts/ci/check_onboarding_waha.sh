@@ -43,4 +43,37 @@ container=''
 start
 docker exec "$container" node /tmp/intelliman-onboarding-fixture.cjs restored
 docker stop --time 15 "$container" >/dev/null
+# Separately exercise the actual catalog operator's shared ownership path, not
+# the earlier unguarded TEST wrapper. No account or external network is available.
+docker rm "$container" >/dev/null
+container=''
+docker volume rm "$volume" >/dev/null
+volume=$(docker volume create --label org.niobium.fixture=im171 "$scope-catalog")
+start_catalog() {
+    container=$(docker run --detach --pull=never --network none \
+        --entrypoint /bin/sh \
+        --mount "type=volume,source=$volume,target=/mnt/onboarding" \
+        --mount "type=bind,source=$PWD/scripts/direct/catalog-claim.cjs,target=/tmp/catalog-claim.cjs,readonly" \
+        --mount "type=bind,source=$PWD/scripts/direct/catalog-operator-runtime.cjs,target=/tmp/catalog-operator-runtime.cjs,readonly" \
+        --mount "type=bind,source=$script,target=/tmp/intelliman-onboarding-fixture.cjs,readonly" \
+        -e "WAHA_API_KEY=$key" -e WHATSAPP_DEFAULT_ENGINE=NOWEB -e WHATSAPP_API_PORT=3108 \
+        -e IM171_CATALOG_OWNER=1 -e WAHA_PRINT_QR=False -e WHATSAPP_SWAGGER_ENABLED=False -e WAHA_DASHBOARD_ENABLED=False \
+        "$image" -c '
+            fs=$(awk '"'"'$5 == "/mnt/onboarding" { for (i = 7; i < NF; i++) if ($i == "-") { print $(i+1); exit } }'"'"' /proc/self/mountinfo)
+            test "$fs" != cifs
+            exec node -e "require('"'"'/tmp/catalog-operator-runtime.cjs'"'"').main(process.argv[1])" "$fs"
+        ')
+    test "$(docker inspect "$container" --format '{{.HostConfig.NetworkMode}}')" = none
+}
+start_catalog
+docker exec "$container" node /tmp/intelliman-onboarding-fixture.cjs fresh
+docker stop --time 60 "$container" >/dev/null
+test "$(docker inspect "$container" --format '{{.State.ExitCode}}')" = 0
+docker rm "$container" >/dev/null
+container=''
+start_catalog
+docker exec "$container" node /tmp/intelliman-onboarding-fixture.cjs restored
+docker stop --time 60 "$container" >/dev/null
+test "$(docker inspect "$container" --format '{{.State.ExitCode}}')" = 0
+printf '%s\n' 'Exclusive catalog operator claim released and restored two stopped fictional slots across recreation.'
 printf '%s\n' 'Pinned offline WAHA validated: local SQLite metadata, two distinct durable slots, one network-disabled no-account start/stop, and wrong mount refused. No QR or account.'

@@ -1,0 +1,100 @@
+// Private named-slot sender: reuse the checked Direct guard HTTP handler and policy.
+'use strict';
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {randomBytes} = require('node:crypto');
+const {once} = require('node:events');
+const fs = require('node:fs/promises');
+const {createServer} = require('node:http');
+const {setTimeout: sleep} = require('node:timers/promises');
+const {configure, handler} = require('./guard.cjs');
+const {catalogClaim} = require('./catalog-claim.cjs');
+const {selectedVendor} = require('./catalog-worker.cjs');
+const senderWebVersion = require('../poc/sender-version.cjs');
+
+function main() {
+    const mode = process.env.INTELLIMAN_SENDER_MODE;
+    if (mode === 'standby') {
+        // An inert revision never opens an auth mount, even if Azure starts it briefly.
+        createServer((req, res) => res.writeHead(403, {'Cache-Control': 'no-store'}).end()).listen(3000, '127.0.0.1');
+        return;
+    }
+    const secret = process.env.WHATSAPP_SENDER_GUARD_KEY;
+    if (!['worker', 'operator'].includes(mode) || !/^[0-9a-f]{64}$/.test(secret || '')) process.exit(1);
+    const slot = process.env.INTELLIMAN_CATALOG_SLOT;
+    const fingerprint = process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT;
+    const claim = catalogClaim('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), slot);
+    const key = randomBytes(32).toString('hex');
+    let phase = 'idle', child, exited, startup, monitor, shutdown;
+    const active = () => ['starting', 'ready'].includes(phase);
+    const ready = () => phase === 'ready';
+    async function rawVendor(path, method = 'GET', data, signal = AbortSignal.timeout(3500)) {
+        const response = await fetch('http://127.0.0.1:3001' + path, {method, signal, redirect: 'error',
+            headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: 'application/json'},
+            body: data ? JSON.stringify(data) : undefined});
+        assert.ok(response.status === 200 || (method === 'POST' && response.status === 201));
+        return response;
+    }
+    const vendor = selectedVendor(rawVendor, slot, fingerprint);
+    function stop(fault) {
+        if (shutdown) return shutdown;
+        phase = 'stopping';
+        shutdown = (async () => {
+            if (child && child.exitCode === null && !child.signalCode) {
+                child.kill(fault ? 'SIGKILL' : 'SIGTERM');
+                await Promise.race([exited, sleep(45000, null, {ref: false})]);
+                if (child.exitCode === null && !child.signalCode) { fault = true; child.kill('SIGKILL'); }
+            }
+            if (exited) await exited;
+            if (!fault) {
+                await startup?.catch(() => {});
+                await monitor;
+                await claim.release();
+            }
+            process.exit(fault ? 1 : 0);
+        })().catch(() => process.exit(1));
+        return shutdown;
+    }
+    async function run() {
+        await claim.acquire(false, active);
+        const version = await senderWebVersion();
+        const root = await fs.mkdtemp('/tmp/catalog-dispatch-');
+        await fs.symlink(claim.directory, root + '/noweb');
+        await claim.verify();
+        assert.ok(active());
+        child = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: 'ignore', env: {
+            PATH: process.env.PATH, HOME: '/tmp', PORT: '3001', WAHA_API_KEY: key,
+            WHATSAPP_DEFAULT_ENGINE: 'NOWEB', WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata',
+            WAHA_SESSION_NAMESPACE: 'noweb', WAHA_NOWEB_WA_VERSION: version,
+            NODE_OPTIONS: '--network-family-autoselection-attempt-timeout=2000',
+            WAHA_WORKER_RESTART_SESSIONS: 'False', WHATSAPP_RESTART_ALL_SESSIONS: 'False',
+            WAHA_PRINT_QR: 'False', WAHA_DASHBOARD_ENABLED: 'False', WHATSAPP_SWAGGER_ENABLED: 'False'
+        }});
+        exited = once(child, 'exit');
+        exited.then(() => stop(true), () => stop(true));
+        monitor = (async () => { while (active()) { await claim.verify(); await sleep(2000); } })();
+        monitor.catch(() => stop(true));
+        await configure(claim, vendor, active);
+        assert.ok(active());
+        phase = 'ready';
+    }
+    function start() {
+        if (phase !== 'idle') return;
+        phase = 'starting';
+        startup = run();
+        startup.catch(() => stop(true));
+    }
+    async function verify() {
+        try { await claim.verify(); }
+        catch { stop(true); throw Error(); }
+    }
+    process.on('SIGTERM', () => stop(false));
+    process.on('SIGINT', () => stop(false));
+    const handle = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
+    createServer((req, res) => handle(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
+        res.end();
+    })).listen(3000, '127.0.0.1');
+}
+module.exports = {main};
+if (require.main === module) main();

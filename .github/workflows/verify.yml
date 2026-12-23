@@ -37,7 +37,7 @@ jobs:
       - name: Check the guarded TEST WhatsApp capture without an account
         run: node --test scripts/direct/edge/test-reader-trial-gate.cjs scripts/poc/test-whatsapp-reader.cjs
       - name: Check the Direct sender supervisor without a live account
-        run: node --test scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
+        run: node --test scripts/direct/test-catalog-worker.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
       - name: Check the isolated legacy catalog-only TEST guard
         run: bash scripts/ci/verify_legacy_catalog_guard.sh
       - name: Exercise private onboarding UI in Chrome with a loopback fixture
@@ -103,7 +103,12 @@ jobs:
             and (.parameters.workload.allowedValues | sort) == ["reader", "sender"]
             and ((.variables | tostring) | contains("intelliman-edge-storage-prod-identity") and contains("intelliman-dispatcher-prod-identity"))
             and (tostring | contains("intellimanstdprod") and (contains("intellimanstdtest") | not))' "$root/onboarding-prod-catalog.json" >/dev/null
-          "$root/bicep" build src/Intelliman.AppHost/OnboardingHostProd.bicep --stdout --no-restore > "$root/onboarding-prod-host.json"
+          catalog="$root/catalog-model"
+          python3 -B scripts/ci/bundle_catalog_runtime.py "$catalog"
+          node --check "$catalog/catalog-operator-bundle.cjs"
+          node --check "$catalog/catalog-worker-bundle.cjs"
+          cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd}.bicep "$catalog/"
+          "$root/bicep" build "$catalog/OnboardingHostProd.bicep" --stdout --no-restore > "$root/onboarding-prod-host.json"
           jq -e '
             ([.resources[] | .type] | sort) == (["Microsoft.App/containerApps",
               "Microsoft.App/managedEnvironments/storages","Microsoft.Storage/storageAccounts/fileServices/shares"] | sort)
@@ -121,6 +126,16 @@ jobs:
               | .properties.azureFile.accountName == "intellimansendprod"] == [true])
             and (tostring | contains("onboarding-sender-prod") and (contains("intellimanstdtest") | not)
               and (contains("intellimanpocfilestest") | not) and (contains("intelliman-sender-prod") | not))' "$root/onboarding-prod-host.json" >/dev/null
+          "$root/bicep" build "$catalog/CatalogWorkerProd.bicep" --stdout --no-restore > "$root/catalog-worker-prod.json"
+          jq -e '(.resources | length) == 1 and .resources[0].type == "Microsoft.App/containerApps"
+            and .parameters.binding.type == "secureObject" and .parameters.mode.defaultValue == "standby"
+            and .parameters.mode.allowedValues == ["standby","operator","worker"]
+            and .resources[0].properties.workloadProfileName == "Consumption"
+            and .resources[0].properties.configuration.ingress == null
+            and .resources[0].properties.template.scale.maxReplicas == 1
+            and ([.resources[0].properties.template.containers[] | select(.name == "supervisor") | .env[]
+                | select(.name == "INTELLIMAN_CATALOG_SLOT") | .secretRef] == ["catalog-slot"])
+            and (tostring | contains("onboarding-sender-prod") and (contains("intellimanstdtest") | not))' "$root/catalog-worker-prod.json" >/dev/null
           bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \

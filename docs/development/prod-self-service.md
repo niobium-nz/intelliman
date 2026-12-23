@@ -1,0 +1,158 @@
+# Owner-operated PROD pilot configuration (#17, #18)
+
+This is the **manual owner setup**, not a claim of live deployment. The existing
+PROD foundation, two application tables, hosting and unlinked stopped Dispatcher
+were independently verified. The self-service models below need their own exact
+checked Server image and an approved isolated deployment. Do not use the old
+standby-only package to start a session or copy TEST bindings into PROD. PROD
+stays in the Consumption profile and the private operator stays at zero when
+not being used. No account, source, recipient or provider selection is implied.
+
+## 1. Prepare immutable release and operator model
+
+Check the actual published digest from the reviewed source, the anonymous pull
+and the full TEST/image receipts. In a fresh owner-private directory, compile
+the catalog worker and operator models using the repository-pinned Bicep and
+Node/Python tooling:
+
+```sh
+umask 077
+mkdir -p /private/intelliman-prod/models
+python3 -B scripts/ci/bundle_catalog_runtime.py /private/intelliman-prod/models
+cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd,OnboardingCatalogProd}.bicep \
+  /private/intelliman-prod/models/
+node --check /private/intelliman-prod/models/catalog-operator-bundle.cjs
+node --check /private/intelliman-prod/models/catalog-worker-bundle.cjs
+```
+
+Use the chosen Azure subscription UUID explicitly for every PROD command.
+First preview the catalog with `workload=sender`: only `WhatsAppSenderOnboarding`
+under `intellimanstdprod` and its exact Table Data Contributor grant to
+`intelliman-dispatcher-prod-identity`. An administrator must own the scope for
+that grant. Do not change existing unrelated role assignments. Execute it only
+after verifying that preview. Reader catalog provisioning is separate and only
+needed if a WhatsApp source is selected.
+
+For the private operator host, privately prepare an ARM parameter file with
+`serverDigest` (64 hex, the verified newly released image without `sha256:`),
+`operatorKey` and `runtimeKey` (independent random strings, never write to a
+terminal or workflow log), and `openOperator=false`. Azure secure parameters
+keep these values out of the ordinary template. Supply the local file using
+`--parameters @/private/intelliman-prod/operator.parameters.json`. Do not paste
+its values into a CLI command. Preview the model with **only** the new
+`onboarding-sender-prod` share and mount and `intelliman-onboarding-prod` app;
+there must be no ingress, Dapr or queue rule. Review the Azure result. The
+existing `intelliman-sender-prod` remains stopped. The initial app should be
+power-stopped with zero actual replicas, not merely a desired `minReplicas=0`.
+
+Once the operator needs to be opened by its owner, use the same private inputs
+and the explicit `openOperator=true` mode, then verify its one active private
+replica (start it if Azure has left power stopped). Open the private operator
+page using the procedure in [WhatsApp onboarding](whatsapp-onboarding.md#prepare-the-private-prod-sender-operator-offline-model).
+No public endpoint is needed. Add the chosen account, link from its intended
+phone, use Check groups, then save the chosen aliases. Select only the aliases
+intended for the current pilot and export their private sender bindings JSON.
+That file contains the PROD environment, selected logical account, generated
+slot, identity fingerprint and private destination map. It is not a route
+activation. Keep it private; don't copy session files or expose group addresses.
+
+## 2. Transition only the selected saved account
+
+All other accounts stay stopped when the provider runtime starts; no default
+session is created. The catalog and worker use the **same** named auth share,
+with one exclusive whole-share owner and a named slot. Each operator operation
+is private, and the selected worker checks the same account fingerprint before
+sending. The legacy default-session model remains unchanged.
+
+Close the operator page and stop only `intelliman-onboarding-prod`. Verify the
+power state and actual replicas for every active revision; also verify the
+existing Dispatcher stopped at zero. Keep the publisher stopped and reconcile
+any previous outstanding queue jobs. The runtime's exclusive claim prevents a
+second owner from opening the same share; it must never be removed to work
+around an unknown active process. If Azure reports an interrupted shutdown,
+inspect both hosts privately before another operation. The previous ordinary
+TEST session-stop workaround is not the catalog ownership mechanism.
+
+Create an independent private JSON file containing `guardKey` (64 lowercase
+hex) and `operatorKey` (random printable 32–128-character secret). Preserve and
+reuse the pair across later mode changes. Choose a routing revision, e.g. `r1`,
+and the *tested* Server digest. Produce a private ARM parameter file and an
+Edge-safe generated reference file from the exported selection:
+
+```sh
+python3 -B scripts/ci/catalog_worker_inputs.py /private/intelliman-prod/bindings.json r1 \
+  --digest "$SERVER_DIGEST" --mode standby --keys /private/intelliman-prod/sender-keys.json \
+  --output /private/intelliman-prod/worker-standby.parameters.json
+python3 -B scripts/ci/catalog_worker_inputs.py /private/intelliman-prod/bindings.json r1 \
+  --references-only > /private/intelliman-prod/routing-references.json
+```
+
+The helper creates the private parameter file with mode 0600, never prints
+its values, rejects TEST or missing/duplicate/invalid destinations, and refuses
+to overwrite a previous file. It also produces the account's logical alias,
+selected group aliases and revision for the source configuration, without
+exporting addresses to Edge. No owner needs to hand-maintain an alias list.
+
+Preview `/private/intelliman-prod/models/CatalogWorkerProd.bicep` and its
+private parameters. The model writes **only** the existing
+`intelliman-sender-prod` app, uses the existing scoped queue component, private
+catalog mount, same reviewed image and Consumption profile. No ingress, queue
+consumer or starting account in `standby`. Do not permit the existing
+unbound standby deployment workflow to overwrite the subsequently bound model.
+After verified standby, generate a **separate** `--mode operator` parameter
+file using the exact same selection/revision/keys/digest. Preview and apply
+only that operation; its one replica exposes the local operator status,
+with no Dapr subscription. In the private `dispatcher` container console run:
+
+```sh
+dotnet /app/Intelliman.Server.dll --sender-session PROD status
+```
+
+`Working` is a read-only receipt of the selected saved account and exclusive
+runtime, not delivery. If it requests pairing, is unavailable, or identifies
+a different account, return to stopped standby and reconcile without scanning
+or linking a new account. It never displays a QR for a selected catalog sender.
+Stop the operator-only Dispatcher, verify zero and both hosts stopped again;
+keep the saved shared auth volume.
+
+## 3. Configure the Edge and activate only the chosen route
+
+Use [routing configuration](routing-configuration.md) and [Edge staging](edge-pod.md).
+The private source JSON uses `Intelliman.Environment=PROD`, the same
+`RoutingRevision`, PROD storage/broker, actual selected Facebook Page ID and
+`WatchStartUtc` or the intended reader account and its verified source group.
+One route may use a single destination or fan out to several aliases for the
+same selected sender. The account/group composite emitted by Show route
+reference is accepted, e.g.:
+
+```json
+{"SourceId":"my-page","NextHop":{"Kind":"Destination","Destinations":[{"AccountAlias":"sender-a","GroupAlias":"news"}]}}
+```
+
+The Edge's `ROUTING_REFERENCES` is the contents of the generated logical
+reference file; it rejects account or alias mismatches before Podman creates
+anything. For a Facebook source choose the intended provider and per-Page
+interval; no paid provider calls are made by the offline configuration helper.
+Do not activate a Page without the owner's chosen costs/interval and cutoff.
+The optional AI queue next hop still requires the Preprocessor (#26).
+
+For a real Edge deployment provision/verify the distinct PROD workload grants
+and exact issuer bindings before any poll or queue publication (see
+[deployment inputs](deployment-inputs.md)). Use the local issuer only from its
+approved isolated environment; never reuse TEST signer keys or assertions.
+Stage Edge with the exact released image, selected profile (`pages`, `reader`
+or `both`) and private settings. The starter leaves it stopped. For WhatsApp
+sources separately prepare/link the intended reader in its own auth volume.
+
+Generate the same catalog worker parameters using `--mode worker`; compare all
+other private inputs, preview the only app change and verify the worker's
+Dapr `dispatchpostcommand` subscription and scale-from-zero policy before
+starting the user-selected Edge source. Confirm one intended post and receiver
+phone receipt before broadening; do not assume queue settlement is receipt.
+For a stopped pilot, stop Edge first, reconcile the queue, return the worker
+to `standby` and verify both private apps actually stopped at zero. Keep all
+linked sessions and application observations. Do not repost uncertain messages.
+
+All model compilation, input checks and simulated worker transport tests are
+offline. The actual owner account/route and first PROD receipt remain #17/#18
+acceptance, not implied by these commands.

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
@@ -31,10 +32,13 @@ internal static class SenderStatusCommand
             enabled = false;
         }
 
+        string alias = root["WhatsApp:AccountAlias"] ?? "";
+        bool catalog = root.GetValue<bool>("WhatsApp:Catalog:Enabled");
+        bool validAlias = catalog ? Regex.IsMatch(alias, @"\A[a-z0-9][a-z0-9._-]{0,63}\z") : alias == "sender";
         if (args is not ["--sender-session", "TEST" or "PROD", "status"]
             || root["Environment"] != args[1] || root["Role"] != "Dispatcher"
             || !enabled || root["PipelineMode"] is not (null or "Direct")
-            || root["WhatsApp:AccountAlias"] != "sender"
+            || !validAlias
             || !string.Equals(root["WhatsApp:Runtime:Enabled"], bool.TrueString, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(root["Dispatch:Enabled"], bool.FalseString, StringComparison.OrdinalIgnoreCase)
             || root["Dapr:PubSubName"] != $"intelliman-sender-{args[1].ToLowerInvariant()}-bus"
@@ -47,7 +51,7 @@ internal static class SenderStatusCommand
 
         try
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, "http://127.0.0.1:8080/operator/whatsapp/sender/status");
+            using HttpRequestMessage request = new(HttpMethod.Get, $"http://127.0.0.1:8080/operator/whatsapp/{alias}/status");
             request.Headers.Authorization = new("Bearer", key);
             using HttpResponseMessage response = await local.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.OK && response.Headers.CacheControl?.NoStore == true

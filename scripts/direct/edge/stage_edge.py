@@ -161,20 +161,33 @@ def configuration_object(items):
     return folded
 
 
-def route_destinations(route):
+def route_destinations(route, sender_account=None):
     if "nexthop" not in route:
-        return route["destinations"]
-    hop = route["nexthop"]
-    if ("destinations" in route or not isinstance(hop, dict)
-            or set(hop) != {"kind", "destinations"} or hop["kind"] != "Destination"):
-        raise ValueError("Expected an implemented destination next hop.")
-    return hop["destinations"]
+        targets = route["destinations"]
+    else:
+        hop = route["nexthop"]
+        if ("destinations" in route or not isinstance(hop, dict)
+                or set(hop) != {"kind", "destinations"} or hop["kind"] != "Destination"):
+            raise ValueError("Expected an implemented destination next hop.")
+        targets = hop["destinations"]
+    if not isinstance(targets, list):
+        raise ValueError("Expected destination list.")
+    result = []
+    for target in targets:
+        if isinstance(target, dict):
+            if set(target) != {"accountalias", "groupalias"} or sender_account is None or target["accountalias"] != sender_account:
+                raise ValueError("Destination account is not the selected sender.")
+            result.append(target["groupalias"])
+        else:
+            result.append(target)
+    return result
 
 
 def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
         version, aliases = bindings.route_settings()
+        sender_account = bindings.route_sender_account()
         name = pod + "-settings"
         raw = podman("secret", "inspect", "--showsecret", name)
         report, = json.loads(raw, object_pairs_hook=bindings.unique)
@@ -195,7 +208,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 routes = root["routes"]["facebookpage"]
                 if (not isinstance(post_id, str) or not bindings.matches("[A-Za-z0-9_.:-]{1,256}", post_id)
                         or not isinstance(routes, dict) or len(routes) != 1
-                        or len(route_destinations(next(iter(routes.values())))) != 1):
+                        or len(route_destinations(next(iter(routes.values())), sender_account)) != 1):
                     raise ValueError("Expected one bounded Page trial route.")
             elif "trialpostid" in settings:
                 raise ValueError("The trial post ID requires the Page trial profile.")
@@ -206,7 +219,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
             if not isinstance(routes, dict) or not routes:
                 raise ValueError("Missing enabled routes.")
             for route in routes.values():
-                targets = route_destinations(route)
+                targets = route_destinations(route, sender_account)
                 bindings.check_aliases(targets)
                 if not allowed.issuperset(targets):
                     raise ValueError("Unknown destination.")
@@ -218,7 +231,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 raise ValueError("Expected one WhatsApp test source and route.")
             alias, group = next(iter(sources.items()))
             route = next(iter(routes.values()))
-            if route["sourceid"] != alias or len(route_destinations(route)) != 1:
+            if route["sourceid"] != alias or len(route_destinations(route, sender_account)) != 1:
                 raise ValueError("The TEST WhatsApp scope must match its only route.")
             return settings_id, page_credential, checked_reader_trial(pod, group["groupid"])
         return settings_id, page_credential, None

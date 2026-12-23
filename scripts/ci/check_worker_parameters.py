@@ -98,8 +98,12 @@ def route_settings(groups=None):
     aliases = None
     if public:
         references = json.loads(public, object_pairs_hook=unique)
-        require(isinstance(references, dict) and set(references) == {"routingRevision", "destinationAliases"},
+        require(isinstance(references, dict) and set(references) in (
+                    {"routingRevision", "destinationAliases"},
+                    {"routingRevision", "destinationAliases", "senderAccountAlias"}),
                 "Unexpected routing references.")
+        if "senderAccountAlias" in references:
+            require(matches(r"[a-z0-9][a-z0-9._-]{0,63}", references["senderAccountAlias"]), "Invalid sender account alias.")
         require(not revision or revision == references["routingRevision"], "Mismatched routing revision.")
         revision = references["routingRevision"]
         aliases = references["destinationAliases"]
@@ -116,6 +120,12 @@ def route_settings(groups=None):
         aliases = keys if aliases is None else aliases
     check_aliases(aliases)
     return check_revision(revision), aliases
+
+
+def route_sender_account():
+    """Optional selected account provided by an already validated public catalog export."""
+    public = os.getenv("ROUTING_REFERENCES")
+    return json.loads(public, object_pairs_hook=unique).get("senderAccountAlias") if public else None
 
 
 def public_references(stream):

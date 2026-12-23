@@ -117,7 +117,7 @@ zero replicas, no ingress, Dapr or queue scaling rule. Neither template modifies
 or starts the existing `intelliman-sender-prod` Dispatcher. Both are models,
 not evidence of installation. The operator is distinct from the live worker.
 
-Unlike the private TEST source-build host, PROD uses a checked, published
+Compile both PROD models using `scripts/ci/bundle_catalog_runtime.py` into a separate local directory as described in the manual procedure. Unlike the private TEST source-build host, PROD uses a checked, published
 Server image selected by the exact immutable `serverDigest` (64 hex digits,
 without `sha256:`) and the same pinned WAHA backend. Use a fresh independent
 operator/runtime key pair supplied through a protected parameter file.
@@ -137,7 +137,7 @@ stopped standby and verify zero before transferring ownership or changing the
 image. The group alias is an inert catalog binding: the current live Dispatcher
 still uses its separately reviewed sender session and receiving-group map.
 Do not copy session files between mounts or start competing owners. The
-catalog-to-worker selection and launch path remains separate #17/#18 work.
+[manual selected-account release procedure](prod-self-service.md) describes the separate catalog-to-worker handoff. PROD live acceptance is not established by the offline model.
 
 ## Verify before moving past onboarding
 

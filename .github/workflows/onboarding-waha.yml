@@ -9,6 +9,8 @@ on:
       - 'scripts/ci/check_onboarding_waha.sh'
       - 'scripts/ci/onboarding-waha-fixture.cjs'
       - 'scripts/direct/edge/stage_edge.py'
+      - 'scripts/direct/catalog-*.cjs'
+      - 'src/Intelliman.AppHost/OnboardingHostProd.bicep'
       - '.github/workflows/onboarding-waha.yml'
 permissions:
   contents: read

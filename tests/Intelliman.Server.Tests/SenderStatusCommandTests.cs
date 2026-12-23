@@ -48,6 +48,24 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
+    public async Task CatalogStatusUsesOnlyTheSelectedNamedOperator()
+    {
+        using Supervisor guard = new();
+        var settings = OperatorProfile("PROD");
+        settings["Intelliman:WhatsApp:Catalog:Enabled"] = "true";
+        settings["Intelliman:WhatsApp:AccountAlias"] = "sender-a";
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard);
+        using HttpClient client = app.CreateClient();
+        Assert.AreEqual((0, "Sender status Working."), await StatusAsync(client, settings, "--sender-session", "PROD", "status"));
+        Assert.AreEqual(2, guard.Requests);
+        Assert.HasCount(0, guard.Sends);
+        settings["Intelliman:WhatsApp:AccountAlias"] = "../other";
+        Assert.AreEqual(2, (await StatusAsync(client, settings, "--sender-session", "PROD", "status")).Item1);
+        Assert.AreEqual(2, guard.Requests);
+    }
+
+    [TestMethod]
     [DataRow(null, "true", 0, 1)]
     [DataRow("true", "true", 0, 1)]
     [DataRow("true", "false", 2, 0)]
