@@ -407,7 +407,7 @@ public sealed partial class PagePollingTests
 
     [TestMethod]
     [DataRow(false, 1800)]
-    [DataRow(true, 300)]
+    [DataRow(true, 419)]
     public async Task HostedSourcesWaitForTheirOwnIntervalAfterPolling(bool configuredDefault, int inheritedSeconds)
     {
         var settings = Settings();
@@ -415,12 +415,16 @@ public sealed partial class PagePollingTests
         {
             settings.Remove(Watch + "Polling:IntervalSeconds");
         }
+        else
+        {
+            settings[Watch + "Polling:IntervalSeconds"] = "419";
+        }
         settings.Remove(Watch + "Sources:page:Url");
         settings["Intelliman:Routes:FacebookPage:news:SourceId"] = "second";
         settings["Intelliman:Routes:FacebookPage:news:Destinations:0"] = "no-send";
         settings[Watch + "Sources:second:PageId"] = "126";
         settings[Watch + "Sources:second:StartUtc"] = "2025-01-01T00:00:00Z";
-        settings[Watch + "Sources:second:IntervalSeconds"] = "120";
+        settings[Watch + "Sources:second:IntervalSeconds"] = "137";
         using EmptySchedulerProvider provider = new();
         using DirectHostTests.TableTransport tables = new();
         ScheduledTimer clock = new();
@@ -433,10 +437,13 @@ public sealed partial class PagePollingTests
             });
         using HttpClient client = app.CreateClient();
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(8));
-        TimeSpan first = await clock.Delays.Reader.ReadAsync(deadline.Token);
-        TimeSpan second = await clock.Delays.Reader.ReadAsync(deadline.Token);
-        CollectionAssert.AreEquivalent(new[] { TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(inheritedSeconds) },
-            new[] { first, second });
+        // Other framework services may use the same injected clock. Observe both
+        // source-specific waits, not just the first two timers the host registers.
+        HashSet<TimeSpan> pending = [TimeSpan.FromSeconds(137), TimeSpan.FromSeconds(inheritedSeconds)];
+        while (pending.Count > 0)
+        {
+            pending.Remove(await clock.Delays.Reader.ReadAsync(deadline.Token));
+        }
     }
 
     [TestMethod]
