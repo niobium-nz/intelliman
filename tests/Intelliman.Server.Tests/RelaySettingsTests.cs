@@ -71,6 +71,7 @@ public sealed class RelaySettingsTests
     {
         Assert.IsTrue(RelaySettings.Enabled(Section(new() { ["Relay:Enabled"] = "true" })));
         Assert.IsTrue(RelaySettings.Enabled(Section(new() { ["Direct:Enabled"] = "true" })));
+        Assert.IsTrue(RelaySettings.Enabled(Section(new() { ["Relay:Enabled"] = "True", ["Direct:Enabled"] = "true" })));
         Assert.IsFalse(RelaySettings.Enabled(Section(new() { ["Relay:Enabled"] = "false" })));
         Assert.IsFalse(RelaySettings.Enabled(Section(new())));
         Assert.Throws<InvalidOperationException>(() => RelaySettings.Enabled(

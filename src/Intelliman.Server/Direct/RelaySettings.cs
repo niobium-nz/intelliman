@@ -6,12 +6,32 @@ namespace Intelliman.Server.Direct;
 internal static class RelaySettings
 {
     internal static bool Enabled(IConfiguration root)
-        => RenamedValue(root, "Relay:Enabled", "Direct:Enabled") switch
+    {
+        bool? Parse(string key)
         {
-            null => false,
-            string configured when bool.TryParse(configured, out bool enabled) => enabled,
-            _ => throw new InvalidOperationException("Relay:Enabled must be true or false.")
-        };
+            IConfigurationSection section = root.GetSection(key);
+            if (!section.Exists())
+            {
+                return null;
+            }
+
+            if (section.GetChildren().Any() || !bool.TryParse(section.Value, out bool value))
+            {
+                throw new InvalidOperationException("Relay:Enabled must be true or false.");
+            }
+
+            return value;
+        }
+
+        bool? current = Parse("Relay:Enabled");
+        bool? previous = Parse("Direct:Enabled");
+        if (current.HasValue && previous.HasValue && current != previous)
+        {
+            throw new InvalidOperationException("Provide one consistent value for Relay:Enabled.");
+        }
+
+        return current ?? previous ?? false;
+    }
 
     internal static string RoutingRevision(IConfiguration root)
         => SourceIdentity.RequireAlias(RenamedValue(root, "RoutingRevision", "ConfigurationVersion") ?? "");
