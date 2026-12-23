@@ -81,16 +81,25 @@ def check_hosting(model, worker):
 
 
 def check_pairing(standby, pairing):
-    """Allow only four changes from the already verified PROD standby, plus Bicep's hash."""
+    """Compare the separate, authorized pairing shape against the unbound standby."""
     expected = deepcopy(standby)
     require(expected["variables"]["stage"] == "PROD"
             and expected["parameters"]["mode"] == {"type": "string", "defaultValue": "standby",
-                                                    "allowedValues": ["standby"]}, "pairing baseline")
+                                                    "allowedValues": ["standby"]}
+            and expected["parameters"]["destinationAliases"] ==
+                {"type": "array", "items": {"type": "string"}, "allowedValues": [[]]}, "pairing baseline")
+    # Pairing is a later, separately approved operation; unlike initial standby,
+    # its model requires an approved destination inventory and configures Direct.
+    expected["parameters"]["destinationAliases"] = {"type": "array", "items": {"type": "string"}, "minLength": 1}
     expected["metadata"]["_generator"]["templateHash"] = pairing["metadata"]["_generator"]["templateHash"]
     expected["parameters"]["mode"]["allowedValues"].append("bootstrap")
     expected["variables"]["consuming"] = False
     template = expected["resources"]["sender"]["properties"]["template"]
     template["scale"]["minReplicas"] = "[if(equals(parameters('mode'), 'bootstrap'), 1, 0)]"
+    server, = [c for c in template["containers"] if c["name"] == "dispatcher"]
+    disabled = "'name', 'Intelliman__Direct__Enabled', 'value', 'false'"
+    require(server["env"].count(disabled) == 1, "unbound standby Direct setting")
+    server["env"] = server["env"].replace(disabled, disabled.replace("'false'", "'true'"))
     supervisor, = [c for c in template["containers"] if c["name"] == "supervisor"]
     mode, = [e for e in supervisor["env"] if e["name"] == "INTELLIMAN_SENDER_MODE"]
     mode["value"] = "[if(equals(parameters('mode'), 'bootstrap'), 'bootstrap', 'operator')]"
