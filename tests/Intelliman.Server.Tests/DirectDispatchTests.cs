@@ -493,8 +493,9 @@ public sealed partial class DirectDispatchTests
         settings["Intelliman:Environment"] = "PROD";
         settings.Remove("Intelliman:Destinations:north:GroupId");
         settings.Remove("Intelliman:Destinations:south:GroupId");
-        Supervisor guard = new();
+        using Supervisor guard = new();
         guard.States.Enqueue("SCAN_QR_CODE");
+        guard.States.Enqueue("SCAN_QR_CODE"); // QR retrieval rechecks the provider state.
         await using ScaffoldServerFactory factory = new("Staging", settings);
         await using var app = Start(factory, guard);
         using HttpClient client = app.CreateClient();
