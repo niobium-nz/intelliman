@@ -56,7 +56,10 @@ internal static class RelaySettings
         IConfigurationSection targets = legacyTargets;
         if (nextHop.Exists())
         {
-            if (legacyTargets.Exists() || nextHop.Value is not null)
+            // A layered host can supply an empty legacy section placeholder.
+            // Only an actual legacy scalar or entries compete with an explicit hop.
+            if (!string.IsNullOrEmpty(legacyTargets.Value) || legacyTargets.GetChildren().Any()
+                || !string.IsNullOrEmpty(nextHop.Value))
             {
                 throw new InvalidOperationException("Provide one route next hop.");
             }
@@ -83,7 +86,7 @@ internal static class RelaySettings
         }
 
         IConfigurationSection[] entries = targets.GetChildren().ToArray();
-        if (targets.Value is not null || entries.Any(child => child.GetChildren().Any()))
+        if (nextHop.Exists() && (!string.IsNullOrEmpty(targets.Value) || entries.Any(child => child.GetChildren().Any())))
         {
             throw new InvalidOperationException("Supply destination aliases as an array.");
         }

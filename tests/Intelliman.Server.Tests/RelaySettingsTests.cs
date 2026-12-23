@@ -17,12 +17,14 @@ public sealed class RelaySettingsTests
         IConfigurationSection before = Section(new()
         {
             ["SourceId"] = "source-a",
+            ["Destinations"] = "",
             ["Destinations:0"] = "north",
             ["Destinations:1"] = "south"
         }, "preprocesspostcommand");
         IConfigurationSection after = Section(new()
         {
             ["SourceId"] = "source-a",
+            ["Destinations"] = "",
             ["NextHop:Kind"] = "Destination",
             ["NextHop:Destinations:0"] = "north",
             ["NextHop:Destinations:1"] = "south"
