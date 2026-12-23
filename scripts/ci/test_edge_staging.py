@@ -32,6 +32,8 @@ class EdgeStagingTests(unittest.TestCase):
         self.enterContext(patch.object(edge, "RELEASE", self.root / "release.json"))
         edge.RELEASE.write_text(json.dumps(dict(source="a" * 40, run=123, attempt=1,
                                                 image=IMAGE, image_id="sha256:" + SERVER_ID)))
+        self.enterContext(patch.object(edge, "PROD_RELEASE", self.root / "catalog-release.json"))
+        edge.PROD_RELEASE.write_text(edge.RELEASE.read_text())
         self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root),
                                      DIRECT_CONFIGURATION_VERSION="r1",
                                      DIRECT_DESTINATION_ALIASES='["north","south","west"]'))
@@ -529,6 +531,20 @@ class EdgeStagingTests(unittest.TestCase):
         for environment in ("TEST", "PROD"):
             with self.subTest(environment=environment), self.assertRaisesRegex(ValueError, "release"):
                 edge.stage(environment, "both", other, self.binary)
+        self.run.assert_not_called()
+
+    def test_prod_never_falls_back_to_legacy_release(self):
+        edge.PROD_RELEASE.unlink()
+        self.assertEqual(edge.release("TEST"), (IMAGE, SERVER_ID))
+        with self.assertRaisesRegex(ValueError, "PROD release record"):
+            edge.stage("PROD", "pages", IMAGE, self.binary)
+        other = "docker.io/niobiumnz/intelliman@sha256:" + "9" * 64
+        edge.PROD_RELEASE.write_text(json.dumps({**json.loads(edge.RELEASE.read_text()), "image": other}))
+        self.assertEqual(edge.release("PROD"), (other, SERVER_ID))
+        with self.assertRaisesRegex(ValueError, "release digest"):
+            edge.stage("PROD", "pages", IMAGE, self.binary)
+        with self.assertRaises(ValueError):
+            edge.release("UNKNOWN")
         self.run.assert_not_called()
 
     def test_invalid_or_ambiguous_release_record_rejected_before_podman(self):

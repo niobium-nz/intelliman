@@ -10,8 +10,21 @@ not being used. No account, source, recipient or provider selection is implied.
 
 ## 1. Prepare immutable release and operator model
 
-Check the actual published digest from the reviewed source, the anonymous pull
-and the full TEST/image receipts. In a fresh owner-private directory, compile
+The self-service publication is recorded separately in `scripts/ci/catalog-release.json`.
+The existing `direct-release.json` remains the immutable legacy standby/TEST
+record, not the new PROD release. A missing catalog record means this self-service
+release has not yet been published; do not substitute the older image. From a
+checkout with that verified catalog record, confirm the exact successful publication
+and the unchanged Server sources, then use the same digest for operator, selected
+worker and PROD Edge:
+
+```sh
+bash scripts/ci/check_release.sh catalog
+SERVER_IMAGE=$(jq -er .image scripts/ci/catalog-release.json)
+SERVER_DIGEST=${SERVER_IMAGE##*:}
+```
+
+In a fresh owner-private directory, compile
 the catalog worker and operator models using the repository-pinned Bicep and
 Node/Python tooling:
 

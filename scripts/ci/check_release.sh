@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # IM-111 (#17). Check the reviewed publication before any Azure login.
 set -euo pipefail
-record=scripts/ci/direct-release.json
+case "${1:-legacy}" in
+  legacy) record=scripts/ci/direct-release.json ;;
+  catalog) record=scripts/ci/catalog-release.json ;;
+  *) echo "Choose legacy or catalog release" >&2; exit 2 ;;
+esac
+test "$#" -le 1
+test -f "$record" && test ! -L "$record"
 jq -e '
   keys == ["attempt","image","image_id","run","source"]
   and (.source | test("^[0-9a-f]{40}\\z"))

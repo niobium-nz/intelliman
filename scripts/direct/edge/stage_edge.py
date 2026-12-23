@@ -21,23 +21,27 @@ COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-onl
 
 CI = Path(__file__).resolve().parents[2] / "ci"
 RELEASE = CI / "direct-release.json"
+PROD_RELEASE = CI / "catalog-release.json"
 # Load from this checkout even when the operator runs Python in isolated mode.
 SPEC = importlib.util.spec_from_file_location("check_worker_parameters", CI / "check_worker_parameters.py")
 bindings = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bindings)
 
 
-def release():
-    """Read only the reviewed checkout's release record. Never accept an override path."""
+def release(environment="TEST"):
+    """Select the immutable release for this environment. Never fall back to legacy TEST."""
+    if environment not in ("TEST", "PROD"):
+        raise ValueError("Invalid release environment.")
+    path = PROD_RELEASE if environment == "PROD" else RELEASE
     def unique(items):
         values = dict(items)
         if len(values) != len(items):
             raise ValueError("Duplicate release field.")
         return values
 
-    if RELEASE.is_symlink() or not RELEASE.is_file():
-        raise ValueError("Expected the original Direct release record.")
-    record = json.loads(RELEASE.read_bytes(), object_pairs_hook=unique)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected the published {environment} release record.")
+    record = json.loads(path.read_bytes(), object_pairs_hook=unique)
     if (not isinstance(record, dict) or set(record) != {"source", "run", "attempt", "image", "image_id"}
             or not all(type(record[k]) is int and 1 <= record[k] < 10**15 for k in ("run", "attempt"))
             or not all(isinstance(record[k], str) for k in ("source", "image", "image_id"))
@@ -311,7 +315,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Offline rehearsals and trial profiles require TEST.")
     if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "reader-trial", "both"):
         raise ValueError("Choose one environment and watcher profile.")
-    approved, server_id = release()
+    approved, server_id = release(environment)
     if image != approved:
         raise ValueError("Use the reviewed Server release digest.")
     suffix = environment.lower()

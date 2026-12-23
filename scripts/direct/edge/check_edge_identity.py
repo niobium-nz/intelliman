@@ -12,7 +12,7 @@ def check(stage, role):
     edge.bindings.require(stage in ('TEST','PROD') and role in ('storage','publisher'), 'Expected selected scope')
     pod = 'intelliman-edge-' + stage.lower()
     purpose = 'storage' if role == 'storage' else 'bus'
-    image, image_id = edge.release()
+    image, image_id = edge.release(stage)
     edge.check_local_image(image,image_id)
     edge.bindings.require(edge.podman('image','inspect','--format',
         '{{index .Config.Labels "nz.co.niobium.intelliman.edge-identity-check"}}',image) == '1', 'Image does not implement the standalone identity command')
