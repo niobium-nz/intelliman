@@ -38,6 +38,11 @@ class PrivateProxyTests(unittest.TestCase):
         response.read()
         return copy
 
+    def test_azure_exec_launches_one_fixed_executable_without_shell_quotes(self):
+        argv = local.console_args()
+        self.assertEqual(argv[-2:], ["--command", "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"])
+        self.assertNotIn("bash", argv[-1])
+
     def test_private_proxy_preserves_auth_and_no_store(self):
         alias = local.BASE + "/api/accounts/reader/groups"
         headers = {

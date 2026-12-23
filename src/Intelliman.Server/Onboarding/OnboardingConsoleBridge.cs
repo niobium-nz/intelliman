@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -22,6 +23,26 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
             || !bool.TryParse(enabled, out bool active) || !active)
         {
             return 2;
+        }
+
+        // Azure exec splits the command into argv. Configure its PTY inside the
+        // transport process, rather than relying on shell quoting or echoing requests.
+        if (!Console.IsInputRedirected && OperatingSystem.IsLinux())
+        {
+            ProcessStartInfo settings = new("/usr/bin/stty") { UseShellExecute = false };
+            settings.ArgumentList.Add("-echo");
+            settings.ArgumentList.Add("-icanon");
+            using Process? terminal = Process.Start(settings);
+            if (terminal is null)
+            {
+                return 2;
+            }
+
+            await terminal.WaitForExitAsync(token);
+            if (terminal.ExitCode != 0)
+            {
+                return 2;
+            }
         }
 
         using HttpClient transport = new(new SocketsHttpHandler

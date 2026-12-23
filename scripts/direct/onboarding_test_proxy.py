@@ -28,6 +28,13 @@ TYPES = {"text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript
          "application/problem+json; charset=utf-8"}
 
 
+def console_args():
+    # Azure exec splits argv; don't wrap the transport in a quoted shell command.
+    return ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
+            "--name", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
+            "--command", "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"]
+
+
 class Console:
     def __init__(self):
         self.lock = threading.Lock()
@@ -37,10 +44,7 @@ class Console:
         self.process = None
         try:
             # This executable and all remote identifiers are fixed. Console data never becomes shell arguments.
-            argv = ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
-                    "--name", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
-                    "--command", "bash -c 'stty raw -echo && exec dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge'"]
-            self.process = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave)
+            self.process = subprocess.Popen(console_args(), stdin=slave, stdout=slave, stderr=slave)
         except BaseException:
             os.close(self.fd)
             raise
@@ -142,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get("Origin") != "http://" + localhost
                     or self.headers.get("X-Intelliman-Operation") != "onboarding"
                     or self.headers.get_content_type() != "application/json"
-                    or not size.isdigit() or len(size) > 4 or not 2 <= int(size) <= 1024):
+                    or not re.fullmatch(r"[0-9]{1,4}", size) or not 2 <= int(size) <= 1024):
                 self.reply(400)
                 return
             try:
