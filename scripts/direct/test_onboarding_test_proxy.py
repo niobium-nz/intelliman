@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Loopback-only tests for the private TEST proxy; the Azure console is simulated."""
+import http.client
+from threading import Thread
+import unittest
+
+import onboarding_test_proxy as local
+
+
+class FakeConsole:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, frame):
+        self.calls.append(frame)
+        return 200, "application/json", b"{}"
+
+
+class PrivateProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.server = local.ThreadingHTTPServer(("127.0.0.1", 0), local.Handler)
+        self.fake = self.server.console = FakeConsole()
+        self.thread = Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_port
+        self.client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+
+    def tearDown(self):
+        self.client.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(4)
+
+    def request(self, method, url, headers=None, body=None):
+        self.client.request(method, url, headers=headers or {}, body=body)
+        response = self.client.getresponse()
+        copy = response.status, response.headers
+        response.read()
+        return copy
+
+    def test_private_proxy_preserves_auth_and_no_store(self):
+        alias = local.BASE + "/api/accounts/reader/groups"
+        headers = {
+            "Origin": f"http://127.0.0.1:{self.port}",
+            "Authorization": "Bearer " + "a" * 40,
+            "Content-Type": "application/json",
+            "X-Intelliman-Operation": "onboarding",
+        }
+        status, result = self.request("POST", alias, headers, '{"alias":"north"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(result["Cache-Control"], "private, no-store")
+        self.assertEqual(self.fake.calls[0]["authorization"], headers["Authorization"])
+        self.assertEqual(self.fake.calls[0]["path"], alias)
+        self.assertEqual(self.fake.calls[0]["body"], '{"alias":"north"}')
+
+    def test_rejects_other_origin_path_or_host_without_reaching_azure(self):
+        self.assertEqual(self.request("GET", local.BASE, {"Host": "outside.invalid"})[0], 404)
+        self.assertEqual(self.request("GET", local.BASE + "?other=prod")[0], 404)
+        self.assertEqual(self.request("POST", "/api/sendText", body="{}")[0], 404)
+        self.assertEqual(self.request("POST", local.BASE + "/api/accounts", {
+            "Origin": "https://not-the-local-operator.invalid",
+            "Content-Type": "application/json",
+            "X-Intelliman-Operation": "onboarding",
+        }, "{}")[0], 400)
+        self.assertFalse(self.fake.calls)
+
+
+if __name__ == "__main__":
+    unittest.main()

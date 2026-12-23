@@ -79,9 +79,18 @@ an existing worker key.
 
 With an explicitly opened operator replica, inspect `/health` and the browser
 assets on that replica's loopback from its authorized console. No public
-browser URL or standing external access is created. A private browser link
-must stay within the operator's authenticated local connection. Do not scan a
-QR, wake an old account or enable delivery merely to verify the app started.
+browser URL or standing external access is created. From a machine with the
+existing authorized TEST Azure CLI session, run:
+
+```bash
+python3 -B scripts/direct/onboarding_test_proxy.py
+```
+
+Open the printed loopback URL and use the operator key from the private TEST
+setup. The local proxy closes when the command exits; it forwards only the
+onboarding page and its authenticated API through the existing Azure console.
+It cannot access any other application or send a message. Do not scan a QR,
+wake an old account, or enable delivery to verify the app started.
 
 ## Verify before moving past onboarding
 

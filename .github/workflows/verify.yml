@@ -42,6 +42,8 @@ jobs:
         env:
           IM171_FIXTURE_ARTIFACT: '1'
         run: node --test scripts/ci/onboarding-browser.mjs
+      - name: Check the private operator console proxy without Azure
+        run: python3 -B -m unittest discover -s scripts/direct -p test_onboarding_test_proxy.py
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh
       - name: Check Direct telemetry and private values on loopback

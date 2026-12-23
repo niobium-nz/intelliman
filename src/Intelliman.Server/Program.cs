@@ -19,6 +19,13 @@ if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalI
     return;
 }
 
+// A private role-local terminal bridge for the isolated TEST console.
+if (args is [OnboardingConsoleBridge.Command])
+{
+    Environment.ExitCode = await OnboardingConsoleBridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
+    return;
+}
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.

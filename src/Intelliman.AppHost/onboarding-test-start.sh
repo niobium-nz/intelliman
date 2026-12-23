@@ -15,4 +15,5 @@ cd "$build/source"
 dotnet restore src/Intelliman.Server/Intelliman.Server.csproj --locked-mode --verbosity quiet
 dotnet publish src/Intelliman.Server/Intelliman.Server.csproj --no-restore -c Release --output "$build/release" --verbosity quiet
 test -f "$build/release/Intelliman.Server.dll"
-exec dotnet "$build/release/Intelliman.Server.dll"
+ln -s "$build/release" /tmp/intelliman-onboarding-release
+exec dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll

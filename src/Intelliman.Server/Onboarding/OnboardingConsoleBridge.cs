@@ -1,0 +1,123 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Intelliman.Server.Onboarding;
+
+// TEST operator console over an authenticated Azure exec session. This is not
+// a general tunnel: no service, account lifecycle, or request outside this UI.
+internal sealed partial class OnboardingConsoleBridge(HttpClient client)
+{
+    internal const string Prefix = "I171 ";
+    internal const string Command = "--onboarding-console-bridge";
+    private const int Limit = 1048576;
+
+    internal static async Task<int> RunAsync(TextReader input, TextWriter output, CancellationToken token)
+    {
+        string? environment = Environment.GetEnvironmentVariable("Intelliman__Environment");
+        string? role = Environment.GetEnvironmentVariable("Intelliman__Role");
+        string? enabled = Environment.GetEnvironmentVariable("Intelliman__WhatsAppOnboarding__Enabled");
+        if (!string.Equals(environment, "TEST", StringComparison.OrdinalIgnoreCase) || role != "Dispatcher"
+            || !bool.TryParse(enabled, out bool active) || !active)
+        {
+            return 2;
+        }
+
+        using HttpClient transport = new(new SocketsHttpHandler
+        {
+            UseCookies = false, UseProxy = false, AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(4)
+        })
+        {
+            BaseAddress = new Uri("http://127.0.0.1:8080"),
+            Timeout = TimeSpan.FromSeconds(28),
+            MaxResponseContentBufferSize = Limit
+        };
+
+        OnboardingConsoleBridge bridge = new(transport);
+        await output.WriteLineAsync("INTELLIMAN_171_BRIDGE_READY");
+        await output.FlushAsync(token);
+        while (await input.ReadLineAsync(token) is string line)
+        {
+            BridgeResponse response = await bridge.ForwardAsync(line, token);
+            await output.WriteLineAsync(Prefix + Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web)));
+            await output.FlushAsync(token);
+        }
+
+        return 0;
+    }
+
+    internal async Task<BridgeResponse> ForwardAsync(string line, CancellationToken token)
+    {
+        if (line.Length is < 8 or > 8192)
+        {
+            return new BridgeResponse(400, null, "");
+        }
+
+        string? requestId = null;
+        try
+        {
+            BridgeRequest? input = JsonSerializer.Deserialize<BridgeRequest>(Convert.FromBase64String(line), JsonSerializerOptions.Web);
+            requestId = input?.RequestId is { Length: 24 } id && id.All(char.IsAsciiHexDigitLower) ? id : null;
+            if (input is null || requestId is null || input.Path is not { Length: <= 512 } path || !AllowedPath().IsMatch(path)
+                || input.Method is not ("GET" or "POST")
+                || input.Authorization is { } authorization && (!authorization.StartsWith("Bearer ", StringComparison.Ordinal)
+                    || authorization.Length is < 39 or > 135 || authorization.Any(c => c is < ' ' or > '~'))
+                || input.Method == "GET" && input.Body is not null
+                || input.Method == "POST" && input.Body is not { Length: >= 2 and <= 1024 })
+            {
+                return new BridgeResponse(400, null, "", requestId);
+            }
+
+            using HttpRequestMessage request = new(new HttpMethod(input.Method), new Uri(path, UriKind.Relative));
+            if (input.Authorization is string bearer)
+            {
+                request.Headers.Authorization = AuthenticationHeaderValue.Parse(bearer);
+            }
+
+            if (input.Body is string body)
+            {
+                if (Encoding.UTF8.GetByteCount(body) > 1024)
+                {
+                    return new BridgeResponse(400, null, "", requestId);
+                }
+
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                request.Content.Headers.ContentLength = Encoding.UTF8.GetByteCount(body);
+                request.Headers.Add("X-Intelliman-Operation", "onboarding");
+            }
+
+            using HttpResponseMessage response = await client.SendAsync(request, token);
+            string? type = response.Content.Headers.ContentType?.ToString();
+            if (type is not (null or "text/html; charset=utf-8" or "text/css; charset=utf-8" or "text/javascript; charset=utf-8"
+                or "application/json; charset=utf-8" or "application/json" or "image/png" or "application/problem+json; charset=utf-8"))
+            {
+                return new BridgeResponse(503, null, "", requestId);
+            }
+
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(token);
+            return bytes.Length <= Limit
+                ? new BridgeResponse((int)response.StatusCode, type, Convert.ToBase64String(bytes), requestId)
+                : new BridgeResponse(503, null, "", requestId);
+        }
+        catch (Exception error) when (error is FormatException or JsonException)
+        {
+            return new BridgeResponse(400, null, "", requestId);
+        }
+        catch (HttpRequestException)
+        {
+            return new BridgeResponse(503, null, "", requestId);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return new BridgeResponse(503, null, "", requestId);
+        }
+    }
+
+    [GeneratedRegex(@"\A/operator/whatsapp/onboarding(?:/(?:style\.css|app\.js|api/accounts(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/(?:qr|status|cancel|groups(?:/check|/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/reference)?))?))?\z")]
+    private static partial Regex AllowedPath();
+
+    internal sealed record BridgeRequest(string Method, string Path, string? Authorization, string? Body, string RequestId);
+    internal sealed record BridgeResponse(int Status, string? Type, string Body, string? RequestId = null);
+}
