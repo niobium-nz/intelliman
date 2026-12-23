@@ -12,6 +12,7 @@ const base = '/operator/whatsapp/onboarding';
 const boundary = base + '/api';
 const key = randomBytes(32).toString('hex');
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+const rotatedImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAEklEQVR4AQEHAPj/AP8AAP8AAAj+Af/qXXn3AAAAAElFTkSuQmCC', 'base64');
 const choose = 'a'.repeat(64);
 const assets = new URL('../../src/Intelliman.Server/Onboarding/Assets/', import.meta.url);
 const files = new Map([[base, ['index.html', 'text/html']], [base + '/style.css', ['onboarding.css', 'text/css']],
@@ -45,6 +46,7 @@ async function until(check, label) {
 
 test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
   let scanned = false, refreshed = false, active = true, legacyAvailable = false, legacySaved = false;
+  let rotateCode = false, qrConflict = false;
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
@@ -108,7 +110,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' :
           (name === 'second' && !refreshed ? 'Stopped' : 'ScanQrCode')});
       }
-      if (action === 'qr') return reply(res, 200, image, 'image/png');
+      if (action === 'qr') {
+        assert.equal(name, 'second');
+        if (qrConflict) return reply(res, 409, {});
+        return reply(res, 200, rotateCode ? rotatedImage : image, 'image/png');
+      }
       if (action === 'pause') {
         assert.equal(linked.get(name).status, 'Linked');
         return reply(res, 200, {alias: name, status: 'Stopped'});
@@ -193,6 +199,12 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return !document.querySelector('#pairing').hidden && document.querySelector('#pairing-status').textContent === 'Stopped'"), 'pending slot is stopped');
     await run("document.querySelector('#refresh-link').click()");
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR on the same pending slot');
+    rotateCode = true;
+    await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth === 2"), 'provider rotation while status stays ready');
+    qrConflict = true;
+    await until(() => run("return document.querySelector('#qr-box').hidden && !document.querySelector('#qr').hasAttribute('src')"), 'old code hidden on status/read race');
+    qrConflict = false;
+    await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth === 2"), 'same slot resumes displaying the current code');
     assert.equal(calls.filter(c => c === 'POST /accounts/second/refresh').length, 1);
     assert.equal(calls.filter(c => c === 'POST /accounts').length, 1);
     scanned = true;

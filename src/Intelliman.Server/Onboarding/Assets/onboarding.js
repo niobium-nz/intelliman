@@ -7,7 +7,7 @@
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
     Missing: 'Not started', AccountChanged: 'Different account'
   };
-  let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null, qrAt = 0;
+  let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null;
   const panel = () => by('workspace');
   const selectedAccount = () => accounts.find(account => account.alias === selected);
   const path = (alias, suffix) => '/accounts/' + encodeURIComponent(alias) + suffix;
@@ -29,7 +29,7 @@
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit', cache: 'no-store', redirect: 'error',
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.timeout(qr ? 5000 : 25000)
     });
     if (!response.ok) {
       if (response.status === 503 && pathname.startsWith('/legacy/')) {
@@ -42,7 +42,8 @@
         409: 'The alias is already in use, or the account or group changed. Refresh to verify the current state.',
         503: 'The saved settings or WhatsApp could not be verified. Check the current status before trying again.'
       };
-      throw new Error(errors[response.status] || 'The operator action did not complete.');
+      throw Object.assign(new Error(errors[response.status] || 'The operator action did not complete.'),
+        {httpStatus: response.status});
     }
     if (response.status === 204) return;
     return qr ? response.blob() : response.json();
@@ -75,7 +76,6 @@
     by('qr').removeAttribute('src');
     if (qrUrl) URL.revokeObjectURL(qrUrl);
     qrUrl = null;
-    qrAt = 0;
   }
 
   function stopPoll() {
@@ -261,13 +261,25 @@
       return false;
     }
     if (result.status === 'ScanQrCode') {
-      if (!qrUrl || Date.now() - qrAt >= 20000) {
-        clearQr();
+      // The provider can rotate the challenge at any time; the age of this page's
+      // copy is not the age of the code. Read the current code on each status check.
+      try {
         const qr = await request(path(selected, '/qr'), {qr: true});
+        if (document.hidden || selectedAccount()?.status !== 'Pending') {
+          clearQr();
+          return false;
+        }
+        const previous = qrUrl;
         qrUrl = URL.createObjectURL(qr);
-        qrAt = Date.now();
         by('qr').src = qrUrl;
         by('qr-box').hidden = false;
+        if (previous) URL.revokeObjectURL(previous);
+      } catch (error) {
+        clearQr();
+        // The provider may advance between the separate status and QR reads.
+        // Reconcile through status only; don't start or reset the pending link.
+        if (error?.httpStatus !== 409) throw error;
+        by('pairing-status').textContent = 'Checking for the current code…';
       }
     } else {
       clearQr();
@@ -452,5 +464,8 @@
   addEventListener('pageshow', event => {
     if (event.persisted) location.reload();
   });
-  document.addEventListener('visibilitychange', scheduleCheck);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearQr();
+    scheduleCheck();
+  });
 })();
