@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.108" />
+    <PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.111" />
     <PackageReference Include="Niobium.File" Version="5.0.0" />
     <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" />
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />

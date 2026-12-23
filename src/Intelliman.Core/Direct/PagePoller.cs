@@ -50,7 +50,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         int unverified = 0;
         DateTimeOffset? previous = await tracking.LastCompletedAsync(page.Source, token);
         bool complete = false;
-        await foreach (FacebookPostBatch batch in reader.ReadAsync(page.Address, token))
+        await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(page.PageId, token))
         {
             token.ThrowIfCancellationRequested();
             if (batch.PageId != page.PageId)
@@ -124,7 +124,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
     {
         int batches = 0;
         int unverified = 0;
-        await foreach (FacebookPostBatch batch in reader.ReadAsync(page.Address, token))
+        await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(page.PageId, token))
         {
             token.ThrowIfCancellationRequested();
             if (batch.PageId != page.PageId)

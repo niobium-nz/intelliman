@@ -385,8 +385,8 @@
       },
       "Niobium.Facebook.ScrapeCreators": {
         "type": "Transitive",
-        "resolved": "5.0.108",
-        "contentHash": "jfbAepgQyswSBIzJVZNzaKFXi/RkyMzYe8mHWQDLOPguL1+rB2BSd5NCxeHYszo0b+lkKsj67qE4wwyWsLFPGg==",
+        "resolved": "5.0.111",
+        "contentHash": "9idUAwoykNoIuau5jqh0afEDlkTdHOG6xjrFTsfBztrwjva3Jzwkjm+UKHPDZe9rhthAREqmQvcCUaJXc1xhBA==",
         "dependencies": {
           "Microsoft.Extensions.Http.Resilience": "10.9.0",
           "Niobium.Helper": "5.0.0"
@@ -463,7 +463,7 @@
         "type": "Project",
         "dependencies": {
           "Intelliman.Contracts": "[1.0.0, )",
-          "Niobium.Facebook.ScrapeCreators": "[5.0.108, )",
+          "Niobium.Facebook.ScrapeCreators": "[5.0.111, )",
           "Niobium.File": "[5.0.0, )",
           "Niobium.WhatsApp.Waha": "[5.0.104, )"
         }

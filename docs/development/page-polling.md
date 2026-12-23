@@ -4,7 +4,7 @@
 
 ## Configuration
 
-The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. Supply the service credential through `SCRAPECREATORS_API_KEY` outside this document. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. A canonical URL is optional. If present, its resolved Page identity must also match the configured ID. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
+The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. Supply the service credential through `SCRAPECREATORS_API_KEY` outside this document. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. Verify the numeric identity when setting up a source; the optional canonical URL is a human reference, not a runtime lookup. The ordinary poll and one-shot watcher both read the pinned numeric ID directly. The separate single-post preflight can still independently reconcile the selected URL and numeric ID. If a Page becomes unavailable, reconcile the source without following a different URL; to replace a Page use a new source alias so it cannot inherit old progress. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
 
 ```json
 {
@@ -36,15 +36,15 @@ The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watche
 
 ## Poll behavior
 
-The shared reader verifies the active public Page, matches post authors and uses the [Page timeline timestamp](https://docs.scrapecreators.com/v1/facebook/profile/posts/openapi.json). A missing timestamp excludes the post and increments a warning count. Only original text and supported photos are forwarded. A mixed post retains its explicit album after known thumbnails and link previews are removed. Unsupported attachments are counted. A post with no supported content receives an observation marked `SkippedUnsupported`. It has no publication. Failed photo reads and uncertain handoffs never get this marker. A failed photo retrieval stops the publication of that job.
+The shared reader requests only the pinned public Page and matches each returned post author to that ID and uses the [Page timeline timestamp](https://docs.scrapecreators.com/v1/facebook/profile/posts/openapi.json). A missing timestamp excludes the post and increments a warning count. Only original text and supported photos are forwarded. A mixed post retains its explicit album after known thumbnails and link previews are removed. Unsupported attachments are counted. A post with no supported content receives an observation marked `SkippedUnsupported`. It has no publication. Failed photo reads and uncertain handoffs never get this marker. A failed photo retrieval stops the publication of that job.
 
 Each poll starts at the public feed and follows temporary cursors. The configured start is inclusive. Edge uses normal Table observations to avoid reposting known items. A batch containing only content before the start or previously completed observations can end the scan. An empty filtered batch with a continuation still advances. Check the read budget and interval against expected activity before enabling polling.
 
 On a normal path, Edge stores images, publishes the command, records the observation and advances the completed poll in Table. Those writes are separate. An interrupted handoff can lose or duplicate a post. An incomplete poll stops that Page for manual review. Inspect the affected source, storage, queue and downstream outcome before restarting it. No automatic replay is provided. Disable polling and redeploy to stop without deleting credentials or stored content.
 
-## Evaluate the official Meta alternative
+## Evaluate alternative providers
 
-The [Meta PPCA evaluation](meta-ppca-evaluation.md) describes a separate read-only proof. ScrapeCreators remains the implemented backend. An approved Graph read would not itself authorize forwarding Graph content to WhatsApp.
+The [Meta PPCA evaluation](meta-ppca-evaluation.md) describes a separate read-only proof. An approved Graph read would not itself authorize forwarding Graph content to WhatsApp. The [LurkAPI comparison](lurkapi-compatibility.md) explains why the matching endpoint paths still require a separate parser. ScrapeCreators remains the implemented backend.
 
 ## Verification
 

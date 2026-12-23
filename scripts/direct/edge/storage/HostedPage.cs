@@ -116,7 +116,8 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = data });
             }
 
-            Require(uri.Host == "api.scrapecreators.com");
+            Require(uri.Host == "api.scrapecreators.com" && uri.AbsolutePath == "/v1/facebook/profile/posts"
+                && uri.Query.StartsWith("?pageId=125", StringComparison.Ordinal));
             var author = new { id = "125" };
             var post = new
             {
@@ -126,7 +127,6 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
             bool next = uri.Query.Contains("cursor=", StringComparison.Ordinal);
             object payload = (uri.AbsolutePath, repeat, next) switch
             {
-                ("/v1/facebook/profile", _, false) => new { success = true, id = "125", isBusinessPageActive = true, url = Address },
                 ("/v1/facebook/profile/posts", true, false) => new { success = true, posts = new[] { post }, cursor = "stop" },
                 ("/v1/facebook/profile/posts", false, true) => new { success = true, posts = new object[]
                 {
