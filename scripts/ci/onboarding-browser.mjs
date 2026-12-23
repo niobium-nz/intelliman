@@ -44,7 +44,7 @@ async function until(check, label) {
 }
 
 test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
-  let scanned = false, active = true;
+  let scanned = false, active = true, legacyAvailable = false, legacySaved = false;
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
@@ -65,6 +65,22 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       const segments = req.url.slice(boundary.length + 1).split('/');
       const [resource, name, action, subaction] = segments;
+      if (resource === 'legacy') {
+        assert.equal(name, 'historical');
+        assert.equal(action, 'groups');
+        assert.equal(segments.length, 3);
+        if (!legacyAvailable) return reply(res, 503, {});
+        const original = {alias: 'Original-News', name: 'Example original group', selectable: true};
+        const extra = {alias: 'more-news', name: 'Example additional group', selectable: true};
+        if (req.method === 'POST') {
+          assert.deepEqual(body, {alias: 'more-news', choice: choose});
+          assert.equal(legacySaved, false);
+          legacySaved = true;
+          return reply(res, 200, extra);
+        }
+        return reply(res, 200, {saved: legacySaved ? [original, extra] : [original],
+          available: [{choice: choose, name: extra.name, memberCount: 6, createdAt: null}]});
+      }
       assert.equal(resource, 'accounts');
       const saved = aliases.get(name);
       if (!name) {
@@ -147,6 +163,18 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#operator-key').value = arguments[0]; document.querySelector('#unlock').requestSubmit()", [key]);
     await until(() => run("return document.querySelector('#scope').textContent === 'TEST · Sender'"), 'authenticated scope');
     assert.equal(await run("return document.querySelector('#legacy-accounts').textContent.includes('Original-News')"), true);
+    assert.equal(calls.filter(c => c.includes('/legacy/')).length, 0);
+    await run("document.querySelector('#legacy-accounts button').click()");
+    await until(() => run("return document.querySelector('#notice').textContent.includes('original TEST operator is unavailable')"), 'historical only while owner unavailable');
+    assert.equal(await run("return document.querySelector('#legacy-add-group').hidden"), true);
+    legacyAvailable = true;
+    await run("document.querySelector('#legacy-accounts button').click()");
+    await until(() => run("return !document.querySelector('#legacy-add-group').hidden && document.querySelector('#legacy-saved').textContent.includes('Original-News')"), 'live legacy groups');
+    await run("document.querySelector('#legacy-group-choice').selectedIndex = 1; document.querySelector('#legacy-group-alias').value = 'more-news'; document.querySelector('#legacy-add-group').requestSubmit()");
+    await until(() => run("return document.querySelector('#legacy-saved').textContent.includes('more-news') && document.querySelector('#notice').textContent.includes('historical / more-news')"), 'saved legacy alias');
+    assert.equal(calls.filter(c => c === 'POST /legacy/historical/groups').length, 1);
+    await run("document.querySelector('#legacy-saved li:last-child button').click()");
+    await until(() => run("return !document.querySelector('#legacy-reference-box').hidden && JSON.parse(document.querySelector('#legacy-reference').value).GroupAlias === 'more-news'"), 'verified original runtime route reference');
     await run("document.querySelector('#account-alias').value = 'second'; document.querySelector('#add-account').requestSubmit()");
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR');
     scanned = true;

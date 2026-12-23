@@ -7,7 +7,7 @@
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
     Missing: 'Not started', AccountChanged: 'Different account'
   };
-  let key = '', selected = null, accounts = [], busy = false, polling = null, qrUrl = null, qrAt = 0;
+  let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null, qrAt = 0;
   const panel = () => by('workspace');
   const selectedAccount = () => accounts.find(account => account.alias === selected);
   const path = (alias, suffix) => '/accounts/' + encodeURIComponent(alias) + suffix;
@@ -32,6 +32,9 @@
       signal: AbortSignal.timeout(25000)
     });
     if (!response.ok) {
+      if (response.status === 503 && pathname.startsWith('/legacy/')) {
+        throw new Error('The original TEST operator is unavailable for a current group check. Last verified aliases are still listed. Nothing was started.');
+      }
       const errors = {
         400: 'Check the alias and group selection, then try again.',
         401: 'That operator key was not accepted.',
@@ -117,6 +120,13 @@
   }
 
   function setSelected(alias) {
+    legacySelected = null;
+    by('legacy-groups').hidden = true;
+    by('legacy-saved').replaceChildren();
+    by('legacy-reference-box').hidden = true;
+    by('legacy-reference').value = '';
+    by('legacy-group-alias').value = '';
+    by('legacy-add-group').hidden = true;
     stopPoll();
     clearQr();
     by('pairing-status').textContent = '';
@@ -154,9 +164,78 @@
         draft.textContent = 'Existing aliases: ' + snapshot.drafts.map(item => item.groupAlias).join(', ');
         entry.append(draft);
       }
-      li.append(entry);
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.className = 'quiet';
+      check.textContent = 'Check groups';
+      check.setAttribute('aria-label', 'Check groups for ' + snapshot.alias);
+      check.addEventListener('click', () => void run(async () => {
+        setSelected(null);
+        legacySelected = snapshot.alias;
+        by('selected-title').textContent = snapshot.alias + ' · Receiving groups';
+        by('select-empty').hidden = true;
+        by('legacy-groups').hidden = false;
+        by('legacy-group-status').textContent = 'Checking the original runtime…';
+        try {
+          await renderLegacyGroups();
+        } catch (error) {
+          by('legacy-group-status').textContent = 'Current access not verified.';
+          throw error;
+        }
+      }));
+      li.append(entry, check);
       list.append(li);
     }
+  }
+
+  function legacyPath(alias) {
+    return '/legacy/' + encodeURIComponent(alias) + '/groups';
+  }
+
+  async function renderLegacyGroups() {
+    const result = await request(legacyPath(legacySelected));
+    by('legacy-reference-box').hidden = true;
+    by('legacy-reference').value = '';
+    const list = by('legacy-saved');
+    list.replaceChildren();
+    for (const group of result.saved) {
+      const item = document.createElement('li');
+      const label = document.createElement('div');
+      label.textContent = legacySelected + ' / ' + group.alias + ' · ' +
+        (group.selectable ? group.name + ' · Verified' : 'Access not verified');
+      item.append(label);
+      if (group.selectable) {
+        const check = document.createElement('button');
+        check.type = 'button';
+        check.className = 'quiet';
+        check.textContent = 'Show route reference';
+        check.addEventListener('click', () => void run(async () => {
+          by('legacy-reference-box').hidden = true;
+          by('legacy-reference').value = '';
+          const latest = await request(legacyPath(legacySelected));
+          if (!latest.saved.some(item => item.alias === group.alias && item.selectable)) {
+            await renderLegacyGroups();
+            throw new Error('Current access could not be confirmed. The alias was kept.');
+          }
+          const field = by('legacy-reference');
+          field.value = JSON.stringify({AccountAlias: legacySelected, GroupAlias: group.alias}, null, 2);
+          by('legacy-reference-box').hidden = false;
+          field.focus();
+          field.select();
+        }));
+        item.append(check);
+      }
+      list.append(item);
+    }
+    const choices = by('legacy-group-choice');
+    choices.replaceChildren(new Option('Choose a group', ''));
+    for (const group of result.available) {
+      const created = group.createdAt ? ' · ' + formatter.format(group.createdAt * 1000) : '';
+      choices.add(new Option(group.name + ' · ' + group.memberCount + ' members' + created, group.choice));
+    }
+    by('legacy-add-group').hidden = result.available.length === 0;
+    by('legacy-group-status').textContent = result.available.length === 0
+      ? 'No groups currently meet the receiving requirements.' : 'Current group access verified.';
   }
 
   async function reload(options = {}) {
@@ -328,6 +407,21 @@
       alert('Saved and verified ' + selected + ' / ' + saved.alias + '. No route was started.');
     });
   });
+  by('legacy-add-group').addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      if (!legacySelected) return;
+      const alias = legacySelected;
+      const form = by('legacy-add-group');
+      form.hidden = true;
+      const saved = await request(legacyPath(alias), {
+        body: {alias: by('legacy-group-alias').value, choice: by('legacy-group-choice').value}
+      });
+      by('legacy-group-alias').value = '';
+      await renderLegacyGroups();
+      alert('Saved and verified ' + alias + ' / ' + saved.alias + '. No route was started.');
+    });
+  });
   by('lock').addEventListener('click', () => {
     if (busy) return;
     key = '';
@@ -346,6 +440,7 @@
     key = '';
     accounts = [];
     selected = null;
+    legacySelected = null;
   });
   addEventListener('pageshow', event => {
     if (event.persisted) location.reload();

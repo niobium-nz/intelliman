@@ -197,9 +197,14 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
     private async Task<AccountIdentity> IdentityAsync(string slot, CancellationToken token)
     {
         using JsonDocument data = await JsonAsync($"api/sessions/{slot}/me", token);
-        string primary = Normalize(Text(data.RootElement, "id")) ?? throw Unavailable();
-        JsonElement extra = Field(data.RootElement, "lid");
-        string? lid = Normalize(Text(data.RootElement, "lid"));
+        return Identity(data.RootElement);
+    }
+
+    private static AccountIdentity Identity(JsonElement info)
+    {
+        string primary = Normalize(Text(info, "id")) ?? throw Unavailable();
+        JsonElement extra = Field(info, "lid");
+        string? lid = Normalize(Text(info, "lid"));
         if (extra.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
             && (lid is null || !lid.EndsWith("@lid", StringComparison.Ordinal)))
         {
@@ -248,6 +253,15 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
             "FAILED" => RuntimeState.Failed,
             _ => throw Unavailable()
         };
+    }
+
+    internal static LegacyLiveGroupSnapshot ParseOwnedLegacyInventory(byte[] payload)
+    {
+        using JsonDocument document = Parse(payload);
+        JsonElement root = document.RootElement;
+        AccountIdentity owner = Identity(Field(root, "account"));
+        return new LegacyLiveGroupSnapshot(owner.Primary,
+            FilterGroups(Field(root, "groups"), Field(root, "count"), owner));
     }
 
     private static IReadOnlyList<RuntimeGroup> FilterGroups(JsonElement groups, JsonElement count,

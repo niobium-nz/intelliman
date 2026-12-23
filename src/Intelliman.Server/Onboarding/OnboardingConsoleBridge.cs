@@ -8,19 +8,26 @@ namespace Intelliman.Server.Onboarding;
 
 // TEST operator console over an authenticated Azure exec session. This is not
 // a general tunnel: no service, account lifecycle, or request outside this UI.
-internal sealed partial class OnboardingConsoleBridge(HttpClient client)
+internal sealed partial class OnboardingConsoleBridge(HttpClient client, string? owningOperatorKey = null)
 {
     internal const string Prefix = "I171 ";
     internal const string Command = "--onboarding-console-bridge";
+    internal const string LegacyCommand = "--onboarding-legacy-console-bridge";
     private const int Limit = 1048576;
 
-    internal static async Task<int> RunAsync(TextReader input, TextWriter output, CancellationToken token)
+    internal static async Task<int> RunAsync(TextReader input, TextWriter output, CancellationToken token, bool legacy = false)
     {
         string? environment = Environment.GetEnvironmentVariable("Intelliman__Environment");
         string? role = Environment.GetEnvironmentVariable("Intelliman__Role");
         string? enabled = Environment.GetEnvironmentVariable("Intelliman__WhatsAppOnboarding__Enabled");
+        string? legacyEnabled = Environment.GetEnvironmentVariable("Intelliman__WhatsApp__LegacyCatalog__Enabled");
+        string? dispatch = Environment.GetEnvironmentVariable("Intelliman__Dispatch__Enabled");
+        string? oldKey = legacy ? Environment.GetEnvironmentVariable("WHATSAPP_SENDER_OPERATOR_KEY") : null;
         if (!string.Equals(environment, "TEST", StringComparison.OrdinalIgnoreCase) || role != "Dispatcher"
-            || !bool.TryParse(enabled, out bool active) || !active)
+            || (legacy ? !bool.TryParse(legacyEnabled, out bool catalogActive) || !catalogActive
+                    || !bool.TryParse(dispatch, out bool consuming) || consuming
+                    || oldKey is null || !Intelliman.Server.Direct.SessionOperator.IsSecret(oldKey)
+                : !bool.TryParse(enabled, out bool active) || !active))
         {
             return 2;
         }
@@ -56,7 +63,7 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
             MaxResponseContentBufferSize = Limit
         };
 
-        OnboardingConsoleBridge bridge = new(transport);
+        OnboardingConsoleBridge bridge = new(transport, oldKey);
         await output.WriteLineAsync("INTELLIMAN_171_BRIDGE_READY");
         await output.FlushAsync(token);
         while (await input.ReadLineAsync(token) is string line)
@@ -81,7 +88,9 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
         {
             BridgeRequest? input = JsonSerializer.Deserialize<BridgeRequest>(Convert.FromBase64String(line), JsonSerializerOptions.Web);
             requestId = input?.RequestId is { Length: 24 } id && id.All(char.IsAsciiHexDigitLower) ? id : null;
-            if (input is null || requestId is null || input.Path is not { Length: <= 512 } path || !AllowedPath().IsMatch(path)
+            if (input is null || requestId is null || input.Path is not { Length: <= 512 } path
+                || !(owningOperatorKey is null ? AllowedPath() : LegacyPath()).IsMatch(path)
+                || owningOperatorKey is not null && input.Authorization is not null
                 || input.Method is not ("GET" or "POST")
                 || input.Authorization is { } authorization && (!authorization.StartsWith("Bearer ", StringComparison.Ordinal)
                     || authorization.Length is < 39 or > 135 || authorization.Any(c => c is < ' ' or > '~'))
@@ -92,7 +101,11 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
             }
 
             using HttpRequestMessage request = new(new HttpMethod(input.Method), new Uri(path, UriKind.Relative));
-            if (input.Authorization is string bearer)
+            if (owningOperatorKey is string key)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            }
+            else if (input.Authorization is string bearer)
             {
                 request.Headers.Authorization = AuthenticationHeaderValue.Parse(bearer);
             }
@@ -138,6 +151,9 @@ internal sealed partial class OnboardingConsoleBridge(HttpClient client)
 
     [GeneratedRegex(@"\A/operator/whatsapp/onboarding(?:/(?:style\.css|app\.js|api/accounts(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/(?:qr|status|cancel|pause|groups(?:/check|/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/reference)?))?))?\z")]
     private static partial Regex AllowedPath();
+
+    [GeneratedRegex(@"\A/operator/whatsapp/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/legacy-catalog/groups\z")]
+    private static partial Regex LegacyPath();
 
     internal sealed record BridgeRequest(string Method, string Path, string? Authorization, string? Body, string RequestId);
     internal sealed record BridgeResponse(int Status, string? Type, string Body, string? RequestId = null);

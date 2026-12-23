@@ -18,6 +18,7 @@ BASE = "/operator/whatsapp/onboarding"
 ALIAS = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 ALLOWED = re.compile(BASE + rf"(?:/(?:style\.css|app\.js|api/accounts(?:/{ALIAS}/"
                      rf"(?:qr|status|cancel|pause|groups(?:/check|/{ALIAS}/reference)?))?))?")
+LEGACY = re.compile(BASE + r"/api/legacy/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/groups")
 READY = b"INTELLIMAN_171_BRIDGE_READY"
 PREFIX = b"I171 "
 CONTENT_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
@@ -28,7 +29,11 @@ TYPES = {"text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript
          "application/problem+json; charset=utf-8"}
 
 
-def console_args():
+def console_args(legacy=False):
+    if legacy:
+        return ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
+                "--name", "intelliman-sender-test", "--container", "dispatcher", "--only-show-errors",
+                "--command", "dotnet /app/Intelliman.Server.dll --onboarding-legacy-console-bridge"]
     # Azure exec splits argv; don't wrap the transport in a quoted shell command.
     return ["az", "containerapp", "exec", "--resource-group", "rg-intelliman-test",
             "--name", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
@@ -36,7 +41,7 @@ def console_args():
 
 
 class Console:
-    def __init__(self):
+    def __init__(self, legacy=False):
         self.lock = threading.Lock()
         self.buffer = bytearray()
         self.fd, slave = pty.openpty()
@@ -44,7 +49,7 @@ class Console:
         self.process = None
         try:
             # This executable and all remote identifiers are fixed. Console data never becomes shell arguments.
-            self.process = subprocess.Popen(console_args(), stdin=slave, stdout=slave, stderr=slave)
+            self.process = subprocess.Popen(console_args(legacy), stdin=slave, stdout=slave, stderr=slave)
         except BaseException:
             os.close(self.fd)
             raise
@@ -137,7 +142,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def forward(self, method):
         localhost = f"127.0.0.1:{self.server.server_port}"
-        if self.headers.get("Host") != localhost or not ALLOWED.fullmatch(self.path):
+        legacy = LEGACY.fullmatch(self.path)
+        if self.headers.get("Host") != localhost or (not ALLOWED.fullmatch(self.path) and not legacy):
             self.reply(404)
             return
         body = None
@@ -159,9 +165,33 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400)
             return
         try:
-            self.reply(*self.server.console.request({
-                "method": method, "path": self.path, "authorization": auth, "body": body
-            }))
+            frame = {"method": method, "path": self.path, "authorization": auth, "body": body}
+            if legacy:
+                target = getattr(self.server, "legacy", None)
+                if target is None:
+                    self.reply(503)
+                    return
+                # Re-check the current console's operator capability and the
+                # exact historical owner before linking the two private views.
+                verified, _, saved = self.server.console.request({
+                    "method": "GET", "path": BASE + "/api/accounts", "authorization": auth, "body": None
+                })
+                if verified != 200:
+                    self.reply(verified)
+                    return
+                scope = json.loads(saved)
+                alias = legacy.group(1)
+                if (not isinstance(scope, dict) or scope.get("environment") != "TEST"
+                        or scope.get("role") != "Sender" or not isinstance(scope.get("legacyAccounts"), list)
+                        or not any(isinstance(row, dict) and row.get("alias") == alias
+                                   for row in scope["legacyAccounts"])):
+                    self.reply(404)
+                    return
+                frame["path"] = f"/operator/whatsapp/{alias}/legacy-catalog/groups"
+                frame["authorization"] = None
+                self.reply(*target.request(frame))
+                return
+            self.reply(*self.server.console.request(frame))
         except (OSError, TimeoutError, ValueError, KeyError, TypeError):
             self.reply(503)
 
@@ -172,23 +202,59 @@ class Handler(BaseHTTPRequestHandler):
         self.forward("POST")
 
 
+class LegacyConsole:
+    """Connect lazily to the original owner only if it is already active."""
+    def __init__(self):
+        self.connection = None
+        self.lock = threading.Lock()
+
+    def request(self, frame):
+        with self.lock:
+            if self.connection is None:
+                next_console = Console(legacy=True)
+                try:
+                    next_console.wait_ready()
+                except BaseException:
+                    next_console.close()
+                    raise
+                self.connection = next_console
+            try:
+                return self.connection.request(frame)
+            except (TimeoutError,OSError):
+                self.connection.close()
+                self.connection = None
+                raise
+
+    def close(self):
+        with self.lock:
+            if self.connection is not None:
+                self.connection.close()
+                self.connection = None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="Local loopback port; 0 chooses a free port.")
+    parser.add_argument("--with-existing-sender", action="store_true",
+                        help="Allow private group edits through the already active original TEST operator.")
     options = parser.parse_args()
     if not 0 <= options.port <= 65535:
         parser.error("port must be 0 through 65535")
     console = Console()
+    old = LegacyConsole() if options.with_existing_sender else None
     try:
         console.wait_ready()
         with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
             server.console = console
+            server.legacy = old
             print(f"Private TEST operator: http://127.0.0.1:{server.server_port}{BASE}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         console.close()
+        if old is not None:
+            old.close()
 
 
 if __name__ == "__main__":

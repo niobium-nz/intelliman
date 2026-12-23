@@ -20,9 +20,10 @@ if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalI
 }
 
 // A private role-local terminal bridge for the isolated TEST console.
-if (args is [OnboardingConsoleBridge.Command])
+if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or OnboardingConsoleBridge.LegacyCommand)
 {
-    Environment.ExitCode = await OnboardingConsoleBridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
+    Environment.ExitCode = await OnboardingConsoleBridge.RunAsync(Console.In, Console.Out, CancellationToken.None,
+        legacy: args[0] == OnboardingConsoleBridge.LegacyCommand);
     return;
 }
 

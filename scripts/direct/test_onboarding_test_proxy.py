@@ -58,6 +58,39 @@ class PrivateProxyTests(unittest.TestCase):
         self.assertEqual(self.fake.calls[0]["path"], alias)
         self.assertEqual(self.fake.calls[0]["body"], '{"alias":"north"}')
 
+    def test_legacy_path_requires_opt_in_test_catalog_and_exact_historical_alias(self):
+        url = local.BASE + "/api/legacy/old/groups"
+        self.assertEqual(self.request("GET", url)[0], 503)
+        owner = self.server.legacy = FakeConsole()
+        self.assertEqual(self.request("GET", url)[0], 404)
+        self.assertFalse(owner.calls)
+
+        normal = self.server.console
+        catalog = {"environment": "TEST", "role": "Sender", "legacyAccounts": [{"alias": "old"}]}
+        def verify(frame):
+            normal.calls.append(frame)
+            if frame["authorization"] != "Bearer " + "a" * 40:
+                return 401, None, b""
+            return 200, "application/json", local.json.dumps(catalog).encode()
+        normal.request = verify
+        self.assertEqual(self.request("GET", url)[0], 401)
+        token = {"Authorization": "Bearer " + "a" * 40}
+        self.assertEqual(self.request("GET", url.replace("/old/", "/different/"), token)[0], 404)
+        catalog["environment"] = "PROD"
+        self.assertEqual(self.request("GET", url, token)[0], 404)
+        self.assertFalse(owner.calls)
+        catalog["environment"] = "TEST"
+        self.assertEqual(self.request("GET", url, token)[0], 200)
+        self.assertEqual(owner.calls, [{"method": "GET", "path": "/operator/whatsapp/old/legacy-catalog/groups",
+                                       "authorization": None, "body": None}])
+        token.update({"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json",
+                      "X-Intelliman-Operation": "onboarding"})
+        self.assertEqual(self.request("POST", url, token, '{"alias":"north","choice":"fixture"}')[0], 200)
+        self.assertIsNone(owner.calls[-1]["authorization"])
+        self.assertEqual(owner.calls[-1]["body"], '{"alias":"north","choice":"fixture"}')
+        self.assertEqual(self.request("GET", url.replace("/groups", "/qr"), token)[0], 404)
+        self.assertEqual(len(owner.calls), 2)
+
     def test_rejects_other_origin_path_or_host_without_reaching_azure(self):
         self.assertEqual(self.request("GET", local.BASE, {"Host": "outside.invalid"})[0], 404)
         self.assertEqual(self.request("GET", local.BASE + "?other=prod")[0], 404)

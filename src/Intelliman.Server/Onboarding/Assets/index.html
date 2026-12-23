@@ -68,6 +68,24 @@
             <button type="button" class="quiet" id="cancel-link">Cancel linking</button>
           </div>
         </section>
+        <section id="legacy-groups" hidden aria-labelledby="legacy-groups-title">
+          <h3 id="legacy-groups-title">Existing-account receiving groups</h3>
+          <p class="field-help">These aliases belong to the original runtime. Checking or saving an alias does not start delivery.</p>
+          <p id="legacy-group-status" role="status">Group access has not been checked.</p>
+          <ul class="groups" id="legacy-saved"></ul>
+          <div id="legacy-reference-box" hidden>
+            <label for="legacy-reference">Verified route reference</label>
+            <p class="field-help">Showing this pair does not publish the route.</p>
+            <textarea id="legacy-reference" rows="4" readonly spellcheck="false"></textarea>
+          </div>
+          <form id="legacy-add-group" class="stack" hidden>
+            <label for="legacy-group-choice">Receiving group</label>
+            <select id="legacy-group-choice" required></select>
+            <label for="legacy-group-alias">Group alias</label>
+            <input id="legacy-group-alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autocomplete="off" spellcheck="false">
+            <button type="submit">Save receiving alias</button>
+          </form>
+        </section>
         <section id="group-panel" hidden aria-labelledby="group-title">
           <div class="actions">
             <button type="button" id="check-saved-link" class="quiet">Check link status</button>

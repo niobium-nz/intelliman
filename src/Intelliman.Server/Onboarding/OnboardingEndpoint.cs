@@ -195,13 +195,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         }
         catch (OnboardingException error)
         {
-            return Results.StatusCode(error.Problem switch
-            {
-                OnboardingProblem.Invalid => 400,
-                OnboardingProblem.Missing => 404,
-                OnboardingProblem.Conflict => 409,
-                _ => 503
-            });
+            return Problem(error);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -209,7 +203,15 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         }
     }
 
-    private static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token)
+    internal static IResult Problem(OnboardingException error) => Results.StatusCode(error.Problem switch
+    {
+        OnboardingProblem.Invalid => 400,
+        OnboardingProblem.Missing => 404,
+        OnboardingProblem.Conflict => 409,
+        _ => 503
+    });
+
+    internal static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token)
     {
         if (!request.HasJsonContentType() || request.ContentLength is not (>= 2 and <= 1024)
             || request.Headers["X-Intelliman-Operation"].ToString() != "onboarding")
