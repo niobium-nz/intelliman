@@ -18,7 +18,7 @@ import prod_hosting as hosting
 import prod_preview as preview
 import standby_candidate as standby
 
-NAME = "intelliman-prod-direct-standby"
+NAME = foundation.STANDBY_NAME
 PIN = "84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682"
 TARGETS = {hosting.APP, hosting.COMPONENT}
 PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")

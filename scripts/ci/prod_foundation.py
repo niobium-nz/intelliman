@@ -25,6 +25,16 @@ DEPLOYMENTS = "Microsoft.Resources/deployments"
 TARGETS = set.union(*preview.PLANS.values())
 PIN = "8db1ce92cb340f3ba8d1a8ac2f354895b455f42d9855ea3c72c4eed15f20df72"
 TABLE_NAME = "intelliman-prod-direct-tables"
+STANDBY_NAME = "intelliman-prod-direct-standby"
+STANDBY_EXPORT_TYPES = {
+    "configurationVersion": ("String", "string"),
+    "destinationAliases": ("Array", "array"),
+    "destinationGroups": ("SecureObject", "secureObject"),
+    "guardKey": ("SecureString", "securestring"),
+    "mode": ("String", "string"),
+    "operatorKey": ("SecureString", "securestring"),
+    "serverDigest": ("String", "string"),
+}
 COLLECTION = preview.ACCOUNT + "/tableServices/default/tables"
 TABLES = {COLLECTION + "/" + k for k in tables.TABLES}
 TABLE_PIN = "e59b85572b290db3ffb11ffa445c9593828a40a677c55559a0d7ff2721e929ba"
@@ -179,6 +189,32 @@ def verify_resources(scope, tenant, *, hosted=False, standby_installed=False):
     return created, identities
 
 
+def exported_template_matches(stage, exported):
+    """Compare the full deployed template except for confirmed ARM export formatting."""
+    spellings = {}
+    if stage.name == hosting.NAME:
+        spellings = {"provision": ("Bool", "bool")}
+    elif stage.name == STANDBY_NAME:
+        spellings = STANDBY_EXPORT_TYPES
+    expected = stage.arm
+    if spellings and isinstance(exported, dict):
+        params = exported.get("parameters")
+        if isinstance(params, dict):
+            params = params.copy()
+            for name, (wire, compiler) in spellings.items():
+                value = params.get(name)
+                if isinstance(value, dict) and value.get("type") == wire:
+                    params[name] = dict(value, type=compiler)
+            exported = dict(exported, parameters=params)
+        # ARM omits Bicep's compiler provenance from the deployed standby export.
+        # The package still pins the original bytes, including this metadata.
+        metadata = expected.get("metadata")
+        if (stage.name == STANDBY_NAME and "metadata" not in exported
+                and isinstance(metadata, dict) and set(metadata) == {"_generator"}):
+            expected = {key: value for key, value in expected.items() if key != "metadata"}
+    return standby.canonical(exported) == standby.canonical(expected)
+
+
 def deployment(env, scope, stage):
     row, = history(scope, stage.name)
     name = scope + DEPLOYMENTS + "/" + stage.name
@@ -193,16 +229,7 @@ def deployment(env, scope, stage):
                 "Hosting was not explicitly enabled.")
     exported = host.az("deployment", "group", "export", "--subscription", env["EXPECTED_SUBSCRIPTION"],
                        "--resource-group", preview.GROUP, "--name", stage.name)
-    # ARM's deployment export writes the pinned hosting parameter type as "Bool".
-    # Accept only that spelling difference; preserve the default, other parameters and every resource.
-    if stage.name == hosting.NAME and isinstance(exported, dict):
-        parameters = exported.get("parameters")
-        provision = parameters.get("provision") if isinstance(parameters, dict) else None
-        if isinstance(provision, dict) and provision.get("type") == "Bool":
-            exported = {**exported, "parameters": {
-                **parameters, "provision": {**provision, "type": "bool"},
-            }}
-    require(standby.canonical(exported) == standby.canonical(stage.arm), "Different installed template.")
+    require(exported_template_matches(stage, exported), "Different installed template.")
     return name, first
 
 

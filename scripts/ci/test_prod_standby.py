@@ -137,6 +137,33 @@ class StandbyTests(HostingFixture):
         self.request("inspect")
         self.once.assert_called_once()
 
+    def test_standby_export_matches_observed_arm_format_without_accepting_drift(self):
+        observed = {"configurationVersion": "String", "destinationAliases": "Array",
+                    "destinationGroups": "SecureObject", "guardKey": "SecureString", "mode": "String",
+                    "operatorKey": "SecureString", "serverDigest": "String"}
+        del self.model_export["metadata"]
+        for name, exported_type in observed.items():
+            self.model_export["parameters"][name]["type"] = exported_type
+        self.request("install")
+        self.env.update(OPERATION=preview.STANDBY_INSPECT, RELEASE_REVISION="")
+        self.request("inspect")
+
+        for name, drift in (("destinationGroups", {"type": "Object"}), ("guardKey", {"type": "String"}),
+                            ("operatorKey", {"defaultValue": "unexpected"}),
+                            ("configurationVersion", {"type": "STRING"}),
+                            ("destinationAliases", {"allowedValues": [["unexpected"]]}),
+                            ("mode", {"defaultValue": "worker"})):
+            with self.subTest(name=name, drift=drift), patch.dict(self.model_export["parameters"][name], drift):
+                self.request("inspect", 1)
+        with patch.dict(self.model_export, {"metadata": {"unexpected": True}}):
+            self.request("inspect", 1)
+        with patch.dict(self.model_export, {"resources": {}}):
+            self.request("inspect", 1)
+        self.assertIn("_generator", self.model["metadata"])
+        self.assertEqual(self.model["parameters"]["guardKey"]["type"], "securestring")
+        self.assertEqual(self.model_export["parameters"]["guardKey"]["type"], "SecureString")
+        self.once.assert_called_once()
+
     def test_synthetic_preview_without_private_inputs_or_routes(self):
         self.env.update(OPERATION=preview.STANDBY_PREVIEW, RELEASE_REVISION="")
         self.request("preview")

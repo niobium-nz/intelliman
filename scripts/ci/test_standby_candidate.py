@@ -29,14 +29,14 @@ class CandidateFixture(unittest.TestCase):
             OPERATION="inspect-release", TEST_EVIDENCE="installed", PRIVATE_SETTING="private-marker"))
 
         template = {
-            "metadata": {"_generator": {"templateHash": "123", "version": "test"}},
+            "metadata": {"_generator": {"name": "bicep", "templateHash": "123", "version": "test"}},
             "variables": {"stage": "TEST", "script": "guard", "vendor": "pinned"},
             "parameters": {"serverDigest": {"type": "string"},
                            "guardKey": {"type": "securestring"}, "operatorKey": {"type": "securestring"},
                            "configurationVersion": {"type": "string"},
                            "destinationAliases": {"type": "array", "items": {"type": "string"}, "minLength": 1},
                            "destinationGroups": {"type": "secureObject"},
-                           "mode": {"defaultValue": "standby", "allowedValues": ["standby", "operator", "worker"]}},
+                           "mode": {"type": "string", "defaultValue": "standby", "allowedValues": ["standby", "operator", "worker"]}},
             "resources": {
                 "mount": {"name": "[format('mount/{0}', 'im102-sender')]"},
                 "sender": {"properties": {"template": {"volumes": [{"storageName": "im102-sender"}],
