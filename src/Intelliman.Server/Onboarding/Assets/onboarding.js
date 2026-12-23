@@ -1,0 +1,290 @@
+(() => {
+  'use strict';
+  const by = id => document.getElementById(id);
+  const api = location.pathname.replace(/\/$/, '') + '/api';
+  const labels = {
+    Pending: 'Waiting to link', Linked: 'Linked', ScanQrCode: 'Ready to scan',
+    Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
+    Missing: 'Not started', AccountChanged: 'Different account'
+  };
+  let key = '', selected = null, accounts = [], busy = false, polling = null, qrUrl = null;
+  const panel = () => by('workspace');
+  const selectedAccount = () => accounts.find(account => account.alias === selected);
+  const path = (alias, suffix) => '/accounts/' + encodeURIComponent(alias) + suffix;
+
+  function alert(message, failed = false) {
+    const notice = by('notice');
+    notice.textContent = message;
+    notice.dataset.error = String(failed);
+    notice.hidden = !message;
+  }
+
+  async function request(pathname, {body, qr} = {}) {
+    const headers = {Authorization: 'Bearer ' + key};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      headers['X-Intelliman-Operation'] = 'onboarding';
+    }
+    const response = await fetch(api + pathname, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers, body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'omit', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!response.ok) {
+      const errors = {
+        400: 'Check the alias and group selection, then try again.',
+        401: 'That operator key was not accepted.',
+        404: 'This account or group is not available. Refresh and try again.',
+        409: 'The alias is already in use, or the account or group changed. Refresh to verify the current state.',
+        503: 'The saved settings or WhatsApp could not be verified. Check the current status before trying again.'
+      };
+      throw new Error(errors[response.status] || 'The operator action did not complete.');
+    }
+    if (response.status === 204) return;
+    return qr ? response.blob() : response.json();
+  }
+
+  async function run(action, report = true) {
+    if (busy) return;
+    busy = true;
+    document.querySelector('main').setAttribute('aria-busy', 'true');
+    if (report) alert('');
+    try {
+      await action();
+    } catch (error) {
+      if (report) {
+        const message = error instanceof Error && error.name === 'Error' && !(error instanceof TypeError)
+          ? error.message : 'Couldn’t reach the private console. Check the connection and try again.';
+        alert(message, true);
+      } else {
+        by('pairing-status').textContent = 'Status unavailable. Use Check link to retry.';
+        clearQr();
+      }
+    } finally {
+      busy = false;
+      document.querySelector('main').removeAttribute('aria-busy');
+    }
+  }
+
+  function clearQr() {
+    by('qr-box').hidden = true;
+    by('qr').removeAttribute('src');
+    if (qrUrl) URL.revokeObjectURL(qrUrl);
+    qrUrl = null;
+    qrAt = 0;
+  }
+
+  function stopPoll() {
+    if (polling !== null) clearTimeout(polling);
+    polling = null;
+  }
+
+  function scheduleCheck() {
+    stopPoll();
+    if (document.hidden || selectedAccount()?.status !== 'Pending') return;
+    polling = setTimeout(() => {
+      polling = null;
+      if (busy) return scheduleCheck();
+      void run(async () => {
+        if (await checkLink()) scheduleCheck();
+      }, false);
+    }, 2500);
+  }
+
+  function accountsView() {
+    const list = by('accounts');
+    list.replaceChildren();
+    by('account-empty').hidden = accounts.length > 0;
+    for (const account of accounts) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(account.alias === selected));
+      const name = document.createElement('strong');
+      name.textContent = account.alias;
+      const status = document.createElement('span');
+      status.textContent = labels[account.status] || account.status;
+      button.append(name, status);
+      button.addEventListener('click', () => void run(async () => {
+        setSelected(account.alias);
+        if (account.status === 'Pending' && await checkLink()) scheduleCheck();
+        if (account.status === 'Linked') await loadSaved();
+      }));
+      item.append(button);
+      list.append(item);
+    }
+  }
+
+  function setSelected(alias) {
+    stopPoll();
+    clearQr();
+    by('pairing-status').textContent = '';
+    by('saved').replaceChildren();
+    by('group-empty').textContent = 'No aliases have been loaded. Check groups to see settings and current WhatsApp access.';
+    by('group-empty').hidden = false;
+    by('add-group').hidden = true;
+    selected = alias;
+    const account = selectedAccount();
+    by('selected-title').textContent = account ? account.alias + ' · Receiving groups' : 'Receiving groups';
+    by('selected-status').textContent = account && (labels[account.status] || account.status);
+    by('selected-status').hidden = !account;
+    by('select-empty').hidden = !!account;
+    by('pairing').hidden = account?.status !== 'Pending';
+    by('group-panel').hidden = account?.status !== 'Linked';
+    accountsView();
+  }
+
+  async function reload(options = {}) {
+    const snapshot = await request('/accounts');
+    accounts = snapshot.accounts;
+    by('scope').textContent = snapshot.environment + ' · ' + snapshot.role;
+    const next = options.alias ?? selected;
+    setSelected(accounts.some(account => account.alias === next) ? next : null);
+    if (selectedAccount()?.status === 'Pending' && options.check !== false && await checkLink()) scheduleCheck();
+    if (selectedAccount()?.status === 'Linked') await loadSaved();
+  }
+
+  async function checkLink() {
+    if (selectedAccount()?.status !== 'Pending') return false;
+    const result = await request(path(selected, '/status'), {body: {}});
+    by('pairing-status').textContent = labels[result.status] || result.status;
+    if (result.status === 'Linked') {
+      await reload({check: false});
+      alert('Account linked. Check its groups to add a receiving alias.');
+      return false;
+    }
+    if (result.status === 'ScanQrCode') {
+      if (!qrUrl || Date.now() - qrAt >= 20000) {
+        clearQr();
+        const qr = await request(path(selected, '/qr'), {qr: true});
+        qrUrl = URL.createObjectURL(qr);
+        qrAt = Date.now();
+        by('qr').src = qrUrl;
+        by('qr-box').hidden = false;
+      }
+    } else {
+      clearQr();
+    }
+    return result.status === 'ScanQrCode' || result.status === 'Starting';
+  }
+
+  const formatter = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeZone: 'UTC'});
+  function savedGroups(groups, checked) {
+    const saved = by('saved');
+    saved.replaceChildren();
+    for (const group of groups) {
+      const item = document.createElement('li');
+      const alias = document.createElement('strong');
+      alias.textContent = selected + ' / ' + group.alias;
+      const status = document.createElement('span');
+      status.textContent = group.name + (group.selectable ? ' · Verified' : checked ? ' · Access not verified' : ' · Not checked');
+      item.append(alias, status);
+      saved.append(item);
+    }
+    by('group-empty').textContent = 'No receiving aliases are saved for this account.';
+    by('group-empty').hidden = groups.length > 0;
+  }
+
+  async function loadSaved() {
+    savedGroups(await request(path(selected, '/groups')), false);
+  }
+
+  async function displayGroups() {
+    by('add-group').hidden = true;
+    await loadSaved();
+    const result = await request(path(selected, '/groups/check'), {body: {}});
+    savedGroups(result.saved, true);
+    const options = by('group-choice');
+    options.replaceChildren(new Option('Choose a group', ''));
+    by('add-group').hidden = result.available.length === 0;
+    for (const group of result.available) {
+      const created = group.createdAt ? ' · ' + formatter.format(group.createdAt * 1000) : '';
+      options.add(new Option(group.name + ' · ' + group.memberCount + ' members' + created, group.choice));
+    }
+    if (result.available.length === 0) alert('No currently eligible groups found for this account.');
+  }
+
+  by('unlock').addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      key = by('operator-key').value;
+      by('operator-key').value = '';
+      try {
+        await reload();
+      } catch (error) {
+        key = '';
+        throw error;
+      }
+      by('access').hidden = true;
+      panel().hidden = false;
+      by('account-alias').focus();
+    });
+  });
+  by('refresh').addEventListener('click', () => void run(() => reload()));
+  by('add-account').addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      const alias = by('account-alias').value.toLowerCase();
+      try {
+        await request('/accounts', {body: {alias}});
+      } catch (error) {
+        await reload({alias, check: false});
+        throw error;
+      }
+      by('account-alias').value = '';
+      await reload({alias});
+    });
+  });
+  by('check-link').addEventListener('click', () => void run(async () => {
+    clearQr();
+    if (await checkLink()) scheduleCheck();
+  }));
+  by('cancel-link').addEventListener('click', () => void run(async () => {
+    stopPoll();
+    try {
+      await request(path(selected, '/cancel'), {body: {}});
+    } catch (error) {
+      await reload({check: false});
+      throw error;
+    }
+    await reload();
+    alert('Linking cancelled. Other accounts were not changed.');
+    by('account-alias').focus();
+  }));
+  by('load-groups').addEventListener('click', () => void run(displayGroups));
+  by('add-group').addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      const saved = await request(path(selected, '/groups'), {
+        body: {alias: by('group-alias').value, choice: by('group-choice').value}
+      });
+      by('group-alias').value = '';
+      by('add-group').hidden = true;
+      await loadSaved();
+      alert('Saved and verified ' + selected + ' / ' + saved.alias + '. No route was started.');
+    });
+  });
+  by('lock').addEventListener('click', () => {
+    if (busy) return;
+    key = '';
+    accounts = [];
+    setSelected(null);
+    panel().hidden = true;
+    by('access').hidden = false;
+    by('scope').textContent = 'Private operator console';
+    alert('');
+    by('operator-key').focus();
+  });
+  addEventListener('pagehide', () => {
+    stopPoll();
+    clearQr();
+    key = '';
+    accounts = [];
+    selected = null;
+  });
+  addEventListener('pageshow', event => {
+    if (event.persisted) location.reload();
+  });
+  document.addEventListener('visibilitychange', scheduleCheck);
+})();

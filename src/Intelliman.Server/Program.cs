@@ -2,6 +2,7 @@ using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Hosting;
 using Intelliman.Server.Direct;
 using Intelliman.Server.Poc;
+using Intelliman.Server.Onboarding;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -62,8 +63,9 @@ static HostProfile ReadProfile(IConfiguration configuration)
 
 HostProfile profile = ReadProfile(builder.Configuration);
 builder.Services.AddSingleton(profile);
-bool direct = builder.AddDirect(profile);
-if (!direct)
+bool onboarding = OnboardingEndpoint.Register(builder, profile);
+bool direct = !onboarding && builder.AddDirect(profile);
+if (!direct && !onboarding)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -73,6 +75,13 @@ if (!direct)
 WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
+
+if (onboarding)
+{
+    app.Services.GetRequiredService<OnboardingEndpoint>().Map(app);
+    app.Run();
+    return;
+}
 
 if (!direct)
 {

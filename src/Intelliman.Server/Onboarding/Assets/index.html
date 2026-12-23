@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WhatsApp accounts · Intelliman</title>
+  <link rel="stylesheet" href="onboarding/style.css">
+  <script defer src="onboarding/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <span class="brand"><span class="mark" aria-hidden="true">I</span> Intelliman</span>
+      <span class="scope" id="scope">Private operator console</span>
+    </div>
+  </header>
+  <main>
+    <h1>WhatsApp accounts</h1>
+    <p>Link an account and choose its receiving groups. Nothing is posted, and no route is turned on here.</p>
+    <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+    <section class="panel" id="access">
+      <h2>Open the private console</h2>
+      <form id="unlock">
+        <label for="operator-key">Operator key</label>
+        <div class="actions">
+          <input id="operator-key" type="password" required minlength="32" maxlength="128" autocomplete="off" spellcheck="false">
+          <button type="submit">Continue</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="grid" id="workspace" hidden>
+      <section class="panel" aria-labelledby="accounts-title">
+        <div class="panel-heading">
+          <h2 id="accounts-title">Accounts</h2>
+          <button type="button" id="refresh" class="quiet">Refresh</button>
+        </div>
+        <p id="account-empty">No accounts are linked yet.</p>
+        <ul class="accounts" id="accounts" aria-label="WhatsApp accounts"></ul>
+        <form id="add-account" class="stack">
+          <label for="account-alias">New account alias</label>
+          <p class="field-help" id="account-help">Use a short name such as north-team.</p>
+          <div class="actions">
+            <input id="account-alias" aria-describedby="account-help" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autocomplete="off" spellcheck="false">
+            <button type="submit">Link account</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="selected-title" id="details">
+        <div class="panel-heading">
+          <h2 id="selected-title">Receiving groups</h2>
+          <span class="chip" id="selected-status" hidden></span>
+        </div>
+        <p id="select-empty">Select an account to see its link and group aliases.</p>
+        <section id="pairing" hidden aria-labelledby="pairing-title">
+          <h3 id="pairing-title">Link this account</h3>
+          <p>On your phone, open WhatsApp → Linked devices → Link a device. Scan the code on this private page.</p>
+          <div class="qr-box" id="qr-box" hidden><img id="qr" alt="WhatsApp linking QR code" width="224" height="224"></div>
+          <p id="pairing-status"></p>
+          <div class="actions">
+            <button type="button" class="quiet" id="check-link">Check link</button>
+            <button type="button" class="quiet" id="cancel-link">Cancel linking</button>
+          </div>
+        </section>
+        <section id="group-panel" hidden aria-labelledby="group-title">
+          <h3 id="group-title">Saved aliases</h3>
+          <p id="group-empty">No aliases have been loaded. Check groups to see settings and current WhatsApp access.</p>
+          <ul class="groups" id="saved"></ul>
+          <button type="button" id="load-groups">Check groups</button>
+          <form id="add-group" class="stack" hidden>
+            <h3>Add a receiving group</h3>
+            <label for="group-choice">Available group</label>
+            <select id="group-choice" required><option value="">Choose a group</option></select>
+            <label for="group-alias">Group alias</label>
+            <div class="actions">
+              <input id="group-alias" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autocomplete="off" spellcheck="false">
+              <button type="submit">Save alias</button>
+            </div>
+          </form>
+        </section>
+      </section>
+      <footer><button type="button" id="lock" class="quiet">Lock console</button></footer>
+    </div>
+  </main>
+</body>
+</html>

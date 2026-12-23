@@ -153,6 +153,18 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return true;
     }, token);
 
+    internal async Task<GroupView[]> SavedGroupsAsync(string alias, CancellationToken token)
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        if (account.State != LinkState.Linked)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        return (await store.GroupsAsync(account.Alias, token)).OrderBy(g => g.Alias, StringComparer.Ordinal)
+            .Select(g => new GroupView(g.Alias, g.Label, false)).ToArray();
+    }
+
     internal Task<GroupInventory> GroupsAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
     {
         AccountBinding account = await RequireAccountAsync(alias, token);

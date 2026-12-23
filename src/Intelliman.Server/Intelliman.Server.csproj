@@ -4,6 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
+    <EmbeddedResource Include="Onboarding/Assets/index.html" LogicalName="Intelliman.Onboarding.index.html" />
+    <EmbeddedResource Include="Onboarding/Assets/onboarding.css" LogicalName="Intelliman.Onboarding.onboarding.css" />
+    <EmbeddedResource Include="Onboarding/Assets/onboarding.js" LogicalName="Intelliman.Onboarding.onboarding.js" />
     <ContainerLabel Include="nz.co.niobium.intelliman.page-trial" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />

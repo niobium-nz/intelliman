@@ -141,7 +141,7 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual(expected, error.Problem);
     }
 
-    private sealed class Store : IOnboardingStore
+    internal sealed class Store : IOnboardingStore
     {
         private readonly Dictionary<string, AccountBinding> accounts = new();
         private readonly Dictionary<(string, string), GroupBinding> groups = new();
@@ -186,7 +186,7 @@ public sealed class WhatsAppOnboardingTests
         }
     }
 
-    private sealed class Runtime : IOnboardingRuntime
+    internal sealed class Runtime : IOnboardingRuntime
     {
         internal Dictionary<string, RuntimeAccount> Accounts { get; } = new();
         internal Dictionary<string, RuntimeGroup[]> Groups { get; } = new();

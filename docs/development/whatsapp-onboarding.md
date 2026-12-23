@@ -1,11 +1,54 @@
-# WhatsApp onboarding UI handoff (#171)
+# Private WhatsApp onboarding (#171)
 
-This branch is an implementation checkpoint, not deployed or complete. It starts with a provider-independent onboarding coordinator and offline tests. No existing operator, worker or deployment starts it.
+The operator page is separate from Edge capture and the Dispatcher. It opens at
+`/operator/whatsapp/onboarding` on an owning **loopback-only** Intelliman Server.
+It is off by default and cannot start with capture, dispatch, a live route, or
+the earlier operator/transport probes. Use a port-forward or local terminal to
+reach it. Do not expose it as public Container Apps ingress.
 
-- The catalog is scoped to one environment and owning runtime role. Reader and sender keep independent saved authentication. The same operator alias can identify the same underlying WhatsApp account in both roles, but it does not share the session.
-- Account list reads the catalog without starting any session. Only an explicit link operation allocates a fresh runtime slot. Status/QR are private. Cancelling a pending link stops only its candidate; it never logs out, deletes or replaces an existing account. A completed scan must be reconciled rather than cancelled.
-- Group aliases are scoped by account; a choice is bound to the verified account and current group metadata. Saving has a fresh inventory and a durable readback. When group access changes, the old alias remains visible but cannot be selected. No group send, membership mutation, or route start in this workflow.
-- Existing sender and Edge supervisors each own one `default` session on their own isolated storage. The current flow stays unchanged; do not hand a new multi-session WAHA instance to a legacy worker or start competing consumers against its queue. Use a controlled onboarding runtime boundary and retain explicit route/worker activation separately.
-- Remaining: concrete private operator UI, persistent catalog, WAHA-backed read and lifecycle endpoints with account/role isolation; browser/HTTP fixture checks, pinned-runtime verification and installation documentation. Evaluate a catalog-to-route export/resolver for the legacy sender bound to the correct account. Do not copy or expose session material to achieve it.
+## Account and group setup
 
-No provider calls, sign-ins, sends or infrastructure changes. [Acceptance criteria](https://github.com/niobium-nz/intelliman/issues/171).
+1. Open the private page on loopback and enter that environment/role's separate
+   operator key. The browser keeps the key in memory until it is locked or
+   closed. The scope label shows the fixed environment and whether this is the
+   Reader or Sender catalog; a browser request cannot change either.
+2. Add an account alias and select **Link account**. On the intended WhatsApp
+   phone, open **Linked devices → Link a device** and scan the private code. Wait
+   for **Linked**. Only this candidate is checked. An interrupted attempt can be
+   checked or cancelled; do not scan again while the result is unknown.
+3. Select a linked account to see its saved aliases without waking the runtime.
+   **Check groups** explicitly checks that account's current membership and
+   ability to post to an ordinary group. It makes no test post. Choose a group,
+   give it a short alias and save. The pair `account / group` is the reference;
+   another account can reuse the group alias. If membership or posting access
+   changes, the old alias stays listed but cannot be selected as verified.
+4. Lock the console when done. No action on this screen publishes or starts
+   a route, changes membership, or logs out another linked account.
+
+## Deployment wiring
+
+Use distinct TEST and PROD application state accounts, and distinct Reader and
+Sender private WAHA instances and persistent auth mounts. The control catalog
+is the `WhatsAppOnboarding` table in the selected environment's application
+state account. Provision that table explicitly, with Table data access granted
+only to the owning application's identity. Partitions are scoped to the
+environment and role; QR images and credentials are not stored in the catalog.
+Use a single active operator process per environment/role. Existing routes and
+legacy session lifecycles are unchanged.
+
+- `Intelliman:WhatsAppOnboarding:Enabled=true` is an explicit operator-only mode.
+- Supply the selected `Intelliman:WhatsAppOnboarding:Test` or `:Prod` section
+  with `TableEndpoint`, `ClientId`, and independent secret values
+  `OperatorKey` and `RuntimeKey`. The sender uses its user-assigned managed
+  identity. The reader uses its workload identity and also requires
+  `TenantId` and the existing absolute `TokenFile` mount path.
+- The provider must be the [dedicated pinned NOWEB runtime](onboarding-waha-adapter.md).
+  Never use existing Reader/Dispatcher auth mounts or copy sessions. Linking the
+  same underlying account in both roles is supported by separate devices and
+  storage, not by sharing one login.
+- **Not delivered by this checkpoint:** installing the operator in TEST,
+  integrating existing linked legacy slots into the catalog, or selecting
+  catalog entries in a separately activated route. The existing active-path
+  configuration is untouched. Tests use fictional accounts, groups and media.
+
+[Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).
