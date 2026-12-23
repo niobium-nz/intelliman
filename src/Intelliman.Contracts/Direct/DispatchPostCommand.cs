@@ -27,16 +27,16 @@ public sealed class DispatchPostCommand
     {
         ArgumentNullException.ThrowIfNull(post);
         ArgumentNullException.ThrowIfNull(destinations);
-        if (destinations.Count == 0 || destinations.Any(d => d is null)
-            || destinations.Distinct().Count() != destinations.Count)
-        {
-            throw new ArgumentException("Expected unique logical destinations.", nameof(destinations));
-        }
-
         int expected = VersionFor(destinations);
         if (schemaVersion != expected)
         {
             throw new ArgumentOutOfRangeException(nameof(schemaVersion));
+        }
+
+        if (destinations.Count == 0 || destinations.Any(d => d is null)
+            || destinations.Distinct().Count() != destinations.Count)
+        {
+            throw new ArgumentException("Expected unique logical destinations.", nameof(destinations));
         }
 
         SchemaVersion = schemaVersion;

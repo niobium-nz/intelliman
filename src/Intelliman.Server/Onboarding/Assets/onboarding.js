@@ -104,7 +104,7 @@
       const name = document.createElement('strong');
       name.textContent = account.alias;
       const status = document.createElement('span');
-      status.textContent = labels[account.status] || account.status;
+      status.textContent = account.status === 'Linked' ? 'Linked · saved' : labels[account.status] || account.status;
       button.append(name, status);
       button.addEventListener('click', () => void run(async () => {
         setSelected(account.alias);
@@ -128,7 +128,8 @@
     selected = alias;
     const account = selectedAccount();
     by('selected-title').textContent = account ? account.alias + ' · Receiving groups' : 'Receiving groups';
-    by('selected-status').textContent = account && (labels[account.status] || account.status);
+    by('selected-status').textContent = account?.status === 'Linked' ? 'Linked · saved'
+      : account && (labels[account.status] || account.status);
     by('selected-status').hidden = !account;
     by('select-empty').hidden = !!account;
     by('pairing').hidden = account?.status !== 'Pending';
@@ -276,6 +277,11 @@
     await reload();
     alert('Linking cancelled. Other accounts were not changed.');
     by('account-alias').focus();
+  }));
+  by('check-saved-link').addEventListener('click', () => void run(async () => {
+    const result = await request(path(selected, '/status'), {body: {}});
+    by('selected-status').textContent = labels[result.status] || result.status;
+    if (result.status !== 'Linked') await loadSaved();
   }));
   by('load-groups').addEventListener('click', () => void run(displayGroups));
   by('add-group').addEventListener('submit', event => {
