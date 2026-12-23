@@ -150,11 +150,16 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     driver = spawn(process.env.CHROMEWEBDRIVER ? process.env.CHROMEWEBDRIVER + '/chromedriver' : 'chromedriver',
       ['--port=' + port, '--allowed-ips=127.0.0.1'], {stdio: 'ignore'});
     driverDone = once(driver, 'exit').catch(() => {});
-    async function rpc(method, path, body) {
-      const response = await fetch(webdriver + path, {
-        method, headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(15000)
-      });
+    async function rpc(method, path, body, timeout = 15000) {
+      let response;
+      try {
+        response = await fetch(webdriver + path, {
+          method, headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(timeout)
+        });
+      } catch (error) {
+        throw new Error('WebDriver ' + method + ' ' + path + ' did not respond within its request budget', {cause: error});
+      }
       const result = await response.json();
       assert.ok(response.ok, result.value?.message || 'WebDriver request failed');
       return result.value;
@@ -164,7 +169,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     const response = await rpc('POST', '/session', {capabilities: {alwaysMatch: {
       browserName: 'chrome', 'goog:chromeOptions': {args: ['--headless=new', '--disable-dev-shm-usage',
         '--disable-background-networking', '--disable-sync', '--no-first-run', '--window-size=425,900']}
-    }}});
+    }}}, 35000); // A cold hosted Chrome launch has a separate budget; fixture assertions are unchanged.
     const prefix = '/session/' + response.sessionId;
     const run = (script, args = []) => rpc('POST', prefix + '/execute/sync', {script, args});
     await rpc('POST', prefix + '/url', {url: app + base});
