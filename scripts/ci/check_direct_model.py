@@ -86,7 +86,7 @@ def check_pairing(standby, pairing):
     require(expected["variables"]["stage"] == "PROD"
             and expected["parameters"]["mode"] == {"type": "string", "defaultValue": "standby",
                                                     "allowedValues": ["standby"]}
-            and expected["parameters"]["destinationAliases"] ==
+            and expected["parameters"].get("destinationAliases") ==
                 {"type": "array", "items": {"type": "string"}, "allowedValues": [[]]}, "pairing baseline")
     # Pairing is a later, separately approved operation; unlike initial standby,
     # its model requires an approved destination inventory and configures Direct.

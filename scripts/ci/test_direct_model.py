@@ -59,9 +59,12 @@ class FirstPairingTests(unittest.TestCase):
         self.standby = {
             "metadata": {"_generator": {"templateHash": "1"}},
             "variables": {"stage": "PROD", "consuming": "[equals(parameters('mode'), 'worker')]"},
-            "parameters": {"mode": {"type": "string", "allowedValues": ["standby"], "defaultValue": "standby"}},
+            "parameters": {"mode": {"type": "string", "allowedValues": ["standby"], "defaultValue": "standby"},
+                           "destinationAliases": {"type": "array", "items": {"type": "string"}, "allowedValues": [[]]}},
             "resources": {"sender": {"properties": {"configuration": {"ingress": None}, "template": {
-                "containers": [{"name": "dispatcher", "image": "approved"}, {"name": "supervisor", "env": [
+                "containers": [{"name": "dispatcher", "image": "approved",
+                                "env": "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'false')]"},
+                               {"name": "supervisor", "env": [
                     {"name": "INTELLIMAN_SENDER_MODE", "value": "operator"}]}],
                 "scale": {"minReplicas": "operator", "maxReplicas": 1}}}}},
         }
@@ -71,6 +74,8 @@ class FirstPairingTests(unittest.TestCase):
         self.pairing["variables"]["consuming"] = False
         self.props = self.pairing["resources"]["sender"]["properties"]
         self.template = self.props["template"]
+        self.template["containers"][0]["env"] = "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'true')]"
+        self.pairing["parameters"]["destinationAliases"] = {"type": "array", "items": {"type": "string"}, "minLength": 1}
         self.template["scale"]["minReplicas"] = "[if(equals(parameters('mode'), 'bootstrap'), 1, 0)]"
         self.mode = self.template["containers"][1]["env"][0]
         self.mode["value"] = "[if(equals(parameters('mode'), 'bootstrap'), 'bootstrap', 'operator')]"
@@ -88,6 +93,9 @@ class FirstPairingTests(unittest.TestCase):
             (self.template["containers"][0], dict(image="other")), (self.mode, dict(value="bootstrap")),
             (self.template["scale"], dict(minReplicas=1)), (self.template["scale"], dict(maxReplicas=2)),
             (self.standby["variables"], dict(stage="TEST")),
+            (self.standby["parameters"]["destinationAliases"], dict(allowedValues=[["not-allowed"]])),
+            (self.pairing["parameters"]["destinationAliases"], dict(minLength=0)),
+            (self.template["containers"][0], {"env": "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'false')]"}),
         ):
             with self.subTest(changes=changes), patch.dict(target, changes):
                 with self.assertRaises(ValueError):
