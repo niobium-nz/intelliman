@@ -29,18 +29,24 @@ jobs:
           git -C "$source" checkout --quiet --detach FETCH_HEAD
           test "$(git -C "$source" rev-parse HEAD)" = "$PINNED_ADAPTER"
           export PINNED_ADAPTER_PROJECT="$source/Niobium.Facebook.ScrapeCreators/Niobium.Facebook.ScrapeCreators.csproj"
+          readonly feed="$RUNNER_TEMP/intelliman-local-feed"
+          mkdir -p "$feed"
           python3 - <<'PY'
           from pathlib import Path
-          from xml.sax.saxutils import escape
           import os
-          p = Path('src/Intelliman.Core/Intelliman.Core.csproj')
-          text = p.read_text()
+          adapter = Path(os.environ["PINNED_ADAPTER_PROJECT"])
+          text = adapter.read_text()
+          marker = '<ProjectReference Include="../Niobium.Helper/Niobium.Helper.csproj" />'
+          assert text.count(marker) == 1
+          adapter.write_text(text.replace(marker, '<PackageReference Include="Niobium.Helper" Version="5.0.0" />'))
+          app = Path('src/Intelliman.Core/Intelliman.Core.csproj')
+          text = app.read_text()
           marker = '<PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.108" />'
           assert text.count(marker) == 1
-          reference = f'<ProjectReference Include="{escape(os.environ["PINNED_ADAPTER_PROJECT"])}" />'
-          p.write_text(text.replace(marker, reference))
+          app.write_text(text.replace(marker, marker.replace('5.0.108', '5.0.108-pinned-ci')))
           PY
           test -z "${SCRAPECREATORS_API_KEY-}"
-          dotnet restore Intelliman.slnx --force-evaluate -p:RestoreLockedMode=false
+          dotnet pack "$PINNED_ADAPTER_PROJECT" -c Release -p:GeneratePackageOnBuild=false -p:Version=5.0.108-pinned-ci -o "$feed"
+          dotnet restore Intelliman.slnx --source "$feed" --source https://api.nuget.org/v3/index.json --force-evaluate -p:RestoreLockedMode=false
           dotnet build Intelliman.slnx -c Release --no-restore -p:RestoreLockedMode=false
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 15
