@@ -1,4 +1,5 @@
 """IM-111 (#17). Signed disposable assertions, real file replacement and no network."""
+import json
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
 import importlib.util
@@ -222,8 +223,40 @@ class ProjectionTests(unittest.TestCase):
         self.call(self.signer.issue("storage"), status=2)
         self.assertFalse(self.storage.exists())
 
-    def test_no_prod_interactive_or_unknown_operation(self):
-        for arguments in (["PROD", "storage", "install"], ["TEST", "bus", "refresh"],
+    def test_prod_projection_uses_only_the_explicit_prod_directory(self):
+        # Distinct fixture paths and subject; no actual cloud token access.
+        prod = self.parent.parent / "intelliman-edge-prod"
+        prod.mkdir(mode=0o700)
+        for name in ("storage", "bus"):
+            folder = prod / name
+            folder.mkdir(mode=0o711)
+            folder.chmod(0o711)
+        pair = {role: {"issuer": f"https://issuer.invalid/intelliman-edge-prod/{role}/",
+                       "subject": f"PROD_{role}"} for role in ("storage", "publisher")}
+        settings = prod / "bindings.json"
+        settings.write_text(json.dumps(pair))
+        settings.chmod(0o400)
+        for role in ("storage", "publisher"):
+            pin = prod / (role + ".pem")
+            pin.write_bytes((self.parent / (role + ".pem")).read_bytes())
+            pin.chmod(0o400)
+        previous = self.signer.bindings
+        previous_parent = self.parent
+        try:
+            self.signer.bindings = pair
+            self.parent = prod
+            token = self.signer.issue("storage")
+            self.assertEqual(project.main(["PROD", "storage", "install"], io.BytesIO(token)), 0)
+            self.assertEqual((prod / "storage" / "token").read_bytes(), token)
+            self.assertFalse(self.storage.exists())
+            self.assertFalse((prod / "bus" / "token").exists())
+            self.assertEqual(project.POD, "intelliman-edge-test")
+        finally:
+            self.signer.bindings = previous
+            self.parent = previous_parent
+
+    def test_no_local_interactive_or_unknown_operation(self):
+        for arguments in (["LOCAL", "storage", "install"], ["TEST", "bus", "refresh"],
                           ["TEST", "storage", "overwrite"], ["TEST", "storage", "install", "private-marker"]):
             self.assertEqual(project.main(arguments, io.BytesIO()), 2)
         tty = io.BytesIO()

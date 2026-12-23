@@ -136,6 +136,19 @@ jobs:
             and ([.resources[0].properties.template.containers[] | select(.name == "supervisor") | .env[]
                 | select(.name == "INTELLIMAN_CATALOG_SLOT") | .secretRef] == ["catalog-slot"])
             and (tostring | contains("onboarding-sender-prod") and (contains("intellimanstdtest") | not))' "$root/catalog-worker-prod.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/ProdIssuer.bicep --stdout --no-restore > "$root/prod-issuer.json"
+          jq -e '(.resources | length) == 2 and .parameters.provision.defaultValue == false
+            and ([.resources[].type] | sort) == ["Microsoft.Storage/storageAccounts","Microsoft.Storage/storageAccounts/blobServices/containers"]
+            and ([.resources[] | select(.type == "Microsoft.Storage/storageAccounts") | .properties.allowSharedKeyAccess] == [false])
+            and ([.resources[] | select(.type | endswith("/containers")) | .properties.publicAccess] == ["Blob"])
+            and (tostring | contains("rg-intelliman-prod") and contains("intelliman-edge-prod") and (contains("intellimanstdprod") | not))' "$root/prod-issuer.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/EdgeFederationProd.bicep --stdout --no-restore > "$root/prod-federation.json"
+          jq -e '(.resources | length) == 2 and .parameters.provision.defaultValue == false
+            and .parameters.bindings.type == "secureObject"
+            and ([.resources[].type] | unique) == ["Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials"]
+            and ([.resources[].properties.audiences] | unique) == [["api://AzureADTokenExchange"]]
+            and ([.resources[].condition] | unique) == ["[variables('"'"'enabled'"'"')]" ]
+            and (tostring | contains("intelliman-edge-storage-prod-identity") and contains("intelliman-edge-publisher-prod-identity") and (contains("intelliman-edge-test") | not))' "$root/prod-federation.json" >/dev/null
           bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \

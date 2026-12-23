@@ -1,4 +1,4 @@
-"""IM-111 (#17). Install or renew one TEST assertion from a trusted local issuer."""
+"""IM-111 (#17). Install or renew one selected-environment assertion from a trusted local issuer."""
 import base64
 from contextlib import contextmanager
 import ctypes
@@ -22,6 +22,18 @@ SPEC.loader.exec_module(edge)
 POD = "intelliman-edge-test"
 LIMIT = 32768
 require = edge.bindings.require
+
+
+@contextmanager
+def scope(stage):
+    global POD
+    require(stage in ("TEST", "PROD"), "Expected explicit environment.")
+    previous = POD
+    POD = "intelliman-edge-" + stage.lower()
+    try:
+        yield
+    finally:
+        POD = previous
 
 
 def private_input(path):
@@ -179,17 +191,17 @@ def project(directories, purpose, operation, token, *, prior=None):
 def main(args, stream):
     os.environ.pop("EDGE_FEDERATION", None)
     try:
-        require(len(args) == 3 and args[0] == "TEST" and args[1] in edge.bindings.PURPOSES
+        require(len(args) == 3 and args[0] in ("TEST", "PROD") and args[1] in edge.bindings.PURPOSES
                 and args[2] in ("install", "refresh") and not stream.isatty(), "Invalid request.")
         require_host()
         token = stream.read(LIMIT + 2).removesuffix(b"\n")
         require(0 < len(token) <= LIMIT, "Invalid input size.")
-        with exclusive() as directories:
+        with scope(args[0]), exclusive() as directories:
             project(directories, args[1], args[2], token)
-        print("TEST", args[1], "assertion projected. Azure exchange unverified.")
+        print(args[0], args[1], "assertion projected. Azure exchange unverified.")
         return 0
     except Exception:
-        print("STOP - TEST projection not confirmed. Inspect file metadata privately before any further action.",
+        print("STOP - Edge projection not confirmed. Inspect file metadata privately before any further action.",
               file=sys.stderr)
         return 2
 

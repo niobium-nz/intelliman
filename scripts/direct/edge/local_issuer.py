@@ -1,5 +1,6 @@
-"""IM-111 (#17). Optional self-managed TEST issuer. No network discovery, publication or trust changes."""
+"""IM-111 (#17). Optional environment-isolated self-managed issuer. No network discovery, publication or trust changes."""
 import base64
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -21,11 +22,25 @@ bindings = projection.edge.bindings
 require = bindings.require
 ROLES = bindings.PURPOSES
 POD = projection.POD
+STAGE = "TEST"
 LIFETIME = 600
 # The pinned Dapr Go credential caches an assertion for ten minutes after its first read.
 PUBLISHER_RENEWAL_LIFETIME = 900
 INTERVAL = 180
 CYCLE_BUDGET = 60
+
+
+@contextmanager
+def scope(stage):
+    global POD, STAGE
+    require(stage in ("TEST", "PROD"), "Expected explicit issuer environment.")
+    previous = POD, STAGE
+    with projection.scope(stage):
+        POD, STAGE = projection.POD, stage
+        try:
+            yield
+        finally:
+            POD, STAGE = previous
 
 
 def private_directory(path):
@@ -49,13 +64,13 @@ def load():
     private_directory(root)
     pair = bindings.expected_trust(projection.private_input(root / "bindings.json").decode("utf-8"))
     require(pair and len({value["issuer"].rsplit("/", 2)[0] for value in pair.values()}) == 1,
-            "One dedicated TEST metadata root required.")
+            "One dedicated environment metadata root required.")
     pins, keys = {}, {}
     for role in ROLES:
         # A single JWKS for both roles would let either signer assert both subjects.
         issuer = pair[role]["issuer"]
         require(re.fullmatch(r"https://(?:[a-z0-9][a-z0-9-]*[.])+[a-z0-9]+/(?:[a-z0-9_-]+/)*" + POD + "/" + role + "/", issuer),
-                "Expected separate TEST issuer paths.")
+                "Expected separate environment issuer paths.")
         pins[role] = projection.private_input(root / (role + ".pem"))
         key = json.loads(crypto(action="public", publicKey=pins[role].decode("ascii")))
         require(set(key) == {"alg", "use", "kid", "kty", "n", "e"} and key["kty"] == "RSA"
@@ -86,7 +101,7 @@ def bundle(inputs, directory, create):
     private_directory(directory)
     separate(directory, root)
     separate(directory, CHECKOUT)
-    for private in (".intelliman-test-issuer", ".intelliman-test-federation"):
+    for private in (".intelliman-test-issuer", ".intelliman-test-federation", ".intelliman-prod-issuer", ".intelliman-prod-federation"):
         separate(directory, (Path.home() / private).resolve())
     output = directory / POD
     expected = public_files(inputs)
@@ -121,7 +136,7 @@ def encode(value):
 def assertion(inputs, role, *, renewing=False):
     lifetime = PUBLISHER_RENEWAL_LIFETIME if renewing and role == "publisher" else LIFETIME
     root, pair, pins, keys = inputs
-    home = Path.home() / ".intelliman-test-issuer"
+    home = Path.home() / (".intelliman-" + STAGE.lower() + "-issuer")
     private_directory(home)
     separate(home, root)
     now = int(time.time())
@@ -146,10 +161,10 @@ def consumer(args):
     # No arbitrary process, destination, URL or token output mode.
     ci = projection.edge.CI
     if len(args) == 3 and args[0] == "project" and args[1] in ROLES and args[2] in ("install", "refresh"):
-        return args[1], ["-I", "-B", str(HERE / "project_identity.py"), "TEST", *args[1:]]
-    if len(args) == 3 and args[0] == "signin" and args[1] in ROLES and bindings.matches("[a-f0-9]{64}", args[2]):
+        return args[1], ["-I", "-B", str(HERE / "project_identity.py"), STAGE, *args[1:]]
+    if STAGE == "TEST" and len(args) == 3 and args[0] == "signin" and args[1] in ROLES and bindings.matches("[a-f0-9]{64}", args[2]):
         return args[1], ["-B", "-E", "-s", str(ci / "check_edge_signin.py"), "TEST", *args[1:]]
-    if (len(args) == 2 and args[0] == "verify-storage" or len(args) == 3 and args[0] == "inspect-storage"
+    if STAGE == "TEST" and (len(args) == 2 and args[0] == "verify-storage" or len(args) == 3 and args[0] == "inspect-storage"
             and bindings.matches("[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", args[2])) and bindings.matches(
             "[a-f0-9]{64}", args[1]):
         return "storage", ["-B", "-E", "-s", str(ci / "check_mac_storage.py"), "TEST",
@@ -193,7 +208,7 @@ def maintain():
                 updated[role] = projection.project(checked, role, "refresh", tokens.pop(role), prior=previous[role])
             require(snapshot() == updated and load() == inputs, "Cannot confirm both renewals.")
             checked()
-            print("PASS - both TEST assertions refreshed locally. Azure exchange unverified.", flush=True)
+            print(f"PASS - both {STAGE} assertions refreshed locally. Azure exchange unverified.", flush=True)
             previous = updated
             due += INTERVAL
             time.sleep(max(0, due - time.monotonic()))
@@ -203,30 +218,29 @@ def main(args):
     os.umask(0o077)
     os.environ.pop("EDGE_FEDERATION", None)
     try:
-        require(len(args) >= 2 and args[0] == "TEST" and os.getuid() != 0, "Expected TEST host user.")
-        if args == ["TEST", "maintain"]:
-            try:
-                maintain()
-            except (Exception, KeyboardInterrupt):
-                print("STOP - TEST renewal stopped. Keep workloads stopped and inspect both projections privately.",
-                      file=sys.stderr)
-                return 2
-        elif len(args) == 3 and args[1] in ("prepare", "compare"):
-            bundle(load(), Path(args[2]), args[1] == "prepare")
-            print("PASS - four TEST issuer documents match the private configuration. Nothing published.")
-        elif args == ["TEST", "check"]:
-            inputs = load()
-            for role in ROLES:
-                assertion(inputs, role)
-            print("PASS - both TEST signing keys matched and both assertions verified offline.")
-        else:
-            role, command = consumer(args[1:])
-            token = assertion(load(), role)
-            # Preserve the consumer's sanitized status and any storage reconciliation ID.
-            return deliver(command, token)
+        require(len(args) >= 2 and args[0] in ("TEST", "PROD") and os.getuid() != 0, "Expected explicit host environment.")
+        with scope(args[0]):
+            if args[1:] == ["maintain"]:
+                try:
+                    maintain()
+                except (Exception, KeyboardInterrupt):
+                    print(f"STOP - {STAGE} renewal stopped. Keep workloads stopped and inspect both projections privately.", file=sys.stderr)
+                    return 2
+            elif len(args) == 3 and args[1] in ("prepare", "compare"):
+                bundle(load(), Path(args[2]), args[1] == "prepare")
+                print(f"PASS - four {STAGE} issuer documents match the private configuration. Nothing published.")
+            elif args[1:] == ["check"]:
+                inputs = load()
+                for role in ROLES:
+                    assertion(inputs, role)
+                print(f"PASS - both {STAGE} signing keys matched and both assertions verified offline.")
+            else:
+                role, command = consumer(args[1:])
+                token = assertion(load(), role)
+                return deliver(command, token)
         return 0
     except Exception:
-        print("STOP - TEST issuer operation unconfirmed. Inspect privately before further action.", file=sys.stderr)
+        print("STOP - issuer operation unconfirmed. Inspect privately before further action.", file=sys.stderr)
         return 2
 
 

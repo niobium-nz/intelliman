@@ -7,6 +7,12 @@ using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
 // Private commands run inside existing containers without starting another host or workers.
+if (args.Any(arg => arg.StartsWith("--edge-identity", StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = await EdgeIdentityCommand.ExecuteAsync(args);
+    return;
+}
+
 if (args.Any(arg => arg.StartsWith("--sender-session", StringComparison.OrdinalIgnoreCase)))
 {
     Environment.ExitCode = await SenderStatusCommand.ExecuteAsync(args);

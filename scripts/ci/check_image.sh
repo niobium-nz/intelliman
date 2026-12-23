@@ -12,6 +12,16 @@ image=$(docker image inspect "${1:?Pass the local Server image reference}" | jq 
     exit 1
 }
 
+# A published image must implement the standalone identity command, and a
+# rejected command must never fall through to starting a Server. No network.
+if [[ "$(docker image inspect "$image" --format '{{index .Config.Labels "nz.co.niobium.intelliman.edge-identity-check"}}')" = 1 ]]; then
+    identity_rc=0
+    identity_output=$(docker run --rm --pull=never --network none --read-only \
+      --entrypoint dotnet "$image" /app/Intelliman.Server.dll --edge-identity PROD storage 2>&1) || identity_rc=$?
+    test "$identity_rc" = 2
+    test "$identity_output" = 'Edge identity check rejected. No exchange requested.'
+fi
+
 container=
 stop_role() {
     if [[ -n "$container" ]]; then

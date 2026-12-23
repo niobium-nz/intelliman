@@ -151,7 +151,7 @@ class IssuerTests(unittest.TestCase):
     def test_maintain_requires_rootless_linux_and_refuses_parallel_or_other_targets(self):
         self.rehearsal()
         self.run_local("maintain", "publisher", expected=2)
-        self.assertEqual(issuer.main(["PROD", "maintain"]), 2)
+        self.assertEqual(issuer.main(["LOCAL", "maintain"]), 2)
         self.podman.assert_not_called()
         with issuer.projection.exclusive():
             self.run_local("maintain", expected=2)
@@ -339,7 +339,7 @@ class IssuerTests(unittest.TestCase):
                          ("verify-storage", DIGEST, RUN), ("inspect-storage", DIGEST, "wrong"),
                          ("project", "publisher", "other"), ("check", "extra"), ("sh", "echo")):
                 self.run_local(*args, expected=2)
-            self.assertEqual(issuer.main(["PROD", "check"]), 2)
+            self.assertEqual(issuer.main(["LOCAL", "check"]), 2)
             read.assert_not_called()
         for args, role, name in [
             (["signin", "publisher", DIGEST], "publisher", "check_edge_signin.py"),
@@ -350,6 +350,39 @@ class IssuerTests(unittest.TestCase):
             purpose, command = issuer.consumer(args)
             self.assertEqual(purpose, role)
             self.assertEqual(Path(command[command.index("TEST") - 1]).name, name)
+
+    def test_prod_issuer_uses_only_its_own_key_root_and_subjects(self):
+        home = Path.home()
+        prod = home / "runtime" / "intelliman-edge-prod"
+        keys = home / ".intelliman-prod-issuer"
+        export = home / "prod-export"
+        pins = home / "prod-fixture" / "public"
+        for path in (prod, keys, export, pins): path.mkdir(parents=True, mode=0o700)
+        fixture = DisposableIssuer(pins)
+        pair = {}
+        for purpose in issuer.ROLES:
+            shutil.copy(fixture.keys[purpose], keys / (purpose + ".key"))
+            shutil.copy(pins / (purpose + ".pem"), prod)
+            pair[purpose] = {"issuer": f"https://issuer.invalid/intelliman-edge-prod/{purpose}/",
+                             "subject": f"PROD_private-marker-{purpose}"}
+        (prod / "bindings.json").write_text(json.dumps(pair))
+        self.assertEqual(issuer.main(["PROD", "prepare", str(export)]), 0)
+        self.assertEqual(issuer.main(["PROD", "check"]), 0)
+        self.assertEqual(list(export.iterdir()), [export / "intelliman-edge-prod"])
+        self.assertEqual(issuer.POD, "intelliman-edge-test")
+        self.assertEqual(issuer.projection.POD, "intelliman-edge-test")
+        with issuer.scope("PROD"):
+            inputs = issuer.load()
+            self.assertEqual(inputs[0], prod)
+            token = issuer.assertion(inputs, "storage")
+            claims = json.loads(issuer.projection.decode(token.split(b".")[1]))
+            self.assertEqual(claims["iss"], pair["storage"]["issuer"])
+            self.assertEqual(claims["sub"], pair["storage"]["subject"])
+            self.assertEqual(issuer.consumer(["project", "storage", "install"])[1][-3:], ["PROD", "storage", "install"])
+            # TEST-only historical Apple probes must never silently target PROD.
+            with self.assertRaises(ValueError): issuer.consumer(["signin", "storage", DIGEST])
+        self.assertEqual(issuer.load()[0], self.root)
+        self.assertNotIn("private-marker", self.log.getvalue() + self.err.getvalue())
 
     def test_single_private_handoff_and_no_retry_on_failure(self):
         for code in (0, 2):

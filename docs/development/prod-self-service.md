@@ -115,7 +115,81 @@ or linking a new account. It never displays a QR for a selected catalog sender.
 Stop the operator-only Dispatcher, verify zero and both hosts stopped again;
 keep the saved shared auth volume.
 
-## 3. Configure the Edge and activate only the chosen route
+## 3. Prepare the two separate PROD Edge workload identities
+
+The source host should use its own rootless Linux operator and the existing
+`intelliman-edge-storage-prod-identity` and `intelliman-edge-publisher-prod-identity`.
+A trusted standard OIDC issuer can be used. For the same self-managed local
+issuer option verified in TEST, [PROD issuer model](../../src/Intelliman.AppHost/ProdIssuer.bicep)
+creates only one dedicated storage account and one anonymous-read metadata
+container (no application data and no shared-key access). With the correct
+subscription and group, preview `provision=true` and check exactly those two
+creates. Do not expose the main storage account or reuse TEST's public issuer.
+Provision only after that preview. The public issuer root will be
+`https://<metadata-account>.blob.core.windows.net/intelliman-edge-prod/`.
+
+On the chosen non-root Linux Edge operator's own private local filesystem,
+set `INTELLIMAN_EDGE_IDENTITY_ROOT` to an existing mode-0700 absolute directory.
+Use the new initialization helper once on an empty PROD identity setup:
+
+```sh
+python3 -I -B scripts/direct/edge/initialize_local_issuer.py PROD "$ISSUER_ROOT"
+mkdir -m 700 /private/intelliman-prod/public-issuer
+python3 -I -B scripts/direct/edge/local_issuer.py PROD prepare /private/intelliman-prod/public-issuer
+python3 -I -B scripts/direct/edge/local_issuer.py PROD compare /private/intelliman-prod/public-issuer
+```
+
+It generates independent private keys under `~/.intelliman-prod-issuer`,
+public verification pins and the two subjects under the dedicated runtime
+root. No signing key, assertion or application data belongs in the exported
+public files. Never use an issuer key from TEST. Upload only the four checked
+files from the export tree (two role-specific discovery documents and two
+JWKS documents) to the dedicated metadata container, as the authorized
+operator with its container-scoped Blob Data Contributor grant. Then verify:
+
+```sh
+python3 -I -B scripts/direct/edge/check_issuer_host.py PROD "$ISSUER_ROOT"
+```
+
+The [PROD federation model](../../src/Intelliman.AppHost/EdgeFederationProd.bicep)
+and the previously checked AppHost PROD `--include-direct-access` export
+are separate opt-in administrative operations. Use the actual `bindings.json`
+pair from the PROD runtime root in the secure federation parameter and preview
+exactly two workload trust creates; use all six purpose-specific data-role
+switches only after reviewing those resource scopes. The project does not
+remove or narrow unrelated roles. Identity grants need an authorized Azure role
+administrator. No recipient/WhatsApp/provider action occurs during this setup.
+Do not use the historical Apple-only TEST sign-in helper for production.
+
+Create the four PROD Podman tenant/client identity secrets (two distinct
+client IDs from the Azure identity records, the matching tenant). Use their
+private values on stdin, not shell arguments. Project and maintain the two
+assertions on this same Podman account:
+
+```sh
+python3 -I -B scripts/direct/edge/local_issuer.py PROD project storage install
+python3 -I -B scripts/direct/edge/local_issuer.py PROD project publisher install
+python3 -I -B scripts/direct/edge/local_issuer.py PROD maintain
+```
+
+The final command runs in the foreground independently and renews both token
+files on the same schedule; keep it running while the source runs. If it
+stops or the clock changes, keep Edge stopped until both projections are
+reconciled. To verify the actual workload identities before starting Edge, use
+the tested new image and the two standalone checks in separate disposable
+containers; neither starts a watcher, calls a Page API or publishes:
+
+```sh
+python3 -I -B scripts/direct/edge/check_edge_identity.py PROD storage
+python3 -I -B scripts/direct/edge/check_edge_identity.py PROD publisher
+```
+
+A successful credential exchange confirms the selected identity can obtain
+the resource's OAuth token. It is not evidence of data access or delivery.
+Retain the actual resource-scoped role readback and test the intended pilot
+under the selected account separately.
+
+## 4. Configure the Edge and activate only the chosen route
 
 Use [routing configuration](routing-configuration.md) and [Edge staging](edge-pod.md).
 The private source JSON uses `Intelliman.Environment=PROD`, the same

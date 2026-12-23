@@ -1,4 +1,4 @@
-"""IM-111 (#17). Compare the four public TEST documents over HTTPS without an assertion or Azure login."""
+"""IM-111 (#17). Compare the four public environment-specific documents over HTTPS without an assertion or Azure login."""
 from contextlib import closing
 import http.client
 import importlib.util
@@ -77,7 +77,7 @@ def compare(response, expected, *, keys):
 
 def verify(root):
     inputs = issuer.load()
-    # Both URLs have already passed the local issuer's narrow TEST path grammar.
+    # Both URLs have already passed the local issuer's environment-specific path grammar.
     for role, binding in inputs[1].items():
         require(binding["issuer"] == root + role + "/", "Unexpected issuer root.")
     url = urlsplit(root)
@@ -100,12 +100,13 @@ def main(args):
     os.environ.pop("SSLKEYLOGFILE", None)
     os.environ.pop("EDGE_FEDERATION", None)
     try:
-        require(len(args) == 2 and args[0] == "TEST" and os.getuid() != 0, "Expected TEST operator.")
-        verify(args[1])
-        print("PASS - HTTPS returned the four expected TEST issuer documents. No trust or sign-in attempted.")
+        require(len(args) == 2 and args[0] in ("TEST", "PROD") and os.getuid() != 0, "Expected explicit operator environment.")
+        with issuer.scope(args[0]):
+            verify(args[1])
+        print(f"PASS - HTTPS returned the four expected {args[0]} issuer documents. No trust or sign-in attempted.")
         return 0
     except (Exception, KeyboardInterrupt):
-        print("STOP - TEST issuer hosting unconfirmed. Check the approved origin and public files privately.",
+        print("STOP - issuer hosting unconfirmed. Check the approved origin and public files privately.",
               file=sys.stderr)
         return 2
 
