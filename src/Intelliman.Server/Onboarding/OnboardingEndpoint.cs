@@ -89,53 +89,56 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         app.MapGet(Page + "/style.css", (HttpContext http) => Asset(http, "onboarding.css", "text/css; charset=utf-8"));
         app.MapGet(Page + "/app.js", (HttpContext http) => Asset(http, "onboarding.js", "text/javascript; charset=utf-8"));
 
-        app.MapGet(Api + "/accounts", (HttpContext http, WhatsAppOnboarding ui, CancellationToken token) =>
-            InvokeAsync(http, async () => Results.Json(new { environment, role, Accounts = await ui.ListAsync(token) }), token));
-        app.MapPost(Api + "/accounts", (HttpContext http, WhatsAppOnboarding ui, CancellationToken token) =>
+        app.MapGet(Api + "/accounts", (HttpContext http, CancellationToken token) =>
+            InvokeAsync(http, async () => Results.Json(new { environment, role, Accounts = await Ui(http).ListAsync(token) }), token));
+        app.MapPost(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 Dictionary<string, string> body = await BodyAsync(http.Request, ["alias"], token);
-                await ui.BeginAsync(body["alias"], token);
+                await Ui(http).BeginAsync(body["alias"], token);
                 return Results.NoContent();
             }, token));
-        app.MapPost(Api + "/accounts/{alias}/status", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
+        app.MapPost(Api + "/accounts/{alias}/status", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 _ = await BodyAsync(http.Request, [], token);
-                return Results.Json(await ui.CheckAsync(alias, token));
+                return Results.Json(await Ui(http).CheckAsync(alias, token));
             }, token));
-        app.MapGet(Api + "/accounts/{alias}/qr", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
-            InvokeAsync(http, async () => Results.Bytes(await ui.QrAsync(alias, token), "image/png"), token));
-        app.MapPost(Api + "/accounts/{alias}/cancel", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
+        app.MapGet(Api + "/accounts/{alias}/qr", (HttpContext http, string alias, CancellationToken token) =>
+            InvokeAsync(http, async () => Results.Bytes(await Ui(http).QrAsync(alias, token), "image/png"), token));
+        app.MapPost(Api + "/accounts/{alias}/cancel", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 _ = await BodyAsync(http.Request, [], token);
-                await ui.CancelAsync(alias, token);
+                await Ui(http).CancelAsync(alias, token);
                 return Results.NoContent();
             }, token));
-        app.MapGet(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
-            InvokeAsync(http, async () => Results.Json(await ui.SavedGroupsAsync(alias, token)), token));
-        app.MapPost(Api + "/accounts/{alias}/groups/check", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
+        app.MapGet(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
+            InvokeAsync(http, async () => Results.Json(await Ui(http).SavedGroupsAsync(alias, token)), token));
+        app.MapPost(Api + "/accounts/{alias}/groups/check", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 _ = await BodyAsync(http.Request, [], token);
-                return Results.Json(await ui.GroupsAsync(alias, token));
+                return Results.Json(await Ui(http).GroupsAsync(alias, token));
             }, token));
         app.MapPost(Api + "/accounts/{alias}/groups/{groupAlias}/reference", (HttpContext http, string alias,
-            string groupAlias, WhatsAppOnboarding ui, CancellationToken token) =>
+            string groupAlias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 _ = await BodyAsync(http.Request, [], token);
-                GroupBinding group = await ui.ResolveAsync(alias, groupAlias, token);
+                GroupBinding group = await Ui(http).ResolveAsync(alias, groupAlias, token);
                 return Results.Json(new { group.AccountAlias, GroupAlias = group.Alias });
             }, token));
-        app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, WhatsAppOnboarding ui, CancellationToken token) =>
+        app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 Dictionary<string, string> body = await BodyAsync(http.Request, ["alias", "choice"], token);
-                return Results.Json(await ui.AddGroupAsync(alias, body["alias"], body["choice"], token));
+                return Results.Json(await Ui(http).AddGroupAsync(alias, body["alias"], body["choice"], token));
             }, token));
     }
+
+    private static WhatsAppOnboarding Ui(HttpContext context)
+        => context.RequestServices.GetRequiredService<WhatsAppOnboarding>();
 
     private static bool Private(HttpContext http)
     {

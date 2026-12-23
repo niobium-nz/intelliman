@@ -134,6 +134,36 @@ for suffix in test prod; do
     done
 done
 
+# #171. Check the actual embedded operator UI in the published image, while
+# neither credentials, Azure, WAHA, nor delivery are available to the host.
+for operator_role in Dispatcher Edge; do
+    role_settings=()
+    if [[ "$operator_role" == Edge ]]; then
+        role_settings+=(--env Intelliman__WhatsAppOnboarding__Test__TenantId=1ffd0eff-5fe3-420e-8d89-d6196e215659
+            --env Intelliman__WhatsAppOnboarding__Test__TokenFile=/tmp/no-token-is-mounted)
+    fi
+    container=$(docker run --detach --rm --pull=never --network none --read-only \
+        --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \
+        --env ASPNETCORE_ENVIRONMENT=Production --env ASPNETCORE_URLS=http://127.0.0.1:8080 \
+        --env Intelliman__Environment=TEST --env "Intelliman__Role=$operator_role" \
+        --env Intelliman__WhatsAppOnboarding__Enabled=true \
+        --env Intelliman__WhatsAppOnboarding__Test__TableEndpoint=https://fictionaltest.table.core.windows.net \
+        --env Intelliman__WhatsAppOnboarding__Test__ClientId=34e51583-426c-483d-afd3-98da5301339d \
+        --env Intelliman__WhatsAppOnboarding__Test__OperatorKey=fictional-operator-credential-used-in-image-test \
+        --env Intelliman__WhatsAppOnboarding__Test__RuntimeKey=fictional-runtime-credential-used-in-image-test \
+        "${role_settings[@]}" "$image")
+    wait_for_host
+    get_endpoint operator/whatsapp/onboarding | grep -F 'WhatsApp accounts' >/dev/null
+    get_endpoint operator/whatsapp/onboarding/style.css >/dev/null
+    get_endpoint operator/whatsapp/onboarding/app.js >/dev/null
+    get_endpoint operator/whatsapp/onboarding/api/accounts 401 >/dev/null
+    get_endpoint dapr/subscribe 404 >/dev/null
+    get_endpoint events/whatsapp/reader 404 >/dev/null
+    get_endpoint operator/whatsapp/sender/status 404 >/dev/null
+    stop_role
+    echo "PASS - isolated TEST $operator_role embedded onboarding UI, authenticated catalog and no delivery endpoints"
+done
+
 # The initial PROD deployment must boot even if Azure briefly places a replica.
 # This exact image profile has no destinations, account session, or subscription.
 container=$(docker run --detach --rm --pull=never --network none --read-only \
