@@ -273,7 +273,7 @@ def run(env, operation, release, private):
 def main(args):
     try:
         env = os.environ
-        private = tuple(standby.bindings.compatible_env(new, old, pop=True) or None
+        private = tuple(bindings.compatible_env(new, old, pop=True) or None
                         for new, old in zip(PRIVATE, LEGACY_PRIVATE, strict=True))
         if len(args) == 2 and args[0] in ("check", "check-candidate"):
             data = (Path(args[1]) / standby.WORKER).read_bytes()
