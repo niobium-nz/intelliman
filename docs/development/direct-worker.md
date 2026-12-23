@@ -200,6 +200,19 @@ The default `standby` stays at zero. Only an explicit `bootstrap` requests one r
 
 The [private operator connection](direct-dispatch.md#operator-access) can initiate setup. Keep the QR and credentials private. The supervisor requires an empty share before claiming it, then checks that only its claim is present before creating the session directory. After the child starts, it checks for an empty session directory again immediately before requesting a new session. An existing session, abandoned claim or interrupted setup stops first pairing. Preserve the contents and reconcile privately. Never clear the directory to repeat an attempt. After pairing, return to standby and verify zero replicas before switching revisions. Inspect a reconciled existing configuration in `operator` mode.
 
+### Validate first-pairing inputs offline
+
+Before requesting any PROD worker operation, check the separate compiled pairing model against the exact pinned standby package and the private selection. Use the verified standby ARM JSON as the first argument and the separately exported PROD pairing ARM JSON as the second. Use the owner-approved configuration version as the third. Supply the private ARM input JSON only through stdin.
+
+```sh
+python3 -B -E -s scripts/ci/check_prod_pairing.py \
+  /private/verification/intelliman-standby.json \
+  /private/verification/intelliman-pairing.json prod-pairing-version \
+  < /private/inputs/pairing-parameters.json
+```
+
+This checks the exact tested image, `bootstrap` mode, nonempty separately selected destinations, and the absence of queue consumption and ingress changes in the model. The output contains the image and template digests, not keys, account identifiers or group addresses. It makes no Azure or WhatsApp request and does not prove any group is safe or selected. The existing operator must still confirm the account and the destination privately before an authorized pilot. Do not pass a TEST account or copy TEST keys into PROD.
+
 ## Remove TEST ingress before the first deployment
 
 Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on protected main for these steps. Leave the queue run blank. Keep the operator browser closed. The [resolver check](../../scripts/ci/azure_resolver.py) uses management reads without waking the application or opening the session store.

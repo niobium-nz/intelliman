@@ -76,8 +76,18 @@ def route_settings():
 
 def check(parameters, *, mode, image, version, unbound_prod=False):
     """Bind a private parameter set to an independently checked release and intended mode."""
+    require(mode in ("standby", "operator", "worker"), "mode")
+    check_values(parameters, mode=mode, image=image, version=version, unbound_prod=unbound_prod)
+
+
+def check_prod_pairing(parameters, *, image, version):
+    """First PROD pairing is separate from ordinary TEST and standby mode inputs."""
+    check_values(parameters, mode="bootstrap", image=image, version=version, unbound_prod=False)
+
+
+def check_values(parameters, *, mode, image, version, unbound_prod):
     require(isinstance(parameters, dict) and parameters.keys() == FIELDS, "parameter inventory")
-    require(mode in ("standby", "operator", "worker") and parameters["mode"] == mode, "mode")
+    require(parameters["mode"] == mode, "mode")
     digest = parameters["serverDigest"]
     require(matches("[0-9a-f]{64}", digest)
             and image == "docker.io/niobiumnz/intelliman@sha256:" + digest, "release digest")
