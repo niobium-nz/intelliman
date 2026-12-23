@@ -33,13 +33,16 @@ class CandidateFixture(unittest.TestCase):
             "variables": {"stage": "TEST", "script": "guard", "vendor": "pinned"},
             "parameters": {"serverDigest": {"type": "string"},
                            "guardKey": {"type": "securestring"}, "operatorKey": {"type": "securestring"},
-                           "configurationVersion": {"type": "string"}, "destinationAliases": {"type": "array"},
+                           "configurationVersion": {"type": "string"},
+                           "destinationAliases": {"type": "array", "items": {"type": "string"}, "minLength": 1},
                            "destinationGroups": {"type": "secureObject"},
                            "mode": {"defaultValue": "standby", "allowedValues": ["standby", "operator", "worker"]}},
             "resources": {
                 "mount": {"name": "[format('mount/{0}', 'im102-sender')]"},
                 "sender": {"properties": {"template": {"volumes": [{"storageName": "im102-sender"}],
-                                                        "scale": {"maxReplicas": 1}}}},
+                                                        "scale": {"maxReplicas": 1},
+                                                        "containers": [{"name": "dispatcher",
+                                                             "env": "[createObject(" + candidate.DIRECT_FLAG + ")]"}]}}},
             },
         }
         source = json.dumps(template).encode()
@@ -53,6 +56,8 @@ class CandidateFixture(unittest.TestCase):
         self.layout["volumes"][0]["storageName"] = "direct-sender-prod"
         self.model["parameters"]["serverDigest"].update(defaultValue=self.digest, allowedValues=[self.digest])
         self.model["parameters"]["mode"]["allowedValues"] = ["standby"]
+        self.model["parameters"]["destinationAliases"] = deepcopy(candidate.EMPTY_ALIASES)
+        self.layout["containers"][0]["env"] = "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'false')]"
         self.worker = self.prod / candidate.WORKER
         self.worker.write_bytes(json.dumps(self.model).encode())
         self.args = [self.source, self.prod, self.package]
@@ -96,6 +101,8 @@ class StandbyCandidateTests(CandidateFixture):
             (self.model["parameters"]["serverDigest"], {"allowedValues": [self.digest, "0" * 64]}),
             (self.model["parameters"]["mode"], {"allowedValues": ["standby", "worker"]}),
             (self.model["parameters"]["mode"], {"defaultValue": "operator"}),
+            (self.model["parameters"]["destinationAliases"], {"allowedValues": [["unexpected"]]}),
+            (self.layout["containers"][0], {"env": "[createObject(" + candidate.DIRECT_FLAG + ")]"}),
             (self.model["variables"], {"stage": "TEST"}), (self.model["variables"], {"script": "private-marker"}),
             (self.model["metadata"]["_generator"], {"version": "different"}),
             (self.model["resources"]["mount"], {"name": "im102-sender"}),

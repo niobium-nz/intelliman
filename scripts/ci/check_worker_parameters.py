@@ -74,7 +74,7 @@ def route_settings():
     return version, aliases
 
 
-def check(parameters, *, mode, image, version):
+def check(parameters, *, mode, image, version, unbound_prod=False):
     """Bind a private parameter set to an independently checked release and intended mode."""
     require(isinstance(parameters, dict) and parameters.keys() == FIELDS, "parameter inventory")
     require(mode in ("standby", "operator", "worker") and parameters["mode"] == mode, "mode")
@@ -89,6 +89,9 @@ def check(parameters, *, mode, image, version):
 
     aliases = parameters["destinationAliases"]
     groups = parameters["destinationGroups"]
+    if unbound_prod:
+        require(mode == "standby" and aliases == [] and groups == {}, "unbound standby only")
+        return
     check_aliases(aliases)
     require(isinstance(groups, dict) and set(aliases) == groups.keys(), "destination keys")
     require(all(matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", v) for v in groups.values())

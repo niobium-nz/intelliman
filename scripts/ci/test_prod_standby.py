@@ -18,9 +18,8 @@ class StandbyTests(HostingFixture):
     def setUp(self):
         super().setUp()
         self.hosted()
-        self.env.update(OPERATION=preview.STANDBY_INSTALL, DIRECT_CONFIGURATION_VERSION="synthetic-check",
-                        DIRECT_DESTINATION_ALIASES='["dryrun"]')
-        self.private = dict(zip(app.PRIVATE, ["c" * 64, "synthetic-operator-" * 2, '{"dryrun":"998@g.us"}']))
+        self.env.update(OPERATION=preview.STANDBY_INSTALL)
+        self.private = dict(zip(app.PRIVATE, ["c" * 64, "synthetic-operator-" * 2]))
         self.enterContext(patch.object(app, "PIN", standby.sha(self.files[standby.WORKER])))
         self.worker_path = self.scope + foundation.DEPLOYMENTS + "/" + app.NAME
         self.apps = self.scope + "Microsoft.App/containerApps"
@@ -37,6 +36,15 @@ class StandbyTests(HostingFixture):
         raw = json.dumps(fixture.changes).replace("im102-sender", "direct-sender-prod")
         raw = raw.replace("intellimanstdtest", "intellimanstdprod").replace("-test", "-prod").replace("TEST", "PROD")
         self.changes = json.loads(raw)
+        props = self.changes[0]["after"]["properties"]
+        props["configuration"]["secrets"] = [s for s in props["configuration"]["secrets"] if s["name"] != "destination-0"]
+        sender = props["template"]["containers"][1]
+        sender["env"] = [entry for entry in sender["env"] if entry.get("secretRef") != "destination-0"]
+        for entry in sender["env"]:
+            if entry["name"] == "Intelliman__Direct__Enabled":
+                entry["value"] = "false"
+            if entry["name"] == "Intelliman__ConfigurationVersion":
+                entry["value"] = app.VERSION
         for change, path in zip(self.changes, [self.app, self.component]):
             change.update(changeType="Create", resourceId=path)
             change["after"].update(id=path, location="westus2")
@@ -123,23 +131,24 @@ class StandbyTests(HostingFixture):
         self.request("preflight")
         self.azure.assert_not_called()
         self.request("install")
-        self.assertEqual(self.params["destinationGroups"]["value"], {"dryrun": "998@g.us"})
+        self.assertEqual(self.params["destinationGroups"]["value"], {})
+        self.assertEqual(self.params["destinationAliases"]["value"], [])
         self.env.update(OPERATION=preview.STANDBY_INSPECT, RELEASE_REVISION="")
         self.request("inspect")
         self.once.assert_called_once()
 
     def test_synthetic_preview_without_private_inputs_or_routes(self):
         self.env.update(OPERATION=preview.STANDBY_PREVIEW, RELEASE_REVISION="")
-        del self.env["DIRECT_DESTINATION_ALIASES"]
         self.request("preview")
         self.assertFalse(self.temp.exists())
-        self.assertEqual(self.params["destinationGroups"]["value"], {"dryrun": "100@g.us"})
+        self.assertEqual(self.params["destinationGroups"]["value"], {})
+        self.assertEqual(self.params["destinationAliases"]["value"], [])
         self.request("preview", 1, **self.private)
         self.request("install", 1)
         self.once.assert_not_called()
 
     def test_refuse_unreviewed_or_unprotected_request_before_login(self):
-        for key in ("RELEASE_REVISION", "APPROVAL_POLICY", "PACKAGE_DIGEST", "DIRECT_CONFIGURATION_VERSION"):
+        for key in ("RELEASE_REVISION", "APPROVAL_POLICY", "PACKAGE_DIGEST"):
             with self.subTest(key=key), patch.dict(self.env, {key: ""}):
                 self.request("preflight", 1)
         with patch.object(app, "PIN", "0" * 64):
@@ -161,8 +170,10 @@ class StandbyTests(HostingFixture):
                 app.template(data)
 
     def test_private_input_rejections_before_provider_plan(self):
-        for raw in ('{"dryrun":"1@g.us","dryrun":"2@g.us"}', '{"other":"1@g.us"}', '{}', '[]', ''):
-            self.request("install", 1, DIRECT_DESTINATION_GROUPS=raw)
+        for key, raw in (("DIRECT_DESTINATION_GROUPS", '{"other":"1@g.us"}'),
+                         ("DIRECT_DESTINATION_ALIASES", '["other"]')):
+            with patch.dict(self.env):
+                self.request("install", 1, **{key: raw})
         self.request("install", 1, DIRECT_OPERATOR_KEY="c" * 64)
         self.assertIsNone(self.temp)
         self.once.assert_not_called()

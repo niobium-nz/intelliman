@@ -18,7 +18,7 @@ __SERVER_DIGEST_PARAMETER__
 @maxLength(128)
 param configurationVersion string
 
-@minLength(1)
+__DESTINATION_ALIASES_CONSTRAINT__
 param destinationAliases string[]
 
 @secure()
@@ -145,7 +145,7 @@ resource sender 'Microsoft.App/containerApps@2025-07-01' = {
             { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }
             { name: 'Intelliman__Environment', value: stage }
             { name: 'Intelliman__Role', value: 'Dispatcher' }
-            { name: 'Intelliman__Direct__Enabled', value: 'true' }
+            { name: 'Intelliman__Direct__Enabled', value: '__DIRECT_ENABLED__' }
             { name: 'Intelliman__ConfigurationVersion', value: configurationVersion }
             { name: 'Intelliman__Storage__Media', value: storage.properties.primaryEndpoints.blob }
             { name: 'Intelliman__WhatsApp__AccountAlias', value: 'sender' }

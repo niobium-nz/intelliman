@@ -134,6 +134,26 @@ for suffix in test prod; do
     done
 done
 
+# The initial PROD deployment must boot even if Azure briefly places a replica.
+# This exact image profile has no destinations, account session, or subscription.
+container=$(docker run --detach --rm --pull=never --network none --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \
+    --env ASPNETCORE_ENVIRONMENT=Production --env Intelliman__Environment=PROD \
+    --env Intelliman__Role=Dispatcher --env Intelliman__Direct__Enabled=false \
+    --env Intelliman__ConfigurationVersion=prod-standby-unbound-v1 \
+    --env Intelliman__WhatsApp__Runtime__Enabled=False --env Intelliman__Dispatch__Enabled=False \
+    "$image")
+wait_for_host
+get_endpoint scaffold 404 >/dev/null
+get_endpoint operator/whatsapp/sender/status 404 >/dev/null
+get_endpoint dapr/subscribe 404 >/dev/null
+result=0
+status=$(docker exec "$container" timeout 15 dotnet /app/Intelliman.Server.dll \
+    --sender-session PROD status 2>&1) || result=$?
+[[ "$result" == 2 && "$status" == "Sender command rejected. Check the operator profile and environment." ]]
+echo "PASS - isolated PROD standby starts without destinations or active integrations"
+stop_role
+
 # IM-108, IM-109 and IM-111. Run the actual Edge host with disposable TEST settings.
 # The container can only reach its own loopback. No sidecar or reader runs here.
 for profile in pages reader both; do

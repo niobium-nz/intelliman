@@ -13,6 +13,8 @@ from check_worker_parameters import matches, unique
 WORKER = "intelliman-direct.json"
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:"
 REPO = "niobium-nz/intelliman"
+EMPTY_ALIASES = {"type": "array", "items": {"type": "string"}, "allowedValues": [[]]}
+DIRECT_FLAG = "'name', 'Intelliman__Direct__Enabled', 'value', 'true'"
 
 
 def sha(data):
@@ -46,7 +48,12 @@ def compare(test_bytes, candidate_bytes, record):
     targets = expected["resources"]
     mount = targets["mount"]
     mount["name"] = mount["name"].replace("'im102-sender'", "'direct-sender-prod'")
-    targets["sender"]["properties"]["template"]["volumes"][0]["storageName"] = "direct-sender-prod"
+    template = targets["sender"]["properties"]["template"]
+    template["volumes"][0]["storageName"] = "direct-sender-prod"
+    server, = [item for item in template["containers"] if item["name"] == "dispatcher"]
+    require(server["env"].count(DIRECT_FLAG) == 1, "Unexpected TEST Direct setting.")
+    server["env"] = server["env"].replace(DIRECT_FLAG, DIRECT_FLAG.replace("'true'", "'false'"))
+    expected["parameters"]["destinationAliases"] = EMPTY_ALIASES
     digest = record["image"].removeprefix(IMAGE)
     expected["parameters"]["serverDigest"].update(defaultValue=digest, allowedValues=[digest])
     expected["parameters"]["mode"]["allowedValues"] = ["standby"]

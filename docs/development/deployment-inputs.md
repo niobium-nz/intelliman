@@ -230,7 +230,7 @@ The accepted examples use purpose names such as `WHATSAPP_READER_WAHA_API_KEY`, 
 
 The [first infrastructure preview](direct-worker.md#preview-the-first-production-resources) for [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) is optional. No production environment, identity, binding or release is established by adding the workflow.
 
-- After the release decision, the deployment owner must first confirm the proposed empty group `rg-intelliman-prod` in `westus2`. This name is a prospective guard. It is not evidence of an existing resource. If the approved binding differs, review the guard before use.
+- After the release decision, the deployment owner must first confirm the proposed empty group `rg-intelliman-prod` in `westus2`. Verify the group is dedicated and initially empty. Its name alone is not evidence of an existing resource. If the approved binding differs, review the guard before use.
 - Preconfigure the GitHub `prod` environment with only the literal `main` branch, required reviewers and administrator bypass disabled. Choose authorized production reviewers. Use the [environment protection settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) before enabling any Azure trust. The preview and readback jobs reference the environment [without creating a deployment record](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment).
 - Bind only the reviewed production workload identity to this repository's production environment subject. Check the actual issuer, subject and audience against the dedicated registration. Confirm the scope and [permissions for provider what-if](https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/deploy-what-if#required-permissions) at the group. Keep the identity separate from TEST and from runtime identities.
 - Store the production deployment identifiers as lowercase UUIDs in environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Set environment variables `AZURE_RESOURCE_GROUP` and `AZURE_LOCATION` for the approved group. Do not define repository or organization fallbacks for these names. The infrastructure stages use no client secret, sender settings or message authorization.
@@ -243,11 +243,9 @@ For the [first standby](direct-worker.md#install-and-inspect-the-first-productio
 
 | Names | Source and use |
 | --- | --- |
-| `DIRECT_CONFIGURATION_VERSION`, `DIRECT_DESTINATION_ALIASES` | Environment variables with the nonsecret rollout version and ordered JSON array of approved aliases. Installation and readback must agree on both. |
 | `DIRECT_GUARD_KEY`, `DIRECT_OPERATOR_KEY` | Independent environment secrets. Use 64 lowercase hexadecimal characters for the guard and 32 to 128 printable non-space ASCII characters for the operator. |
-| `DIRECT_DESTINATION_GROUPS` | Environment secret with the privately verified JSON mapping from each alias to a distinct production group address. Keep it out of tickets, summaries and artifacts. |
 
-Only the approved standby installation step receives these three secrets. The synthetic preview and read-only inspection need none of them. Installing standby grants no data access and authorizes no messages.
+Only the approved standby installation step receives these two secrets. The preview and read-only inspection need neither. The first standby has no destinations: the model permits only an empty alias list, the installer always supplies an empty group map, and the application starts with Direct dispatch disabled. Do not add production group addresses or copy TEST values for this stage. Installing standby grants no data access and authorizes no messages. A separate pilot must approve and configure its actual destinations before any sending.
 
 ### Verify TEST after a feature push
 

@@ -141,7 +141,8 @@ def inspect_release(result, scope, mode, image, vendor, script, *, version=VERSI
 def check_application(app, scope, mode, image, vendor, script, version, aliases, client, storage, *,
                       live, production=False):
     """Share activation, identity, destination and container checks across plan and ARM readback."""
-    require(not production or mode == "standby", "Production only admits standby.")
+    require(not production or (mode == "standby" and not aliases),
+            "Production only admits an unbound standby.")
     suffix = "prod" if production else "test"
     identity = scope + f"Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-{suffix}-identity"
     environment = scope + f"Microsoft.App/managedEnvironments/intelliman-aca-{suffix}"
@@ -199,7 +200,8 @@ def check_application(app, scope, mode, image, vendor, script, version, aliases,
                       {"WHATSAPP_SENDER_GUARD_KEY": "guard-key"})
     check_environment(server, {
         "AZURE_CLIENT_ID": client, "Intelliman__Environment": suffix.upper(), "Intelliman__Role": "Dispatcher",
-        "Intelliman__Direct__Enabled": "true", "Intelliman__ConfigurationVersion": version,
+        "Intelliman__Direct__Enabled": "false" if production else "true",
+        "Intelliman__ConfigurationVersion": version,
         "Intelliman__Storage__Media": storage, "Intelliman__WhatsApp__AccountAlias": "sender",
         "Intelliman__WhatsApp__Runtime__Enabled": str(mode != "standby"),
         "Intelliman__Dispatch__Enabled": str(worker),

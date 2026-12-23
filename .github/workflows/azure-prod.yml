@@ -142,8 +142,6 @@ jobs:
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
-      DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
-      DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -218,8 +216,6 @@ jobs:
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
-      DIRECT_CONFIGURATION_VERSION: ${{ vars.DIRECT_CONFIGURATION_VERSION }}
-      DIRECT_DESTINATION_ALIASES: ${{ vars.DIRECT_DESTINATION_ALIASES }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -258,7 +254,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIRECT_GUARD_KEY: ${{ secrets.DIRECT_GUARD_KEY }}
           DIRECT_OPERATOR_KEY: ${{ secrets.DIRECT_OPERATOR_KEY }}
-          DIRECT_DESTINATION_GROUPS: ${{ secrets.DIRECT_DESTINATION_GROUPS }}
         run: |
           set -euo pipefail
           umask 077

@@ -40,11 +40,15 @@ public sealed class AppHostModelTests
                 StringAssert.Contains(source, "minReplicas: mode == 'bootstrap' ? 1 : 0");
                 StringAssert.Contains(source, "value: mode == 'bootstrap' ? 'bootstrap' : 'operator'");
                 Assert.IsFalse(source.Contains("'worker'", StringComparison.Ordinal));
+                StringAssert.Contains(source, "@minLength(1)\nparam destinationAliases string[]");
+                StringAssert.Contains(source, "Intelliman__Direct__Enabled', value: 'true'");
             }
             else
             {
                 StringAssert.Contains(source, "@allowed(['standby'])\nparam mode string = 'standby'");
                 Assert.IsFalse(source.Contains("bootstrap", StringComparison.Ordinal));
+                StringAssert.Contains(source, "@allowed([[]])\nparam destinationAliases string[]");
+                StringAssert.Contains(source, "Intelliman__Direct__Enabled', value: 'false'");
             }
             StringAssert.Contains(source, "var stage = 'PROD'");
             StringAssert.Contains(source, "name: 'direct-sender-prod'");

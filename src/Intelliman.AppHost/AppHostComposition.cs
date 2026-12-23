@@ -186,6 +186,8 @@ internal static class AppHostComposition
             string template = worker.ReadToEnd()
                 .Replace("__SERVER_DIGEST_PARAMETER__", digestParameter, StringComparison.Ordinal)
                 .Replace("__MODES__", modes, StringComparison.Ordinal)
+                .Replace("__DESTINATION_ALIASES_CONSTRAINT__", options.IncludeProdStandby ? "@allowed([[]])" : "@minLength(1)", StringComparison.Ordinal)
+                .Replace("__DIRECT_ENABLED__", options.IncludeProdStandby ? "false" : "true", StringComparison.Ordinal)
                 .Replace("__CONSUMING__", pairing ? "false" : "mode == 'worker'", StringComparison.Ordinal)
                 .Replace("__INTERACTIVE_MODE__", pairing ? "bootstrap" : "operator", StringComparison.Ordinal)
                 .Replace("__SUPERVISOR_MODE__", pairing ? "mode == 'bootstrap' ? 'bootstrap' : 'operator'"

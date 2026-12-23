@@ -19,9 +19,10 @@ import prod_preview as preview
 import standby_candidate as standby
 
 NAME = "intelliman-prod-direct-standby"
-PIN = "d3d74cea63f4dc15da9b23421f063a9fe3fea248d96ecad2c61b42781b2b1322"
+PIN = "84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682"
 TARGETS = {hosting.APP, hosting.COMPONENT}
-PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY", "DIRECT_DESTINATION_GROUPS")
+PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")
+VERSION = "prod-standby-unbound-v1"
 
 
 class Release(NamedTuple):
@@ -43,7 +44,9 @@ def candidate_template(data):
     require(arm["variables"]["stage"] == "PROD" and params.keys() == bindings.FIELDS
             and params["mode"]["allowedValues"] == [params["mode"]["defaultValue"]] == ["standby"]
             and params["serverDigest"]["allowedValues"] == [params["serverDigest"]["defaultValue"]]
-            == [image.removeprefix(standby.IMAGE)], "Unexpected release or activation.")
+            == [image.removeprefix(standby.IMAGE)]
+            and params["destinationAliases"] == standby.EMPTY_ALIASES,
+            "Unexpected release, destination input or activation.")
     for name, kind in (("guardKey", "securestring"), ("operatorKey", "securestring"),
                        ("destinationGroups", "secureObject")):
         require(params[name]["type"] == kind and "defaultValue" not in params[name], "Unsafe binding.")
@@ -63,18 +66,17 @@ def admitted(env, operation):
     files = preview.package(env)
     stage, image = template(files[standby.WORKER])
     require(preview.policy(install=install) == env["APPROVAL_POLICY"], "Protection changed.")
-    version, aliases = (direct.VERSION, ["dryrun"]) if operation == preview.STANDBY_PREVIEW else bindings.route_settings()
     return Release(foundation.template(files), foundation.table_template(files), hosting.template(files),
-                   stage, image, version, aliases)
+                   stage, image, VERSION, [])
 
 
 def parameters(release, private):
-    guard, operator, groups = private
+    guard, operator = private
     values = dict(guardKey=guard, operatorKey=operator, destinationAliases=release.aliases,
-                  destinationGroups=json.loads(groups, object_pairs_hook=bindings.unique),
+                  destinationGroups={},
                   mode="standby", serverDigest=release.image.removeprefix(standby.IMAGE),
                   configurationVersion=release.version)
-    bindings.check(values, mode="standby", image=release.image, version=release.version)
+    bindings.check(values, mode="standby", image=release.image, version=release.version, unbound_prod=True)
     result = {key: {"value": value} for key, value in values.items()}
     require(len(standby.canonical(result).encode()) <= 65536, "Oversized settings.")
     return result
@@ -171,7 +173,7 @@ def run(env, operation, release, private):
     previous = None
     if operation != preview.STANDBY_INSPECT:
         if operation == preview.STANDBY_PREVIEW:
-            private = (secrets.token_hex(32), secrets.token_hex(32), '{"dryrun":"100@g.us"}')
+            private = (secrets.token_hex(32), secrets.token_hex(32))
         params = parameters(release, private)
         previous = baseline(env, scope, release, installed=False)
         plan(env, scope, release, params)
@@ -203,6 +205,8 @@ def main(args):
             return 0
         operation = env["OPERATION"]
         install = args == ["install"] and operation == preview.STANDBY_INSTALL
+        require(not any(env.get(k) for k in ("DIRECT_DESTINATION_ALIASES", "DIRECT_DESTINATION_GROUPS")),
+                "Unbound standby does not accept route settings.")
         require(args == ["preflight"] or args == [operation.split("-")[0]], "Unexpected action.")
         require(all(private) if install else all(v is None for v in private), "Unexpected private settings.")
         release = admitted(env, operation)
