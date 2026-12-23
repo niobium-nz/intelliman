@@ -48,6 +48,7 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 {
     private readonly byte[] choiceKey = RandomNumberGenerator.GetBytes(32);
     private readonly SemaphoreSlim operations = new(1, 1);
+    private readonly Dictionary<string, long> pauseUntil = [];
 
     internal static string RequireAlias(string? value)
     {
@@ -97,6 +98,11 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     {
         AccountBinding account = await RequireAccountAsync(alias, token);
         RuntimeAccount observed = await runtime.ReadAsync(account.Slot, token);
+        if (observed.State == RuntimeState.Stopped)
+        {
+            pauseUntil.Remove(account.Slot);
+        }
+
         if (observed is { State: RuntimeState.Working, Identity: not null })
         {
             if (account.State == LinkState.Pending)
@@ -191,39 +197,71 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             throw new OnboardingException(OnboardingProblem.Conflict);
         }
 
-        RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
+        bool reconciling = pauseUntil.TryGetValue(account.Slot, out long deadline)
+            && Environment.TickCount64 < deadline;
+        RuntimeAccount current;
+        try
+        {
+            current = await runtime.ReadAsync(account.Slot, token);
+        }
+        catch (OnboardingException error) when (reconciling && error.Problem == OnboardingProblem.Unavailable)
+        {
+            return new AccountView(account.Alias, "Pausing");
+        }
+
         if (current.State == RuntimeState.Stopped)
         {
+            pauseUntil.Remove(account.Slot);
             return new AccountView(account.Alias, "Stopped");
+        }
+
+        if (reconciling && current.State == RuntimeState.Starting)
+        {
+            return new AccountView(account.Alias, "Pausing");
         }
 
         if (current.State != RuntimeState.Working || current.Identity != account.Identity)
         {
+            pauseUntil.Remove(account.Slot);
             throw new OnboardingException(OnboardingProblem.Unavailable);
         }
 
-        await runtime.PauseLinkedAsync(account.Slot, account.Identity, token);
-        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(12));
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
+        if (reconciling)
+        {
+            // A timed-out provider request can still be running. Do not submit another stop.
+            return new AccountView(account.Alias, "Pausing");
+        }
+
+        pauseUntil[account.Slot] = Environment.TickCount64 + 120_000;
         try
         {
-            while ((await runtime.ReadAsync(account.Slot, deadline.Token)).State == RuntimeState.Working)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(400), deadline.Token);
-            }
+            await runtime.PauseLinkedAsync(account.Slot, account.Identity, token);
+            current = await runtime.ReadAsync(account.Slot, token);
+        }
+        catch (OnboardingException error) when (error.Problem == OnboardingProblem.Unavailable)
+        {
+            return new AccountView(account.Alias, "Pausing");
+        }
+        catch (OnboardingException)
+        {
+            pauseUntil.Remove(account.Slot);
+            throw;
+        }
 
-            // The credential is still in its original mount. A missing slot is not a stopped link.
-            if ((await runtime.ReadAsync(account.Slot, deadline.Token)).State != RuntimeState.Stopped)
-            {
-                throw new OnboardingException(OnboardingProblem.Unavailable);
-            }
-
+        if (current.State == RuntimeState.Stopped)
+        {
+            pauseUntil.Remove(account.Slot);
             return new AccountView(account.Alias, "Stopped");
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested && limit.IsCancellationRequested)
+
+        if (current.State == RuntimeState.Starting
+            || current.State == RuntimeState.Working && current.Identity == account.Identity)
         {
-            throw new OnboardingException(OnboardingProblem.Unavailable);
+            return new AccountView(account.Alias, "Pausing");
         }
+
+        pauseUntil.Remove(account.Slot);
+        throw new OnboardingException(OnboardingProblem.Unavailable);
     }, token);
 
     internal async Task<GroupView[]> SavedGroupsAsync(string alias, CancellationToken token)
@@ -311,6 +349,17 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 
         RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
         bool resume = current.State == RuntimeState.Stopped;
+        if (resume)
+        {
+            pauseUntil.Remove(account.Slot);
+        }
+        else if (pauseUntil.TryGetValue(account.Slot, out long pauseDeadline)
+            && Environment.TickCount64 < pauseDeadline)
+        {
+            // A group lookup must not race an unresolved pause of this same account.
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
         if (resume)
         {
             // This is the selected linked account and an explicit metadata action, never a send.

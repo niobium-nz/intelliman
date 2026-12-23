@@ -427,9 +427,31 @@
     if (result.status !== 'Linked') await loadSaved();
   }));
   by('pause-link').addEventListener('click', () => void run(async () => {
-    const result = await request(path(selected, '/pause'), {body: {}});
-    by('selected-status').textContent = labels[result.status] || result.status;
+    let result = await request(path(selected, '/pause'), {body: {}});
     by('add-group').hidden = true;
+    if (result.status === 'Pausing') {
+      by('selected-status').textContent = 'Pause not yet verified';
+      alert('Waiting for WhatsApp to confirm the pause. Your saved link is retained.');
+      const deadline = Date.now() + 120000;
+      while (!document.hidden && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 900));
+        try {
+          result = await request(path(selected, '/status'), {body: {}});
+        } catch (error) {
+          if (error.httpStatus === 503 || error.name === 'TimeoutError' || error instanceof TypeError) continue;
+          throw error;
+        }
+        if (result.status === 'Stopped') break;
+        if (!['Linked', 'Starting'].includes(result.status)) {
+          throw new Error('WhatsApp did not confirm a pause. Check the saved link before retrying.');
+        }
+      }
+    }
+
+    if (result.status !== 'Stopped') {
+      throw new Error('The pause was not confirmed. The saved link was kept. Check its status before retrying.');
+    }
+    by('selected-status').textContent = labels.Stopped;
     await loadSaved();
     alert('Account paused. Its saved link was kept.');
   }));

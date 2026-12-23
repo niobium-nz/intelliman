@@ -175,6 +175,28 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual(1, runtime.ExistingStarts);
     }
 
+    [TestMethod]
+    public async Task AmbiguousProviderPauseIsReconciledWithoutSubmittingAnotherStop()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        WhatsAppOnboarding ui = new(store, runtime);
+        string slot = await LinkAsync(ui, runtime, "sender");
+        string other = await LinkAsync(ui, runtime, "other");
+        runtime.RefusePause = true;
+        Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        await RejectedAsync(OnboardingProblem.Conflict, () => ui.GroupsAsync("sender", Token));
+        Assert.AreEqual(RuntimeState.Working, runtime.Accounts[other].State);
+
+        runtime.Accounts[slot] = runtime.Accounts[slot] with { State = RuntimeState.Stopped };
+        Assert.AreEqual("Stopped", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual("Stopped", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        Assert.AreEqual(2, (await ui.ListAsync(Token)).Length);
+    }
+
     private static RuntimeGroup Group(string address, string name) => new(address, name, 3, 1);
 
     private static async Task<string> LinkAsync(WhatsAppOnboarding ui, Runtime runtime, string alias)
@@ -246,6 +268,8 @@ public sealed class WhatsAppOnboardingTests
         internal int NewStarts { get; private set; }
         internal int ExistingStarts { get; private set; }
         internal bool RefuseStart { get; set; }
+        internal bool RefusePause { get; set; }
+        internal int PauseRequests { get; private set; }
         internal int ExistingStartingReads { get; set; }
 
         public Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token)
@@ -292,6 +316,12 @@ public sealed class WhatsAppOnboardingTests
             if (Accounts[slot].Identity != expectedIdentity)
             {
                 throw new OnboardingException(OnboardingProblem.Conflict);
+            }
+
+            PauseRequests++;
+            if (RefusePause)
+            {
+                throw new OnboardingException(OnboardingProblem.Unavailable);
             }
 
             Stopped.Add(slot);

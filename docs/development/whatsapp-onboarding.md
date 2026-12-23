@@ -123,7 +123,12 @@ same volume and table. After restart, check the saved link and alias without
 sending a message. A saved provider can remain Starting longer than the initial
 connection check; the group picker reports that state and retries only the
 metadata read until the existing account is Working. A changed or failed account
-still refuses the group read, and no send or alias update is repeated. No proof from an unstarted fixture should be reported as a
+still refuses the group read, and no send or alias update is repeated.
+Individual Pause is confirmed only by a Stopped readback. A provider timeout
+may leave the stop operation running; the console checks state without repeating
+the stop, retains the saved link if unverified, and never treats Pausing as success.
+See [#173](https://github.com/niobium-nz/intelliman/issues/173) for the observed
+WAHA NOWEB provider timeout, separate from stopping the isolated TEST host. No proof from an unstarted fixture should be reported as a
 live restored WhatsApp login.
 
 [Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).

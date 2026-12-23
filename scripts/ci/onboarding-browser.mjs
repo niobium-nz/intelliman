@@ -46,7 +46,7 @@ async function until(check, label) {
 
 test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
   let scanned = false, refreshed = false, active = true, legacyAvailable = false, legacySaved = false;
-  let rotateCode = false, qrConflict = false, groupConnecting = true;
+  let rotateCode = false, qrConflict = false, groupConnecting = true, pausePending = false, pauseChecks = 0;
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
@@ -106,6 +106,9 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       if (action === 'status') {
         assert.equal(req.method, 'POST');
+        if (pausePending && name === 'second') {
+          return reply(res, 200, {alias: name, status: ++pauseChecks === 1 ? 'Linked' : 'Stopped'});
+        }
         if (scanned && name === 'second') linked.set(name, {alias: name, status: 'Linked'});
         return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' :
           (name === 'second' && !refreshed ? 'Stopped' : 'ScanQrCode')});
@@ -117,7 +120,9 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       if (action === 'pause') {
         assert.equal(linked.get(name).status, 'Linked');
-        return reply(res, 200, {alias: name, status: 'Stopped'});
+        assert.equal(pausePending, false);
+        pausePending = true;
+        return reply(res, 200, {alias: name, status: 'Pausing'});
       }
       if (action === 'cancel') {
         assert.equal(linked.get(name).status, 'Pending');
@@ -235,7 +240,9 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');
     await run("document.querySelector('#pause-link').click()");
-    await until(() => run("return document.querySelector('#notice').textContent.includes('Account paused.')"), 'paused account');
+    await until(() => run("return document.querySelector('#notice').textContent.includes('Account paused.')"), 'paused account after readback');
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/pause').length, 1);
+    assert.equal(pauseChecks, 2);
     assert.equal(await run("return document.documentElement.scrollWidth <= innerWidth"), true);
     await run("document.querySelector('#lock').click()");
     await until(() => run("return document.querySelector('#workspace').hidden && !document.querySelector('#access').hidden"), 'locked console');
