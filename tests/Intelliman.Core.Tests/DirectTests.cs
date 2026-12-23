@@ -102,6 +102,7 @@ public sealed class DirectTests
         DispatchPostCommand legacy = DispatchPostCommand.Create("pages", "rev", post, [new("news")]);
         DispatchPostCommand scoped = DispatchPostCommand.Create("pages", "rev", post, [new("news", "second")]);
         Assert.AreEqual(1, legacy.SchemaVersion);
+        Assert.AreEqual("""{"destinationId":"news"}""", JsonSerializer.Serialize(legacy.Destinations[0], JsonSerializerOptions.Web));
         Assert.AreEqual(2, scoped.SchemaVersion);
         Assert.AreEqual(legacy.JobId, scoped.JobId);
         string json = JsonSerializer.Serialize(scoped, JsonSerializerOptions.Web);

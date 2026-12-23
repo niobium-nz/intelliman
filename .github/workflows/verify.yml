@@ -39,6 +39,8 @@ jobs:
       - name: Check the Direct sender supervisor without a live account
         run: node --test scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
       - name: Exercise private onboarding UI in Chrome with a loopback fixture
+        env:
+          IM171_FIXTURE_ARTIFACT: '1'
         run: node --test scripts/ci/onboarding-browser.mjs
       - name: Build, test and measure coverage
         run: bash scripts/ci/verify.sh

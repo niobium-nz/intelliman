@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -152,6 +152,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return !!document.querySelector('#saved button')"), 'verified route selection');
     await run("document.querySelector('#saved button').click()");
     await until(() => run("return !document.querySelector('#reference-box').hidden && JSON.parse(document.querySelector('#reference').value).AccountAlias === 'second'"), 'scoped route reference');
+    if (process.env.IM171_FIXTURE_ARTIFACT) {
+      await mkdir('artifacts/verification', {recursive: true});
+      const snapshot = await rpc('GET', prefix + '/screenshot');
+      await writeFile('artifacts/verification/whatsapp-onboarding-fictional.png', Buffer.from(snapshot, 'base64'));
+    }
     active = false;
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');

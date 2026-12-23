@@ -58,4 +58,24 @@ legacy session lifecycles are unchanged.
   so an old binary rejects them rather than silently sending to another account.
   Tests use fictional accounts, groups and media.
 
+## Verify before moving past onboarding
+
+The normal verification workflow exercises the real HTML, CSS and JavaScript in
+Chrome with a loopback-only fictional account API. It records a screenshot only
+after the fictional link has finished and never records a QR. The pinned WAHA
+workflow independently checks two disposable, unstarted slots before and after
+recreating the network-disabled container. The Table contract tests use the
+real SDK with a local fixture for conditional writes, partition scope and
+readback.
+
+For the first private TEST deployment, reserve a named operator-only host and
+its own auth volume, create only the TEST catalog table in the existing TEST
+storage account, and verify the owning identity's access. With all relay flags
+off, inspect the loopback health and console first. Use one intentionally
+selected TEST phone to link, verify a second account can be added or cancelled,
+save an accessible receiving alias, and recreate the owning process with the
+same volume and table. After restart, check the saved link and alias without
+sending a message. No proof from an unstarted fixture should be reported as a
+live restored WhatsApp login.
+
 [Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).
