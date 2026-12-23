@@ -66,6 +66,8 @@ public sealed partial class PagePollingTests
     {
         private int reads;
         public int Photos { get; private set; }
+        public int ProfileReads { get; private set; }
+        public List<string> FeedQueries { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -86,6 +88,15 @@ public sealed partial class PagePollingTests
             }
 
             Assert.AreEqual("api.scrapecreators.com", uri.Host);
+            if (uri.AbsolutePath == "/v1/facebook/profile")
+            {
+                ProfileReads++;
+            }
+            else
+            {
+                Assert.AreEqual("/v1/facebook/profile/posts", uri.AbsolutePath);
+                FeedQueries.Add(uri.Query);
+            }
             var author = new { id = "125" };
             const string time = "2025-01-01T00:00:00Z";
             if (rolling && uri.AbsolutePath.EndsWith("/posts", StringComparison.Ordinal)
@@ -246,6 +257,8 @@ public sealed partial class PagePollingTests
             .Single(service => service.GetType().Name == "PageWatcher");
         await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(8));
         var command = sink.Messages.Single();
+        Assert.AreEqual(0, source.ProfileReads);
+        CollectionAssert.AreEqual(new[] { "?pageId=125", "?pageId=125&cursor=next" }, source.FeedQueries.ToArray());
         Assert.AreEqual("album", command.Post.ProviderPostId);
         Assert.AreEqual("caption 🌿", command.Post.Text);
         Assert.AreEqual("no-send", command.Destinations.Single().DestinationId);
@@ -280,13 +293,15 @@ public sealed partial class PagePollingTests
         await using var app = Create(factory, source, tables, files, sink);
         await using var scope = app.Services.CreateAsyncScope();
         PagePoller poller = scope.ServiceProvider.GetRequiredService<PagePoller>();
-        if (failure == "duplicate")
+        if (failure is "duplicate" or "wrong-page")
         {
             var liveReader = scope.ServiceProvider.GetRequiredService<IFacebookPageReader>();
             FacebookPostBatch[] batches = await liveReader.ReadAsync(Page).ToArrayAsync();
             var candidate = batches.SelectMany(batch => batch.Posts).Single(post => post.Id == "album");
             var sample = new Sample(liveReader, [candidate]);
-            var window = new Window(sample, new FacebookPostBatch("125", [candidate, candidate], false));
+            var incoming = failure == "wrong-page" ? new FacebookPostBatch("125", [candidate], false)
+                : new FacebookPostBatch("125", [candidate, candidate], false);
+            var window = new Window(sample, incoming);
             poller = new PagePoller(window, scope.ServiceProvider.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
                 scope.ServiceProvider.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
         }
@@ -360,6 +375,13 @@ public sealed partial class PagePollingTests
         await using var app = Create(factory, source, tables, files, sink);
         PagePoller poller = app.Services.GetRequiredService<PagePoller>();
         PageSelection page = failure == "source" ? new("page", "999", Page, Selection.StartUtc) : Selection;
+        if (failure == "source")
+        {
+            var liveReader = app.Services.GetRequiredService<IFacebookPageReader>();
+            var mismatch = new Window(new Sample(liveReader, []), new FacebookPostBatch("125", [], false));
+            poller = new PagePoller(mismatch, app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+                app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
+        }
         Task<PagePollResult> Poll() => poller.PollAsync(page, failure == "limit" ? 1 : 2, default);
         if (failure == "album")
         {
@@ -398,10 +420,12 @@ public sealed partial class PagePollingTests
             string? id = uri.Query.Contains("126", StringComparison.Ordinal) ? "126"
                 : uri.Query.Contains("125", StringComparison.Ordinal) ? "125" : null;
             Assert.IsNotNull(id);
-            object result = uri.AbsolutePath == "/v1/facebook/profile"
-                ? new { success = true, id, url = $"https://www.facebook.com/{id}/" }
-                : new { success = true, posts = Array.Empty<object>() };
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+            Assert.AreEqual("/v1/facebook/profile/posts", uri.AbsolutePath);
+            Assert.AreEqual($"?pageId={id}", uri.Query);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { success = true, posts = Array.Empty<object>() })
+            });
         }
     }
 
@@ -889,6 +913,9 @@ public sealed partial class PagePollingTests
     private sealed class Window(Sample sample, params FacebookPostBatch[] batches) : IFacebookPageReader
     {
         public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Fixture expects the runtime to use the pinned read.");
+
+        public IAsyncEnumerable<FacebookPostBatch> ReadByIdAsync(string pageId, CancellationToken cancellationToken = default)
             => batches.Select((b, i) => i < batches.Length - 1 ? b
                 : new FacebookPostBatch(b.PageId, b.Posts, false, b.UnverifiedTimes)).ToAsyncEnumerable();
 

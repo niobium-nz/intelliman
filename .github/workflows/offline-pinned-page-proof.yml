@@ -1,0 +1,46 @@
+name: Offline pinned Page integration proof
+
+on:
+  push:
+    branches: ["wip/intelliman-pinned-id-proof"]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - name: Build exact unpublished adapter source and run the offline Edge fixtures
+        env:
+          PINNED_ADAPTER: 788acedeeca97881d2438eb343e98ea34e84c647
+        run: |
+          set -euo pipefail
+          readonly source="$RUNNER_TEMP/niobium-pinned"
+          git init --quiet "$source"
+          git -C "$source" fetch --no-tags --depth 1 https://github.com/niobium-nz/Niobium.git "$PINNED_ADAPTER"
+          git -C "$source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = "$PINNED_ADAPTER"
+          export PINNED_ADAPTER_PROJECT="$source/Niobium.Facebook.ScrapeCreators/Niobium.Facebook.ScrapeCreators.csproj"
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.sax.saxutils import escape
+          import os
+          p = Path('src/Intelliman.Core/Intelliman.Core.csproj')
+          text = p.read_text()
+          marker = '<PackageReference Include="Niobium.Facebook.ScrapeCreators" Version="5.0.108" />'
+          assert text.count(marker) == 1
+          reference = f'<ProjectReference Include="{escape(os.environ["PINNED_ADAPTER_PROJECT"])}" />'
+          p.write_text(text.replace(marker, reference))
+          PY
+          test -z "${SCRAPECREATORS_API_KEY-}"
+          dotnet restore Intelliman.slnx --force-evaluate -p:RestoreLockedMode=false
+          dotnet build Intelliman.slnx -c Release --no-restore -p:RestoreLockedMode=false
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll --filter 'FullyQualifiedName~PagePollingTests' --minimum-expected-tests 15
