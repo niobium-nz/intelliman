@@ -164,6 +164,46 @@ class StandbyTests(HostingFixture):
         self.assertEqual(self.model_export["parameters"]["guardKey"]["type"], "SecureString")
         self.once.assert_called_once()
 
+    def test_exact_azure_what_if_masks_are_bound_to_source_and_never_used_in_post_write_readback(self):
+        source = deepcopy(self.model)
+        source["resources"]["sender"]["properties"]["configuration"] = {"secrets": "reviewed expressions"}
+        source["variables"]["copy"] = [{"name": "destinations", "count": "reviewed empty loop"}]
+        release = SimpleNamespace(worker=SimpleNamespace(arm=source))
+        masked = deepcopy(self.changes[0]["after"])
+        props = masked["properties"]
+        guard_refs = []
+        for c in props["template"]["containers"]:
+            for e in c["env"]:
+                if e.get("secretRef"):
+                    guard_refs.append(e)
+                    e["secretRef"] = "*******"
+        config = props["configuration"]
+        config["secrets"] = [{"name": "*******", "value": "*******"} for _ in range(2)]
+        with patch.object(app, "PREVIEW_BINDINGS", app.preview_bindings(source)):
+            compared = app.preview_application(release, masked)
+            self.assertIsNot(compared, masked)
+            self.assertEqual([e["secretRef"] for e in guard_refs], ["*******"] * 3)
+            self.assertEqual([e["name"] for e in compared["properties"]["configuration"]["secrets"]],
+                             ["guard-key", "operator-key"])
+            self.assertEqual({(c["name"], e["name"]): e["secretRef"]
+                              for c in compared["properties"]["template"]["containers"]
+                              for e in c["env"] if e.get("secretRef")}, app.REFERENCES)
+            for change in (config["secrets"][:1], config["secrets"] + config["secrets"][:1],
+                           [dict(config["secrets"][0], keyVaultUrl="unexpected"), config["secrets"][1]],
+                           [dict(config["secrets"][0], value="unexpected"), config["secrets"][1]]):
+                with patch.dict(config, {"secrets": change}), self.assertRaises(RuntimeError):
+                    app.preview_application(release, masked)
+            for change in ({"secretRef": "unexpected"}, {"value": "unexpected"}, {"name": "unapproved-variable"}):
+                with patch.dict(guard_refs[0], change), self.assertRaises(RuntimeError):
+                    app.preview_application(release, masked)
+            with patch.dict(source["variables"], {"copy": []}), self.assertRaises(RuntimeError):
+                app.preview_application(release, masked)
+        self.request("install")
+        self.env.update(OPERATION=preview.STANDBY_INSPECT, RELEASE_REVISION="")
+        with patch.dict(self.resources[self.app]["configuration"], {"secrets": config["secrets"]}):
+            self.request("inspect", 1)
+        self.once.assert_called_once()
+
     def test_synthetic_preview_without_private_inputs_or_routes(self):
         self.env.update(OPERATION=preview.STANDBY_PREVIEW, RELEASE_REVISION="")
         self.request("preview")

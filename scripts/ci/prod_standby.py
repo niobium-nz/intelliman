@@ -1,4 +1,5 @@
 """IM-111 (#17). First PROD sender installation only. No pairing, ingress or queue activation."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,13 @@ PIN = "84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682"
 TARGETS = {hosting.APP, hosting.COMPONENT}
 PRIVATE = ("DIRECT_GUARD_KEY", "DIRECT_OPERATOR_KEY")
 VERSION = "prod-standby-unbound-v1"
+PREVIEW_BINDINGS = "2dd617c0cb6932ae3c70605d40c4bf0a4369ece4be371e31587eb40efbaf578b"
+MASK = "*******"
+REFERENCES = {
+    ("dispatcher", "WHATSAPP_SENDER_GUARD_KEY"): "guard-key",
+    ("dispatcher", "WHATSAPP_SENDER_OPERATOR_KEY"): "operator-key",
+    ("supervisor", "WHATSAPP_SENDER_GUARD_KEY"): "guard-key",
+}
 
 
 class Release(NamedTuple):
@@ -112,6 +120,41 @@ def check(release, scope, app, component, *, client=None):
                              release.version, release.aliases, client, storage, live=live, production=True)
 
 
+def preview_bindings(arm):
+    props = arm["resources"]["sender"]["properties"]
+    projection = [props["configuration"]["secrets"],
+                  [(c["name"], c["env"]) for c in props["template"]["containers"]],
+                  arm["parameters"]["destinationAliases"], arm["variables"]["copy"]]
+    return standby.sha(standby.canonical(projection).encode())
+
+
+def preview_application(release, app):
+    """Reconstruct only ARM's exact standby what-if placeholders from pinned bindings."""
+    secrets = app["properties"]["configuration"]["secrets"]
+    if not any(row.get("name") == MASK for row in secrets):
+        return app  # A visible inventory must pass the ordinary exact checks.
+    require(secrets == [{"name": MASK, "value": MASK}] * 2
+            and preview_bindings(release.worker.arm) == PREVIEW_BINDINGS,
+            "Unconfirmed masked standby bindings.")
+    comparable = deepcopy(app)
+    props = comparable["properties"]
+    seen = set()
+    for container in props["template"]["containers"]:
+        for entry in container["env"]:
+            key = (container["name"], entry["name"])
+            ref = entry.get("secretRef")
+            if key not in REFERENCES:
+                require(ref != MASK, "Unexpected masked standby reference.")
+                continue
+            require(key not in seen and ref == MASK and entry.get("value") is None,
+                    "Unconfirmed masked standby reference.")
+            seen.add(key)
+            entry["secretRef"] = REFERENCES[key]
+    require(seen == set(REFERENCES), "Incomplete masked standby references.")
+    props["configuration"]["secrets"] = [{"name": name} for name in ("guard-key", "operator-key")]
+    return comparable
+
+
 def plan(env, scope, release, params):
     with TemporaryDirectory() as folder:
         model = Path(folder) / "standby.json"
@@ -127,7 +170,8 @@ def plan(env, scope, release, params):
                     for path, value in inputs), "Provider inputs changed.")
     preview.changes(result, scope, TARGETS, existing=foundation.TARGETS | foundation.TABLES | hosting.TARGETS)
     creates = {c["resourceId"].lower(): c["after"] for c in result["changes"] if c["changeType"] == "Create"}
-    check(release, scope, creates[(scope + hosting.APP).lower()], creates[(scope + hosting.COMPONENT).lower()])
+    app = preview_application(release, creates[(scope + hosting.APP).lower()])
+    check(release, scope, app, creates[(scope + hosting.COMPONENT).lower()])
 
 
 def read(env, scope, release, previous):
