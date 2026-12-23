@@ -4,6 +4,8 @@ on:
     branches: [main, 'feature/**']
     paths:
       - 'src/Intelliman.Server/Onboarding/**'
+      - 'src/Intelliman.AppHost/onboarding-waha-start.sh'
+      - 'src/Intelliman.AppHost/OnboardingHostTest.bicep'
       - 'scripts/ci/check_onboarding_waha.sh'
       - 'scripts/ci/onboarding-waha-fixture.cjs'
       - 'scripts/direct/edge/stage_edge.py'
@@ -19,5 +21,5 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Recreate a network-disabled disposable runtime with two unstarted slots
+      - name: Recreate two unstarted slots with local SQLite and durable session storage
         run: bash scripts/ci/check_onboarding_waha.sh

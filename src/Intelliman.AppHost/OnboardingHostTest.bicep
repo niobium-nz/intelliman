@@ -21,6 +21,7 @@ param legacyLinks object = {}
 
 var location = 'westus2'
 var startup = loadTextContent('onboarding-test-start.sh')
+var vendorStartup = loadTextContent('onboarding-waha-start.sh')
 var sdk = 'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17'
 var vendor = 'docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
 
@@ -124,17 +125,34 @@ resource onboardingApp 'Microsoft.App/containerApps@2025-07-01' = {
         {
           name: 'onboarding-waha'
           image: vendor
+          command: ['/bin/sh', '-c']
+          args: [vendorStartup, 'onboarding-waha', 'cifs']
+          probes: [
+            {
+              type: 'Startup'
+              tcpSocket: { port: 3108 }
+              periodSeconds: 2
+              timeoutSeconds: 1
+              failureThreshold: 30
+            }
+            {
+              type: 'Readiness'
+              tcpSocket: { port: 3108 }
+              periodSeconds: 3
+              timeoutSeconds: 1
+              failureThreshold: 3
+            }
+          ]
           env: [
             { name: 'WHATSAPP_API_PORT', value: '3108' }
             { name: 'WHATSAPP_DEFAULT_ENGINE', value: 'NOWEB' }
-            { name: 'WHATSAPP_RESTART_ALL_SESSIONS', value: 'False' }
             { name: 'WHATSAPP_SWAGGER_ENABLED', value: 'False' }
             { name: 'WAHA_DASHBOARD_ENABLED', value: 'False' }
             { name: 'WAHA_PRINT_QR', value: 'False' }
             { name: 'WAHA_API_KEY', secretRef: 'onboarding-runtime' }
           ]
           volumeMounts: [
-            { volumeName: 'onboarding-auth', mountPath: '/app/.sessions' }
+            { volumeName: 'onboarding-auth', mountPath: '/mnt/onboarding' }
           ]
           resources: { cpu: json('0.5'), memory: '1Gi' }
         }

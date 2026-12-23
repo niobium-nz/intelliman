@@ -18,6 +18,17 @@ slot with a different storage or webhook configuration. Browser code only
 calls the authenticated onboarding service; it never obtains the WAHA key or
 a URL to WAHA.
 
+In Azure TEST, mount the dedicated session share at `/mnt/onboarding`, not
+over the provider's entire storage root. The [provider startup wrapper](../../src/Intelliman.AppHost/onboarding-waha-start.sh)
+requires that mount, links only the `noweb` session directory into local scratch,
+and keeps the `metadata/waha.sqlite3` database on the container's local
+filesystem. This follows the [existing TEST sender layout](../../scripts/poc/sender.cjs)
+without reusing its share or account. The onboarding sidecar could not start
+with `SQLITE_BUSY: database is locked` when the SQLite database itself was on
+the Azure Files SMB mount. It has separate startup and readiness checks. The
+network-disabled contract test recreates the exact wrapper and two unstarted
+sessions with the same persistent mount; it does not establish a WhatsApp link.
+
 Use session status and phone verification to reconcile a failed or ambiguous
 operation. Stopping a pending slot does not log out or erase its credential
 directory. Pairing and group checks do not activate a route, send a test

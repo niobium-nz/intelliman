@@ -2,6 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {setTimeout: delay} = require('node:timers/promises');
+const fs = require('node:fs');
 const key = process.env.WAHA_API_KEY;
 assert.match(key || '', /^[a-f0-9]{64}$/);
 const slots = ['im-01111111111111111111111111111111', 'im-02222222222222222222222222222222'];
@@ -36,6 +37,14 @@ function checked(item, name) {
     }
     assert.equal(runtime?.version, '2026.11.1');
     assert.equal(runtime?.engine, 'NOWEB');
+    const roots = fs.readdirSync('/tmp').filter(name => /^intelliman-onboarding-waha\.[A-Za-z0-9]{8}$/.test(name));
+    assert.equal(roots.length, 1);
+    const working = '/tmp/' + roots[0];
+    const auth = '/mnt/onboarding/noweb';
+    assert.equal(fs.realpathSync(working + '/noweb'), auth);
+    assert.ok(fs.statSync(working + '/metadata/waha.sqlite3').isFile());
+    assert.deepEqual(fs.readdirSync('/mnt/onboarding'), ['noweb']);
+    assert.equal(fs.readdirSync(auth).some(name => /^waha\.sqlite3(?:-|$)/.test(name)), false);
     assert.ok([401, 403].includes((await call('/api/sessions?all=true', 'GET', undefined, false)).status));
     assert.equal((await call('/api/sessions/default')).status, 404);
     if (phase === 'fresh') {
@@ -48,6 +57,7 @@ function checked(item, name) {
             checked(await created.json(), name);
         }
     }
+    for (const slot of slots) assert.ok(fs.statSync(auth + '/' + slot).isDirectory());
     const list = await (await call('/api/sessions?all=true')).json();
     assert.deepEqual(list.map(item => item.name).sort(), slots);
     for (const name of slots) {
