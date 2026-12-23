@@ -118,6 +118,35 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return new AccountView(account.Alias, observed.State.ToString());
     }, token);
 
+    // Refresh is an explicit request for the same pending slot. Never add a binding, log out,
+    // start a different account, or replace an account that completed pairing in the meantime.
+    internal Task RefreshPendingAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    {
+        AccountBinding account = await RequireAccountAsync(alias, token);
+        if (account.State != LinkState.Pending)
+        {
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        }
+
+        RuntimeState state = (await runtime.ReadAsync(account.Slot, token)).State;
+        if (state == RuntimeState.Failed)
+        {
+            await runtime.StopAsync(account.Slot, token);
+            state = (await runtime.ReadAsync(account.Slot, token)).State;
+        }
+
+        if (state == RuntimeState.Stopped)
+        {
+            await runtime.StartExistingAsync(account.Slot, token);
+        }
+        else if (state is not (RuntimeState.Working or RuntimeState.Starting or RuntimeState.ScanQrCode))
+        {
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        }
+
+        return true;
+    }, token);
+
     internal Task<byte[]> QrAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
     {
         AccountBinding account = await RequireAccountAsync(alias, token);

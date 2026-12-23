@@ -30,6 +30,37 @@ public sealed class WhatsAppOnboardingTests
     }
 
     [TestMethod]
+    public async Task RefreshReusesThePendingSlotAndNeverRestartsACompletedOrMissingLink()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        WhatsAppOnboarding ui = new(store, runtime);
+        await LinkAsync(ui, runtime, "sender");
+        await ui.BeginAsync("candidate", Token);
+        string slot = runtime.LastStarted!;
+        await ui.RefreshPendingAsync("candidate", Token);
+        Assert.AreEqual(0, runtime.ExistingStarts);
+
+        runtime.Accounts[slot] = new(RuntimeState.Failed, null);
+        runtime.ExistingStartingReads = 2;
+        await ui.RefreshPendingAsync("candidate", Token);
+        await ui.RefreshPendingAsync("candidate", Token);
+        Assert.AreEqual(1, runtime.ExistingStarts);
+        CollectionAssert.AreEqual(new[] { slot }, runtime.Stopped.ToArray());
+        Assert.AreEqual(slot, runtime.LastStarted);
+        Assert.AreEqual(2, runtime.NewStarts);
+
+        runtime.Accounts[slot] = new(RuntimeState.Working, "new-test-link");
+        await ui.RefreshPendingAsync("candidate", Token);
+        Assert.AreEqual("Linked", (await ui.CheckAsync("candidate", Token)).Status);
+        Assert.AreEqual("Linked", (await ui.CheckAsync("sender", Token)).Status);
+        await RejectedAsync(OnboardingProblem.Conflict, () => ui.RefreshPendingAsync("candidate", Token));
+        await RejectedAsync(OnboardingProblem.Missing, () => ui.RefreshPendingAsync("unknown", Token));
+        Assert.AreEqual(1, runtime.ExistingStarts);
+        Assert.AreEqual(2, runtime.NewStarts);
+    }
+
+    [TestMethod]
     public async Task RestartRetainsLinkedAccountsAndBothAccountsCanUseTheSameGroupAlias()
     {
         Store store = new();

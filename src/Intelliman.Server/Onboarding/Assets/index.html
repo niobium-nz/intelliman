@@ -63,8 +63,10 @@
           <p>On your phone, open WhatsApp → Linked devices → Link a device. Scan the code on this private page.</p>
           <div class="qr-box" id="qr-box" hidden><img id="qr" alt="WhatsApp linking QR code" width="224" height="224"></div>
           <p id="pairing-status"></p>
+          <p class="field-help">Codes can expire while the window is open. If your phone already shows a new linked device, check the link before scanning again. A fresh code reuses this same pending session.</p>
           <div class="actions">
             <button type="button" class="quiet" id="check-link">Check link</button>
+            <button type="button" id="refresh-link">Get a fresh code</button>
             <button type="button" class="quiet" id="cancel-link">Cancel linking</button>
           </div>
         </section>

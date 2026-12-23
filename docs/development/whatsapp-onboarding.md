@@ -15,7 +15,11 @@ reach it. Do not expose it as public Container Apps ingress.
 2. Add an account alias and select **Link account**. On the intended WhatsApp
    phone, open **Linked devices → Link a device** and scan the private code. Wait
    for **Linked**. Only this candidate is checked. An interrupted attempt can be
-   checked or cancelled; do not scan again while the result is unknown.
+   checked or cancelled. If your phone already shows a newly linked device,
+   use **Check link** before scanning again. **Get a fresh code** resumes the same
+   pending provider slot on your explicit click; it never creates another
+   account binding, starts a different slot, or logs one out. Wait for the
+   private page and QR to be visibly ready before opening the phone scanner.
 3. Select a linked account to see its saved aliases without waking the runtime.
    **Check groups** explicitly checks that account's current membership and
    ability to post to an ordinary group. It makes no test post. Choose a group,

@@ -370,6 +370,13 @@
     clearQr();
     if (await checkLink()) scheduleCheck();
   }));
+  by('refresh-link').addEventListener('click', () => void run(async () => {
+    if (selectedAccount()?.status !== 'Pending') return;
+    stopPoll();
+    clearQr();
+    await request(path(selected, '/refresh'), {body: {}});
+    if (await checkLink()) scheduleCheck();
+  }));
   by('cancel-link').addEventListener('click', () => void run(async () => {
     stopPoll();
     try {

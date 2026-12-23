@@ -81,11 +81,17 @@ public sealed class OnboardingEndpointTests
         Assert.AreEqual("image/png", qr.Content.Headers.ContentType!.MediaType);
         Assert.IsTrue(qr.Headers.CacheControl!.NoStore);
         Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await client.GetAsync(account + "/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await client.GetAsync(account + "/refresh")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await PostAsync(client, account + "/refresh", """{"slot":"different"}""")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await PostAsync(client, account + "/refresh", "{}")).StatusCode);
+        Assert.AreEqual(1, runtime.NewStarts);
+        Assert.AreEqual(0, runtime.ExistingStarts);
         Assert.AreEqual(HttpStatusCode.Conflict, (await client.GetAsync(account + "/groups")).StatusCode);
         runtime.Accounts[slot] = new(RuntimeState.Working, "fixture-identity");
         using HttpResponseMessage status = await PostAsync(client, account + "/status", "{}");
         StringAssert.Contains(await status.Content.ReadAsStringAsync(), "Linked");
         Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/cancel", "{}")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/refresh", "{}")).StatusCode);
         runtime.Groups[slot] = [new("123456789@g.us", "Example group", 3, null)];
         using HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}");
         string choices = await inventory.Content.ReadAsStringAsync();

@@ -114,6 +114,13 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 _ = await BodyAsync(http.Request, [], token);
                 return Results.Json(await Ui(http).CheckAsync(alias, token));
             }, token));
+        app.MapPost(Api + "/accounts/{alias}/refresh", (HttpContext http, string alias, CancellationToken token) =>
+            InvokeAsync(http, async () =>
+            {
+                _ = await BodyAsync(http.Request, [], token);
+                await Ui(http).RefreshPendingAsync(alias, token);
+                return Results.NoContent();
+            }, token));
         app.MapGet(Api + "/accounts/{alias}/qr", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () => Results.Bytes(await Ui(http).QrAsync(alias, token), "image/png"), token));
         app.MapPost(Api + "/accounts/{alias}/cancel", (HttpContext http, string alias, CancellationToken token) =>

@@ -44,7 +44,7 @@ async function until(check, label) {
 }
 
 test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
-  let scanned = false, active = true, legacyAvailable = false, legacySaved = false;
+  let scanned = false, refreshed = false, active = true, legacyAvailable = false, legacySaved = false;
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
@@ -94,10 +94,19 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         return reply(res, 204);
       }
       if (!linked.has(name)) return reply(res, 404, {});
+      if (action === 'refresh') {
+        assert.equal(req.method, 'POST');
+        assert.equal(name, 'second');
+        assert.equal(linked.get(name).status, 'Pending');
+        assert.equal(refreshed, false);
+        refreshed = true;
+        return reply(res, 204);
+      }
       if (action === 'status') {
         assert.equal(req.method, 'POST');
         if (scanned && name === 'second') linked.set(name, {alias: name, status: 'Linked'});
-        return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' : 'ScanQrCode'});
+        return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' :
+          (name === 'second' && !refreshed ? 'Stopped' : 'ScanQrCode')});
       }
       if (action === 'qr') return reply(res, 200, image, 'image/png');
       if (action === 'pause') {
@@ -176,7 +185,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#legacy-saved li:last-child button').click()");
     await until(() => run("return !document.querySelector('#legacy-reference-box').hidden && JSON.parse(document.querySelector('#legacy-reference').value).GroupAlias === 'more-news'"), 'verified original runtime route reference');
     await run("document.querySelector('#account-alias').value = 'second'; document.querySelector('#add-account').requestSubmit()");
-    await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR');
+    await until(() => run("return !document.querySelector('#pairing').hidden && document.querySelector('#pairing-status').textContent === 'Stopped'"), 'pending slot is stopped');
+    await run("document.querySelector('#refresh-link').click()");
+    await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR on the same pending slot');
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/refresh').length, 1);
+    assert.equal(calls.filter(c => c === 'POST /accounts').length, 1);
     scanned = true;
     await run("document.querySelector('#check-link').click()");
     await until(() => run("return !document.querySelector('#group-panel').hidden && document.querySelector('#accounts').textContent.includes('existing')"), 'linked account');
