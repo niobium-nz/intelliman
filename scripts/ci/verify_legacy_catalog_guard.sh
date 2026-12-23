@@ -3,8 +3,9 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 scratch=$(mktemp -d)
-trap 'rm -f -- "$scratch/scripts/direct/guard.cjs" "$scratch/scripts/direct/test-guard.cjs"; rmdir "$scratch/scripts/direct" "$scratch/scripts" "$scratch"' EXIT
-mkdir -p "$scratch/scripts/direct"
+trap 'rm -f -- "$scratch/scripts/direct/guard.cjs" "$scratch/scripts/direct/test-guard.cjs" "$scratch/scripts/poc/sender-version.cjs"; rmdir "$scratch/scripts/direct" "$scratch/scripts/poc" "$scratch/scripts" "$scratch"' EXIT
+mkdir -p "$scratch/scripts/direct" "$scratch/scripts/poc"
+cp "$root/scripts/poc/sender-version.cjs" "$scratch/scripts/poc/sender-version.cjs"
 for file in guard.cjs test-guard.cjs; do
     cp "$root/scripts/direct/$file" "$scratch/scripts/direct/$file"
 done
