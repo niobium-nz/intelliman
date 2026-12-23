@@ -21,5 +21,5 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Recreate two unstarted slots with local SQLite and durable session storage
+      - name: Verify no-account named stop and recreate two slots with local SQLite and durable session storage
         run: bash scripts/ci/check_onboarding_waha.sh

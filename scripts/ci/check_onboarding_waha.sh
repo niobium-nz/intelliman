@@ -43,4 +43,4 @@ container=''
 start
 docker exec "$container" node /tmp/intelliman-onboarding-fixture.cjs restored
 docker stop --time 15 "$container" >/dev/null
-printf '%s\n' 'Pinned offline WAHA validated: local SQLite metadata, two distinct durable unstarted slots, and wrong mount refused. No QR or account.'
+printf '%s\n' 'Pinned offline WAHA validated: local SQLite metadata, two distinct durable slots, one network-disabled no-account start/stop, and wrong mount refused. No QR or account.'
