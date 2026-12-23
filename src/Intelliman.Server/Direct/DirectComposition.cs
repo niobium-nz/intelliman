@@ -45,9 +45,21 @@ internal static class DirectComposition
         if (profile.Role == HostRole.Dispatcher)
         {
             services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
-            services.AddSingleton(new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "",
-                root.GetSection("Destinations").GetChildren().Select(d =>
-                    KeyValuePair.Create(d.Key, d["GroupId"] ?? ""))));
+            KeyValuePair<string, string>[] destinations = root.GetSection("Destinations").GetChildren()
+                .Select(d => KeyValuePair.Create(d.Key, d["GroupId"] ?? "")).ToArray();
+            bool dispatchEnabled = root.GetValue<bool>("Dispatch:Enabled");
+            if (dispatchEnabled && destinations.Length == 0)
+            {
+                throw new InvalidOperationException("Dispatch requires a destination allowlist.");
+            }
+
+            // Pair a new account before its groups are known. Only an operator-only
+            // profile may be unbound; an enabled consumer still requires the full map.
+            if (destinations.Length != 0)
+            {
+                services.AddSingleton(new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "", destinations));
+            }
+
             services.AddTransient<ImageReader>();
             builder.AddSenderRuntime(root);
             return true;

@@ -40,7 +40,7 @@ public sealed class AppHostModelTests
                 StringAssert.Contains(source, "minReplicas: mode == 'bootstrap' ? 1 : 0");
                 StringAssert.Contains(source, "value: mode == 'bootstrap' ? 'bootstrap' : 'operator'");
                 Assert.IsFalse(source.Contains("'worker'", StringComparison.Ordinal));
-                StringAssert.Contains(source, "@minLength(1)\nparam destinationAliases string[]");
+                StringAssert.Contains(source, "@allowed([[]])\nparam destinationAliases string[]");
                 StringAssert.Contains(source, "Intelliman__Direct__Enabled', value: 'true'");
             }
             else

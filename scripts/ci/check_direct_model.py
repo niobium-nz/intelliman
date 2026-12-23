@@ -88,9 +88,8 @@ def check_pairing(standby, pairing):
                                                     "allowedValues": ["standby"]}
             and expected["parameters"].get("destinationAliases") ==
                 {"type": "array", "items": {"type": "string"}, "allowedValues": [[]]}, "pairing baseline")
-    # Pairing is a later, separately approved operation; unlike initial standby,
-    # its model requires an approved destination inventory and configures Direct.
-    expected["parameters"]["destinationAliases"] = {"type": "array", "items": {"type": "string"}, "minLength": 1}
+    # First pairing is deliberately unbound, just like standby: the user
+    # selects a verified receiving group after the account has linked.
     expected["metadata"]["_generator"]["templateHash"] = pairing["metadata"]["_generator"]["templateHash"]
     expected["parameters"]["mode"]["allowedValues"].append("bootstrap")
     expected["variables"]["consuming"] = False

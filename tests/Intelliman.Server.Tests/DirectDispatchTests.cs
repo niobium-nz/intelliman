@@ -487,6 +487,33 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
+    public async Task PrivateUnboundProductionPairingHasNoDestinationsOrConsumer()
+    {
+        var settings = Settings(false);
+        settings["Intelliman:Environment"] = "PROD";
+        settings.Remove("Intelliman:Destinations:north:GroupId");
+        settings.Remove("Intelliman:Destinations:south:GroupId");
+        Supervisor guard = new();
+        guard.States.Enqueue("SCAN_QR_CODE");
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<SenderDestinations>());
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/dapr/subscribe")).StatusCode);
+        Assert.AreEqual(0, guard.Requests);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", Operator);
+        Assert.AreEqual("ScanQrCode", (await client.GetFromJsonAsync<JsonElement>(Url + "status"))
+            .GetProperty("status").GetString());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(Url + "qr")).StatusCode);
+        Assert.HasCount(0, guard.Sends);
+
+        // Linking cannot silently turn this into a consumer without targets.
+        settings["Intelliman:Dispatch:Enabled"] = "true";
+        await using ScaffoldServerFactory worker = new("Staging", settings);
+        Assert.Throws<InvalidOperationException>(() => worker.CreateClient());
+    }
+
+    [TestMethod]
     [DataRow("WHATSAPP_SENDER_GUARD_KEY", "weak")]
     [DataRow("WHATSAPP_SENDER_OPERATOR_KEY", "weak")]
     [DataRow("Intelliman:WhatsApp:Runtime:Enabled", "false")]

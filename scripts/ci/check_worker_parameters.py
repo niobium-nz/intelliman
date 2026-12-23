@@ -135,7 +135,7 @@ def check(parameters, *, mode, image, version, unbound_prod=False):
 
 def check_prod_pairing(parameters, *, image, version):
     """First PROD pairing is separate from ordinary TEST and standby mode inputs."""
-    check_values(parameters, mode="bootstrap", image=image, version=version, unbound_prod=False)
+    check_values(parameters, mode="bootstrap", image=image, version=version, unbound_prod=True)
 
 
 def check_values(parameters, *, mode, image, version, unbound_prod):
@@ -153,7 +153,7 @@ def check_values(parameters, *, mode, image, version, unbound_prod):
     aliases = parameters["destinationAliases"]
     groups = parameters["destinationGroups"]
     if unbound_prod:
-        require(mode == "standby" and aliases == [] and groups == {}, "unbound standby only")
+        require(mode in ("standby", "bootstrap") and aliases == [] and groups == {}, "unbound standby or first pairing only")
         return
     check_aliases(aliases)
     require(isinstance(groups, dict) and set(aliases) == groups.keys(), "destination keys")

@@ -32,7 +32,7 @@ class FirstProductionPairingInputs(unittest.TestCase):
         self.enterContext(patch.object(prod_standby, "PIN", standby.sha(self.raw_standby)))
         self.params = dict(mode="bootstrap", serverDigest=self.digest, configurationVersion=self.version,
                            guardKey="a" * 64, operatorKey="synthetic-private-operator-" * 2,
-                           destinationAliases=["fixture"], destinationGroups={"fixture": "123456789@g.us"})
+                           destinationAliases=[], destinationGroups={})
 
     def check(self, parameters=None):
         return pairing.compare(self.raw_standby, standby.canonical(self.candidate).encode(),
@@ -50,8 +50,9 @@ class FirstProductionPairingInputs(unittest.TestCase):
         for drift in ({"mode": "worker"}, {"mode": "operator"}, {"mode": "standby"},
                       {"serverDigest": "0" * 64}, {"configurationVersion": "other"},
                       {"guardKey": "not-a-key"}, {"operatorKey": self.params["guardKey"]},
-                      {"destinationGroups": {"fixture": "not-a-group"}}, {"destinationAliases": []},
-                      {"destinationGroups": {"other": self.params["destinationGroups"]["fixture"]}},
+                      {"destinationGroups": {"fixture": "not-a-group"}}, {"destinationAliases": ["fixture"]},
+                      {"destinationGroups": {"fixture": "123456789@g.us"}},
+                      {"destinationAliases": ["fixture"], "destinationGroups": {"fixture": "123456789@g.us"}},
                       {"receiver": "unexpected"}):
             with self.subTest(fields=list(drift)), self.assertRaises(ValueError):
                 self.check({**self.params, **drift})

@@ -75,7 +75,6 @@ class FirstPairingTests(unittest.TestCase):
         self.props = self.pairing["resources"]["sender"]["properties"]
         self.template = self.props["template"]
         self.template["containers"][0]["env"] = "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'true')]"
-        self.pairing["parameters"]["destinationAliases"] = {"type": "array", "items": {"type": "string"}, "minLength": 1}
         self.template["scale"]["minReplicas"] = "[if(equals(parameters('mode'), 'bootstrap'), 1, 0)]"
         self.mode = self.template["containers"][1]["env"][0]
         self.mode["value"] = "[if(equals(parameters('mode'), 'bootstrap'), 'bootstrap', 'operator')]"
@@ -94,7 +93,8 @@ class FirstPairingTests(unittest.TestCase):
             (self.template["scale"], dict(minReplicas=1)), (self.template["scale"], dict(maxReplicas=2)),
             (self.standby["variables"], dict(stage="TEST")),
             (self.standby["parameters"]["destinationAliases"], dict(allowedValues=[["not-allowed"]])),
-            (self.pairing["parameters"]["destinationAliases"], dict(minLength=0)),
+            (self.pairing["parameters"]["destinationAliases"], dict(minLength=1)),
+            (self.pairing["parameters"]["destinationAliases"], dict(allowedValues=[["recipient"]])),
             (self.template["containers"][0], {"env": "[createObject('name', 'Intelliman__Direct__Enabled', 'value', 'false')]"}),
         ):
             with self.subTest(changes=changes), patch.dict(target, changes):
