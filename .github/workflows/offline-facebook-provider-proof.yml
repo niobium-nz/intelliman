@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: niobium-nz/Niobium
-          ref: 0a3ea3ab9a3fb84e3ed3ccfbde6dcbb892bf363f
+          ref: 0932bead4c3140dd5ee1b0169bd753df3ce16eee
           path: .proof-framework
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
@@ -31,7 +31,7 @@ jobs:
       - name: Build the candidate package locally without any publish credentials
         run: |
           set -euo pipefail
-          test "$(git -C .proof-framework rev-parse HEAD)" = "0a3ea3ab9a3fb84e3ed3ccfbde6dcbb892bf363f"
+          test "$(git -C .proof-framework rev-parse HEAD)" = "0932bead4c3140dd5ee1b0169bd753df3ce16eee"
           python3 - <<'PY'
           from pathlib import Path
           path = Path('.proof-framework/Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj')
@@ -71,9 +71,14 @@ jobs:
                       for value in deps.values():
                           if old_id in value.get('dependencies', {}):
                               value['dependencies'].pop(old_id)
-                              value['dependencies'][new_id] = '5.0.0-intelliman-offline.1'
+                              value['dependencies'][new_id] = '[5.0.0-intelliman-offline.1, )'
                       changed.append(name)
-              assert old == candidate, f'Unexpected lock delta in {name}'
+              if old != candidate:
+                  from difflib import unified_diff
+                  want = json.dumps(old, indent=2, sort_keys=True).splitlines()
+                  got = json.dumps(candidate, indent=2, sort_keys=True).splitlines()
+                  print('\n'.join(unified_diff(want, got, 'expected', name)))
+                  raise AssertionError(f'Unexpected lock delta in {name}')
           assert len(changed) == 5, changed
           print('Candidate-only dependency changes: ' + ', '.join(changed))
           PY
