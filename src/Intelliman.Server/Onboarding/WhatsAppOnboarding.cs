@@ -5,7 +5,7 @@ namespace Intelliman.Server.Onboarding;
 
 internal enum LinkState { Pending, Linked, Cancelled }
 internal enum RuntimeState { Missing, Stopped, Starting, ScanQrCode, Working, Failed }
-internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable }
+internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting }
 
 internal sealed class OnboardingException(OnboardingProblem problem) : Exception("WhatsApp onboarding could not complete.")
 {
@@ -343,11 +343,13 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     {
         using CancellationTokenSource limit = new(TimeSpan.FromSeconds(14));
         using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
+        RuntimeState? lastObserved = null;
         try
         {
             while (true)
             {
                 RuntimeAccount state = await runtime.ReadAsync(slot, wait.Token);
+                lastObserved = state.State;
                 if (state.State != RuntimeState.Starting && (!startingStopped || state.State != RuntimeState.Stopped))
                 {
                     return state;
@@ -358,7 +360,10 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && limit.IsCancellationRequested)
         {
-            throw new OnboardingException(OnboardingProblem.Unavailable);
+            // The selected provider is genuinely connecting, rather than unavailable.
+            // A caller may repeat a metadata check; do not repeat a write or another start.
+            throw new OnboardingException(lastObserved == RuntimeState.Starting
+                ? OnboardingProblem.Connecting : OnboardingProblem.Unavailable);
         }
     }
 

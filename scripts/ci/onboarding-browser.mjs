@@ -46,7 +46,7 @@ async function until(check, label) {
 
 test('private onboarding UI links a second account, keeps the first, saves an alias, and locks', {timeout: 90000}, async () => {
   let scanned = false, refreshed = false, active = true, legacyAvailable = false, legacySaved = false;
-  let rotateCode = false, qrConflict = false;
+  let rotateCode = false, qrConflict = false, groupConnecting = true;
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
@@ -131,10 +131,16 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         assert.equal(name, 'second');
         return reply(res, 200, {accountAlias: name, groupAlias: subaction});
       }
-      if (subaction === 'check') return reply(res, 200, {
-        saved: saved ? [{...saved, selectable: active}] : [],
-        available: active ? [{choice: choose, name: '<Example group>', memberCount: 4, createdAt: null}] : []
-      });
+      if (subaction === 'check') {
+        if (groupConnecting) {
+          groupConnecting = false;
+          return reply(res, 503, {code: 'account-starting'});
+        }
+        return reply(res, 200, {
+          saved: saved ? [{...saved, selectable: active}] : [],
+          available: active ? [{choice: choose, name: '<Example group>', memberCount: 4, createdAt: null}] : []
+        });
+      }
       assert.equal(body.choice, choose);
       assert.equal(body.alias, 'news');
       assert.equal(name, 'second');
@@ -211,7 +217,8 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#check-link').click()");
     await until(() => run("return !document.querySelector('#group-panel').hidden && document.querySelector('#accounts').textContent.includes('existing')"), 'linked account');
     await run("document.querySelector('#load-groups').click()");
-    await until(() => run("return !document.querySelector('#add-group').hidden"), 'group picker');
+    await until(() => run("return !document.querySelector('#add-group').hidden"), 'group picker after the saved account connects');
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/check').length, 2);
     await run("document.querySelector('#group-choice').selectedIndex = 1; document.querySelector('#group-alias').value = 'news'; document.querySelector('#add-group').requestSubmit()");
     await until(() => run("return document.querySelector('#notice').textContent.includes('Saved and verified second / news')"), 'saved alias');
     assert.equal(await run("return document.querySelector('#saved').textContent.includes('<Example group>')"), true);

@@ -120,7 +120,10 @@ off, inspect the loopback health and console first. Use one intentionally
 selected TEST phone to link, verify a second account can be added or cancelled,
 save an accessible receiving alias, and recreate the owning process with the
 same volume and table. After restart, check the saved link and alias without
-sending a message. No proof from an unstarted fixture should be reported as a
+sending a message. A saved provider can remain Starting longer than the initial
+connection check; the group picker reports that state and retries only the
+metadata read until the existing account is Working. A changed or failed account
+still refuses the group read, and no send or alias update is repeated. No proof from an unstarted fixture should be reported as a
 live restored WhatsApp login.
 
 [Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).

@@ -210,7 +210,9 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         }
     }
 
-    internal static IResult Problem(OnboardingException error) => Results.StatusCode(error.Problem switch
+    internal static IResult Problem(OnboardingException error) => error.Problem == OnboardingProblem.Connecting
+        ? Results.Json(new { code = "account-starting" }, statusCode: 503)
+        : Results.StatusCode(error.Problem switch
     {
         OnboardingProblem.Invalid => 400,
         OnboardingProblem.Missing => 404,

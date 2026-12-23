@@ -35,6 +35,13 @@
       if (response.status === 503 && pathname.startsWith('/legacy/')) {
         throw new Error('The original TEST operator is unavailable for a current group check. Last verified aliases are still listed. Nothing was started.');
       }
+      if (response.status === 503) {
+        const detail = await response.json().catch(() => null);
+        if (detail?.code === 'account-starting') {
+          throw Object.assign(new Error('The WhatsApp account is still connecting. Try again when ready.'),
+            {accountStarting: true});
+        }
+      }
       const errors = {
         400: 'Check the alias and group selection, then try again.',
         401: 'That operator key was not accepted.',
@@ -335,7 +342,20 @@
   async function displayGroups() {
     by('add-group').hidden = true;
     await loadSaved();
-    const result = await request(path(selected, '/groups/check'), {body: {}});
+    let result;
+    const deadline = Date.now() + 90000;
+    while (true) {
+      try {
+        result = await request(path(selected, '/groups/check'), {body: {}});
+        break;
+      } catch (error) {
+        if (!error.accountStarting || document.hidden || Date.now() >= deadline) throw error;
+        alert('WhatsApp is connecting to this saved account. This can take a minute.');
+        // Repeat only the metadata read on a known connecting session.
+        await new Promise(resolve => setTimeout(resolve, 600));
+      }
+    }
+    alert('');
     savedGroups(result.saved, true);
     const options = by('group-choice');
     options.replaceChildren(new Option('Choose a group', ''));

@@ -93,7 +93,16 @@ public sealed class OnboardingEndpointTests
         Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/cancel", "{}")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/refresh", "{}")).StatusCode);
         runtime.Groups[slot] = [new("123456789@g.us", "Example group", 3, null)];
+        runtime.Accounts[slot] = new(RuntimeState.Stopped, "fixture-identity");
+        runtime.ExistingStartingReads = 10000;
+        using HttpResponseMessage connecting = await PostAsync(client, account + "/groups/check", "{}");
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, connecting.StatusCode);
+        using JsonDocument connectingBody = JsonDocument.Parse(await connecting.Content.ReadAsStringAsync());
+        Assert.AreEqual("account-starting", connectingBody.RootElement.GetProperty("code").GetString());
+        Assert.AreEqual(1, runtime.ExistingStarts);
+        runtime.ExistingStartingReads = 0;
         using HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}");
+        Assert.AreEqual(1, runtime.ExistingStarts);
         string choices = await inventory.Content.ReadAsStringAsync();
         Assert.IsFalse(choices.Contains("@g.us", StringComparison.Ordinal));
         Assert.IsFalse(choices.Contains(slot, StringComparison.Ordinal));
