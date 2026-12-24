@@ -74,5 +74,5 @@ done < "$fixture/locks.sha256" | sha256sum --check --strict --status
 # execution; no managed identity or Azure data-plane call in either test.
 unset INTELLIMAN_DASHBOARD_FIXTURE_MODE INTELLIMAN_DASHBOARD_FIXTURE_NONCE INTELLIMAN_DASHBOARD_FIXTURE_IDENTITY INTELLIMAN_DASHBOARD_FIXTURE_ACCOUNT
 dll="$app/tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll"
-dotnet "$dll" --filter 'FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.FixtureScopeIsExplicitAndCannotNameExistingStorage|FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.FictionalSeedRowsAreValidWithoutAzure'
-echo "Exact hash-verified dashboard fixture source graph and 2 offline checks verified."
+dotnet "$dll" --filter 'FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.FixtureScopeIsExplicitAndCannotNameExistingStorage|FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.FictionalSeedRowsAreValidWithoutAzure|FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.MappedPauseRequiresBoundedJsonLengthWithoutAzure'
+echo "Exact hash-verified dashboard fixture source graph and 3 offline checks verified."

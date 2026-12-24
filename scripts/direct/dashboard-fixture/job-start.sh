@@ -26,7 +26,7 @@ fetch_exact() {
     test "$(git -C "$directory" rev-parse FETCH_HEAD^{tree})" = "$tree"
     git -C "$directory" checkout --quiet --detach "$revision"
 }
-fetch_exact "$work/app" intelliman c5c475beb12514dfb60b517b27ac13918603e81e b572f1f0da3206db8c966166c5a4d6b0ec97388b
+fetch_exact "$work/app" intelliman bd8734a3bf7c4b86c67367bb426a2930d9749986 7fdd07129a2046e0a50f7c70ea5fd9dd8fa94ea2
 # Framework tree is an independently read-back pinned public source commit.
 fetch_exact "$work/framework" Niobium 97a5384e5ebee254d0b79418cc7a8bad0aa54234 d88e992e1f1c9898330d5f7f718196e9b58668cb
 fetch_exact "$work/runner" intelliman "$runnerRev" "$runnerTree"

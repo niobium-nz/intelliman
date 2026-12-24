@@ -55,7 +55,7 @@ def check_compiled_job(model, fixture):
             and receipt["lockCount"]==len((fixture/"locks.sha256").read_text().splitlines())
             and receipt["packageCount"]+receipt["unusedEvaluationCandidates"]==receipt["evaluatedCandidateCount"],"Receipt counts differ.")
     require(receipt["sdk"]=="10.0.405" and receipt["frameworkCommit"]=="97a5384e5ebee254d0b79418cc7a8bad0aa54234"
-            and receipt["applicationCommit"]=="c5c475beb12514dfb60b517b27ac13918603e81e","Runner source refs differ.")
+            and receipt["applicationCommit"]=="bd8734a3bf7c4b86c67367bb426a2930d9749986" and receipt["applicationTree"]=="7fdd07129a2046e0a50f7c70ea5fd9dd8fa94ea2","Runner source refs differ.")
     job=resources[0]
     require(job["name"]=="[variables('fixture')]" and job["location"]=="westus2","Job identity or location differs.")
     require(variables["fixture"]=="[format('imdashfx-{0}', parameters('nonce'))]" and variables["storageName"]=="[format('imdashfx{0}', parameters('nonce'))]",

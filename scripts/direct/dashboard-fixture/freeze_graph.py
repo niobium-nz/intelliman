@@ -14,8 +14,8 @@ import shutil
 import subprocess
 from xml.etree import ElementTree
 
-APP_COMMIT="c5c475beb12514dfb60b517b27ac13918603e81e"
-APP_TREE="b572f1f0da3206db8c966166c5a4d6b0ec97388b"
+APP_COMMIT="bd8734a3bf7c4b86c67367bb426a2930d9749986"
+APP_TREE="7fdd07129a2046e0a50f7c70ea5fd9dd8fa94ea2"
 FRAMEWORK_COMMIT="97a5384e5ebee254d0b79418cc7a8bad0aa54234"
 FRAMEWORK_TREE="d88e992e1f1c9898330d5f7f718196e9b58668cb"
 OFFICIAL="https://api.nuget.org/v3/index.json"

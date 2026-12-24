@@ -190,6 +190,71 @@ public sealed class DashboardAzureFixtureTests
         return (prepared.Command,prepared.Plan);
     }
 
+    // The product admission parser deliberately requires a known 2..1024-byte
+    // JSON body. TestServer's JsonContent/PostAsJsonAsync has no Content-Length;
+    // frame exactly as the private console bridge does, without changing parser.
+    private static async Task<HttpStatusCode> PostBoundedPauseAsync(HttpClient client,object action,CancellationToken token=default)
+    {
+        byte[] payload=JsonSerializer.SerializeToUtf8Bytes(action,StateJson);
+        if(payload.Length is <2 or >1024)throw new InvalidOperationException("Fixture pause JSON exceeds its bound.");
+        using var body=new ByteArrayContent(payload);
+        body.Headers.ContentType=new MediaTypeHeaderValue("application/json");
+        body.Headers.ContentLength=payload.Length;
+        using var response=await client.PostAsync(AdmissionPath+"/pause",body,token);
+        return response.StatusCode;
+    }
+
+    // Fictional store, real mapped private endpoint. This test deliberately
+    // observes pause body framing without any Azure client or real scope.
+    private sealed class LocalPauseStore : IRecoveryGateControl
+    {
+        internal RecoveryGate Gate = new("TEST","fixture-sender",0,false){StoreETag="fictional-gate-0"};
+        internal Dictionary<Guid,RecoveryActionAudit> Audits=[];
+        internal int Mutations,Reads;
+        public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope,CancellationToken token)
+        { Reads++;return Task.FromResult<RecoveryGate?>(Gate); }
+        public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope,Guid actionId,CancellationToken token)
+        { Reads++;return Task.FromResult(Audits.GetValueOrDefault(actionId)); }
+        public Task<bool> TryApplyAsync(RecoveryGate expected,RecoveryGate replacement,RecoveryActionAudit audit,CancellationToken token)
+        {
+            if(expected!=Gate || !Audits.TryAdd(audit.Action.ActionId,audit))return Task.FromResult(false);
+            Gate=replacement with {StoreETag="fictional-gate-"+replacement.Version};Mutations++;
+            return Task.FromResult(true);
+        }
+        public Task<bool> TryGrantAsync(RecoveryGate expected,RecoveryGate replacement,RecoveryPermit permit,CancellationToken token)
+            =>throw new InvalidOperationException("No fixture dispatch permits.");
+    }
+
+    [TestMethod]
+    public async Task MappedPauseRequiresBoundedJsonLengthWithoutAzure()
+    {
+        var actor=new RecoveryActor(Guid.NewGuid(),Guid.NewGuid());
+        var scope=new RecoveryScope("TEST",RecoveryRole.Sender,"fixture-sender",[actor],[SourceKey(Source)]);
+        var store=new LocalPauseStore();string key=new('a',64);
+        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions {Args=[],EnvironmentName="Production"});
+        builder.WebHost.UseTestServer();builder.Configuration.Sources.Clear();
+        builder.Services.AddSingleton<IRecoveryGateControl>(store);
+        await using var app=builder.Build();
+        long? observedLength=null;
+        app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;observedLength=context.Request.ContentLength;return next(context);});
+        new RecoveryAdmissionEndpoint(key,scope,actor,new Clock()).Map(app);
+        await app.StartAsync();
+        using var client=app.GetTestClient();client.BaseAddress=new Uri("http://localhost");
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
+        client.DefaultRequestHeaders.Add("X-Intelliman-Operation","pause");
+        var id=Guid.NewGuid();var action=new {actionId=id.ToString("D"),reason="Fictional dashboard fixture pause"};
+        using var unknownLength=await client.PostAsJsonAsync(AdmissionPath+"/pause",action);
+        Assert.AreEqual(HttpStatusCode.BadRequest,unknownLength.StatusCode);
+        Assert.IsNull(observedLength);Assert.AreEqual(0,store.Reads);Assert.AreEqual(0,store.Mutations);
+        Assert.AreEqual(HttpStatusCode.OK,await PostBoundedPauseAsync(client,action));
+        Assert.AreEqual((long)JsonSerializer.SerializeToUtf8Bytes(action,StateJson).Length,observedLength);
+        Assert.AreEqual(HttpStatusCode.OK,await PostBoundedPauseAsync(client,action));
+        Assert.AreEqual(1,store.Mutations);Assert.IsTrue(store.Gate.Paused);Assert.AreEqual(1L,store.Gate.Version);
+        var audit=store.Audits.Single().Value;
+        Assert.AreEqual(id,audit.Action.ActionId);Assert.AreEqual(actor,audit.Action.Actor);
+        Assert.AreEqual(RecoveryActionKind.PauseAdmission,audit.Action.Kind);Assert.AreEqual(1L,audit.GateVersion);
+    }
+
     [TestMethod]
     public async Task RealAzurePrivateEndpointEvidenceAndBoundedAdmission()
     {
@@ -333,15 +398,15 @@ public sealed class DashboardAzureFixtureTests
         // One explicit pause of a fictional gate only; never resume or send.
         var actionId=Guid.NewGuid();var action=new {actionId=actionId.ToString("D"),reason="Fictional dashboard fixture pause"};
         int reads=factory.Calls;
-        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,await PostBoundedPauseAsync(client,action,token));
         Assert.AreEqual(reads,factory.Calls);
         client.DefaultRequestHeaders.Remove("X-Intelliman-Operation");client.DefaultRequestHeaders.Add("X-Intelliman-Operation","pause");
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new string('b',64));
-        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,await PostBoundedPauseAsync(client,action,token));
         Assert.AreEqual(reads,factory.Calls);
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
-        Assert.AreEqual(HttpStatusCode.OK,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,await PostBoundedPauseAsync(client,action,token));
+        Assert.AreEqual(HttpStatusCode.OK,await PostBoundedPauseAsync(client,action,token));
         var gate=await gateTable.GetEntityAsync<TableEntity>(gatePartition,"gate",cancellationToken:token);
         var persisted=JsonSerializer.Deserialize<RecoveryGate>(gate.Value.GetString("StateJson")!,StateJson)!;
         Assert.IsTrue(persisted.Paused);Assert.AreEqual(1L,persisted.Version);Assert.AreNotEqual(before.Value.ETag,gate.Value.ETag);
