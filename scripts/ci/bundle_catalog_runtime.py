@@ -7,7 +7,9 @@ SENDER_VERSION = DIRECT.parent / "poc" / "sender-version.cjs"
 MODULES = {"./guard.cjs": DIRECT / "guard.cjs", "../poc/sender-version.cjs": SENDER_VERSION,
            "./catalog-claim.cjs": DIRECT / "catalog-claim.cjs",
            "./catalog-worker.cjs": DIRECT / "catalog-worker.cjs",
+           "./catalog-target-history.cjs": DIRECT / "catalog-target-history.cjs",
            "./group-admin-catalog.cjs": DIRECT / "group-admin-catalog.cjs",
+           "./catalog-invitation.cjs": DIRECT / "catalog-invitation.cjs",
            "./catalog-worker-runtime.cjs": DIRECT / "catalog-worker-runtime.cjs",
            "./catalog-operator-runtime.cjs": DIRECT / "catalog-operator-runtime.cjs",
            "./catalog-pause-observer.cjs": DIRECT / "catalog-pause-observer.cjs"}

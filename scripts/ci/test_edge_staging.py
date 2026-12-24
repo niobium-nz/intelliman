@@ -148,6 +148,23 @@ class EdgeStagingTests(unittest.TestCase):
         for value in ("DIRECT_", "north", "south", "west", "SourceId"):
             self.assertFalse(any(value in arg for arg in arguments))
 
+    def test_reader_history_requires_normal_durable_test_reader_and_cannot_bypass_challenge(self):
+        root = self.settings["Intelliman"]
+        root["Watchers"] = {"WhatsApp": {"Sources": {"inbox": {"GroupId": "12345@g.us"}}}}
+        root["Relay"] = {"HistoryRecovery": {"WhatsAppEnabled": True}}
+        self.refused_routes("reader")
+        root["Relay"]["PublicationOutbox"] = {"Enabled": True}
+        self.run.reset_mock()
+        commands = self.stage("TEST", "reader")
+        self.assertIn("test/queues.yaml:/opt/components/queues.yaml:ro", next(c for c in commands if "-dapr " in c))
+        self.refused_routes("reader-trial")
+        self.refused_routes("pages")
+        root["Relay"]["HistoryRecovery"]["TargetEnabled"] = True
+        self.refused_routes("reader")
+        root["Relay"]["HistoryRecovery"]["TargetEnabled"] = False
+        root["Relay"]["HistoryRecovery"]["WhatsAppEnabled"] = "true"
+        self.refused_routes("reader")
+
     def test_test_reader_trial_uses_pinned_private_scope_and_leaves_all_workloads_stopped(self):
         import time
         trial_id = "c" * 25

@@ -213,7 +213,7 @@ def route_destinations(route, sender_account=None, *, preprocessing=False):
     return result
 
 
-def source_features(root, pod, pages, trial):
+def source_features(root, pod, pages, trial, reader, reader_trial):
     """Read the same canonical Relay switches consumed by the Server, not another alias list."""
     relay = root.get("relay", {})
     if not isinstance(relay, dict):
@@ -224,6 +224,12 @@ def source_features(root, pod, pages, trial):
         if not isinstance(section, dict) or type(section.get("enabled", False)) is not bool:
             raise ValueError("Source feature Enabled must be a JSON boolean.")
         features[name] = section.get("enabled", False)
+    whatsapp_history = relay.get("historyrecovery", {}).get("whatsappenabled", False)
+    if type(whatsapp_history) is not bool:
+        raise ValueError("WhatsApp history recovery must be a JSON boolean.")
+    features["whatsapphistory"] = whatsapp_history
+    if relay.get("historyrecovery", {}).get("targetenabled", False) is not False:
+        raise ValueError("Sender target history is not an Edge capability.")
     if any(features.values()) and pod != "intelliman-edge-test":
         raise ValueError("The durable source candidate is TEST only; the PROD release remains Direct.")
     if any(features.values()) and relay.get("enabled", True) is not True:
@@ -232,6 +238,8 @@ def source_features(root, pod, pages, trial):
         raise ValueError("Preprocessing requires the durable publication outbox.")
     if features["historyrecovery"] and (not features["publicationoutbox"] or not pages or trial):
         raise ValueError("Explicit history recovery requires a normal durable Page source.")
+    if features["whatsapphistory"] and (not features["publicationoutbox"] or not reader or reader_trial):
+        raise ValueError("WhatsApp history requires the normal durable TEST reader, not the bounded rehearsal.")
     return features
 
 
@@ -250,7 +258,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         configured = root.get("routingrevision", root.get("configurationversion"))
         if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
             raise ValueError("Incorrect route version.")
-        features = source_features(root, pod, pages, trial)
+        features = source_features(root, pod, pages, trial, reader, reader_trial)
         preprocessing = features["preprocesssource"]
         allowed = set(aliases)
         page_credential = None

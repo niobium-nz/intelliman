@@ -323,6 +323,58 @@ public sealed class SessionNoticeHostedTests
         StringAssert.Contains(mail.Calls[0].Subject,"needs authentication");
         StringAssert.Contains(mail.Calls[1].Subject,"recovered");
     }
+#if INTELLIMAN_WAHA_HISTORY
+    private sealed class ReaderEvidenceSession : IWahaSession,IWahaReaderSessionEvidence
+    {
+        internal WahaReaderSessionObservation Result = new(WahaSessionState.ScanQrCode,true);
+        internal int Reads;
+        public Task<WahaReaderSessionObservation> ObserveAccountAsync(string expectedFingerprint,CancellationToken token=default)
+        {
+            Assert.IsTrue(expectedFingerprint == new string('e',64));
+            Reads++;
+            return Task.FromResult(Result);
+        }
+        public Task VerifyRuntimeAsync(CancellationToken token=default)=>throw new AssertFailedException("typed metadata only");
+        public Task<WahaSessionState> GetStatusAsync(CancellationToken token=default)=>throw new AssertFailedException("typed metadata only");
+        public Task<byte[]> GetQrPngAsync(CancellationToken token=default)=>throw new AssertFailedException("no QR");
+        public Task CreateStoppedAsync(CancellationToken token=default)=>throw new AssertFailedException("no creation");
+        public Task StartAsync(CancellationToken token=default)=>throw new AssertFailedException("no start");
+        public Task StopAsync(CancellationToken token=default)=>throw new AssertFailedException("no stop");
+    }
+
+    [TestMethod]
+    public async Task ReaderUsesOnlyExactExistingFingerprintAndNeverInfersReauthWithoutEvidence()
+    {
+        var clock = new Clock();
+        var client = new ReaderEvidenceSession();
+        var settings = new SessionNoticeSettings(Reader,"","",null,[],new string('e',64));
+        var observer = new GuardedSessionObserver(client,settings,clock);
+        var needs = await observer.ObserveAsync(default);
+        Assert.IsTrue(needs!.OwningIdentityVerified);
+        Assert.AreEqual(RecoveryObservedSession.AuthenticationNeeded,needs.State);
+        var initial = new SessionMonitor("TEST",RecoveryRole.Reader,Reader.AccountAlias,0,0,false,
+            RecoveryObservedSession.Unavailable,null);
+        var (incident,opened) = SessionNotifications.Observe(Reader,initial,needs,null,clock.Now);
+        Assert.AreEqual(SessionNoticeKind.AuthenticationNeeded,opened.Single().Kind);
+        clock.Now=clock.Now.AddMinutes(1);
+        client.Result = new(WahaSessionState.Working,false);
+        var missing=await observer.ObserveAsync(default);
+        Assert.IsFalse(missing!.OwningIdentityVerified);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,missing.State);
+        var (unchanged,none)=SessionNotifications.Observe(Reader,incident,missing,null,clock.Now);
+        Assert.HasCount(0,none);
+        clock.Now=clock.Now.AddMinutes(1);
+        client.Result = new(WahaSessionState.Working,true);
+        var recovered = await observer.ObserveAsync(default);
+        Assert.IsTrue(recovered!.OwningIdentityVerified);
+        var (_,closed)=SessionNotifications.Observe(Reader,unchanged,recovered,null,clock.Now);
+        Assert.AreEqual(SessionNoticeKind.AuthenticationRecovered,closed.Single().Kind);
+        var unauthenticated = new GuardedSessionObserver(client,settings with { ReaderAccountFingerprint=null },clock);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,(await unauthenticated.ObserveAsync(default))!.State);
+        Assert.AreEqual(3,client.Reads);
+    }
+#endif
+
     [TestMethod]
     public async Task GuardedObserverNeverInfersAuthenticationExpiryFromUnavailableOrStoppedRuntime()
     {
