@@ -45,3 +45,39 @@ read their contents, remove a marker, launch WAHA, or run any account. Use only
 the exact isolated previously stopped TEST smoke app with its original apps
 stopped, then verify it returns to zero. This is independent of the installed
 stopped PROD operator and does not delay manual setup.
+
+## Reproduced named stop on 24 December 2026 UTC
+
+[Live isolated TEST run 51594572694](https://github.com/niobium-nz/intelliman/actions/runs/51594572694)
+exported the exact saved account and group alias without a QR or send. The application
+Pause returned HTTP 200 Pausing after 12,123 ms. It read Linked then unavailable;
+no application Stopped result was obtained within 164,123 ms. No second stop was
+submitted. The provider classified the following monotonic times, relative to its startup:
+
+| Phase | Milliseconds |
+| --- | ---: |
+| Manager stop enter | 67,076 |
+| Credential save enter | 67,078 |
+| Credential save return | 124,842 |
+| Manager stop finished marker | 125,252 |
+
+The credential-save phase consumed **57,764 ms**, longer than the manager's 30-second
+execution timeout. The manager finished marker followed the save by 410 ms; the marker
+does not itself prove a read of stopped session state. The [local multifile auth store](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/useMultiFileAuthState.ts)
+uses a per-file lock and atomic credential-file write. This identifies the delayed
+stage; it does not attribute the duration uniquely to the filesystem, scheduling or
+lock contention. The [manager](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/manager.core.ts#L441-L460)
+deletes the runtime entry after logging completion; its [named status](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/manager.core.ts#L585-L607)
+then reads the offline metadata. The Server's 12-second provider read budget can also
+hide this result. The isolated app returned to zero replicas and the original apps
+passed the unchanged snapshot guard. No production, message, or pairing operation.
+
+Next bounded no-send TEST revision submits one named pause. If ordinary operator
+readback is inconclusive, it performs one exact selected-slot provider GET with
+110-second total budget using the existing loopback runtime, validates pinned version,
+no history store/hooks and exact slot, and prints only state and duration. It does
+not restart, retry the stop, read messages or expose auth data. If it proves
+individual Stopped, the existing independently selected cold sender checks the same
+stored account reaches Working with no QR. That proves the provider lifecycle
+before whole-host shutdown, **not** that the current short-budget UI reconciled it.
+The application status/UX fix must be separately tested and promoted before #173 closes.
