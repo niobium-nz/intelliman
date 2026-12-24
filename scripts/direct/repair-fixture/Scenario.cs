@@ -70,17 +70,50 @@ internal sealed class Scenario(FixtureStorage store, Manifest manifest, ServiceB
         Require(state.StoreETag is { Length:>0 }&&state.StoreETag!="*");
         return state;
     }
-    private async Task Publish(DispatchPostCommand command,CancellationToken token)
+    private sealed class KnownBeforePublishException : Exception { }
+    private async Task Publish(DispatchPostCommand command,CancellationToken token,bool demonstrateRestart=false)
     {
         Require(Owns(command)&&command.Post.Media.Count==0);
-        var outbox=new PublicationOutbox(store.Publications(),store.Payloads(),
-            (_,_)=>throw new InvalidOperationException("Fixture media denied."),publisher.PublishAsync,Clock);
+        Task VerifyNoMedia(MediaReference _,CancellationToken __)=>throw new InvalidOperationException("Fixture media denied.");
+        var retry=new PublicationRetryPolicy(5,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(5));
+        PublicationOutbox Build(Func<DispatchPostCommand,CancellationToken,Task> publish)=>new(
+            store.Publications(),store.Payloads(),VerifyNoMedia,publish,Clock,retry);
+        var outbox=Build(publisher.PublishAsync);
         var intent=await outbox.CaptureAsync(command,token);
         var payload=await store.Payloads().ReadAsync(intent.PayloadSha256,intent.PayloadLength,token);
         Require(payload.AsSpan().SequenceEqual(Bytes(command))&&Hash(payload)==intent.PayloadSha256);
+        if(demonstrateRestart)
+        {
+            // Inject exactly one known failure before calling Dapr. Actual Table
+            // and immutable Blob are persisted. No fake broker acknowledgment.
+            int injected=0;
+            var failing=Build((_,_)=>{injected++;throw new KnownBeforePublishException();});
+            try
+            {
+                _=await failing.TryPublishAsync(intent.Source,intent.Post,TimeSpan.FromSeconds(15),token,Owns);
+                throw new InvalidOperationException("Fixture expected known pre-publish failure.");
+            }
+            catch(KnownBeforePublishException){Require(injected==1);}
+            var pending=await store.Publications().ReadAsync(intent.Source,intent.Post,token)
+                ??throw new InvalidOperationException("Fixture pending publication missing.");
+            var i=pending.Intent;
+            Require(i.State==PublicationIntent.Publishing&&i.Attempts==1&&i.CapturedAt==intent.CapturedAt&&i.JobId==intent.JobId
+                &&i.PayloadSha256==intent.PayloadSha256&&i.PayloadLength==intent.PayloadLength&&i.ClaimExpiresAt!=null);
+            Require((await receiver.PeekMessagesAsync(1,0,token)).Count==0); // fixture queue only
+            var due=i.ClaimExpiresAt!.Value>i.NextAttemptAt?i.ClaimExpiresAt.Value:i.NextAttemptAt;
+            var wait=due-Clock.GetUtcNow();
+            Require(wait<=TimeSpan.FromSeconds(16));
+            if(wait>TimeSpan.Zero)await Task.Delay(wait+TimeSpan.FromMilliseconds(250),token);
+            // New instances reopen the exact same source singleton and bytes.
+            outbox=Build(publisher.PublishAsync);
+            Require(await outbox.CaptureAsync(command,token)==i);
+            var readback=await store.Publications().ReadAsync(intent.Source,intent.Post,token);
+            Require(readback==pending&&(await store.Payloads().ReadAsync(i.PayloadSha256,i.PayloadLength,token)).AsSpan().SequenceEqual(payload));
+            Console.WriteLine("PASS phase B: actual pending Table/immutable Blob reopened after simulated proven pre-Dapr failure; no broker send before restart.");
+        }
         Require(await outbox.TryPublishAsync(intent.Source,intent.Post,TimeSpan.FromMinutes(2),token,Owns));
         var saved=await store.Publications().ReadAsync(intent.Source,intent.Post,token);
-        Require(saved?.Intent.State==PublicationIntent.Acknowledged&&saved.Intent.JobId==command.JobId&&saved.ETag!="*");
+        Require(saved?.Intent.State==PublicationIntent.Acknowledged&&saved.Intent.JobId==command.JobId&&saved.ETag!="*"&&saved.Intent.Attempts==(demonstrateRestart?2:1));
     }
     private async Task<ServiceBusReceivedMessage> Receive(DispatchPostCommand command,int expected,CancellationToken token)
     {
@@ -97,7 +130,7 @@ internal sealed class Scenario(FixtureStorage store, Manifest manifest, ServiceB
         // Actual immutable Blob payload + conditional Table publication handoff,
         // actual native transient broker delivery. Provider result is scripted.
         var transient=NewCommand("transient");
-        await Publish(transient,token);
+        await Publish(transient,token,demonstrateRestart:true);
         var msg=await Receive(transient,1,token);
         var failed=await Coordinator().RunAsync(transient,token);
         Require(!failed.AllProviderAccepted&&Count(transient)==1&&(await State(transient,token)).Attempts==1);
