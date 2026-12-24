@@ -155,7 +155,7 @@ def stop(scope):
 
 
 JSON_TYPES=('application/json; charset=utf-8','application/json')
-LINK_STATES={'Linked','Starting','Stopped','ScanQrCode','Failed','Missing','AccountChanged'}
+LINK_STATES={'Linked','Starting','Stopped','ScanQrCode','Failed','Missing','AccountChanged','Pausing','PauseUnconfirmed'}
 
 
 def pause_stage_receipts(data):
@@ -262,7 +262,7 @@ def selected_binding(subscription,key,account,alias,trace=False):
                     if state=='Stopped':
                         print('PASS - same selected saved TEST catalog account paused before host shutdown.',flush=True)
                         return selected
-                    require(state in ('Pausing','Linked','Starting','Unavailable'),'Saved TEST account changed during pause readback; no QR or second stop.')
+                    require(state in ('Pausing','PauseUnconfirmed','Linked','Starting','Unavailable'),'Saved TEST account changed during pause readback; no QR or second stop.')
                     if time.monotonic()>=pause_deadline:break
                     time.sleep(5)
                     try:
@@ -270,6 +270,15 @@ def selected_binding(subscription,key,account,alias,trace=False):
                     except (OSError,TimeoutError):
                         print('TEST selected status transport unavailable during bounded readback.',flush=True)
                         state='Unavailable'
+                if trace:
+                    # A stopped session is no longer in the provider's fast runtime
+                    # map. Its offline metadata read may outlast the Server's 12s
+                    # budget. Read the exact same named slot once, with a long
+                    # bounded provider GET, before the host is shut down.
+                    direct=provider_pause_status(subscription,selected['slot'])
+                    if direct=='STOPPED':
+                        print('PASS - exact named TEST provider directly reported Stopped before host shutdown; operator status unconfirmed.',flush=True)
+                        return selected
                 raise RuntimeError('Selected saved TEST account did not pause in the bounded window; no second stop submitted.')
             code=start_code(media,body)
             print(f'TEST selected metadata export HTTP {status}, code {code}.',flush=True)
@@ -310,6 +319,25 @@ def exec_capture(subscription,container,command,parse,seconds=44):
             child.terminate()
             try: child.wait(timeout=5)
             except subprocess.TimeoutExpired: child.kill(); child.wait()
+
+
+def provider_pause_status(subscription,slot):
+    require(re.fullmatch(r'im-[a-f0-9]{32}',slot),'Expected exact saved TEST slot.')
+    source=(Path(__file__).resolve().parents[1]/'direct'/'catalog-pause-status-readback.cjs').read_text()
+    source+="\nmodule.exports.readback(process.argv[2],process.env.WAHA_API_KEY).then(result=>console.log('IM-PAUSE-READBACK '+JSON.stringify(result))).catch(()=>console.log('IM-PAUSE-READBACK unavailable'));\n"
+    encoded=base64.b64encode(source.encode()).decode()
+    def parse(data):
+        match=re.search(rb'IM-PAUSE-READBACK (\{[^\r\n]{1,120}\})',data)
+        if not match:return None
+        value=json.loads(match[1])
+        require(set(value)=={'state','elapsedMs'} and value['state'] in ('WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE','Unavailable')
+            and type(value['elapsedMs']) is int and 0<=value['elapsedMs']<=120000,'Unexpected TEST pause readback.')
+        return value
+    receipt=exec_capture(subscription,'onboarding-waha',
+        f"node -e eval(Buffer.from(process.argv[1],String.fromCharCode(98,97,115,101,54,52)).toString()) {encoded} {slot}",
+        parse,seconds=125)
+    print('TEST selected provider bounded read:',json.dumps(receipt or {'state':'Unavailable'},separators=(',',':')),flush=True)
+    return receipt['state'] if receipt else 'Unavailable'
 
 
 def probe(subscription):

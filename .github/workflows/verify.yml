@@ -37,7 +37,7 @@ jobs:
       - name: Check the guarded TEST WhatsApp capture without an account
         run: node --test scripts/direct/edge/test-reader-trial-gate.cjs scripts/poc/test-whatsapp-reader.cjs
       - name: Check the Direct sender supervisor without a live account
-        run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
+        run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-pause-status-readback.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
       - name: Check the isolated legacy catalog-only TEST guard
         run: bash scripts/ci/verify_legacy_catalog_guard.sh
       - name: Exercise private onboarding UI in Chrome with a loopback fixture

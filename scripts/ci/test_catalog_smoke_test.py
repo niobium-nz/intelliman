@@ -211,6 +211,24 @@ class CatalogSmokeTest(unittest.TestCase):
             self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group',trace=True),BINDING)
             trace.assert_called_once_with(SUB)
 
+    def test_extended_named_provider_readback_is_separate_from_operator_status(self):
+        for direct in ('STOPPED','WORKING','Unavailable'):
+            with self.subTest(direct=direct),patch.object(smoke.proxy,'Console') as ctor,patch.object(smoke.time,'sleep'),patch.object(smoke,'catalog_pause_trace'),patch.object(smoke,'provider_pause_status',return_value=direct) as read:
+                c=ctor.return_value
+                c.request.side_effect=[
+                    (200,'application/json',b'[{"alias":"test-group"}]'),
+                    (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                    (200,'application/json',json.dumps(BINDING).encode()),
+                    (200,'application/json',b'{"alias":"test-account","status":"Pausing"}'),
+                    *([(503,'application/json',b'{}')]*24)]
+                if direct=='STOPPED':
+                    self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group',trace=True),BINDING)
+                else:
+                    with self.assertRaisesRegex(RuntimeError,'no second stop'):
+                        smoke.selected_binding(SUB,'fictional','test-account','test-group',trace=True)
+                read.assert_called_once_with(SUB,BINDING['slot'])
+                self.assertEqual(sum(x.args[0]['path'].endswith('/pause') for x in c.request.call_args_list),1)
+
     def test_recovery_template_only_known_inert_supervisor(self):
         repair='IM-CATALOG-REPAIR; module.exports.repairPid1();'
         template={'scale':{'minReplicas':1,'maxReplicas':1,'rules':[]},
