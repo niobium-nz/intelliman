@@ -33,7 +33,7 @@ public sealed class ReplayOperatorEndpointTests
     private sealed class Clock:TimeProvider{public override DateTimeOffset GetUtcNow()=>Now;}
 
     private sealed class Fixture:IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore,IReplayAuditStore,
-        IReplayAdmissionGate,IDispatchBindingResolver,IDurableDispatchTransport,IDispatchAdmissionGate
+        IReplayAdmissionGate,IDispatchBindingResolver,IDurableDispatchTransport,IDispatchAdmissionGate,ITargetHistory
     {
         internal readonly DispatchPostCommand Command;
         internal readonly StoredPublicationIntent Publication;
@@ -43,7 +43,7 @@ public sealed class ReplayOperatorEndpointTests
         internal readonly Dictionary<Guid,RecoveryActionAudit> Audits=[];
         internal RecoveryGate Gate=new("TEST","sender",0,false){StoreETag="gate"};
         internal int Sends;
-        public Fixture()
+        public Fixture(bool pending=false)
         {
             Command=DispatchPostCommand.Create("route","revision",new(new(SourceKind.WhatsApp,"source"),"fictional-provider-post",Now,Now,"fixture content",[]),[new("one","sender")]);
             Payload=JsonSerializer.SerializeToUtf8Bytes(Command,JsonSerializerOptions.Web);
@@ -51,7 +51,7 @@ public sealed class ReplayOperatorEndpointTests
             Publication=new(PublicationIntentTransitions.Acknowledge(PublicationIntentTransitions.Claim(intent,Now,TimeSpan.FromMinutes(1))!,Now),"publication-etag");
             Plan=TargetDeliveryLedger.FreezePlan(Command,"sender",[new string('b',64)]);
             var claim=TargetDeliveryLedger.Admit(TargetDeliveryLedger.Initial(Plan.Targets[0]),Now,"original").State;
-            Original=TargetDeliveryLedger.Acknowledge(claim,claim.Version,"original",Now,new string('e',64)) with {StoreETag="original-etag"};
+            Original=(pending?TargetDeliveryLedger.Initial(Plan.Targets[0]):TargetDeliveryLedger.Acknowledge(claim,claim.Version,"original",Now,new string('e',64))) with {StoreETag="original-etag"};
         }
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             =>Task.FromResult<StoredPublicationIntent?>(source==Publication.Intent.Source&&post==Publication.Intent.Post?Publication:null);
@@ -73,7 +73,8 @@ public sealed class ReplayOperatorEndpointTests
             TargetDeliveryState original,ReplayExecutionState replay,string claimId,CancellationToken token)
             =>Task.FromResult<ReplayAdmissionPermit?>(new(replay.ReplayId,replay.JobId,replay.TargetKey,replay.Version,replay.StoreETag!,claimId,Now.AddSeconds(20)));
         public Task<DispatchAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,FrozenDispatchPlan plan,
-            TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)=>throw new AssertFailedException("No original claim");
+            TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)=>Gate.Paused?Task.FromResult<DispatchAdmissionPermit?>(null):throw new AssertFailedException("No original claim");
+        public Task<TargetHistoryEvidence> ReadAsync(TargetHistoryRequest request,CancellationToken token)=>throw new AssertFailedException("No provider history");
         public Task<VerifiedDispatchRoute> ResolveAsync(DispatchPostCommand command,CancellationToken token)
             =>Task.FromResult(new VerifiedDispatchRoute("revision","route",command.Post.Source,[new("sender","one",new string('b',64),true)]));
         public Task<DispatchSubmissionResult> SubmitAsync(DispatchSubmissionRequest request,CancellationToken token)
@@ -168,6 +169,16 @@ public sealed class ReplayOperatorEndpointTests
         object approved=new {replayId=id,reason,sourceKey,jobId,targetKey,expectedEvidenceSha256=preview.EvidenceSha256,confirm=true};
         Assert.AreEqual(HttpStatusCode.Created,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/admit",approved)).StatusCode);
         Assert.AreEqual(1,wire.Inserts);Assert.HasCount(1,f.Audits);Assert.AreEqual(0,f.Sends);
+        var audit=f.Audits[id];Assert.AreEqual(Actor,audit.Action.Actor);Assert.AreEqual(RecoveryActionKind.RequestReplay,audit.Action.Kind);
+        Assert.AreEqual(id,audit.NewReplayRequestId);Assert.AreEqual(jobId,audit.OriginalJobId);Assert.AreEqual(targetKey,audit.Action.TargetKey);
+        Assert.AreEqual(f.Plan.PlanSha256,audit.FrozenPlanDigest);Assert.AreEqual(preview.EvidenceSha256,audit.Action.ReplayEvidenceSha256);
+        Assert.AreEqual(HttpStatusCode.Created,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/admit",approved)).StatusCode);
+        Assert.AreEqual(1,wire.Inserts);Assert.HasCount(1,f.Audits);Assert.AreEqual(0,f.Sends);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new string('b',64));
+        Assert.AreEqual(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id})).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=true})).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Key);
+        Assert.AreEqual(0,wire.Updates);Assert.AreEqual(0,f.Sends);
         var status=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(ReplayExecutionPhase.Ready,status!.State);
         Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=false})).StatusCode);
@@ -178,5 +189,51 @@ public sealed class ReplayOperatorEndpointTests
         var replay=await store.ReadAsync(Scope,id,default);
         Assert.AreEqual(f.Original.Target.TargetKey,replay!.TargetKey);Assert.AreEqual(1,replay.Receipts.Length);
         Assert.AreEqual(1,f.Original.Receipts.Length);Assert.AreEqual(2,wire.Updates);
+    }
+
+    [TestMethod]
+    public async Task MappedSameJobResumeKeepsPauseAndExactIdempotentAuditWithoutProvider()
+    {
+        var f=new Fixture(pending:true);f.Gate=f.Gate with {Paused=true};using var wire=new Wire(f);
+        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock());
+        var coordinator=new DurableDispatchCoordinator(f,f,f,f,f,f,new Clock(),f);
+        var resume=new OperatorJobResume(originals,f,coordinator,new Clock());
+        var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key
+        });
+        builder.Services.AddSingleton(Scope);builder.Services.AddSingleton<IDispatchAdmissionGate>(f);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.IsTrue(RecoveryReplayEndpoint.Register(builder,profile,true));builder.Services.AddSingleton(resume);
+        await using var app=builder.Build();
+        app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});
+        app.Services.GetRequiredService<RecoveryReplayEndpoint>().Map(app);await app.StartAsync();
+        using var client=app.GetTestClient();client.BaseAddress=new Uri("http://localhost");
+        client.DefaultRequestHeaders.Add("X-Intelliman-Operation","recovery");
+        const string path="/operator/recovery/resume-job";
+        var input=new {actionId=Guid.NewGuid(),reason="fictional resume",sourceKey="1-source",jobId=f.Command.JobId,targetKey=f.Original.Target.TargetKey,confirm=true};
+        Assert.AreEqual(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync(path,input)).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Key);
+        Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(path,input with {confirm=false})).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(path,input with {sourceKey="1-foreign"})).StatusCode);
+        Assert.AreEqual(0,wire.Queries);Assert.IsEmpty(f.Audits);
+        client.DefaultRequestHeaders.Remove("X-Intelliman-Operation");client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dashboard");
+        Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(path,input)).StatusCode);Assert.AreEqual(0,wire.Queries);
+        client.DefaultRequestHeaders.Remove("X-Intelliman-Operation");client.DefaultRequestHeaders.Add("X-Intelliman-Operation","recovery");
+        for(int i=0;i<2;i++)
+        {
+            using var response=await client.PostAsJsonAsync(path,input);Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
+            Assert.AreEqual(new DurableDispatchTargetResult(input.targetKey,DurableDispatchOutcome.Retryable,0),await response.Content.ReadFromJsonAsync<DurableDispatchTargetResult>());
+        }
+        Assert.AreEqual(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(path,input with {reason="Changed reason"})).StatusCode);
+        Assert.HasCount(1,f.Audits);var audit=f.Audits[input.actionId];
+        Assert.AreEqual(Actor,audit.Action.Actor);Assert.AreEqual(RecoveryActionKind.ResumeJob,audit.Action.Kind);
+        Assert.AreEqual(input.jobId,audit.OriginalJobId);Assert.AreEqual(input.targetKey,audit.Action.TargetKey);
+        Assert.AreEqual(f.Plan.PlanSha256,audit.FrozenPlanDigest);Assert.IsNull(audit.NewReplayRequestId);
+        Assert.IsTrue(f.Gate.Paused);Assert.AreEqual(1L,f.Gate.Version);Assert.AreEqual(1L,audit.GateVersion);
+        Assert.AreEqual("original-etag",f.Original.StoreETag);Assert.AreEqual(TargetState.Ready,f.Original.State);
+        Assert.AreEqual(0,f.Sends);Assert.AreEqual(0,wire.Inserts);Assert.AreEqual(0,wire.Updates);
     }
 }
