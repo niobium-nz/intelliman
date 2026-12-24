@@ -9,6 +9,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Server.Direct;
 using Niobium.Messaging.Dapr;
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -44,6 +45,19 @@ internal static class Program
         using var doc=JsonDocument.Parse(Convert.FromBase64String(part));
         Need(doc.RootElement.GetProperty("tid").GetGuid()==m.TenantId&&doc.RootElement.GetProperty("oid").GetGuid()==identity.PrincipalId);
         return cred;
+    }
+    // One actual Dapr invocation per fictional job in this one-shot trial. The
+    // ordinary product outbox may later choose a bounded retry; this fixture
+    // refuses that second transport call if the first outcome became ambiguous.
+    private sealed class OncePublisher(Manifest m,Func<DispatchPostCommand,CancellationToken,Task> inner)
+    {
+        private readonly ConcurrentDictionary<string,byte> attempts=new();
+        public int Count=>attempts.Count;
+        public Task PublishAsync(DispatchPostCommand command,CancellationToken token)
+        {
+            Need(Owns(m,command)&&attempts.TryAdd(command.JobId,0));
+            return inner(command,token);
+        }
     }
     private sealed class KnownBeforePublish : Exception {}
     private static PublicationOutbox Outbox(FixtureStorage storage,Func<DispatchPostCommand,CancellationToken,Task> publish)
@@ -158,8 +172,9 @@ scopes:
             HostApplicationBuilder b=Host.CreateApplicationBuilder();
             b.Services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(Component,m.Name),Port);
             b.Services.AddSingleton(TimeProvider.System);
+            b.Services.AddSingleton(sp=>new OncePublisher(m,sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync));
             b.Services.AddScoped(sp=>new PublicationRecovery(storage.Scanner(),
-                Outbox(storage,sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync),c=>Owns(m,c)));
+                Outbox(storage,sp.GetRequiredService<OncePublisher>().PublishAsync),c=>Owns(m,c)));
             b.Services.AddHostedService<PublicationRecoveryHostedService>();
             using var host=b.Build();
             await host.StartAsync(t);
@@ -185,7 +200,7 @@ scopes:
                 _=Decode(m,msg.Body.ToMemory());
                 await receiver.CompleteMessageAsync(msg,t);
             }
-            Need((await receiver.PeekMessagesAsync(1,0,t)).Count==0);
+            Need((await receiver.PeekMessagesAsync(1,0,t)).Count==0&&host.Services.GetRequiredService<OncePublisher>().Count==2);
             Console.WriteLine("PASS fixture queue drained exactly two original synthetic messages; no provider action; await ACA scale-down.");
             // Stay alive for the actual scaler's cooldown, not a fabricated shutdown
             // receipt. Management observes the real one->zero transition.
@@ -229,6 +244,10 @@ scopes:
         var command=Command(m,"startup");
         byte[] envelope=JsonSerializer.SerializeToUtf8Bytes(new{source=m.Name,topic=m.Name,pubsubname=Component,type="com.dapr.event.sent",specversion="1.0",data=command},Json);
         Need(Decode(m,envelope).JobId==command.JobId);
+        int calls=0;var once=new OncePublisher(m,(_,_)=>{calls++;return Task.CompletedTask;});
+        once.PublishAsync(command,CancellationToken.None).GetAwaiter().GetResult();
+        bool duplicate=false;try{once.PublishAsync(command,CancellationToken.None).GetAwaiter().GetResult();}catch(InvalidOperationException){duplicate=true;}
+        Need(duplicate&&calls==1&&once.Count==1);
         Console.WriteLine("PASS offline exact nonce manifest, scoped Table mapping, UTC interval, fictional queue decode; no token/network.");
     }
     public static async Task<int> Main(string[] args)
