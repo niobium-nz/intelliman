@@ -10,7 +10,12 @@ now=$(date -u +%s)
 if [[ "$mode" == --seed ]]; then
  (( now >= window_epoch - 2700 && now <= window_epoch - 300 ))
 else
- (( now >= window_epoch && now <= window_epoch + 180 ))
+ if (( now < window_epoch )); then
+  (( now >= window_epoch - 2700 ))
+  printf '%s\n' 'Fixture initialization is inert before selected UTC window; no SDK/Dapr/token or data operation.'
+  exec sleep 600
+ fi
+ (( now <= window_epoch + 180 ))
 fi
 umask 077
 manifest="${1:?manifest missing}"
