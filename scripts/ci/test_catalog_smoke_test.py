@@ -1,5 +1,7 @@
 from pathlib import Path
+from contextlib import nullcontext
 import json
+import hashlib
 import os
 import unittest
 from unittest.mock import patch
@@ -123,6 +125,36 @@ class CatalogSmokeTest(unittest.TestCase):
             export.assert_not_called();deploy.assert_not_called()
             with self.assertRaisesRegex(RuntimeError,'revision changed'):
                 smoke.resume_selected(SCOPE,SUB,IMAGE,'test-account','test-group','other',('old','old'))
+
+    def test_diagnostic_template_changes_checked_supervisor_only(self):
+        old='fictional old public code'; new='IM-CATALOG-FAULT stage=fixture'
+        template={'revisionSuffix':None,'scale':{'minReplicas':1,'maxReplicas':1,'rules':[]},
+            'volumes':[{'storageName':'fictional'}],
+            'containers':[{'name':'dispatcher','image':IMAGE,'env':[{'name':'alias','secretRef':'dest'}],
+                           'imageType':'ContainerImage'},
+                          {'name':'supervisor','command':['/usr/local/bin/node'],'args':['--eval',old],
+                           'env':[{'name':'slot','secretRef':'catalog-slot'}],'imageType':'ContainerImage'}]}
+        with patch.object(smoke,'PRE_DIAGNOSTIC_BUNDLE',hashlib.sha256(old.encode()).hexdigest()):
+            changed=smoke.diagnostic_template(template,new)
+            self.assertEqual(changed['containers'][1]['args'],['--eval',new])
+            self.assertEqual(changed['containers'][1]['env'],template['containers'][1]['env'])
+            self.assertEqual(changed['containers'][0]['env'],template['containers'][0]['env'])
+            self.assertEqual(changed['scale'],template['scale'])
+            self.assertEqual(changed['volumes'],template['volumes'])
+            self.assertEqual(template['containers'][1]['args'],['--eval',old])
+            template['containers'][1]['args'][1]='unrecognized'
+            with self.assertRaises(RuntimeError):smoke.diagnostic_template(template,new)
+
+    def test_diagnostic_only_fixed_fault_lines_are_reported(self):
+        lines=[json.dumps({'Log':x}) for x in [
+            'IM-CATALOG-FAULT stage=claim-acquire code=EEXIST','IM-CATALOG-FAULT stage=vendor-list code=ERR_ASSERTION',
+            'IM-CATALOG-FAULT stage=secret-value code=EEXIST','IM-CATALOG-FAULT stage=claim-acquire code=secret-value',
+            'IM-CATALOG-FAULT stage=claim-acquire code=EEXIST payload','private unrecognized log']]
+        self.assertEqual(smoke.fault_lines('\n'.join(lines)),[('claim-acquire','EEXIST'),('vendor-list','ERR_ASSERTION')])
+        with patch.object(smoke,'probe',return_value='pending') as probe,patch.object(smoke,'diagnostic_faults',return_value=[('claim-acquire','EEXIST')]),patch.object(smoke,'diagnostic_stream',return_value=nullcontext([])),patch.object(smoke,'guard_probe') as guard:
+            with self.assertRaisesRegex(RuntimeError,'scoped startup fault'):smoke.selected_working(SUB,diagnostic=True)
+            probe.assert_called_once_with(SUB)
+            guard.assert_not_called()
 
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),

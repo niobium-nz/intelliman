@@ -80,3 +80,12 @@ test('operator and named worker share a whole-volume exclusive claim; only selec
     assert.equal(await fs.readFile(join(root, 'noweb', first, 'creds.json'), 'utf8'), 'fictional');
     assert.deepEqual(await fs.readdir(join(root, 'noweb', other)), []);
 });
+
+// Startup receipts preserve useful failure classification without copying raw errors.
+{
+    const {faultReceipt} = require('./catalog-worker-runtime.cjs');
+    const assert = require('node:assert/strict');
+    assert.equal(faultReceipt('claim-acquire', {code:'EEXIST',message:'fictional private detail'}), 'IM-CATALOG-FAULT stage=claim-acquire code=EEXIST');
+    assert.equal(faultReceipt('vendor-list', {code:'ERR_ASSERTION',actual:'fictional data'}), 'IM-CATALOG-FAULT stage=vendor-list code=ERR_ASSERTION');
+    assert.equal(faultReceipt('fictional private stage', {code:'fictional private code'}), 'IM-CATALOG-FAULT stage=other code=other');
+}

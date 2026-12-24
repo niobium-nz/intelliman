@@ -1,6 +1,9 @@
 """One private TEST selected-catalog handoff on the published image; no sends, no QR."""
 import argparse
 import base64
+import copy
+from contextlib import contextmanager, nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +15,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from threading import Thread
 import tty
 from uuid import UUID
 
@@ -30,6 +34,7 @@ APP='intelliman-catalog-smoke-test'
 APP_PATH='Microsoft.App/containerApps/'+APP
 ORIGINALS=('Microsoft.App/containerApps/intelliman-onboarding-test','Microsoft.App/containerApps/intelliman-sender-test')
 MOUNT='onboarding-sender-test'
+PRE_DIAGNOSTIC_BUNDLE='51c3ff4347f43964fefa518193a57576438205be2dfb922a9768411a6b12dd9b'
 # Azure ResourceIdOnly reports Deploy for an existing exact resource even with changed properties.
 # https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-deploy-what-if#change-types
 EXISTING_PREVIEW=('Deploy','Modify','NoChange')
@@ -282,22 +287,106 @@ def guard_probe(subscription):
     return result
 
 
-def selected_working(subscription):
+def selected_working(subscription,diagnostic=False):
     # A first private status call acquires the named slot. The observed cold resume may take longer than four quick probes.
     deadline=time.monotonic()+180
-    for i in range(12):
-        status=probe(subscription)
-        if status=='working': return
-        require(status!='blocked','Named saved TEST sender refused status; no QR requested.')
-        if i in (0,3,7):
-            receipt=guard_probe(subscription)
-            require(not receipt or receipt.get('state') not in ('FAILED','SCAN_QR_CODE'),'Named guard reported unavailable saved session; no QR requested.')
-        if time.monotonic()>=deadline:break
-        time.sleep(5)
+    with diagnostic_stream(subscription) if diagnostic else nullcontext([]) as streamed:
+        for i in range(12):
+            status=probe(subscription)
+            if status=='working': return
+            require(status!='blocked','Named saved TEST sender refused status; no QR requested.')
+            if diagnostic:
+                faults=streamed+diagnostic_faults(subscription)
+                if faults:
+                    for stage,code in sorted(set(faults)): print(f'Selected supervisor startup fault: stage={stage} code={code}',flush=True)
+                    raise RuntimeError('Named TEST supervisor emitted a scoped startup fault; no QR requested.')
+            if i in (0,3,7):
+                receipt=guard_probe(subscription)
+                require(not receipt or receipt.get('state') not in ('FAILED','SCAN_QR_CODE'),'Named guard reported unavailable saved session; no QR requested.')
+            if time.monotonic()>=deadline:break
+            time.sleep(5)
     raise RuntimeError('Named saved TEST sender did not reach Working; no QR requested.')
 
 
-def resume_selected(scope,subscription,image,account,alias,expected_revision,before):
+def diagnostic_template(template,bundle):
+    # Preserve the actual references/scale/volume and every dispatcher setting. Only
+    # the inspected old supervisor bundle can be updated. Never read secret values.
+    new=copy.deepcopy(template)
+    dispatcher,=[c for c in new['containers'] if c['name']=='dispatcher']
+    supervisor,=[c for c in new['containers'] if c['name']=='supervisor']
+    require(supervisor['command']==['/usr/local/bin/node'] and len(supervisor['args'])==2
+        and supervisor['args'][0]=='--eval'
+        and hashlib.sha256(supervisor['args'][1].encode()).hexdigest()==PRE_DIAGNOSTIC_BUNDLE,
+        'The selected TEST supervisor bundle changed.')
+    require('IM-CATALOG-FAULT stage=' in bundle and bundle!=supervisor['args'][1],
+        'Expected the compiled sanitized fault diagnostics.')
+    supervisor['args'][1]=bundle
+    # Azure readback may include nullable/read-only imageType properties. Preserve the
+    # operational template exactly; this applies no configuration, identity or secret change.
+    for container in new['containers']:
+        container.pop('imageType',None)
+    return {k:v for k,v in new.items() if v is not None}
+
+
+def fault_lines(data):
+    # The selected supervisor never logs vendor output. Only explicit, fixed
+    # diagnostic receipts are surfaced; no console line or payload is printed.
+    stages='claim-acquire web-version private-root claim-verify vendor-spawn vendor-configure vendor-version vendor-list vendor-selected vendor-identity vendor-start claim-monitor vendor-exit claim-request other'.split()
+    codes='EEXIST ENOENT ENOTDIR EACCES EPERM ENOSPC EIO ECONNREFUSED ECONNRESET ETIMEDOUT ERR_ASSERTION ABORT_ERR other'.split()
+    pattern=re.compile(r'IM-CATALOG-FAULT stage=('+'|'.join(stages)+r') code=('+'|'.join(codes)+r')\b')
+    out=[]
+    for line in data.splitlines():
+        try: row=json.loads(line)
+        except (ValueError,TypeError): continue
+        if not isinstance(row,dict): continue
+        msg=row.get('Log',row.get('Message',''))
+        if isinstance(msg,str) and (match:=pattern.fullmatch(msg.strip())):
+            out.append((match[1],match[2]))
+    return out
+
+
+def diagnostic_faults(subscription):
+    argv=['az','containerapp','logs','show','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','supervisor',
+          '--type','console','--tail','50','--format','json','--only-show-errors']
+    try: result=subprocess.run(argv,capture_output=True,text=True,timeout=15)
+    except (OSError,subprocess.TimeoutExpired):return []
+    if result.returncode:return []
+    return fault_lines(result.stdout)
+
+
+
+@contextmanager
+def diagnostic_stream(subscription):
+    # Subscribe to the scoped supervisor before the first status triggers startup.
+    # Retain only allowed classifications in memory. Terminate the observation even
+    # on a failed status or a stopped container; never save/print arbitrary stdout.
+    argv=['az','containerapp','logs','show','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','supervisor',
+          '--type','console','--tail','20','--follow','--format','json','--only-show-errors']
+    receipts=[]
+    child=None
+    watcher=None
+    def collect():
+        for line in child.stdout:
+            receipts.extend(fault_lines(line))
+    try:
+        try: child=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace',bufsize=1)
+        except OSError: pass
+        if child is not None:
+            watcher=Thread(target=collect,daemon=True)
+            watcher.start()
+            time.sleep(3)
+        yield receipts
+    finally:
+        if child is not None:
+            if child.poll() is None:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait()
+            if watcher is not None:watcher.join(timeout=5)
+            child.stdout.close()
+
+
+def resume_selected(scope,subscription,image,account,alias,expected_revision,before,diagnostic_bundle=None):
     # The exact earlier export receipt is verified by the TEST workflow before this path is enabled.
     shared.zero(scope,APP_PATH)
     item=host.read_resource(scope+APP_PATH,host.APP_VERSION)
@@ -316,8 +405,30 @@ def resume_selected(scope,subscription,image,account,alias,expected_revision,bef
         'Selected TEST binding/alias configuration changed.')
     require(snapshot(scope)==before,'Original TEST apps changed.')
     try:
+        if diagnostic_bundle is not None:
+            # The exact previously stopped revision and account are verified above.
+            # PATCH only its template; existing secrets, scope and identity remain unchanged.
+            new=diagnostic_template(props['template'],diagnostic_bundle)
+            require(write_once('PATCH',scope+APP_PATH,host.APP_VERSION,{'template':new},item.get('etag')) in (200,202),'Unconfirmed diagnostic template update.')
+            for _ in range(48):
+                actual=verify_profile(host.read_resource(scope+APP_PATH,host.APP_VERSION),scope,image,'sender')
+                if actual['latestRevisionName']!=expected_revision and actual['provisioningState']=='Succeeded':
+                    break
+                time.sleep(5)
+            else:
+                raise RuntimeError('Fresh selected TEST diagnostic revision did not settle.')
         ready(scope,image,'sender')
-        selected_working(subscription)
+        if diagnostic_bundle is not None:
+            actual=verify_profile(host.read_resource(scope+APP_PATH,host.APP_VERSION),scope,image,'sender')
+            require(actual['latestRevisionName']!=expected_revision,'Expected fresh diagnostic revision.')
+            readback=next(c for c in actual['template']['containers'] if c['name']=='supervisor')
+            require(readback['args']==['--eval',diagnostic_bundle] and readback['env']==supervisor['env']
+                and next(c for c in actual['template']['containers'] if c['name']=='dispatcher')==dispatcher,
+                'Diagnostic supervisor or selected binding readback changed.')
+            require(snapshot(scope)==before,'Original TEST apps changed.')
+            selected_working(subscription,diagnostic=True)
+        else:
+            selected_working(subscription)
         print('PASS - same published image and named account reached Working through selected-sender runtime; queue disabled. No post.',flush=True)
     finally:
         stop(scope)
@@ -326,7 +437,7 @@ def resume_selected(scope,subscription,image,account,alias,expected_revision,bef
         print('PASS - original TEST operator and sender remain unchanged and stopped.',flush=True)
 
 
-def run(root,subscription,account,alias,resume_revision=None):
+def run(root,subscription,account,alias,resume_revision=None,diagnostic=False):
     require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',account) and re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',alias),'Expected explicit TEST aliases.')
     os.environ['EXPECTED_SUBSCRIPTION']=subscription
     scope=scope_for(subscription)
@@ -335,8 +446,10 @@ def run(root,subscription,account,alias,resume_revision=None):
     image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
     if resume_revision is not None:
         require(existing and re.fullmatch(r'intelliman-catalog-smoke-test--[a-z0-9-]+',resume_revision),'Expected known selected TEST revision.')
-        resume_selected(scope,subscription,image,account,alias,resume_revision,before)
+        bundle=(root/'catalog-worker-bundle.cjs').read_text() if diagnostic else None
+        resume_selected(scope,subscription,image,account,alias,resume_revision,before,bundle)
         return
+    require(not diagnostic,'Diagnostic runtime update requires exact stopped revision.')
     if existing: verified_reuse(scope,image)
     digest=image.rsplit(':',1)[1]
     operator=secrets.token_hex(32)
@@ -375,9 +488,10 @@ if __name__=='__main__':
     parser.add_argument('account_alias')
     parser.add_argument('destination_alias')
     parser.add_argument('--resume-revision',help='Previously verified selected-sender revision; prior export receipt verified by the TEST workflow')
+    parser.add_argument('--diagnostic',action='store_true',help='Replace only the previously checked TEST supervisor bundle with current sanitized fault diagnostics')
     args=parser.parse_args()
     try:
-        run(args.models,args.subscription,args.account_alias,args.destination_alias,args.resume_revision)
+        run(args.models,args.subscription,args.account_alias,args.destination_alias,args.resume_revision,args.diagnostic)
     except (RuntimeError,ValueError,KeyError,TypeError,OSError,TimeoutError) as error:
         print('STOP - TEST smoke unconfirmed. Inspect the exact app and stopped state; do not generate a QR or retry a send.',file=sys.stderr)
         if isinstance(error,RuntimeError): print(str(error),file=sys.stderr)

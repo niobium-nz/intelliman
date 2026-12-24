@@ -25,6 +25,11 @@ on:
         required: false
         type: string
         default: ''
+      diagnostic:
+        description: Update only exact stopped selected TEST supervisor with sanitized startup fault diagnostics
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -56,6 +61,7 @@ jobs:
       DESTINATION_ALIAS: ${{ inputs.destination_alias }}
       RESUME_FROM: ${{ inputs.resume_from }}
       RESUME_REVISION: ${{ inputs.resume_revision }}
+      DIAGNOSTIC: ${{ inputs.diagnostic }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -71,6 +77,7 @@ jobs:
           test "$RESOURCE_GROUP" = rg-intelliman-test
           test "$LOCATION" = westus2
           bash scripts/ci/check_release.sh catalog
+          if [[ "$DIAGNOSTIC" == true ]]; then [[ -n "$RESUME_FROM" && -n "$RESUME_REVISION" ]]; fi
           if [[ -n "$RESUME_FROM" || -n "$RESUME_REVISION" ]]; then
             [[ "$RESUME_FROM" =~ ^[1-9][0-9]{0,17}$ && "$RESUME_REVISION" =~ ^intelliman-catalog-smoke-test--[a-z0-9-]+$ ]]
             earlier=$(gh api "repos/niobium-nz/intelliman/actions/runs/$RESUME_FROM")
@@ -114,4 +121,5 @@ jobs:
           umask 077
           args=("$RUNNER_TEMP/catalog-smoke" "$EXPECTED_SUBSCRIPTION" "$ACCOUNT_ALIAS" "$DESTINATION_ALIAS")
           if [[ -n "$RESUME_FROM" ]]; then args+=(--resume-revision "$RESUME_REVISION"); fi
+          if [[ "$DIAGNOSTIC" == true ]]; then args+=(--diagnostic); fi
           python3 -B -E -s scripts/ci/catalog_smoke_test.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -12,6 +12,15 @@ const {catalogClaim} = require('./catalog-claim.cjs');
 const {selectedVendor} = require('./catalog-worker.cjs');
 const senderWebVersion = require('../poc/sender-version.cjs');
 
+// Never include provider responses, filesystem names, identifiers, or exception text.
+function faultReceipt(stage, error) {
+    const stages = ['claim-acquire','web-version','private-root','claim-verify','vendor-spawn','vendor-configure',
+        'vendor-version','vendor-list','vendor-selected','vendor-identity','vendor-start','claim-monitor','vendor-exit','claim-request'];
+    const codes = ['EEXIST','ENOENT','ENOTDIR','EACCES','EPERM','ENOSPC','EIO','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ERR_ASSERTION','ABORT_ERR'];
+    const code = codes.includes(error?.code) ? error.code : codes.includes(error?.cause?.code) ? error.cause.code : 'other';
+    return 'IM-CATALOG-FAULT stage=' + (stages.includes(stage) ? stage : 'other') + ' code=' + code;
+}
+
 function main() {
     const mode = process.env.INTELLIMAN_SENDER_MODE;
     if (mode === 'standby') {
@@ -25,10 +34,14 @@ function main() {
     const fingerprint = process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT;
     const claim = catalogClaim('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), slot);
     const key = randomBytes(32).toString('hex');
-    let phase = 'idle', child, exited, startup, monitor, shutdown;
+    let phase = 'idle', stage = 'claim-acquire', child, exited, startup, monitor, shutdown;
     const active = () => ['starting', 'ready'].includes(phase);
     const ready = () => phase === 'ready';
     async function rawVendor(path, method = 'GET', data, signal = AbortSignal.timeout(3500)) {
+        if (phase === 'starting') {
+            stage = path === '/api/server/version' ? 'vendor-version' : path === '/api/sessions?all=true' ? 'vendor-list'
+                : path.endsWith('/start') ? 'vendor-start' : path.endsWith('/me') ? 'vendor-identity' : 'vendor-selected';
+        }
         const response = await fetch('http://127.0.0.1:3001' + path, {method, signal, redirect: 'error',
             headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: 'application/json'},
             body: data ? JSON.stringify(data) : undefined});
@@ -55,13 +68,22 @@ function main() {
         })().catch(() => process.exit(1));
         return shutdown;
     }
+    function fault(where, error) {
+        if (active()) console.error(faultReceipt(where, error));
+        stop(true);
+    }
     async function run() {
+        stage = 'claim-acquire';
         await claim.acquire(false, active);
+        stage = 'web-version';
         const version = await senderWebVersion();
+        stage = 'private-root';
         const root = await fs.mkdtemp('/tmp/catalog-dispatch-');
         await fs.symlink(claim.directory, root + '/noweb');
+        stage = 'claim-verify';
         await claim.verify();
         assert.ok(active());
+        stage = 'vendor-spawn';
         child = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: 'ignore', env: {
             PATH: process.env.PATH, HOME: '/tmp', PORT: '3001', WAHA_API_KEY: key,
             WHATSAPP_DEFAULT_ENGINE: 'NOWEB', WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata',
@@ -71,9 +93,10 @@ function main() {
             WAHA_PRINT_QR: 'False', WAHA_DASHBOARD_ENABLED: 'False', WHATSAPP_SWAGGER_ENABLED: 'False'
         }});
         exited = once(child, 'exit');
-        exited.then(() => stop(true), () => stop(true));
+        exited.then(() => fault('vendor-exit'), error => fault('vendor-exit', error));
         monitor = (async () => { while (active()) { await claim.verify(); await sleep(2000); } })();
-        monitor.catch(() => stop(true));
+        monitor.catch(error => fault('claim-monitor', error));
+        stage = 'vendor-configure';
         await configure(claim, vendor, active);
         assert.ok(active());
         phase = 'ready';
@@ -82,11 +105,11 @@ function main() {
         if (phase !== 'idle') return;
         phase = 'starting';
         startup = run();
-        startup.catch(() => stop(true));
+        startup.catch(error => fault(stage, error));
     }
     async function verify() {
         try { await claim.verify(); }
-        catch { stop(true); throw Error(); }
+        catch (error) { fault('claim-request', error); throw Error(); }
     }
     process.on('SIGTERM', () => stop(false));
     process.on('SIGINT', () => stop(false));
@@ -96,5 +119,5 @@ function main() {
         res.end();
     })).listen(3000, '127.0.0.1');
 }
-module.exports = {main};
+module.exports = {main, faultReceipt};
 if (require.main === module) main();
