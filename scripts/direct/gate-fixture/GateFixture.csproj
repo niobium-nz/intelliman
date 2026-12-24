@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><IsPackable>false</IsPackable><NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FixtureOffline)' == 'true'"><DefineConstants>$(DefineConstants);FIXTURE_OFFLINE</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Data.Tables" Version="12.12.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.0" />
+    <Compile Include="$(IntellimanSource)/src/Intelliman.Contracts/**/*.cs" Exclude="$(IntellimanSource)/src/Intelliman.Contracts/**/obj/**;$(IntellimanSource)/src/Intelliman.Contracts/**/bin/**" />
+    <Compile Include="$(IntellimanSource)/src/Intelliman.Core/Direct/DirectRouting.cs;$(IntellimanSource)/src/Intelliman.Core/Direct/DispatchAdmissionGate.cs;$(IntellimanSource)/src/Intelliman.Core/Direct/PublicationOutbox.cs;$(IntellimanSource)/src/Intelliman.Core/Direct/TargetDeliveryLedger.cs;$(IntellimanSource)/src/Intelliman.Core/Direct/DurableDispatchCoordinator.cs" />
+    <Compile Include="$(IntellimanSource)/src/Intelliman.Core/Recovery/OperatorRecovery.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/ReplayLedger.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/ReplayAdmission.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/ReplayOriginalReader.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/DeadLetterRepairAdmission.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/DeadLetterInspection.cs;$(IntellimanSource)/src/Intelliman.Core/Recovery/DeadLetterOwnership.cs" />
+    <Compile Include="$(IntellimanSource)/src/Intelliman.Server/Recovery/TableRecoveryControlStore.cs" />
+  </ItemGroup>
+</Project>
