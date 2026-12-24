@@ -160,3 +160,38 @@ Two real pinned SDK synthetic tests cover accepted-but-lost evidence write,
 repeat evidence, conflicting receipt and verified-vs-gap watermark behavior.
 Still required: actual scoped Table provisioning, controlled source outage and
 history capability validation, and hosted TEST on the integrated release.
+
+## Explicit private TEST Page gap recovery
+
+The Page gap adapter now has an explicit, one-shot command inside the existing
+private Edge Server container. It uses the existing authenticated container
+operator path, selected source alias, stored numeric Page ID and normal route;
+it starts neither hosted watchers nor a web listener, requires no new operator
+key, accepts no raw Page/post/recipient ID and is disabled unless the existing
+`Intelliman:Relay:HistoryRecovery:Enabled` and publication outbox are enabled.
+Current candidate is TEST only. Stage `HistoryRecoveryTestState.bicep` for the
+two history tables and exact Edge storage grants before deliberate use. This is
+not an automatic extra paid poll.
+
+From the authorized **existing TEST Edge** container, use the following form
+with the configured alias and exact past half-open UTC interval; this fictional
+example must be replaced with the intended window:
+
+```
+dotnet Intelliman.Server.dll --recover-page-history TEST page-alias 2026-01-01T00:00:00Z 2026-01-01T00:05:00Z 2 100 15
+```
+
+Arguments after the cutoff: maximum provider pages (1–8), maximum inspected
+items (1–1000), scan seconds (1–120), additionally within current configured
+polling page and time bounds. Concurrent command invocations in one container
+are refused. On success it outputs counts and immutable attempt ID, not post
+contents or provider IDs. A code of 4 reports persisted but unresolved coverage
+(the current Page provider does not certify retained-history completeness); 0
+requires verified complete retained coverage; 2 means preflight rejection; 3
+means incomplete/unknown outcome. Inspect durable attempt and outbox records
+after 3; do not blindly repeat an uncertain operation. Captures share the
+normal publication identity and next-hop selection. Direct captures leave the
+normal durable publication due state for cloud recovery; Queue next-hop
+captures use the existing typed preprocessor input. A missing/unsupported
+attachment is unresolved rather than a recovered caption-only post. Known
+records are not reread/downloaded, and normal Direct poll behavior is unchanged.

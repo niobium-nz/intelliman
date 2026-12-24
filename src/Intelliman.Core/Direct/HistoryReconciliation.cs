@@ -215,6 +215,10 @@ public sealed class PageHistoryReader(IFacebookPageReader reader, ImageWriter im
 
     private async Task<HistoryRecovery> RecoverAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
     {
+        // An unsupported/partially unavailable attachment must not become a
+        // successfully recovered caption-only post. Keep the interval unresolved.
+        if (entry.UnsupportedMedia)
+            return HistoryRecovery.MissingMedia;
         if (entry.Photos.Count == 0 && string.IsNullOrWhiteSpace(entry.Text))
         {
             await skipUnsupported(page.Source, entry.Id, clock.GetUtcNow(), token);

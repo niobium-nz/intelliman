@@ -10,6 +10,22 @@ using Intelliman.Server.Administration;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
+// Explicit history recovery is a one-shot private container command, not a
+// new HTTP listener or another scheduled polling worker. Invalid command lines
+// must not fall through to the ordinary host.
+bool historyRequested = args.Any(arg => arg.StartsWith(PageHistoryCommand.Command, StringComparison.OrdinalIgnoreCase));
+PageHistoryCommand? historyCommand = null;
+if (historyRequested)
+{
+    historyCommand = PageHistoryCommand.Parse(args);
+    if (historyCommand is null)
+    {
+        await Console.Out.WriteLineAsync(PageHistoryCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+}
+
 // Private commands run inside existing containers without starting another host or workers.
 if (args.Any(arg => arg.StartsWith("--edge-identity", StringComparison.OrdinalIgnoreCase)))
 {
@@ -37,7 +53,7 @@ if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or Onboarding
     return;
 }
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(historyRequested ? [] : args);
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.
 builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
@@ -81,6 +97,12 @@ static HostProfile ReadProfile(IConfiguration configuration)
 }
 
 HostProfile profile = ReadProfile(builder.Configuration);
+if (historyRequested && !PageHistoryCommand.IsAdmissible(profile, builder.Configuration))
+{
+    await Console.Out.WriteLineAsync("Page history recovery rejected: expected the opted-in TEST Edge Page runtime.");
+    Environment.ExitCode = 2;
+    return;
+}
 builder.Services.AddSingleton(profile);
 bool admin = GroupAdminEndpoint.Register(builder,profile);
 bool preprocessor = !admin && PreprocessorHost.Register(builder,profile);
@@ -95,6 +117,20 @@ if (!admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
     builder.AddSenderSignIn();
+}
+
+if (historyRequested)
+{
+    if (!direct)
+    {
+        await Console.Out.WriteLineAsync("Page history recovery rejected: expected the existing Direct Edge composition.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    await using WebApplication commandApp = builder.Build();
+    Environment.ExitCode = await historyCommand!.RunAsync(commandApp.Services, Console.Out,
+        Path.Combine(Path.GetTempPath(), "intelliman-page-history.lock"), CancellationToken.None);
+    return; // Never start hosted/background services or bind a web listener.
 }
 
 WebApplication app = builder.Build();

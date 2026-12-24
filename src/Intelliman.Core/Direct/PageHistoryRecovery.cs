@@ -14,8 +14,9 @@ public sealed class PageHistoryRecovery(IFacebookPageReader reader, ImageWriter 
     public async Task<HistoryCoverageReceipt> RecoverAsync(PageSelection page, HistoryWindow window,
         CancellationToken token)
     {
-        if (page.TrialPostId is not null || page.WatchStartUtc != window.WatchStartUtc)
-            throw new ArgumentException("Expected the configured non-trial source and watch start.");
+        if (page.TrialPostId is not null || page.WatchStartUtc != window.WatchStartUtc
+            || window.ThroughUtc > clock.GetUtcNow())
+            throw new ArgumentException("Expected the configured non-trial source, watch start and past window.");
         _ = await coverage.LoadAsync(page.Source, page.WatchStartUtc, token);
         var history = new PageHistoryReader(reader, images, async (post, cancellation) =>
         {

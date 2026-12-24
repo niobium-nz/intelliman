@@ -112,6 +112,27 @@ public sealed class HistoryReconciliationTests
     }
 
     [TestMethod]
+    public async Task APageWithUnavailableAttachmentIsNotRecoveredAsCaptionOnly()
+    {
+        PageSelection page = new("page", "123", null, Start);
+        var reader = new FixturePageReader(includeUnavailable: true);
+        Fixture fixture = new();
+        fixture.Stored.Add(SourceObservation.Identity(page.Source, "live"));
+        var adapter = new PageHistoryReader(reader, new ImageWriter(new NoFiles()), (post, _) =>
+        {
+            Assert.AreEqual("recover", post.ProviderPostId);
+            fixture.Stored.Add(SourceObservation.Identity(post.Source, post.ProviderPostId));
+            return Task.CompletedTask;
+        }, (_, _, _, _) => throw new AssertFailedException("Unavailable media must remain unresolved."), new FixedClock());
+        var result = await new HistoryReconciler(new FixedClock(), fixture.Known).ReconcileAsync(page.Source, Window,
+            adapter.ReadAsync(page, Window), default);
+        Assert.AreEqual(1, result.Captured);
+        Assert.AreEqual(1, result.UnresolvedItems);
+        Assert.IsFalse(fixture.Stored.Contains(SourceObservation.Identity(page.Source, "missing")));
+        Assert.IsTrue(((HistoryGap)result.GapFlags).HasFlag(HistoryGap.MissingMedia));
+    }
+
+    [TestMethod]
     public void CannotAdvanceAcrossAnUnscannedIntervalOrBeforeConfiguredStart()
     {
         var watermark = SourceHistoryWatermark.Start(Source, Start);
@@ -154,7 +175,7 @@ public sealed class HistoryReconciliationTests
         }
     }
 
-    private sealed class FixturePageReader : IFacebookPageReader
+    private sealed class FixturePageReader(bool includeUnavailable = false) : IFacebookPageReader
     {
         internal int Reads;
         public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
@@ -165,11 +186,15 @@ public sealed class HistoryReconciliationTests
             Assert.AreEqual("123", pageId);
             Reads++;
             await Task.Yield();
-            yield return new FacebookPostBatch(pageId, [
+            List<FacebookPublication> posts = [
                 new FacebookPublication("before", Start.AddSeconds(-1), "https://www.facebook.com/123/posts/1","old", [], false),
                 new FacebookPublication("live", Start, "https://www.facebook.com/123/posts/2","known", [], false),
                 new FacebookPublication("recover", Start.AddMinutes(1), "https://www.facebook.com/123/posts/3","fixture", [], false)
-            ], false);
+            ];
+            if (includeUnavailable)
+                posts.Add(new FacebookPublication("missing", Start.AddMinutes(2),
+                    "https://www.facebook.com/123/posts/4", "caption without original attachment", [], true));
+            yield return new FacebookPostBatch(pageId, posts, false);
         }
         public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
             => throw new AssertFailedException("No media download for text fixtures.");
