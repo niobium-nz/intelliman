@@ -7,6 +7,7 @@ using Intelliman.Server.Recovery;
 using Intelliman.Server.Dashboard;
 using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Administration;
+using Intelliman.Server.Invitations;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -104,15 +105,16 @@ if (historyRequested && !PageHistoryCommand.IsAdmissible(profile, builder.Config
     return;
 }
 builder.Services.AddSingleton(profile);
-bool admin = GroupAdminEndpoint.Register(builder,profile);
-bool preprocessor = !admin && PreprocessorHost.Register(builder,profile);
-bool deadLetterOperator = !admin && !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
-bool onboarding = !admin && !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
-bool direct = !admin && !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
-bool repairExecution = !admin && !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
-bool replay = !admin && !preprocessor && RecoveryReplayEndpoint.Register(builder,profile,direct);
-bool dashboard = !admin && !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
-if (!admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
+bool invitation = InvitationWorkerRegistration.Register(builder,profile);
+bool admin = !invitation && GroupAdminEndpoint.Register(builder,profile);
+bool preprocessor = !invitation && !admin && PreprocessorHost.Register(builder,profile);
+bool deadLetterOperator = !invitation && !admin && !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
+bool onboarding = !invitation && !admin && !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
+bool direct = !invitation && !admin && !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool repairExecution = !invitation && !admin && !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
+bool replay = !invitation && !admin && !preprocessor && RecoveryReplayEndpoint.Register(builder,profile,direct);
+bool dashboard = !invitation && !admin && !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
+if (!invitation && !admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -136,6 +138,12 @@ if (historyRequested)
 WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
+if(invitation)
+{
+    InvitationWorkerRegistration.Map(app);
+    app.Run();
+    return;
+}
 
 if(admin)
 {
