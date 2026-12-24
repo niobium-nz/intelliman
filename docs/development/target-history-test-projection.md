@@ -46,3 +46,5 @@ parameters and Edge projection unchanged. SHA256 compiled JSON:
 No source runtime, provider, account, messages, deployment, release or
 Azure permissions changed by this projection. Actual selected bounded
 target history TEST and public signed dependencies remain outstanding.
+
+For actual deployment, the matching typed Waha history image now exposes the exact generated label `nz.co.niobium.intelliman.whatsapp-retained-history=1`; pin and verify this actual compiled image together with the named supervisor bundle. See [source capability proof](whatsapp-history-staging-proof.md); no substitute image, application activation or history read follows from that label alone.

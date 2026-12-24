@@ -46,7 +46,7 @@ internal sealed class ScopedExistingLinkWire(IWahaExistingLinkInvitation provide
         if(verified==null||verified.Environment!=expected.Environment||verified.Producer!=expected.Producer
             ||verified.RecipientCommitment!=expected.RecipientCommitment||verified.BindingDigest!=binding.BindingDigest
             ||verified.ConsentReference!=expected.ConsentReference||!verified.AuthorizedToInvite||!verified.ExplicitConsent||verified.OptedOut
-            ||verified.VerifiedAt.Offset!=TimeSpan.Zero||verified.ExpiresAt.Offset!=TimeSpan.Zero
+            ||verified.VerifiedAt==default||verified.VerifiedAt.Offset!=TimeSpan.Zero||verified.ExpiresAt.Offset!=TimeSpan.Zero
             ||verified.VerifiedAt>now||verified.ExpiresAt<=now)return false;
         return await store.ReadAsync(expected.Environment,expected.CommandId,token)==expected;
     }

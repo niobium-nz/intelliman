@@ -211,7 +211,7 @@ public sealed class InvitationAdmission
     {
         if (consent == null || consent.Environment != environment || consent.Producer != producer
             || consent.RecipientCommitment != recipient || consent.BindingDigest != binding.BindingDigest
-            || !Digest(consent.ConsentReference) || consent.VerifiedAt.Offset != TimeSpan.Zero
+            || !Digest(consent.ConsentReference) || consent.VerifiedAt == default || consent.VerifiedAt.Offset != TimeSpan.Zero
             || consent.ExpiresAt.Offset != TimeSpan.Zero || consent.VerifiedAt > now || consent.ExpiresAt <= now
             || !consent.AuthorizedToInvite)
             return InviteState.Unauthorized;

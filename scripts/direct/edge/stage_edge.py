@@ -1,6 +1,7 @@
 """IM-111 (#17). Stage a stopped rootless Edge pod. Never start or remove it here."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -243,6 +244,78 @@ def source_features(root, pod, pages, trial, reader, reader_trial):
     return features
 
 
+def checked_whatsapp_history(private_settings):
+    """Mirror the actual ReaderSources/WhatsAppHistoryRegistration selection.
+
+    Preserve logical source keys exactly (the product compares them ordinally),
+    while reading configuration property names case-insensitively. The earlier
+    recursive settings parse already rejects ambiguous configuration paths.
+    """
+    def section(value):
+        if not isinstance(value, dict):
+            raise ValueError("Expected history configuration section.")
+        return configuration_object(value.items())
+
+    def alias(value):
+        if not bindings.matches(r"[0-9A-Za-z_.-]{1,128}", value):
+            raise ValueError("Expected configured reader identity.")
+        return value
+
+    root = section(section(private_settings)["intelliman"])
+    watcher = section(section(root["watchers"])["whatsapp"])
+    source_records = watcher["sources"]
+    routes = section(root["routes"])["whatsapp"]
+    if not isinstance(source_records, dict) or not isinstance(routes, dict):
+        raise ValueError("Expected existing WhatsApp sources and routes.")
+    expected = [alias(section(route)["sourceid"]) for route in routes.values()]
+    if not expected or len(expected) != len(set(expected)) or set(expected) != set(source_records):
+        raise ValueError("Expected one routed WhatsApp group per source.")
+    legacy = watcher.get("accountalias")
+    accounts = {}
+    for source_id, record in source_records.items():
+        source = section(record)
+        account = alias(source["accountalias"] if source.get("accountalias") is not None else legacy)
+        group = source.get("groupid")
+        if not bindings.matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", group):
+            raise ValueError("Expected existing WhatsApp source group.")
+        selected_groups = accounts.setdefault(account, {})
+        if group in selected_groups:
+            raise ValueError("Duplicate reader group within one account.")
+        selected_groups[group] = source
+    runtime = section(watcher.get("runtime", {}))
+    selected = runtime.get("accountalias")
+    if selected is None:
+        selected = legacy
+    if selected is None and len(accounts) == 1:
+        selected = next(iter(accounts))
+    if not isinstance(selected, str) or selected not in accounts:
+        raise ValueError("History requires the exact configured reader runtime account.")
+    if not bindings.matches(r"[a-f0-9]{64}", runtime.get("accountfingerprint")):
+        raise ValueError("History requires the existing private reader fingerprint.")
+    selected_history = 0
+    # Only the current owning account's history entries reach the actual
+    # registration. Other source accounts remain in the canonical config,
+    # but cannot make history eligible for this reader or supply its boundary.
+    for source in accounts[selected].values():
+        history = section(source.get("historyrecovery", {}))
+        enabled = history.get("enabled", False)
+        if type(enabled) is not bool:
+            raise ValueError("HistoryRecovery:Enabled must be an explicit JSON boolean.")
+        if not enabled:
+            continue
+        start = source.get("watchstartutc")
+        # Deliberate UTC boundary, matching the product's nondefault UTC
+        # DateTimeOffset. No wall-clock rule or new future-window policy.
+        if not bindings.matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|\+00:00)", start):
+            raise ValueError("Expected explicit history WatchStartUtc.")
+        instant = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        if instant == datetime.min.replace(tzinfo=timezone.utc):
+            raise ValueError("History WatchStartUtc must not be the default timestamp.")
+        selected_history += 1
+    if not selected_history:
+        raise ValueError("No explicitly enabled history source belongs to this reader.")
+
+
 def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
@@ -259,6 +332,10 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
             raise ValueError("Incorrect route version.")
         features = source_features(root, pod, pages, trial, reader, reader_trial)
+        if features["whatsapphistory"]:
+            # The .NET source keys retain their original spelling; the
+            # ordinary staging parser folded it only for property lookups.
+            checked_whatsapp_history(json.loads(report["SecretData"], object_pairs_hook=bindings.unique))
         preprocessing = features["preprocesssource"]
         allowed = set(aliases)
         page_credential = None
@@ -393,6 +470,9 @@ def stage(environment, profile, image, daprd, *, offline=False):
             raise ValueError("The reviewed image does not implement the durable source features.")
         if features["preprocesssource"]:
             component = checked_queue_component(Path(__file__).resolve().parent / "test" / "queues-preprocess.yaml")
+        if features["whatsapphistory"] and podman("image", "inspect", "--format",
+                '{{index .Config.Labels "nz.co.niobium.intelliman.whatsapp-retained-history"}}', image) != "1":
+            raise ValueError("The reviewed image does not implement typed WhatsApp retained history.")
     if page_credential == PAGE_CREDENTIALS["LurkApiPublic"]:
         check_page_provider_image(image)
     if page_credential:

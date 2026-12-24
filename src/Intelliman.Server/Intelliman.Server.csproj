@@ -26,6 +26,10 @@
     <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.edge-identity-check" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.durable-source" Value="1" />
+    <!-- Match the optional INTELLIMAN_WAHA_HISTORY compile condition in Directory.Build.props.
+         Generic durable-source support does not prove the typed retained-history adapter. -->
+    <ContainerLabel Include="nz.co.niobium.intelliman.whatsapp-retained-history" Value="1"
+      Condition="'$(NiobiumWahaHistory)' == 'true' And ('$(NiobiumReliabilitySourceRoot)' != '' Or '$(NiobiumWahaAdminPackageVersion)' != '')" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />

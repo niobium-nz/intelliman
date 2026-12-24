@@ -32,13 +32,13 @@ public sealed class InvitationExecutionTests
     private sealed class Clock:TimeProvider{internal DateTimeOffset UtcNow=Now;public override DateTimeOffset GetUtcNow()=>UtcNow;}
     private sealed class Consents(InvitationAdmission admission,InviteWhatsAppGroupMemberCommand command):IInvitationConsentReader
     {
-        internal bool Revoked,Unavailable;
+        internal bool Revoked,Unavailable,MissingVerifiedTime;
         internal int Reads;
         public Task<InvitationConsent?> ReadAsync(string env,string producer,string recipient,string binding,CancellationToken token)
         {
             Reads++;
             if(Unavailable)throw new IOException("fictional consent unavailable");
-            return Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),Now,Now.AddMinutes(5),true,!Revoked,Revoked));
+            return Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),MissingVerifiedTime?default:Now,Now.AddMinutes(5),true,!Revoked,Revoked));
         }
     }
     private sealed class Store:IInvitationAuditStore
@@ -349,6 +349,15 @@ public sealed class InvitationExecutionTests
             await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
             Assert.AreEqual(0,f.Provider.Reads);Assert.AreEqual(0,f.Provider.Posts);
         }
+    }
+    [TestMethod]
+    public async Task ActualAdapterRefusesMissingVerifiedTimeAfterClaimBeforeProviderAction()
+    {
+        await using var f=new ActualFixture();
+        f.Provider.DuringSecondContact=()=>f.Consent.MissingVerifiedTime=true;
+        await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+        Assert.AreEqual(1,f.Audit.Reservations);Assert.AreEqual(0,f.Provider.Posts);
+        Assert.AreEqual(InviteState.ProviderRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
     }
     [TestMethod]
     public async Task ActualAdapterLostProviderResponseAndLostClaimRemainNoReplay()

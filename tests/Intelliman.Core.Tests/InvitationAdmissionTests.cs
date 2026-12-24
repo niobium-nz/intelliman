@@ -63,6 +63,16 @@ public sealed class InvitationAdmissionTests
     }
 
     [TestMethod]
+    public void MissingVerifiedConsentTimeCannotAuthorizeCaptureOrClaim()
+    {
+        var admission=Admission();var command=Command();var consent=Consent(admission,command);
+        var missing=consent with {VerifiedAt=default};
+        Assert.AreEqual(InviteState.Unauthorized,admission.Capture(Policy,"producer",command,missing,Now).State);
+        var ready=admission.Capture(Policy,"producer",command,consent,Now);
+        Assert.AreEqual(InviteState.Unauthorized,admission.Prepare(ready,ready.Version,Policy,"producer",command,missing,Proof(consent),Now).State);
+    }
+
+    [TestMethod]
     public void RepointedBindingAndStaleOrRevokedPermissionNeverClaim()
     {
         var admission = Admission();
