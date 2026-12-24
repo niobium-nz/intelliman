@@ -73,6 +73,7 @@ public sealed class InvitationAdmission
 {
     private const int MaximumPreflightDeferrals = 2;
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan FinalRecordBudget = TimeSpan.FromSeconds(10);
     private readonly byte[] key;
     private readonly string keyVersion;
 
@@ -255,12 +256,24 @@ public sealed class InvitationCoordinator(InvitationAdmission admission, IInvita
     public async Task<InvitationAudit> CaptureAsync(InvitationPolicy policy, string authenticatedProducer,
         InviteWhatsAppGroupMemberCommand command, InvitationConsent? consent, DateTimeOffset now, CancellationToken token)
     {
+        var existing = await FindAsync(policy, authenticatedProducer, command, token);
+        return existing ?? await CreateAsync(policy, authenticatedProducer, command, consent, now, token);
+    }
+
+    internal async Task<InvitationAudit?> FindAsync(InvitationPolicy policy, string authenticatedProducer,
+        InviteWhatsAppGroupMemberCommand command, CancellationToken token)
+    {
         var existing = await store.ReadAsync(policy.Environment, command.CommandId, token);
         if (existing != null)
-        {
             admission.RequireSameCommand(existing, policy.Environment, authenticatedProducer, command);
-            return existing;
-        }
+        return existing;
+    }
+
+    // The caller may already have checked for an existing audit. Conditional
+    // create and the exact winner verification still handle a concurrent first delivery.
+    internal async Task<InvitationAudit> CreateAsync(InvitationPolicy policy, string authenticatedProducer,
+        InviteWhatsAppGroupMemberCommand command, InvitationConsent? consent, DateTimeOffset now, CancellationToken token)
+    {
         var initial = admission.Capture(policy, authenticatedProducer, command, consent, now);
         if (await store.TryCreateAsync(initial, token))
             return initial;
@@ -268,6 +281,30 @@ public sealed class InvitationCoordinator(InvitationAdmission admission, IInvita
             ?? throw new InvalidDataException("Invitation creation is unconfirmed.");
         admission.RequireSameCommand(winner, policy.Environment, authenticatedProducer, command);
         return winner;
+    }
+
+    // A redelivery may inspect an old in-flight claim, but never becomes a
+    // second submitter. Only after its original submit and final-record budgets
+    // elapse may the exact still-Submitting row settle to Unknown by CAS.
+    internal async Task FinalizeExpiredAsync(InvitationPolicy policy, string authenticatedProducer,
+        InviteWhatsAppGroupMemberCommand command, InvitationAudit current, DateTimeOffset now, CancellationToken token)
+    {
+        if (current.State != InviteState.Submitting) return;
+        admission.RequireSameCommand(current, policy.Environment, authenticatedProducer, command);
+        if (current.Attempts != 1 || current.ClaimedAt is not {} claimedAt
+            || current.SubmitUntil is not {} until || claimedAt.Offset != TimeSpan.Zero
+            || until.Offset != TimeSpan.Zero || until <= claimedAt || now.Offset != TimeSpan.Zero
+            || string.IsNullOrWhiteSpace(current.StoreETag) || current.StoreETag == "*")
+            throw new InvalidDataException("Invitation submission custody is invalid.");
+        if (now < until || now - until < InvitationAdmission.FinalRecordBudget) return;
+        var unknown = InvitationAdmission.Record(current, current.Version, new(InviteProviderDecision.Unknown, null));
+        if (await store.TryReplaceAsync(current, unknown, token)) return;
+        var winner = await FindAsync(policy, authenticatedProducer, command, token)
+            ?? throw new InvalidDataException("Invitation custody is unconfirmed.");
+        // A real final receipt may have won the race. Never overwrite it or
+        // infer success from an unexplained still-Submitting conditional loss.
+        if (winner.State is InviteState.Submitting or InviteState.Ready)
+            throw new InvalidDataException("Invitation custody is unconfirmed.");
     }
 
     public async Task<InvitationAudit?> TryClaimAsync(InvitationPolicy policy, string authenticatedProducer,

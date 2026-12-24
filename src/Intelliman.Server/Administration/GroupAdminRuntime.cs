@@ -52,8 +52,10 @@ internal sealed class GroupAdminRuntime(IWahaGroupAdmin provider, IGroupAdminAud
         if (saved != null)
         {
             GroupAdministration.RequireSameCommand(saved, command, actor);
+            GroupAdministration.RequireCurrentScope(saved, scope, actor);
             // Never replay a previously claimed or ambiguously recorded operation.
-            if (saved.Phase != AdminAuditPhase.Planned) return saved;
+            if (saved.Phase != AdminAuditPhase.Planned)
+                return await RecoverExpiredAsync(scope, actor, command, saved, token);
         }
         else
         {
@@ -90,7 +92,7 @@ internal sealed class GroupAdminRuntime(IWahaGroupAdmin provider, IGroupAdminAud
         }
         // The durable submitting row remains authoritative if this final update
         // is interrupted or fails; duplicate commands can never send again.
-        using var recordBudget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var recordBudget = new CancellationTokenSource(GroupAdministration.ResultRecordingBudget);
         if (!await store.TryReplaceAsync(claimed, recorded, recordBudget.Token))
             return await ReadExistingAsync(scope, actor, command, recordBudget.Token);
         return recorded;
@@ -98,9 +100,28 @@ internal sealed class GroupAdminRuntime(IWahaGroupAdmin provider, IGroupAdminAud
 
     private async Task<AdminAudit> ReadExistingAsync(AdminScope scope, AdminActor actor, AdminCommand command, CancellationToken token)
     {
+        var existing = await ReadBoundAsync(scope, actor, command, token);
+        return await RecoverExpiredAsync(scope, actor, command, existing, token);
+    }
+
+    private async Task<AdminAudit> ReadBoundAsync(AdminScope scope, AdminActor actor, AdminCommand command, CancellationToken token)
+    {
         var existing = await store.ReadAsync(scope.Environment, command.CommandId, token)
             ?? throw new InvalidOperationException("Administration custody unavailable.");
         GroupAdministration.RequireSameCommand(existing, command, actor);
+        GroupAdministration.RequireCurrentScope(existing, scope, actor);
         return existing;
+    }
+
+    private async Task<AdminAudit> RecoverExpiredAsync(AdminScope scope, AdminActor actor, AdminCommand command,
+        AdminAudit existing, CancellationToken token)
+    {
+        var unknown = GroupAdministration.RecoverExpiredClaim(existing, scope, actor, clock.GetUtcNow());
+        if (unknown is null) return existing;
+        // The original provider attempt may have finished but its response is
+        // unknown. One exact conditional transition; never invoke the provider
+        // or overwrite a final result recorded by another caller.
+        if (await store.TryReplaceAsync(existing, unknown, token)) return unknown;
+        return await ReadBoundAsync(scope, actor, command, token);
     }
 }

@@ -53,6 +53,7 @@ public static class GroupAdministration
     public const int MinimumOwnerAdmins = 2;
     private static readonly TimeSpan Freshness = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan SubmissionWindow = TimeSpan.FromSeconds(30);
+    public static TimeSpan ResultRecordingBudget => TimeSpan.FromSeconds(10);
 
     public static AdminPolicyStatus RequireQuery(AdminScope scope, AdminActor authenticatedActor, AdminOperation operation,
         AdminInventory inventory, DateTimeOffset now)
@@ -91,6 +92,34 @@ public static class GroupAdministration
         if (authenticatedActor != command.Actor || saved.Command.Environment != command.Environment
             || saved.Command.CommandId != command.CommandId || saved.Fingerprint != Fingerprint(command))
             throw new InvalidOperationException("Administration command identity conflict.");
+    }
+
+    // A command's opaque group binding and configured owner set are immutable
+    // even when an alias/revision is unintentionally reused. Do not expose a
+    // historical receipt through a different binding or act on its behalf.
+    public static void RequireCurrentScope(AdminAudit saved, AdminScope scope, AdminActor actor)
+    {
+        ValidateCommand(scope, actor, saved.Command);
+        RequireSameCommand(saved, saved.Command, actor);
+        if (saved.ScopeFingerprint != ScopeFingerprint(scope))
+            throw new InvalidOperationException("Administration audit scope differs.");
+    }
+
+    // A crashed or lost-response claim is never an invitation to resubmit.
+    // Keep it visible while the original submission and result-write budgets
+    // permit an in-flight caller to record a result; after both expire the
+    // same authorized command can settle remaining eligible targets Unknown.
+    public static AdminAudit? RecoverExpiredClaim(AdminAudit saved, AdminScope scope,
+        AdminActor actor, DateTimeOffset now)
+    {
+        RequireCurrentScope(saved, scope, actor);
+        if (saved.Phase != AdminAuditPhase.Submitting) return null;
+        if (saved.SubmittedAt is not { } submitted || saved.SubmitUntil is not { } deadline
+            || deadline <= submitted || deadline - submitted > SubmissionWindow || now.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException("Administration claim deadline invalid.");
+        return now - deadline >= ResultRecordingBudget
+            ? MarkUnknown(saved, saved.Version, now)
+            : null;
     }
 
     // Must win durable CAS before the first external mutation. Re-evaluate live

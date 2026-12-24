@@ -29,23 +29,36 @@ public sealed class InvitationExecutionTests
     private static readonly string Link=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("https://chat.whatsapp.com/"+Code)));
     private static readonly InviteBinding Binding=new("sender","group",Digest,Link,true,InviteMode.ExistingLink);
     private static readonly InvitationPolicy Policy=new("TEST",[Binding],[("producer","sender","group")],true);
-    private sealed class Clock:TimeProvider{public override DateTimeOffset GetUtcNow()=>Now;}
+    private sealed class Clock:TimeProvider{internal DateTimeOffset UtcNow=Now;public override DateTimeOffset GetUtcNow()=>UtcNow;}
     private sealed class Consents(InvitationAdmission admission,InviteWhatsAppGroupMemberCommand command):IInvitationConsentReader
     {
-        internal bool Revoked;
+        internal bool Revoked,Unavailable;
+        internal int Reads;
         public Task<InvitationConsent?> ReadAsync(string env,string producer,string recipient,string binding,CancellationToken token)
-            => Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),Now,Now.AddMinutes(5),true,!Revoked,Revoked));
+        {
+            Reads++;
+            if(Unavailable)throw new IOException("fictional consent unavailable");
+            return Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),Now,Now.AddMinutes(5),true,!Revoked,Revoked));
+        }
     }
     private sealed class Store:IInvitationAuditStore
     {
         private InvitationAudit? saved;
         internal int Reservations;
-        internal bool LoseClaim,Limited;
+        internal bool LoseClaim,Limited,LoseFinalWrite,RaceFinalWrite;
         public Task<InvitationAudit?> ReadAsync(string env,Guid id,CancellationToken token)=>Task.FromResult(saved);
         public Task<bool> TryCreateAsync(InvitationAudit record,CancellationToken token)
         { if(saved!=null)return Task.FromResult(false);saved=record with {StoreETag="tag0"};return Task.FromResult(true); }
         public Task<bool> TryReplaceAsync(InvitationAudit expected,InvitationAudit replacement,CancellationToken token)
-        {if(saved!=expected)return Task.FromResult(false);saved=replacement with {StoreETag="tag"+replacement.Version};return Task.FromResult(true);}
+        {if(saved!=expected)return Task.FromResult(false);
+            if(LoseFinalWrite&&expected.State==InviteState.Submitting&&replacement.State==InviteState.Accepted)
+                throw new IOException("fictional final write lost before commit");
+            if(RaceFinalWrite&&expected.State==InviteState.Submitting&&replacement.State==InviteState.Unknown)
+            {
+                var winner=InvitationAdmission.Record(expected,expected.Version,new(InviteProviderDecision.Accepted,new string('d',64)));
+                saved=winner with {StoreETag="tag"+winner.Version};return Task.FromResult(false);
+            }
+            saved=replacement with {StoreETag="tag"+replacement.Version};return Task.FromResult(true);}
         public Task<InviteReserveStatus> TryReserveAsync(InvitationAudit expected,InvitationAudit claimed,DateTimeOffset hour,int p,int g,CancellationToken token)
         {
             if(Limited)return Task.FromResult(InviteReserveStatus.RateLimited);
@@ -75,12 +88,12 @@ public sealed class InvitationExecutionTests
             return Task.FromResult(new InvitationProviderResult(InviteProviderDecision.Accepted,new string('d',64)));
         }
     }
-    private static (InvitationExecution Runner,Store Store,Wire Wire,Consents Consent,InviteWhatsAppGroupMemberCommand Command) Fixture()
+    private static (InvitationExecution Runner,Store Store,Wire Wire,Consents Consent,InviteWhatsAppGroupMemberCommand Command,Clock Clock) Fixture()
     {
         var command=new InviteWhatsAppGroupMemberCommand(1,Guid.NewGuid(),Number,"group","sender",Now,Now.AddMinutes(10));
         var admission=new InvitationAdmission(new byte[32],"fixture");
-        var store=new Store();var wire=new Wire();var consent=new Consents(admission,command);var provider=new ExistingLinkInvitation(wire,new Clock());
-        return(new InvitationExecution(admission,store,consent,provider,provider,new Clock()),store,wire,consent,command);
+        var store=new Store();var wire=new Wire();var consent=new Consents(admission,command);var clock=new Clock();var provider=new ExistingLinkInvitation(wire,clock);
+        return(new InvitationExecution(admission,store,consent,provider,provider,clock),store,wire,consent,command,clock);
     }
     [TestMethod]
     public async Task AcceptedPrivateInvitationHasSingleProviderActionAndNoReplay()
@@ -104,6 +117,58 @@ public sealed class InvitationExecutionTests
         await Assert.ThrowsExactlyAsync<IOException>(()=>f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
         await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default);
         Assert.AreEqual(0,f.Wire.Sends);Assert.AreEqual(InviteState.Submitting,(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+    }
+    [TestMethod]
+    public async Task ExpiredLostClaimOrFinalWriteBecomesUnknownWithoutSecondProviderAction()
+    {
+        foreach(bool lostClaim in new[]{true,false})
+        {
+            var f=Fixture();f.Store.LoseClaim=lostClaim;f.Store.LoseFinalWrite=!lostClaim;
+            await Assert.ThrowsExactlyAsync<IOException>(()=>f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+            var before=(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!;
+            Assert.AreEqual(InviteState.Submitting,before.State);
+            Assert.AreEqual(lostClaim?0:1,f.Wire.Sends);
+            int consentReads=f.Consent.Reads, providerReads=f.Wire.Reads;
+            f.Clock.UtcNow=before.SubmitUntil!.Value.AddSeconds(9);
+            Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+            Assert.AreEqual(InviteState.Submitting,(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+            f.Clock.UtcNow=before.SubmitUntil.Value.AddSeconds(10);
+            Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+            var after=(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!;
+            Assert.AreEqual(InviteState.Unknown,after.State);
+            Assert.AreEqual(before.Version+1,after.Version);Assert.AreEqual(1,after.Attempts);
+            Assert.AreEqual(before.RequestCommitment,after.RequestCommitment);Assert.AreEqual(before.ConsentReference,after.ConsentReference);
+            Assert.IsNull(after.ProviderReceiptDigest);Assert.IsNull(after.SubmitUntil);
+            Assert.AreEqual(lostClaim?0:1,f.Wire.Sends);Assert.AreEqual(providerReads,f.Wire.Reads);Assert.AreEqual(consentReads,f.Consent.Reads);
+            Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+            Assert.AreEqual(1,f.Store.Reservations);
+        }
+    }
+    [TestMethod]
+    public async Task CompetingKnownReceiptWinsExpiredUnknownConditionalTransition()
+    {
+        var f=Fixture();f.Store.LoseFinalWrite=true;
+        await Assert.ThrowsExactlyAsync<IOException>(()=>f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+        var before=(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!;
+        f.Clock.UtcNow=before.SubmitUntil!.Value.AddSeconds(10);f.Store.RaceFinalWrite=true;f.Consent.Unavailable=true;
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+        var after=(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!;
+        Assert.AreEqual(InviteState.Accepted,after.State);Assert.AreEqual(new string('d',64),after.ProviderReceiptDigest);
+        Assert.AreEqual(before.Version+1,after.Version);Assert.AreEqual(1,f.Wire.Sends);
+    }
+    [TestMethod]
+    public async Task TerminalReplayDoesNotRequireConsentServiceOrChangeKnownAcceptance()
+    {
+        var f=Fixture();
+        await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default);
+        var accepted=(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!;
+        int reads=f.Consent.Reads,providerReads=f.Wire.Reads;
+        f.Consent.Unavailable=true;f.Clock.UtcNow=Now.AddMinutes(6);
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default));
+        Assert.AreEqual(accepted,(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!);
+        Assert.AreEqual(reads,f.Consent.Reads);Assert.AreEqual(providerReads,f.Wire.Reads);Assert.AreEqual(1,f.Wire.Sends);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Runner.ExecuteAsync(Policy,"other",f.Command,default));
+        Assert.AreEqual(reads,f.Consent.Reads);
     }
     [TestMethod]
     public async Task ChangedLinkMemberRevocationAndQuotaNeverSend()

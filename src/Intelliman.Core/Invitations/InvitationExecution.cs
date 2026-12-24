@@ -28,15 +28,27 @@ public sealed class InvitationExecution(InvitationAdmission admission, IInvitati
         var recipient = admission.RecipientCommitment(policy.Environment, command);
         async Task<InvitationConsent?> ReadConsentAsync(InviteBinding? binding)
             => binding == null ? null : await consent.ReadAsync(policy.Environment, producer, recipient, binding.BindingDigest, token);
-        var candidates = policy.Bindings.Where(b => b.DestinationId == command.DestinationId
-            && (command.AccountAlias == null || b.AccountAlias == command.AccountAlias)).ToArray();
-        // No consent service/provider access for disabled, invalid or unauthorized scope.
-        InvitationConsent? initialConsent = policy.Enabled && candidates.Length == 1 && candidates[0].Enabled
-            && candidates[0].Mode == InviteMode.ExistingLink
-            && policy.Producers.Contains((producer,candidates[0].AccountAlias,candidates[0].DestinationId))
-            ? await ReadConsentAsync(candidates[0]) : null;
-        var audit = await coordinator.CaptureAsync(policy,producer,command,initialConsent,clock.GetUtcNow(),token);
-        if(audit.State != InviteState.Ready) return InvitationExecutionResult.Terminal;
+        // First recover the exact command's existing durable state. A terminal
+        // duplicate is not new consent discovery, and an unavailable issuer must
+        // not turn a recorded outcome into a queue failure.
+        var audit = await coordinator.FindAsync(policy,producer,command,token);
+        if(audit == null)
+        {
+            var candidates = policy.Bindings.Where(b => b.DestinationId == command.DestinationId
+                && (command.AccountAlias == null || b.AccountAlias == command.AccountAlias)).ToArray();
+            // No consent service/provider access for disabled, expired or unauthorized scope.
+            var now = clock.GetUtcNow();
+            InvitationConsent? initialConsent = policy.Enabled && now >= command.CreatedAt && now < command.ExpiresAt
+                && candidates.Length == 1 && candidates[0].Enabled && candidates[0].Mode == InviteMode.ExistingLink
+                && policy.Producers.Contains((producer,candidates[0].AccountAlias,candidates[0].DestinationId))
+                ? await ReadConsentAsync(candidates[0]) : null;
+            audit = await coordinator.CreateAsync(policy,producer,command,initialConsent,clock.GetUtcNow(),token);
+        }
+        if(audit.State != InviteState.Ready)
+        {
+            await coordinator.FinalizeExpiredAsync(policy,producer,command,audit,clock.GetUtcNow(),token);
+            return InvitationExecutionResult.Terminal;
+        }
         // No preflight before checking fresh consent and policy. Prepare will
         // record any revoked/expired/repointed decision without submission.
         var refreshed = await ReadConsentAsync(audit.Binding);
@@ -66,7 +78,7 @@ public sealed class InvitationExecution(InvitationAdmission admission, IInvitati
         }
         catch (Exception) { result = new(InviteProviderDecision.Unknown,null); }
         var completed = InvitationAdmission.Record(claim,claim.Version,result);
-        using var recordBudget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var recordBudget = new CancellationTokenSource(InvitationAdmission.FinalRecordBudget);
         // Failure preserves durable Submitting, which will never authorize replay.
         _ = await store.TryReplaceAsync(claim,completed,recordBudget.Token);
         return InvitationExecutionResult.Terminal;
