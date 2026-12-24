@@ -175,6 +175,16 @@ def selected_binding(subscription,key,account,alias):
             'Unexpected selected TEST account status.')
         print(f'TEST selected status: {value["status"]}.',flush=True)
         return value['status']
+    def await_selected_state():
+        # ACA TCP readiness alone does not prove the provider API can read its saved session.
+        # A verified Stopped session may be resumed by the read-only metadata operation.
+        for _ in range(12):
+            state=read_status()
+            if state in ('Linked','Stopped'):
+                return state
+            require(state in ('Starting','Unavailable'),'Saved TEST session did not remain linked/starting; no QR requested.')
+            time.sleep(5)
+        raise RuntimeError('Selected TEST provider did not become readable within the bounded poll; no QR requested.')
     try:
         console.wait_ready()
         status,media,body=call('GET','/groups')
@@ -183,6 +193,7 @@ def selected_binding(subscription,key,account,alias):
         require(isinstance(groups,list) and sum(isinstance(group,dict) and group.get('alias')==alias for group in groups)==1,
                 'Saved TEST destination alias does not exist uniquely.')
         print('PASS - exact saved linked account and logical group alias exist in TEST catalog.',flush=True)
+        await_selected_state()
         for attempt in range(2):
             status,media,body=call('POST','/groups/export',{'aliases':alias})
             if status==200:
@@ -193,15 +204,9 @@ def selected_binding(subscription,key,account,alias):
             code=start_code(media,body)
             print(f'TEST selected metadata export HTTP {status}, code {code}.',flush=True)
             require(status==503 and attempt==0,'Saved TEST catalog export not confirmed; no re-pair.')
-            # The first call may have resumed the selected existing session but hit its 14s provider deadline.
-            # Poll only the same account; retry the metadata export once after its exact linked state is confirmed.
-            for _ in range(12):
-                state=read_status()
-                if state=='Linked': break
-                require(state in ('Starting','Unavailable'),'Saved TEST session did not remain linked/starting; no QR requested.')
-                time.sleep(5)
-            else:
-                raise RuntimeError('Selected TEST account did not become Linked within the bounded poll; no QR requested.')
+            # The first request may meet the late-ready provider or the same already-starting account.
+            # Only a verified Stopped/Linked state permits one retry; do not call refresh, create or QR.
+            await_selected_state()
         raise RuntimeError('Saved TEST binding not confirmed; no re-pair.')
     finally:
         console.close()

@@ -28,29 +28,32 @@ class CatalogSmokeTest(unittest.TestCase):
         with patch.object(smoke.proxy,'Console') as constructor:
             connection=constructor.return_value
             connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group","selectable":false}]'),
+                (200,'application/json',b'{"alias":"test-account","status":"Stopped"}'),
                 (200,'application/json',json.dumps(BINDING).encode())]
             result=smoke.selected_binding(SUB,'fictional','test-account','test-group')
             self.assertEqual(BINDING,result)
-            self.assertEqual(connection.request.call_count,2)
+            self.assertEqual(connection.request.call_count,3)
             frames=[c.args[0] for c in connection.request.call_args_list]
             self.assertEqual(frames[0]['method'],'GET')
             self.assertTrue(frames[0]['path'].endswith('/groups'))
-            self.assertEqual(frames[1]['method'],'POST')
-            self.assertEqual(frames[1]['path'],smoke.proxy.BASE+'/api/accounts/test-account/groups/export')
-            self.assertEqual(json.loads(frames[1]['body']),{'aliases':'test-group'})
+            self.assertTrue(frames[1]['path'].endswith('/status'))
+            self.assertEqual(frames[2]['method'],'POST')
+            self.assertEqual(frames[2]['path'],smoke.proxy.BASE+'/api/accounts/test-account/groups/export')
+            self.assertEqual(json.loads(frames[2]['body']),{'aliases':'test-group'})
             connection.close.assert_called_once()
 
     def test_starting_is_polled_and_export_retried_only_after_linked(self):
         with patch.object(smoke.proxy,'Console') as constructor,patch.object(smoke.time,'sleep'):
             connection=constructor.return_value
             connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (200,'application/json',b'{"alias":"test-account","status":"Stopped"}'),
                 (503,'application/json',b'{"code":"account-starting"}'),
                 (200,'application/json',b'{"alias":"test-account","status":"Starting"}'),
                 (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
                 (200,'application/json',json.dumps(BINDING).encode())]
             self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
             self.assertEqual([c.args[0]['path'].split('/')[-1] for c in connection.request.call_args_list],
-                             ['groups','export','status','status','export'])
+                             ['groups','status','export','status','status','export'])
             connection.close.assert_called_once()
 
     def test_export_http_error_and_unlinked_state_not_retried_or_repaired(self):
@@ -58,11 +61,22 @@ class CatalogSmokeTest(unittest.TestCase):
                 (200,'application/json',b'{"alias":"test-account","status":"ScanQrCode"}')])]:
             with self.subTest(first=first[0]),patch.object(smoke.proxy,'Console') as constructor:
                 connection=constructor.return_value
-                connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),first,*later]
+                connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                    (200,'application/json',b'{"alias":"test-account","status":"Stopped"}'),first,*later]
                 with self.assertRaises(RuntimeError): smoke.selected_binding(SUB,'fictional','test-account','test-group')
-                self.assertEqual(connection.request.call_count,2+len(later))
+                self.assertEqual(connection.request.call_count,3+len(later))
                 self.assertFalse(any('/qr' in c.args[0]['path'] or '/refresh' in c.args[0]['path'] for c in connection.request.call_args_list))
                 connection.close.assert_called_once()
+
+    def test_provider_503_then_exact_stopped_is_readable_before_first_and_single_retry(self):
+        stopped=(200,'application/json',b'{"alias":"test-account","status":"Stopped"}')
+        with patch.object(smoke.proxy,'Console') as constructor,patch.object(smoke.time,'sleep'):
+            connection=constructor.return_value
+            connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (503,None,b''),stopped,(503,None,b''),stopped,(200,'application/json',json.dumps(BINDING).encode())]
+            self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
+            self.assertEqual([c.args[0]['path'].split('/')[-1] for c in connection.request.call_args_list],
+                             ['groups','status','status','export','status','export'])
 
     def test_reuse_and_power_resume_only_exact_zero_smoke_profile(self):
         item={'identity':{'userAssignedIdentities':{SCOPE+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity':{}}},
