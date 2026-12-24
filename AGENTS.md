@@ -29,4 +29,6 @@ Maintain ownership through fixes, renewed checks, independent approval, protecte
 
 Keep Mermaid diagrams in Markdown and keep configuration examples explicitly illustrative until implemented and tested. Validate changed documentation links, requirement/issue mappings, dependency cycles, configuration syntax and diagram structure. Do not execute production sends or membership changes as documentation verification.
 
+Use neutral role labels such as owner, operator and reviewer in tracked documentation, examples and shared handoffs. Do not include personal names, personal email addresses, user-specific home-directory names or personal account handles unless an operational dependency explicitly requires them. Resolve personal reviewer identity through the existing authorized arrangement rather than publishing it in documentation. Preserve necessary technical identifiers and approval provenance.
+
 Record evidence precisely: owner approval is not provider access; source inspection is not a package restore; a public-provider read is not the full PoC; a successful send API response is not proof that every recipient read a message.

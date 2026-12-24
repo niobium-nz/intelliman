@@ -8,7 +8,7 @@ Do not perform these steps while the Dispatcher is active.
 
 ## 1. Onboard the sender and name its receiving groups
 
-On Wen’s configured Mac, use the installed private helper (no checkout,
+On the configured operator Mac, use the installed private helper (no checkout,
 subscription selection, role setup or template compilation is needed):
 
 ```sh
