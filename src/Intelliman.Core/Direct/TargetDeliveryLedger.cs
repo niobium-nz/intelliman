@@ -284,7 +284,7 @@ public static class TargetDeliveryLedger
         return (TargetAdmission.Claimed, current with {
             Version = checked(current.Version + 1), State = TargetState.Claimed, Attempts = checked(current.Attempts + 1),
             ClaimId = claimId, ClaimExpiresAt = now + ClaimWindow, ReconcileUntil = now + ClaimWindow + ReconciliationWindow,
-            PendingProviderIdentity = null, LastHistory = current.State == TargetState.Ready ? null : current.LastHistory
+            PendingProviderIdentity = null, LastHistory = null // each new claim has its own bounded history reservation
         });
     }
 
