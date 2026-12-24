@@ -83,6 +83,7 @@ builder.Services.AddSingleton(profile);
 bool deadLetterOperator = DeadLetterOperatorEndpoint.Register(builder, profile);
 bool onboarding = !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
 bool direct = !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool replayControl = RecoveryReplayEndpoint.Register(builder,profile,direct);
 bool repairExecution = DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
 bool dashboard = DashboardEndpoint.Register(builder, profile, direct);
 if (!direct && !onboarding && !deadLetterOperator)
@@ -125,6 +126,8 @@ if (!direct)
         return;
     }
 }
+
+if (replayControl) app.Services.GetRequiredService<RecoveryReplayEndpoint>().Map(app);
 
 SessionOperator? control = app.Services.GetService<SessionOperator>();
 control?.Map(app);
