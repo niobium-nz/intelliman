@@ -16,9 +16,11 @@ public enum CaptureStage
 
 // One flow per request. Keep the message and download on the same client instance.
 public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWriter images,
-    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock)
+    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
+    PublicationOutbox? durable = null)
 {
     public CaptureStage Stage { get; private set; }
+    public bool PublicationPending { get; private set; }
 
     public async Task CaptureAsync(ReadOnlyMemory<byte> envelope, IReadOnlyDictionary<string, SourceIdentity> sources,
         CancellationToken token)
@@ -53,9 +55,17 @@ public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWrite
             RelayPost post = new(source, message.MessageId, message.Timestamp, clock.GetUtcNow(), message.Text, media);
             DispatchPostCommand command = routes.Route(post);
             Stage = CaptureStage.Publication;
-            await publish(command, token);
-            Stage = CaptureStage.Observation;
-            await tracking.RecordAsync(post, token);
+            if (durable is null)
+            {
+                await publish(command, token);
+                Stage = CaptureStage.Observation;
+                await tracking.RecordAsync(post, token);
+            }
+            else
+            {
+                PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes,
+                    durable, publish, token) == SourcePublicationOutcome.PersistedPending;
+            }
             return;
         }
     }

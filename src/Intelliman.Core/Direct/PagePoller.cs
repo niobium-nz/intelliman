@@ -30,10 +30,12 @@ public sealed class PageSelection
     public string? TrialPostId { get; }
 }
 
-public sealed record PagePollResult(int Batches, int Published, int Known, int Unsupported, int UnverifiedTimes);
+public sealed record PagePollResult(int Batches, int Published, int Known, int Unsupported, int UnverifiedTimes,
+    int PersistedPending = 0);
 
 public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, ImageWriter images,
-    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock)
+    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
+    PublicationOutbox? durable = null)
 {
     public async Task<PagePollResult> PollAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
@@ -45,6 +47,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
 
         int batches = 0;
         int published = 0;
+        int pending = 0;
         int known = 0;
         int unsupported = 0;
         int unverified = 0;
@@ -94,8 +97,10 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
                     continue;
                 }
 
-                await ForwardAsync(page, entry, token);
-                published++;
+                if (await ForwardAsync(page, entry, token) == SourcePublicationOutcome.Published)
+                    published++;
+                else
+                    pending++;
             }
 
             // Do not mistake an author-filtered empty batch for the end of a feed.
@@ -117,7 +122,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         }
 
         await tracking.CompleteAsync(page.Source, clock.GetUtcNow(), token);
-        return new PagePollResult(batches, published, known, unsupported, unverified);
+        return new PagePollResult(batches, published, known, unsupported, unverified, pending);
     }
 
     private async Task<PagePollResult> PollTrialAsync(PageSelection page, int batchLimit, CancellationToken token)
@@ -149,9 +154,11 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
                     return new PagePollResult(batches, 0, 1, 0, unverified);
                 }
 
-                await ForwardAsync(page, entry, token);
+                var outcome = await ForwardAsync(page, entry, token);
                 // A targeted trial must not advance the ordinary timeline checkpoint.
-                return new PagePollResult(batches, 1, 0, entry.UnsupportedMedia ? 1 : 0, unverified);
+                return new PagePollResult(batches, outcome == SourcePublicationOutcome.Published ? 1 : 0,
+                    0, entry.UnsupportedMedia ? 1 : 0, unverified,
+                    outcome == SourcePublicationOutcome.PersistedPending ? 1 : 0);
             }
 
             if (!batch.HasMore || batches == batchLimit)
@@ -163,7 +170,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         throw new InvalidDataException("The selected trial publication was not found within the read budget.");
     }
 
-    private async Task ForwardAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
+    private async Task<SourcePublicationOutcome> ForwardAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
     {
         List<MediaReference> media = [];
         foreach (FacebookPhoto photo in entry.Photos)
@@ -175,7 +182,6 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         RelayPost post = new(page.Source, entry.Id, entry.PublishedAt, clock.GetUtcNow(),
             entry.Text, media, entry.Permalink);
         DispatchPostCommand command = routes.Route(post);
-        await publish(command, token);
-        await tracking.RecordAsync(post, token);
+        return await SourcePublication.ForwardAsync(command, tracking, routes, durable, publish, token);
     }
 }

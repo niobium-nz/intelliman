@@ -149,7 +149,8 @@ public sealed class PublicationOutbox(
         return CheckIdentity(winner.Intent, key);
     }
 
-    public async Task<bool> TryPublishAsync(string source, string post, TimeSpan lease, CancellationToken token)
+    public async Task<bool> TryPublishAsync(string source, string post, TimeSpan lease, CancellationToken token,
+        Func<DispatchPostCommand, bool>? permits = null)
     {
         var row = await intents.ReadAsync(source, post, token);
         if (row is null)
@@ -163,6 +164,8 @@ public sealed class PublicationOutbox(
             return false;
         byte[] bytes = await payloads.ReadAsync(claim.PayloadSha256, claim.PayloadLength, token);
         DispatchPostCommand command = PublicationIntentTransitions.Decode(claim, bytes);
+        if (permits is not null && !permits(command))
+            throw new InvalidDataException("Frozen publication route is not admitted by the current routing revision.");
         foreach (MediaReference media in command.Post.Media)
             await verifyMedia(media, token);
         // An expired claim must not deliberately start a new send. If the call

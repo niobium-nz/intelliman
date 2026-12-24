@@ -6,7 +6,8 @@ namespace Intelliman.Core.Direct;
 // Resolve within a single observation/poll scope. A new domain alone proves nothing was stored.
 public sealed class SourceTracking(
     IDomainRepository<ObservationDomain, SourceObservation> observations,
-    IDomainRepository<PollDomain, FacebookPollProgress> polls)
+    IDomainRepository<PollDomain, FacebookPollProgress> polls,
+    IPublicationIntentStore? intents = null)
 {
     public Task<bool> WasObservedAsync(RelayPost post, CancellationToken token)
         => WasObservedAsync(post.Source, post.ProviderPostId, token);
@@ -15,7 +16,17 @@ public sealed class SourceTracking(
     {
         var key = SourceObservation.Identity(source, providerPostId);
         ObservationDomain domain = await observations.GetAsync(key.Source, key.Post, cancellationToken: token);
-        return await domain.TryGetEntityAsync(token) is not null;
+        if (await domain.TryGetEntityAsync(token) is not null)
+            return true; // Historical legacy observations and unsupported skips.
+        if (intents is null)
+            return false;
+        var stored = await intents.ReadAsync(key.Source, key.Post, token);
+        if (stored is null)
+            return false;
+        PublicationIntentTransitions.Validate(stored.Intent);
+        if (stored.Intent.Source != key.Source || stored.Intent.Post != key.Post)
+            throw new InvalidDataException("Unexpected durable source identity.");
+        return true; // Captured, not necessarily broker-acknowledged.
     }
 
     public Task RecordAsync(RelayPost post, CancellationToken token)

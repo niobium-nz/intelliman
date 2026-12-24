@@ -98,6 +98,9 @@ internal static class DirectComposition
 
         bool capture = profile.WhatsAppWatcherConfigured && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled");
         bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
+        bool outbox = root.GetValue<bool>("Relay:PublicationOutbox:Enabled");
+        if (outbox && !(capture || poll))
+            throw new InvalidOperationException("Publication outbox requires a running source.");
         if (capture || poll)
         {
             services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
@@ -105,6 +108,21 @@ internal static class DirectComposition
             services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
                 sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
             services.AddSingleton(TimeProvider.System);
+        }
+
+        if (outbox)
+        {
+            services.AddRepository<PublicationIntent>(PublicationIntent.Table);
+            services.AddTransient<IPublicationIntentStore, TablePublicationIntentStore>();
+            services.AddTransient<IPublicationPayloadStore, BlobPublicationPayloadStore>();
+            services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
+            services.AddTransient<ImageReader>();
+            services.AddTransient(sp => new PublicationOutbox(
+                sp.GetRequiredService<IPublicationIntentStore>(),
+                sp.GetRequiredService<IPublicationPayloadStore>(),
+                async (media, token) => { _ = await sp.GetRequiredService<ImageReader>().ReadAsync(media, token); },
+                sp.GetRequiredService<Func<DispatchPostCommand, CancellationToken, Task>>(),
+                sp.GetRequiredService<TimeProvider>()));
         }
 
         if (capture)

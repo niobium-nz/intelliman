@@ -91,6 +91,26 @@ public sealed class PublicationOutboxTests
         Assert.IsEmpty(fixture.Published);
     }
 
+    [TestMethod]
+    public async Task RepointedRoutingRevisionCannotRepublishFrozenSelection()
+    {
+        Fixture fixture = new();
+        DispatchPostCommand command = Command();
+        PublicationIntent captured = await fixture.Outbox().CaptureAsync(command, default);
+        EdgeRoutes changed = new("r2", [DirectRoute.ForReferences(command.Post.Source, "route", command.Destinations)]);
+        EdgeRoutes repointed = new("r1", [new DirectRoute(command.Post.Source, "route", ["another"])]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Outbox().TryPublishAsync(captured.Source,
+            captured.Post, Lease, default, changed.Admits));
+        fixture.Clock.Advance(Lease);
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Outbox().TryPublishAsync(captured.Source,
+            captured.Post, Lease, default, repointed.Admits));
+        Assert.IsEmpty(fixture.Published);
+        fixture.Clock.Advance(Lease);
+        EdgeRoutes exact = new("r1", [DirectRoute.ForReferences(command.Post.Source, "route", command.Destinations)]);
+        Assert.IsTrue(await fixture.Outbox().TryPublishAsync(captured.Source, captured.Post, Lease, default, exact.Admits));
+        Assert.AreEqual(command.JobId, fixture.Published.Single().JobId);
+    }
+
     private sealed class Fixture : IPublicationIntentStore, IPublicationPayloadStore
     {
         internal StoredPublicationIntent? Row;

@@ -1,6 +1,6 @@
 # IM-113 / #19: durable Direct publication foundation
 
-Status: first isolated Contracts/Core slice; **not activated, not Azure tested,
+Status: staged Contracts/Core and source integration slice; **not activated, not Azure tested,
 not a claim of issue completion**. Baseline
 [`1721674ec112879a8f51e3a08a3b4cd37e3eb3d4`](https://github.com/niobium-nz/intelliman/commit/1721674ec112879a8f51e3a08a3b4cd37e3eb3d4).
 The existing Direct flow and runtime release remain unchanged. Issue #18 remains
@@ -116,9 +116,8 @@ Do not republish an old intent under a changed route/destination; hold and
 reconcile the incompatible revision. Distinguish a recoverable pending state
 from a permanently incompatible/corrupt state in operator workflow. Disable
 the new path without deleting or discarding pending intents and preserve the
-legacy default behavior during rollout. The isolated slice does not implement
-the adapter, scheduler, retry limits/backoff policy, feature flag, route
-revision admission, source-flow integration, deployment, or live verification.
+legacy default behavior during rollout. The initial isolated slice did not implement
+these integration steps.
 
 ## First offline evidence
 
@@ -129,3 +128,33 @@ acknowledgment failure, stale claim rejection and missing/corrupt payload.
 Tests use only fictional content and in-memory implementations. Existing
 Core Direct and host-profile regressions run alongside them. No Azure, Dapr
 network, Facebook, WhatsApp or actual message processing occurs.
+
+## Staged source integration
+
+The two source flows now support the new path behind
+`Intelliman:Relay:PublicationOutbox:Enabled` (default false). It is a staging
+switch, **not present in any active deployment configuration**. Existing
+legacy capture and published catalog image remain on main. The switch registers
+the private Table repository and Blob adapter; it uses the same media container
+without creating it. [Actual package adapter fixtures](publication-storage-adapters.md)
+prove conditional SDK requests without Azure or real provider traffic.
+
+Both source flows recognize persisted intents and legacy observations.
+A successful source callback now represents durable capture, not necessarily
+broker acknowledgment, when the switch is on. The immediate publish attempt
+can leave a pending intent; Page polling reports pending separately from
+acknowledged publications and advances its completed poll only after every
+eligible post is known or durable. A failed payload or Table capture is not
+acknowledged. The current routing revision, source, route ID and ordered
+destination aliases must match the frozen command before another publication.
+The condition is checked again by the eventual recovery worker; a changed
+revision never rewrites a captured destination. The staged fixtures exercise
+Reader and Page capture with failed Table write, lost publish response,
+recreated application, read-only knownness, and recovery of the same job.
+
+Do not enable this setting for actual source traffic before the cloud-owned
+recovery and per-target evidence are available, or switch an already enabled
+source back to its legacy capture while unresolved intents exist. Stop source
+capture for rollback while retaining the stored intents. Remaining: bounded
+retry/exhaustion state, cloud recovery independent of Edge, exact environment
+Table and role provisioning, controlled hosted TEST and #18 release dependency.

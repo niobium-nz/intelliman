@@ -110,8 +110,8 @@ internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory sc
                 deadline.CancelAfter(schedule.Timeout);
                 PagePoller poller = scope.ServiceProvider.GetRequiredService<PagePoller>();
                 PagePollResult result = await poller.PollAsync(page, schedule.Limit, deadline.Token);
-                logger.LogInformation("Page {Source} polled {Batches} batches, published {Published}, already known {Known}.",
-                    page.Source.SourceId, result.Batches, result.Published, result.Known);
+                logger.LogInformation("Page {Source} polled {Batches} batches, published {Published}, persisted pending {Pending}, already known {Known}.",
+                    page.Source.SourceId, result.Batches, result.Published, result.PersistedPending, result.Known);
                 if (result.Unsupported != 0 || result.UnverifiedTimes != 0)
                 {
                     logger.LogWarning("Page {Source} had {Unsupported} unsupported items and {Unverified} unverified publication times.",

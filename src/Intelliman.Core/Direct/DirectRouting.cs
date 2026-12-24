@@ -52,6 +52,14 @@ public sealed class EdgeRoutes
 
     public string ConfigurationVersion { get; }
 
+    // A persisted command keeps its original selection. Do not republish into a
+    // new route or silently reinterpret a revision with different actual aliases.
+    public bool Admits(DispatchPostCommand command)
+        => command.ConfigurationVersion == ConfigurationVersion
+            && routes.TryGetValue(command.Post.Source, out DirectRoute? route)
+            && route.RouteId == command.RouteId
+            && route.Destinations.SequenceEqual(command.Destinations);
+
     public DispatchPostCommand Route(RelayPost post)
     {
         if (!routes.TryGetValue(post.Source, out DirectRoute? route))
