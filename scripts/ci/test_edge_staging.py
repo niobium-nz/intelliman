@@ -46,6 +46,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.trial_label = "1"
         self.facebook_provider_label = "1"
         self.durable_source_label = "1"
+        self.whatsapp_history_label = "1"
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -65,6 +66,8 @@ class EdgeStagingTests(unittest.TestCase):
                 output = self.facebook_provider_label
             elif 'Labels "nz.co.niobium.intelliman.durable-source"' in command[5]:
                 output = self.durable_source_label
+            elif 'Labels "nz.co.niobium.intelliman.whatsapp-retained-history"' in command[5]:
+                output = self.whatsapp_history_label
             else:
                 output = SERVER_ID + " linux amd64"
         if command[2:5] == ["secret", "inspect", "--format"]:
@@ -89,7 +92,8 @@ class EdgeStagingTests(unittest.TestCase):
                 self.assertIn(command[5], ("{{.Id}} {{.Os}} {{.Architecture}}",
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}',
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}',
-                                          '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}'))
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}',
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.whatsapp-retained-history"}}'))
                 self.assertEqual(command[6:], [IMAGE])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
@@ -148,10 +152,20 @@ class EdgeStagingTests(unittest.TestCase):
         for value in ("DIRECT_", "north", "south", "west", "SourceId"):
             self.assertFalse(any(value in arg for arg in arguments))
 
-    def test_reader_history_requires_normal_durable_test_reader_and_cannot_bypass_challenge(self):
+    def history_settings(self):
         root = self.settings["Intelliman"]
-        root["Watchers"] = {"WhatsApp": {"Sources": {"inbox": {"GroupId": "12345@g.us"}}}}
-        root["Relay"] = {"HistoryRecovery": {"WhatsAppEnabled": True}}
+        watcher = {"Runtime": {"AccountAlias": "reader-one", "AccountFingerprint": "a" * 64},
+                   "Sources": {"inbox": {"GroupId": "12345@g.us", "AccountAlias": "reader-one",
+                                         "HistoryRecovery": {"Enabled": True},
+                                         "WatchStartUtc": "2026-12-01T00:00:00Z"}}}
+        root["Watchers"] = {"WhatsApp": watcher}
+        root["Relay"] = {"HistoryRecovery": {"WhatsAppEnabled": True},
+                         "PublicationOutbox": {"Enabled": True}}
+        return root, watcher
+
+    def test_reader_history_requires_normal_durable_test_reader_and_cannot_bypass_challenge(self):
+        root, _ = self.history_settings()
+        root["Relay"].pop("PublicationOutbox")
         self.refused_routes("reader")
         root["Relay"]["PublicationOutbox"] = {"Enabled": True}
         self.run.reset_mock()
@@ -164,6 +178,103 @@ class EdgeStagingTests(unittest.TestCase):
         root["Relay"]["HistoryRecovery"]["TargetEnabled"] = False
         root["Relay"]["HistoryRecovery"]["WhatsAppEnabled"] = "true"
         self.refused_routes("reader")
+
+    def test_reader_history_requires_explicit_selected_source_and_valid_watch_boundary(self):
+        _, watcher = self.history_settings()
+        source = watcher["Sources"]["inbox"]
+        for enabled in (None, False, "true", 1):
+            source["HistoryRecovery"] = {} if enabled is None else {"Enabled": enabled}
+            self.refused_routes("reader")
+        source["HistoryRecovery"] = {"Enabled": True}
+        for boundary in (None, "2026-12-01", "2026-12-01T00:00:00", "2026-12-01T00:00:00+13:00",
+                         "2026-02-30T00:00:00Z", "0001-01-01T00:00:00Z", 1):
+            if boundary is None:
+                source.pop("WatchStartUtc", None)
+            else:
+                source["WatchStartUtc"] = boundary
+            self.refused_routes("reader")
+        source["WatchStartUtc"] = "2026-12-01T00:00:00.1234567+00:00"
+        self.run.reset_mock()
+        self.stage(profile="reader")
+
+    def test_reader_history_uses_exact_owning_account_and_never_other_account_history(self):
+        root, watcher = self.history_settings()
+        root["Routes"]["WhatsApp"]["other"] = {"SourceId": "OTHER", "Destinations": ["north"]}
+        watcher["Sources"]["OTHER"] = {"GroupId": "23456@g.us", "AccountAlias": "reader-two",
+                                         "HistoryRecovery": {"Enabled": True}, "WatchStartUtc": "invalid-private-marker"}
+        # History belonging to the other reader cannot block this valid
+        # selected account, or make a disabled current source eligible.
+        self.stage(profile="reader")
+        watcher["Sources"]["inbox"]["HistoryRecovery"]["Enabled"] = False
+        self.refused_routes("reader")
+        watcher["Sources"]["inbox"]["HistoryRecovery"]["Enabled"] = True
+        watcher["Runtime"]["AccountAlias"] = "reader-two"
+        self.refused_routes("reader")
+        watcher["Sources"]["OTHER"]["WatchStartUtc"] = "2026-12-01T00:00:00Z"
+        self.run.reset_mock()
+        self.stage(profile="reader")  # exact upper-case source key preserved
+        watcher["Runtime"]["AccountAlias"] = "Reader-Two"
+        self.refused_routes("reader")
+        watcher["Runtime"].pop("AccountAlias")
+        self.refused_routes("reader")  # two accounts, no exact selection
+        watcher["Runtime"]["AccountAlias"] = "reader-one"
+        for wrong in (None, "A" * 64, "private-marker", "a" * 63):
+            watcher["Runtime"]["AccountFingerprint"] = wrong
+            self.refused_routes("reader")
+        watcher["Runtime"]["AccountFingerprint"] = "a" * 64
+        root["Routes"]["WhatsApp"]["other"]["SourceId"] = "other"
+        self.refused_routes("reader")  # ordinal source identity mismatch
+
+    def test_reader_history_single_account_and_legacy_fallback_match_registration(self):
+        root, watcher = self.history_settings()
+        watcher["Runtime"].pop("AccountAlias")
+        self.stage(profile="reader")
+        watcher["Sources"]["inbox"].pop("AccountAlias")
+        watcher["AccountAlias"] = "reader-legacy"
+        self.run.reset_mock()
+        self.stage(profile="reader")
+        watcher["AccountAlias"] = "invalid-private-marker!"
+        self.refused_routes("reader")
+        watcher["AccountAlias"] = "reader-legacy"
+        root["Routes"]["WhatsApp"]["other"] = {"SourceId": "other", "Destinations": ["north"]}
+        watcher["Sources"]["other"] = {"GroupId": "12345@g.us"}
+        self.refused_routes("reader")  # duplicate owning group
+
+    def test_reader_history_checks_typed_image_before_create_but_ordinary_mode_unchanged(self):
+        root, _ = self.history_settings()
+        for label in ("", "0", "<no value>"):
+            self.whatsapp_history_label = label
+            self.run.reset_mock()
+            with self.assertRaisesRegex(ValueError, "typed WhatsApp retained history"):
+                self.stage(profile="reader")
+            self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+        self.whatsapp_history_label = "1"
+        self.run.reset_mock()
+        self.stage(profile="reader")
+        self.assertTrue(any("whatsapp-retained-history" in " ".join(c.args[0]) for c in self.run.call_args_list))
+        # Global opt-in is the controlling freeze. Old Direct/PROD can
+        # retain inactive per-source settings without this image capability.
+        root.pop("Relay")
+        self.whatsapp_history_label = ""
+        self.run.reset_mock()
+        self.stage("TEST", "reader")
+        self.assertFalse(any("whatsapp-retained-history" in " ".join(c.args[0]) for c in self.run.call_args_list))
+        self.run.reset_mock()
+        self.stage("PROD", "reader")
+        self.assertFalse(any("whatsapp-retained-history" in " ".join(c.args[0]) for c in self.run.call_args_list))
+
+    def test_typed_image_label_condition_matches_optional_compile_symbol(self):
+        from xml.etree import ElementTree
+        repo = Path(edge.__file__).resolve().parents[3]
+        project = ElementTree.parse(repo / "src/Intelliman.Server/Intelliman.Server.csproj")
+        labels = [item for item in project.findall(".//ContainerLabel")
+                  if item.get("Include") == "nz.co.niobium.intelliman.whatsapp-retained-history"]
+        self.assertEqual(len(labels), 1)
+        self.assertEqual(labels[0].get("Value"), "1")
+        props = ElementTree.parse(repo / "Directory.Build.props")
+        conditions = [group.get("Condition") for group in props.findall(".//PropertyGroup")
+                      if "INTELLIMAN_WAHA_HISTORY" in (group.findtext("DefineConstants") or "")]
+        self.assertEqual(conditions, [labels[0].get("Condition")])
 
     def test_test_reader_trial_uses_pinned_private_scope_and_leaves_all_workloads_stopped(self):
         import time
