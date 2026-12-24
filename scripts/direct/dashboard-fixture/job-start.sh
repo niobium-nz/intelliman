@@ -26,7 +26,10 @@ fetch_exact() {
     test "$(git -C "$directory" rev-parse FETCH_HEAD^{tree})" = "$tree"
     git -C "$directory" checkout --quiet --detach "$revision"
 }
-fetch_exact "$work/app" intelliman bd8734a3bf7c4b86c67367bb426a2930d9749986 7fdd07129a2046e0a50f7c70ea5fd9dd8fa94ea2
+fetch_exact "$work/app" intelliman 82928a2a3a71c6b560dc000def56a84ad035dc77 fe42cd14c1507a7e061dcc09f67562387a1dcdbd
+# Independently checked fixture and ordinary action-regression source blobs.
+test "$(git -C "$work/app" rev-parse HEAD:tests/Intelliman.Server.Tests/DashboardAzureFixtureTests.cs)" = 1669cf06e96abe7c79909ebbc75bca9837902e6b
+test "$(git -C "$work/app" rev-parse HEAD:tests/Intelliman.Server.Tests/ReplayOperatorEndpointTests.cs)" = 375a6d3c54f22ca205119223fe9777c38a71971a
 # Framework tree is an independently read-back pinned public source commit.
 fetch_exact "$work/framework" Niobium 97a5384e5ebee254d0b79418cc7a8bad0aa54234 d88e992e1f1c9898330d5f7f718196e9b58668cb
 fetch_exact "$work/runner" intelliman "$runnerRev" "$runnerTree"
@@ -52,4 +55,5 @@ timeout --kill-after=5s "${remaining}s" bash "$fixture/restore-build.sh" "$work"
 (( SECONDS <= 600 ))
 export INTELLIMAN_DASHBOARD_FIXTURE_MODE=isolated-fictional-dashboard-once
 export INTELLIMAN_DASHBOARD_FIXTURE_NONCE="$nonce" INTELLIMAN_DASHBOARD_FIXTURE_ACCOUNT="$account" INTELLIMAN_DASHBOARD_FIXTURE_IDENTITY="$client"
-timeout --kill-after=5s 265s dotnet "$work/app/tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll" --filter 'FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.RealAzurePrivateEndpointEvidenceAndBoundedAdmission'
+timeout --kill-after=5s 265s dotnet "$work/app/tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll" --minimum-expected-tests 1 --filter 'FullyQualifiedName=Intelliman.Server.Tests.DashboardAzureFixtureTests.RealAzurePrivateEndpointEvidenceAndBoundedAdmission'
+echo 'PASS native fictional dashboard detailed status and paused same-job resume audit (exact one selected test).'
