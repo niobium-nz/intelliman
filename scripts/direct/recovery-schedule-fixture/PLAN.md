@@ -49,8 +49,7 @@ two Blob payloads. Final fixture queue empty; product hosted loop stays
 alive until ACA terminates it on actual scale-down. Additional app shell
 deadline +24min; startup refuses outside the single authorized window.
 The fixture additionally allows exactly one actual Dapr transport invocation per fictional job in its process; an ambiguous call is not followed by another actual broker submission even if product retry later becomes due. An application restart after first claim/ack fails closed rather than republishing. The refusal is verified with an offline duplicate invocation test.
-If ACA unexpectedly restarts, management must stop this isolated app and
-reconcile, not deliberately retry. No provider operation is in the executable.
+An initial ACA provisioning replica is permissible only while inert before the selected UTC hour: shell validates time/mode and executes a bounded 600s sleep, without starting SDK, Git/Dapr, token lookup, storage, queue or product code. Management records it as initialization only, observes scale-back-to-zero within 8 minutes and before seed, or stops and reconciles. That initial process cannot switch itself into the real schedule. If ACA restarts the active-window product worker, management must stop and reconcile, not deliberately retry. No provider operation is in the executable.
 
 The seed and recovery roles are separate. Only the recovery identity is
 attached to the app, its queue scaler and the exact fixture queue.
@@ -96,7 +95,7 @@ existing fixture's window, start manually, or shorten the product cadence.
    registry/secret/volume, correct UAMI, queue rule named exact nonce,
    min=0/max=1, exact UTC cron, desired=1, 30s polling and 300s cooldown.
    Independently observe no replica, normal baseline unchanged and nonce
-   queue all zero. Wait role propagation and repeat exact readback. Only then
+   queue all zero. If ACA initially provisions a replica, record its identity and the inert-only receipt, require scale-back-to-zero within 8 minutes and before the seed; do not represent it as scheduled activation. Wait role propagation and repeat exact readback. Only then
    start the one manual seed with no override; require unique terminal
    succeeded and seed marker. No broker credentials for seed, nonce queue
    management all zero and app replica count zero before selected minute.
@@ -142,10 +141,10 @@ not fake a scheduled invocation at zero replicas.
 The 15-minute cron window plus ~1m subsequent queue activity and ~5m
 cooldown is practical with a continuous observer. Prior Phase B official
 SDK build+broker execution took 91s; this is not a startup guarantee.
-Bootstrap refuses >250s, app must first start within +6min and startup
+Bootstrap refuses >250s, actual scheduled app must first start within +6min and startup
 sweep acknowledge by +8; second acknowledgment deadline +19; management
-stop/cleanup by +24 initially. Seed max450s. Conservative requested compute
-upper bound 1,890 vCPU-sec and 3,780 GiB-sec (450s seed + 1,440s app),
+stop/cleanup by +24 initially. Seed max450s; possible inert provisioning cap 480s, monitored separately. Conservative requested compute
+upper bound 2,370 vCPU-sec and 4,740 GiB-sec (450s seed + 1,440s app + 480s bounded initial provisioning),
 not billed amount. Actual free allowances and operation/log/egress price
 not verified. Basic broker operations may be charged. No new namespace,
 public image, permanent compute or normal workload is required. Continuous
