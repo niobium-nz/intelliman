@@ -69,7 +69,8 @@ def resource_readback(plan,s,after=False):
 def cleanup(plan,s):
     expected={norm_id(v):{'ResourceNotFound'} for v in plan['ids'].values()};
     for key in ('inputQueue','outputQueue'):expected[norm_id(plan['ids'][key])]|={'ParentResourceNotFound','MessagingEntityNotFound'}
-    expected.update({norm_id(g['id']):{'RoleAssignmentNotFound'} for g in plan['grants']});actual={norm_id(a['id']):a['errorCode'] for a in s['absence']};require(set(actual)==set(expected) and len(s['absence'])==25 and all(actual[k] in expected[k] for k in expected),'exact 25 absence statuses');require(set(s['residualAssignments'])=={'edge','worker','dispatcher'} and all(x==[] for x in s['residualAssignments'].values()),'zero residual principal grants');baseline(s);print('PASS all 25 exact owned resources absent and original baseline unchanged')
+    expected[norm_id(plan['ids']['container'])]|={'ContainerNotFound'}
+    expected.update({norm_id(g['id']):({'RoleAssignmentNotFound','ParentResourceNotFound'} if g['scope'] in ('inputQueue','outputQueue') else {'RoleAssignmentNotFound'}) for g in plan['grants']});actual={norm_id(a['id']):a['errorCode'] for a in s['absence']};require(set(actual)==set(expected) and len(s['absence'])==25 and all(actual[k] in expected[k] for k in expected),'exact 25 absence statuses');require(set(s['residualAssignments'])=={'edge','worker','dispatcher'} and all(x==[] for x in s['residualAssignments'].values()),'zero residual principal grants');baseline(s);print('PASS all 25 exact owned resources absent and original baseline unchanged')
 
 def selftest(model_path):
     model(model_path);sub='11111111-1111-1111-1111-111111111111';tenant='22222222-2222-2222-2222-222222222222';nonce='0123456789abcdef';ids=resource_ids(sub,nonce);require(len(ids)==11 and len(GRANTS)==14,'exact fixture matrix');import tempfile

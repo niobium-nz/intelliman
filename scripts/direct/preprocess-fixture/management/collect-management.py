@@ -39,6 +39,15 @@ def absent(plan):
         r=subprocess.run(['az','resource','show','--ids',id,'--api-version',version,'--query','id','--only-show-errors','-o','tsv'],capture_output=True,text=True)
         error=r.stderr+r.stdout; allowed={'RoleAssignmentNotFound'} if role else {'ResourceNotFound'}
         if key in ('inputQueue','outputQueue'):allowed|={'ParentResourceNotFound','MessagingEntityNotFound'}
+        if key=='container':allowed|={'ContainerNotFound'}
+        if role and plan['grants'][int(key.split('-')[1])]['scope'] in ('inputQueue','outputQueue'):
+            require(any(norm(x['id'])==norm(plan['ids']['namespace']) for x in result),'namespace absence must be verified first')
+            if '(ParentResourceNotFound)' in error:
+                require(norm(plan['ids']['namespace']) in norm(error),'exact namespace parent absent')
+                rows=run('role','assignment','list','--all','--fill-principal-name','false','--query','[].{id:id,scope:scope}')
+                require(not any(norm(x['id'])==norm(id) or norm(x['scope']).startswith(norm(plan['ids']['namespace'])) for x in rows),'residual namespace assignment')
+                allowed|={'ParentResourceNotFound'}
+
         matches=[code for code in allowed if '('+code+')' in error];require(r.returncode!=0 and 'AuthorizationFailed' not in error and len(matches)==1,'expected exact resource absent: '+key)
         result.append({'id':id,'errorCode':matches[0]})
     return result
