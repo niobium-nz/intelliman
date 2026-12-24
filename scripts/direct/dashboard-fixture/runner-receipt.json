@@ -1,0 +1,16 @@
+{
+  "sdk": "10.0.405",
+  "applicationCommit": "c5c475beb12514dfb60b517b27ac13918603e81e",
+  "applicationTree": "b572f1f0da3206db8c966166c5a4d6b0ec97388b",
+  "frameworkCommit": "97a5384e5ebee254d0b79418cc7a8bad0aa54234",
+  "frameworkTree": "d88e992e1f1c9898330d5f7f718196e9b58668cb",
+  "packageCount": 141,
+  "packageBytes": 80976081,
+  "lockCount": 11,
+  "evaluatedCandidateCount": 185,
+  "unusedEvaluationCandidates": 44,
+  "packagesSha256": "2ef2390de09dd122bad87f77bac70c2f24ed3f2236ea8c86e333b8d74d3408d9",
+  "locksSha256": "ac313bf3c2c9244b8d1f302ba48c4a23af742c84d3f18637ebea6eadd77b7c34",
+  "restoreBuildSha256": "6c497ed626c7729c8b60ff4226d3a11a6124bf93e5e6819762198d7948d1c905",
+  "downloaderSha256": "b7160ca99e626e5f15597f1777c2fd6a5e7f60506ace3730aa3a14d8fe4047d1"
+}

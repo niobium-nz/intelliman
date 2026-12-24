@@ -1,0 +1,2 @@
+# Preserve exact pinned raw bootstrap source bytes in every checkout.
+*.cs text eol=lf
