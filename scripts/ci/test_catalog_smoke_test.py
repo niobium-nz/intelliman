@@ -98,13 +98,39 @@ class CatalogSmokeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): smoke.verified_reuse(SCOPE,IMAGE)
             start.assert_not_called()
 
+    def test_selected_working_waits_through_pending_and_diagnoses_only_guard_status(self):
+        with patch.object(smoke,'probe',side_effect=['pending','pending','working']) as probe,patch.object(smoke,'guard_probe',return_value={'state':'STARTING','http':200}) as guard,patch.object(smoke.time,'sleep'):
+            smoke.selected_working(SUB)
+            self.assertEqual(probe.call_count,3)
+            guard.assert_called_once_with(SUB)
+        with patch.object(smoke,'probe',return_value='pending'),patch.object(smoke,'guard_probe',return_value={'state':'SCAN_QR_CODE','http':200}) as guard,patch.object(smoke.time,'sleep'):
+            with self.assertRaises(RuntimeError): smoke.selected_working(SUB)
+            guard.assert_called_once_with(SUB)
+
+    def test_resume_selected_exact_revision_and_alias_never_exports_or_deploys(self):
+        revision='intelliman-catalog-smoke-test--0000001'
+        prop={'latestRevisionName':revision,'template':{'containers':[{'name':'dispatcher','env':[
+            {'name':'Intelliman__WhatsApp__AccountAlias','value':'test-account'},
+            {'name':'Intelliman__WhatsApp__Catalog__Enabled','value':'true'},
+            {'name':'Intelliman__Destinations__test-group__GroupId','secretRef':'dest'}]},
+            {'name':'supervisor','env':[{'name':'INTELLIMAN_SENDER_MODE','value':'operator'},
+                 {'name':'INTELLIMAN_CATALOG_SLOT','secretRef':'slot'},{'name':'INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT','secretRef':'fingerprint'}]}]}}
+        with (patch.object(smoke.shared,'zero'),patch.object(smoke.host,'read_resource',return_value={}),patch.object(smoke,'verify_profile',return_value=prop),
+            patch.object(smoke,'snapshot',return_value=('old','old')),patch.object(smoke,'ready') as ready,
+            patch.object(smoke,'selected_working') as working,patch.object(smoke,'stop') as stop,patch.object(smoke,'selected_binding') as export,patch.object(smoke.shared,'submit') as deploy):
+            smoke.resume_selected(SCOPE,SUB,IMAGE,'test-account','test-group',revision,('old','old'))
+            ready.assert_called_once_with(SCOPE,IMAGE,'sender');working.assert_called_once_with(SUB);stop.assert_called_once_with(SCOPE)
+            export.assert_not_called();deploy.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError,'revision changed'):
+                smoke.resume_selected(SCOPE,SUB,IMAGE,'test-account','test-group','other',('old','old'))
+
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),
             patch.object(smoke,'own_apps',side_effect=[{}, {smoke.APP:{}}]),patch.object(Path,'read_bytes',return_value=b'fictional'),
             patch.object(smoke.standby,'publication',return_value={'image':IMAGE}),patch.object(smoke,'plan') as plan,
             patch.object(smoke.shared,'submit') as deploy,patch.object(smoke,'ready'),patch.object(smoke,'selected_binding',return_value=BINDING),
             patch.object(smoke,'stop') as stop,patch.object(smoke,'probe',return_value='blocked') as probe):
-            with self.assertRaisesRegex(RuntimeError,'did not reach Working'):
+            with self.assertRaisesRegex(RuntimeError,'refused status'):
                 smoke.run(Path('/fictional'),SUB,'test-account','test-group')
             self.assertEqual(plan.call_count,2)
             self.assertEqual(deploy.call_count,2)

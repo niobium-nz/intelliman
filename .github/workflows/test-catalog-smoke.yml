@@ -15,6 +15,16 @@ on:
         description: Previously configured private TEST group alias; no send
         required: true
         type: string
+      resume_from:
+        description: Optional failed TEST handoff run that verified export and the selected stopped revision
+        required: false
+        type: string
+        default: ''
+      resume_revision:
+        description: The independently verified stopped selected-sender TEST revision from that run
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
 concurrency:
@@ -44,6 +54,8 @@ jobs:
       LOCATION: ${{ vars.AZURE_LOCATION }}
       ACCOUNT_ALIAS: ${{ inputs.account_alias }}
       DESTINATION_ALIAS: ${{ inputs.destination_alias }}
+      RESUME_FROM: ${{ inputs.resume_from }}
+      RESUME_REVISION: ${{ inputs.resume_revision }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -59,6 +71,26 @@ jobs:
           test "$RESOURCE_GROUP" = rg-intelliman-test
           test "$LOCATION" = westus2
           bash scripts/ci/check_release.sh catalog
+          if [[ -n "$RESUME_FROM" || -n "$RESUME_REVISION" ]]; then
+            [[ "$RESUME_FROM" =~ ^[1-9][0-9]{0,17}$ && "$RESUME_REVISION" =~ ^intelliman-catalog-smoke-test--[a-z0-9-]+$ ]]
+            earlier=$(gh api "repos/niobium-nz/intelliman/actions/runs/$RESUME_FROM")
+            prior=$(jq -er 'select(.head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/test-catalog-smoke.yml" and .conclusion=="failure") | .head_sha' <<< "$earlier")
+            [[ "$prior" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$prior" "$GITHUB_SHA"
+            git show "$prior:scripts/ci/catalog-release.json" | cmp - scripts/ci/catalog-release.json
+            job=$(gh api "repos/niobium-nz/intelliman/actions/runs/$RESUME_FROM/jobs" | jq -er '[.jobs[] | select(.name=="Check one saved TEST account with the published operator and selected sender" and .conclusion=="failure")] | if length==1 then .[0].id else error("missing prior handoff job") end')
+            [[ "$job" =~ ^[1-9][0-9]{0,17}$ ]]
+            receipt=$(mktemp)
+            trap 'rm -f -- "$receipt"' EXIT
+            gh api "repos/niobium-nz/intelliman/actions/jobs/$job/logs" > "$receipt"
+            grep -Fq 'PASS - Published TEST operator exported the same selected saved TEST binding, with no QR or send.' "$receipt"
+            grep -Fq 'PASS - exact published TEST sender profile has one ready private replica; no queue.' "$receipt"
+            grep -Fq 'PASS - isolated TEST smoke app stopped at zero replicas.' "$receipt"
+            grep -Fq 'Named saved TEST sender did not reach Working; no QR requested.' "$receipt"
+            rm -f -- "$receipt"
+            trap - EXIT
+            echo "Verified prior same-image catalog-export and stopped selected-revision receipt. Resume only named session status." >> "$GITHUB_STEP_SUMMARY"
+          fi
           root="$RUNNER_TEMP/catalog-smoke"
           python3 -B scripts/ci/catalog_test_models.py "$root"
           curl --fail --silent --show-error --location --retry 3 \
@@ -80,4 +112,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/catalog_smoke_test.py "$RUNNER_TEMP/catalog-smoke" "$EXPECTED_SUBSCRIPTION" "$ACCOUNT_ALIAS" "$DESTINATION_ALIAS" | tee -a "$GITHUB_STEP_SUMMARY"
+          args=("$RUNNER_TEMP/catalog-smoke" "$EXPECTED_SUBSCRIPTION" "$ACCOUNT_ALIAS" "$DESTINATION_ALIAS")
+          if [[ -n "$RESUME_FROM" ]]; then args+=(--resume-revision "$RESUME_REVISION"); fi
+          python3 -B -E -s scripts/ci/catalog_smoke_test.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

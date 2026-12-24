@@ -1,5 +1,6 @@
 """One private TEST selected-catalog handoff on the published image; no sends, no QR."""
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -212,9 +213,9 @@ def selected_binding(subscription,key,account,alias):
         console.close()
 
 
-def probe(subscription):
-    argv=['az','containerapp','exec','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','dispatcher','--only-show-errors',
-          '--command','dotnet /app/Intelliman.Server.dll --sender-session TEST status']
+def exec_capture(subscription,container,command,parse,seconds=44):
+    argv=['az','containerapp','exec','--subscription',subscription,'-g',GROUP,'-n',APP,'--container',container,
+          '--only-show-errors','--command',command]
     fd,slave=pty.openpty(); tty.setraw(slave)
     child=None; buffer=bytearray()
     try:
@@ -222,7 +223,7 @@ def probe(subscription):
     finally:
         os.close(slave)
     try:
-        deadline=time.monotonic()+44
+        deadline=time.monotonic()+seconds
         while time.monotonic()<deadline and len(buffer)<256*1024:
             readers,_,_=select.select([fd],[],[],max(0,deadline-time.monotonic()))
             if not readers: break
@@ -230,10 +231,9 @@ def probe(subscription):
             except OSError: break
             if not chunk: break
             buffer.extend(chunk)
-            if b'Sender status Working.' in buffer: return 'working'
-            if any(x in buffer for x in (b'Sender status ScanQrCode.',b'Sender status Failed.',b'Sender command rejected.')):
-                return 'blocked'
-        return 'pending'
+            answer=parse(bytes(buffer))
+            if answer is not None: return answer
+        return None
     finally:
         os.close(fd)
         if child is not None and child.poll() is None:
@@ -242,13 +242,101 @@ def probe(subscription):
             except subprocess.TimeoutExpired: child.kill(); child.wait()
 
 
-def run(root,subscription,account,alias):
+def probe(subscription):
+    def parse(data):
+        if b'Sender command rejected.' in data: return 'Rejected'
+        if b'Sender status unavailable.' in data: return 'Unavailable'
+        for state in ('Working','Starting','Stopped','Failed','ScanQrCode'):
+            if ('Sender status '+state+'.').encode() in data: return state
+        return None
+    result=exec_capture(subscription,'dispatcher','dotnet /app/Intelliman.Server.dll --sender-session TEST status',parse)
+    print('Selected C# sender status:',result or 'NoReceipt',flush=True)
+    if result=='Working': return 'working'
+    if result in ('Rejected','Failed','ScanQrCode'): return 'blocked'
+    return 'pending'
+
+
+GUARD_DIAGNOSTIC = r"""
+(async()=>{const f=require('node:fs'),root='/mnt/sender',slot=process.env.INTELLIMAN_CATALOG_SLOT||'';
+ if(!/^im-[a-f0-9]{32}$/.test(slot))throw Error();
+ const out={http:0,state:'none',claim:f.existsSync(root+'/owner'),slotConfig:f.existsSync(root+'/noweb/'+slot+'/.waha.session.config.json'),slotCredentials:f.existsSync(root+'/noweb/'+slot+'/creds.json')};
+ try{const r=await fetch('http://127.0.0.1:3000/api/sessions/default',{headers:{'X-Api-Key':process.env.WHATSAPP_SENDER_GUARD_KEY},signal:AbortSignal.timeout(7000)});out.http=r.status;
+ if(r.ok){const j=await r.json();if(['WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE'].includes(j.status))out.state=j.status;}}
+ catch{}; console.log('IM-CATALOG-GUARD '+JSON.stringify(out));})().catch(()=>console.log('IM-CATALOG-GUARD unavailable'));
+"""
+
+
+def guard_probe(subscription):
+    encoded=base64.b64encode(GUARD_DIAGNOSTIC.encode()).decode()
+    def parse(data):
+        if b'IM-CATALOG-GUARD unavailable' in data: return {'available':False}
+        match=re.search(rb'IM-CATALOG-GUARD (\{[^\r\n]{1,250}\})',data)
+        if not match:return None
+        value=json.loads(match[1])
+        require(set(value)=={'http','state','claim','slotConfig','slotCredentials'} and type(value['http']) is int
+            and value['state'] in ('none','WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE')
+            and all(type(value[x]) is bool for x in ('claim','slotConfig','slotCredentials')),'Unexpected guard diagnostic.')
+        return value
+    result=exec_capture(subscription,'supervisor',f"node -e eval(Buffer.from(process.argv[1],String.fromCharCode(98,97,115,101,54,52)).toString()) {encoded}",parse,seconds=30)
+    print('Selected guard read-only status:',json.dumps(result or {'available':False},separators=(',',':')),flush=True)
+    return result
+
+
+def selected_working(subscription):
+    # A first private status call acquires the named slot. The observed cold resume may take longer than four quick probes.
+    deadline=time.monotonic()+180
+    for i in range(12):
+        status=probe(subscription)
+        if status=='working': return
+        require(status!='blocked','Named saved TEST sender refused status; no QR requested.')
+        if i in (0,3,7):
+            receipt=guard_probe(subscription)
+            require(not receipt or receipt.get('state') not in ('FAILED','SCAN_QR_CODE'),'Named guard reported unavailable saved session; no QR requested.')
+        if time.monotonic()>=deadline:break
+        time.sleep(5)
+    raise RuntimeError('Named saved TEST sender did not reach Working; no QR requested.')
+
+
+def resume_selected(scope,subscription,image,account,alias,expected_revision,before):
+    # The exact earlier export receipt is verified by the TEST workflow before this path is enabled.
+    shared.zero(scope,APP_PATH)
+    item=host.read_resource(scope+APP_PATH,host.APP_VERSION)
+    props=verify_profile(item,scope,image,'sender')
+    require(props['latestRevisionName']==expected_revision,'Selected TEST revision changed since the verified handoff.')
+    dispatcher,=[c for c in props['template']['containers'] if c['name']=='dispatcher']
+    supervisor,=[c for c in props['template']['containers'] if c['name']=='supervisor']
+    values={v['name']:v for v in dispatcher['env']}
+    guard={v['name']:v for v in supervisor['env']}
+    require(values.get('Intelliman__WhatsApp__AccountAlias',{}).get('value')==account
+        and values.get('Intelliman__WhatsApp__Catalog__Enabled',{}).get('value','').lower()=='true'
+        and {v for v in values if v.startswith('Intelliman__Destinations__')}=={f'Intelliman__Destinations__{alias}__GroupId'}
+        and values[f'Intelliman__Destinations__{alias}__GroupId'].get('secretRef')
+        and guard.get('INTELLIMAN_SENDER_MODE',{}).get('value')=='operator'
+        and guard.get('INTELLIMAN_CATALOG_SLOT',{}).get('secretRef') and guard.get('INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT',{}).get('secretRef'),
+        'Selected TEST binding/alias configuration changed.')
+    require(snapshot(scope)==before,'Original TEST apps changed.')
+    try:
+        ready(scope,image,'sender')
+        selected_working(subscription)
+        print('PASS - same published image and named account reached Working through selected-sender runtime; queue disabled. No post.',flush=True)
+    finally:
+        stop(scope)
+        print('PASS - isolated TEST smoke app stopped at zero replicas.',flush=True)
+        require(snapshot(scope)==before,'Original TEST app state changed; inspect before continuing.')
+        print('PASS - original TEST operator and sender remain unchanged and stopped.',flush=True)
+
+
+def run(root,subscription,account,alias,resume_revision=None):
     require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',account) and re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',alias),'Expected explicit TEST aliases.')
     os.environ['EXPECTED_SUBSCRIPTION']=subscription
     scope=scope_for(subscription)
     before=snapshot(scope)
     existing=APP in own_apps(subscription)
     image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    if resume_revision is not None:
+        require(existing and re.fullmatch(r'intelliman-catalog-smoke-test--[a-z0-9-]+',resume_revision),'Expected known selected TEST revision.')
+        resume_selected(scope,subscription,image,account,alias,resume_revision,before)
+        return
     if existing: verified_reuse(scope,image)
     digest=image.rsplit(':',1)[1]
     operator=secrets.token_hex(32)
@@ -271,12 +359,7 @@ def run(root,subscription,account,alias):
         plan(scope,subscription,next_model,params,EXISTING_PREVIEW)
         shared.submit(scope,'intelliman-test-selected-'+run_id,next_model,params)
         ready(scope,image,'sender')
-        # Read-only selected-account status, not a new pairing or a message. Bounded polling of startup.
-        status='pending'
-        for _ in range(4):
-            status=probe(subscription)
-            if status!='pending': break
-        require(status=='working','Named saved TEST sender did not reach Working; no QR requested.')
+        selected_working(subscription)
         print('PASS - same published image and named account reached Working through selected-sender runtime; queue disabled. No post.',flush=True)
     finally:
         if attempted and APP in own_apps(subscription):
@@ -291,9 +374,10 @@ if __name__=='__main__':
     parser.add_argument('subscription')
     parser.add_argument('account_alias')
     parser.add_argument('destination_alias')
+    parser.add_argument('--resume-revision',help='Previously verified selected-sender revision; prior export receipt verified by the TEST workflow')
     args=parser.parse_args()
     try:
-        run(args.models,args.subscription,args.account_alias,args.destination_alias)
+        run(args.models,args.subscription,args.account_alias,args.destination_alias,args.resume_revision)
     except (RuntimeError,ValueError,KeyError,TypeError,OSError,TimeoutError) as error:
         print('STOP - TEST smoke unconfirmed. Inspect the exact app and stopped state; do not generate a QR or retry a send.',file=sys.stderr)
         if isinstance(error,RuntimeError): print(str(error),file=sys.stderr)
