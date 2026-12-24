@@ -6,6 +6,7 @@ using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
 using Intelliman.Server.Dashboard;
 using Intelliman.Server.Preprocessing;
+using Intelliman.Server.Administration;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -81,13 +82,15 @@ static HostProfile ReadProfile(IConfiguration configuration)
 
 HostProfile profile = ReadProfile(builder.Configuration);
 builder.Services.AddSingleton(profile);
-bool preprocessor = PreprocessorHost.Register(builder,profile);
-bool deadLetterOperator = !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
-bool onboarding = !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
-bool direct = !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
-bool repairExecution = !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
-bool dashboard = !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
-if (!preprocessor && !direct && !onboarding && !deadLetterOperator)
+bool admin = GroupAdminEndpoint.Register(builder,profile);
+bool preprocessor = !admin && PreprocessorHost.Register(builder,profile);
+bool deadLetterOperator = !admin && !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
+bool onboarding = !admin && !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
+bool direct = !admin && !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool repairExecution = !admin && !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
+bool replay = !admin && !preprocessor && RecoveryReplayEndpoint.Register(builder,profile,direct);
+bool dashboard = !admin && !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
+if (!admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -98,6 +101,12 @@ WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
 
+if(admin)
+{
+    app.Services.GetRequiredService<GroupAdminEndpoint>().Map(app);
+    app.Run();
+    return;
+}
 if(preprocessor)
 {
     app.Services.GetRequiredService<PreprocessorSubscription>().Map(app);
@@ -139,6 +148,7 @@ SessionOperator? control = app.Services.GetService<SessionOperator>();
 control?.Map(app);
 app.Services.GetService<RecoveryAdmissionEndpoint>()?.Map(app);
 if (repairExecution) app.Services.GetRequiredService<DeadLetterRepairExecutionEndpoint>().Map(app);
+if (replay) app.Services.GetRequiredService<RecoveryReplayEndpoint>().Map(app);
 if (dashboard) app.Services.GetRequiredService<DashboardEndpoint>().Map(app);
 DispatchSubscription? subscription = app.Services.GetService<DispatchSubscription>();
 subscription?.Map(app);

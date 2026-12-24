@@ -121,10 +121,14 @@ public sealed class PreprocessInputProcessor(IPreprocessInputStore inputs, IPubl
         var current = row.Intent;
         if (current.Source != key.Source || current.Post != key.Post)
             throw new InvalidDataException("Preprocess storage returned an unexpected input.");
-        var bytes = await payloads.ReadAsync(current.PayloadSha256, current.PayloadLength, token);
-        var frozen = PreprocessSourceOutbox.Decode(current, bytes);
-        if (delivered is not null && !PreprocessSourceOutbox.Encode(delivered).AsSpan().SequenceEqual(bytes))
-            throw new InvalidDataException("Queue input differs from captured input.");
+        PublicationIntentTransitions.Validate(current);
+        if (delivered is not null)
+        {
+            byte[] deliveredBytes=PreprocessSourceOutbox.Encode(delivered);
+            if(deliveredBytes.Length!=current.PayloadLength ||
+                Convert.ToHexStringLower(SHA256.HashData(deliveredBytes))!=current.PayloadSha256)
+                throw new InvalidDataException("Queue input differs from captured input.");
+        }
         if (current.State == PublicationIntent.Acknowledged) return true;
         var now = clock.GetUtcNow();
         if (!PublicationIntentTransitions.IsDue(current, now)) return false;
@@ -138,6 +142,18 @@ public sealed class PreprocessInputProcessor(IPreprocessInputStore inputs, IPubl
         if (proposed is null || !await inputs.TryReplaceAsync(row.ETag, proposed, token)) return false;
         var verified = await inputs.ReadAsync(key.Source, key.Post, token);
         if (verified is null || verified.Intent != proposed) return false;
+        PreprocessPostCommand frozen;
+        try
+        {
+            frozen=PreprocessSourceOutbox.Decode(proposed,
+                await payloads.ReadAsync(proposed.PayloadSha256,proposed.PayloadLength,token));
+        }
+        catch(Exception error) when(error is InvalidDataException or JsonException or ArgumentException)
+        {
+            _=await inputs.TryReplaceAsync(verified.ETag,
+                PublicationIntentTransitions.RequireAction(proposed,clock.GetUtcNow(),PublicationIntent.InvalidPayload),token);
+            return false;
+        }
         if (!routes.Admits(frozen))
         {
             _ = await inputs.TryReplaceAsync(verified.ETag,

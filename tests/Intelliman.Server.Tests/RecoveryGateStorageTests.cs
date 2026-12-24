@@ -125,6 +125,99 @@ public sealed class RecoveryGateStorageTests
         Assert.HasCount(2, store.Audits);
     }
 
+    [TestMethod]
+    public async Task ActualReplayPermitBatchesGateAndOneExactSeparateReplayClaim()
+    {
+        using Wire wire=new();
+        var store=new TableRecoveryControlStore(wire);
+        var fixture=new ReplayFixture();
+        var adapter=new TableReplayAdmissionGate(store,Scope,fixture.Routes,fixture,fixture,fixture,fixture,fixture,new Clock());
+        var admitted=await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,fixture.Original,
+            fixture.Replay,"replay-claim",default);
+        Assert.IsNotNull(admitted);
+        Assert.AreEqual(fixture.Replay.ReplayId,admitted.ReplayId);
+        Assert.AreEqual("replay-etag",admitted.ReplayETag);
+        Assert.AreEqual(Now.AddSeconds(20),admitted.ExpiresAt);
+        StringAssert.Contains(wire.LastBatch!,"replay-");
+        StringAssert.Contains(wire.LastBatch!,"replay-etag");
+        StringAssert.Contains(wire.LastBatch!,"original-tag");
+        StringAssert.Contains(wire.LastBatch!,fixture.Replay.Request.EvidenceSha256);
+        Assert.AreEqual(1,wire.Batches);
+        wire.Paused=true;
+        Assert.IsNull(await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,fixture.Original,
+            fixture.Replay,"paused",default));
+        wire.Paused=false;
+        var replay=fixture.Replay;
+        fixture.Replay=replay with {StoreETag="different-replay"};
+        Assert.IsNull(await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,fixture.Original,
+            replay,"stale-replay",default));
+        fixture.Replay=replay;
+        var original=fixture.Original;
+        fixture.Original=original with {StoreETag="changed-original"};
+        Assert.IsNull(await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,original,replay,"stale-original",default));
+        fixture.Original=original;
+        fixture.AuditAvailable=false;
+        Assert.IsNull(await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,original,replay,"missing-audit",default));
+        Assert.AreEqual(1,wire.Batches);
+        fixture.AuditAvailable=true;
+        wire.Conflict=true;
+        Assert.IsNull(await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,original,replay,"lost-gate",default));
+        Assert.AreEqual(2,wire.Batches);
+    }
+
+    private sealed class ReplayFixture:IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore,
+        IReplayExecutionStore,IReplayAuditStore
+    {
+        internal EdgeRoutes Routes {get;}
+        internal DispatchPostCommand Command {get;}
+        internal StoredPublicationIntent Publication {get;}
+        internal FrozenDispatchPlan Plan {get;}
+        internal TargetDeliveryState Original {get;set;}
+        internal ReplayExecutionState Replay {get;set;}
+        internal RecoveryActionAudit Audit {get;}
+        internal bool AuditAvailable=true;
+        private readonly byte[] payload;
+        internal ReplayFixture()
+        {
+            var source=new SourceIdentity(SourceKind.WhatsApp,"source");
+            Routes=new("rev",[new DirectRoute(source,"route",["group"])]);
+            Command=Routes.Route(new(source,"post",Now,Now,"replay fixture",[]));
+            payload=JsonSerializer.SerializeToUtf8Bytes(Command,JsonSerializerOptions.Web);
+            var ready=PublicationIntentTransitions.Create(Command,payload,Now);
+            Publication=new(PublicationIntentTransitions.Acknowledge(PublicationIntentTransitions.Claim(ready,Now,TimeSpan.FromMinutes(2))!,Now),"publication-tag");
+            Plan=TargetDeliveryLedger.FreezePlan(Command,"sender",[new string('a',64)]);
+            var initial=TargetDeliveryLedger.Initial(Plan.Targets[0]);
+            var claimed=TargetDeliveryLedger.Admit(initial,Now,"original").State;
+            Original=TargetDeliveryLedger.Acknowledge(claimed,claimed.Version,"original",Now,new string('e',64)) with {StoreETag="original-tag"};
+            var request=new ReplayRequest(Guid.NewGuid(),"TEST","sender",Actor,"fixture deliberate replay",
+                Publication.Intent.Source,Publication.Intent.Post,Command.JobId,Original.Target.TargetKey,Publication.ETag,
+                Plan.PlanSha256,Original.Target.SnapshotSha256,Original.Version,Original.StoreETag!,Original.Target.Operations.Length,"");
+            request=request with {EvidenceSha256=ReplayLedger.Evidence(request)};
+            Replay=ReplayLedger.Initial(request) with {StoreETag="replay-etag"};
+            var action=new RecoveryAction(request.ReplayId,"TEST","sender",Actor,RecoveryActionKind.RequestReplay,
+                request.Reason,Command.JobId,request.TargetKey,request.EvidenceSha256);
+            var gate=new RecoveryGate("TEST","sender",0,false){StoreETag="gate-start"};
+            (_,Audit)=OperatorRecovery.Apply(Scope,Actor,gate,action,new("TEST",Publication.Intent,Plan,[Original],Now),Now);
+        }
+        public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
+            =>Task.FromResult<StoredPublicationIntent?>(source==Publication.Intent.Source&&post==Publication.Intent.Post?Publication:null);
+        public Task<bool> TryCreateAsync(PublicationIntent state,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<bool> TryReplaceAsync(string etag,PublicationIntent state,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task PutAsync(string hash,ReadOnlyMemory<byte> bytes,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<byte[]> ReadAsync(string hash,int count,CancellationToken token)=>Task.FromResult(payload);
+        public Task<FrozenDispatchPlan?> ReadPlanAsync(string job,CancellationToken token)=>Task.FromResult<FrozenDispatchPlan?>(Plan);
+        Task<TargetDeliveryState?> ITargetDeliveryStore.ReadAsync(string job,string target,CancellationToken token)=>Task.FromResult<TargetDeliveryState?>(Original);
+        public Task<bool> TryCreatePlanAsync(FrozenDispatchPlan plan,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<bool> TryCreateAsync(TargetDeliveryState state,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<bool> TryReplaceAsync(TargetDeliveryState old,TargetDeliveryState next,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<ReplayExecutionState?> ReadAsync(RecoveryScope scope,Guid id,CancellationToken token)=>Task.FromResult<ReplayExecutionState?>(Replay);
+        public Task<bool> TryCreateAsync(ReplayExecutionState state,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<bool> TryReplaceAsync(ReplayExecutionState old,ReplayExecutionState state,CancellationToken token)=>throw new AssertFailedException("No write");
+        public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope,CancellationToken token)=>throw new AssertFailedException("Actual Table gate used");
+        public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope,Guid id,CancellationToken token)=>Task.FromResult<RecoveryActionAudit?>(AuditAvailable?Audit:null);
+        public Task<bool> TryApplyAsync(RecoveryGate old,RecoveryGate next,RecoveryActionAudit audit,CancellationToken token)=>throw new AssertFailedException("No write");
+    }
+
     private sealed class OperatorFixture : IRecoveryGateControl
     {
         internal RecoveryGate Gate = new("TEST", "sender", 0, false) { StoreETag = "tag-0" };

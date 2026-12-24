@@ -69,6 +69,11 @@ public sealed class PreprocessorRuntimeTests
         var mismatchRoutes=PreprocessRouteSettings.Read(mismatched,Enum.GetValues<SourceKind>(),true);
         Assert.Throws<InvalidDataException>(()=>new PreprocessorSettings(mismatched.GetSection("Preprocessing"),mismatchRoutes));
         Assert.Throws<InvalidOperationException>(()=>PreprocessRouteSettings.Read(Configuration(false),Enum.GetValues<SourceKind>(),true));
+        // A source may stop selecting Queue next hops while keeping its
+        // existing input lookup capability; no manual route prefix change.
+        var directOnly=PreprocessRouteSettings.Read(config,[SourceKind.WhatsApp],true);
+        Assert.IsNull(directOnly.Preprocess.Select(directOnly.Edge.Route(Post(SourceKind.WhatsApp,"direct-source"))));
+        Assert.Throws<InvalidOperationException>(()=>PreprocessRouteSettings.Read(config,[SourceKind.WhatsApp],true,requireQueue:true));
     }
 
     [TestMethod]

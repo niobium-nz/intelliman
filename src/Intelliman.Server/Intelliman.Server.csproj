@@ -11,6 +11,12 @@
   <ItemGroup Condition="'$(NiobiumAISourceRoot)' == '' And '$(NiobiumAIPackageVersion)' != ''">
     <PackageReference Include="Niobium.AI.OpenAI" Version="$(NiobiumAIPackageVersion)" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(NiobiumReliabilitySourceRoot)' != '' Or '$(NiobiumWahaAdminPackageVersion)' != ''">
+    <DefineConstants>$(DefineConstants);INTELLIMAN_WAHA_ADMIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NiobiumReliabilitySourceRoot)' == '' And '$(NiobiumWahaAdminPackageVersion)' == ''">
+    <Compile Remove="Administration/GroupAdminRuntime.cs" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <EmbeddedResource Include="Onboarding/Assets/index.html" LogicalName="Intelliman.Onboarding.index.html" />
@@ -30,6 +36,7 @@
     <PackageReference Include="Niobium.File.Blob" Version="5.0.106" />
     <PackageReference Include="Niobium.Messaging.Dapr" Version="5.0.96" />
     <PackageReference Include="Niobium.Platform" Version="5.0.94" />
-    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" />
+    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" Condition="'$(NiobiumWahaAdminPackageVersion)' == ''" />
+    <PackageReference Include="Niobium.WhatsApp.Waha" Version="$(NiobiumWahaAdminPackageVersion)" Condition="'$(NiobiumWahaAdminPackageVersion)' != ''" />
   </ItemGroup>
 </Project>

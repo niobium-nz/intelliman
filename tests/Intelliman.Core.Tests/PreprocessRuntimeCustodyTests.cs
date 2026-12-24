@@ -84,6 +84,17 @@ public sealed class PreprocessRuntimeCustodyTests
     }
 
     [TestMethod]
+    public async Task CorruptCapturedBytesRequireActionWithoutInvokingRewrite()
+    {
+        var f=new Fixture();
+        _=await f.Outbox.CaptureAsync(f.Input,default);
+        f.Blobs.Values.Single()[0]^=1;
+        Assert.IsFalse(await f.Processor().ProcessAsync(f.Key,null,(_,_)=>throw new AssertFailedException("No provider"),default));
+        Assert.AreEqual(PublicationIntent.ActionRequired,f.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.InvalidPayload,f.Row.Intent.Problem);
+    }
+
+    [TestMethod]
     public async Task InvalidOutputIsActionRequiredNotPassThrough()
     {
         var f = new Fixture();

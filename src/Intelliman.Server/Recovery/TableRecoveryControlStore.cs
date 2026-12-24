@@ -143,6 +143,20 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
         return ReplaceAndCreateAsync(expected, replacement, "dispatch-" + grant.PermitId.ToString("N"), grant, token);
     }
 
+    internal sealed record ReplayGrant(ReplayAdmissionPermit Permit,Guid PermitId,long GateVersion,string SourceKey,
+        string PublicationETag,long OriginalTargetVersion,string OriginalTargetETag,string EvidenceSha256,DateTimeOffset AdmittedAt);
+
+    internal Task<bool> TryGrantReplayAsync(RecoveryGate expected,RecoveryGate replacement,ReplayGrant grant,CancellationToken token)
+    {
+        if(grant.PermitId==Guid.Empty||grant.Permit.ReplayId==Guid.Empty||grant.GateVersion!=replacement.Version
+            ||expected.Paused||replacement.Paused||grant.AdmittedAt.Offset!=TimeSpan.Zero
+            ||grant.Permit.ExpiresAt<=grant.AdmittedAt||!ReplayLedger.Digest(grant.EvidenceSha256)
+            ||!ReplayLedger.Tag(grant.Permit.ReplayETag)||!ReplayLedger.Tag(grant.PublicationETag)
+            ||!ReplayLedger.Tag(grant.OriginalTargetETag)||grant.OriginalTargetVersion<0)
+            throw new InvalidOperationException("Replay grant is not the admitted exact gate transition.");
+        return ReplaceAndCreateAsync(expected,replacement,"replay-"+grant.PermitId.ToString("N"),grant,token);
+    }
+
     private async Task<bool> ReplaceAndCreateAsync<T>(RecoveryGate expected, RecoveryGate replacement, string newRow,
         T record, CancellationToken token)
     {
@@ -206,5 +220,78 @@ internal sealed class TableDispatchAdmissionGate(TableRecoveryControlStore store
         var grant = new TableRecoveryControlStore.DispatchGrant(permit, Guid.NewGuid(), next.Version, intent.Source, now, repairId);
         return await store.TryGrantDispatchAsync(current, next, grant, token) && clock.GetUtcNow() < permit.ExpiresAt
             ? permit : null;
+    }
+}
+
+internal sealed class TableReplayAdmissionGate(TableRecoveryControlStore store,RecoveryScope scope,
+    EdgeRoutes routes,IPublicationIntentStore publications,IPublicationPayloadStore payloads,ITargetDeliveryStore targets,
+    IReplayExecutionStore replays,IReplayAuditStore audits,TimeProvider clock) : IReplayAdmissionGate
+{
+    public async Task<ReplayAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,
+        FrozenDispatchPlan plan,TargetDeliveryState originalTarget,ReplayExecutionState replay,string claimId,CancellationToken token)
+    {
+        ReplayLedger.Validate(replay);
+        TargetDeliveryLedger.ValidatePlan(plan);
+        TargetDeliveryLedger.ValidateState(originalTarget);
+        PublicationIntentTransitions.Validate(publication.Intent);
+        var request=replay.Request;
+        OperatorRecovery.Authorize(scope,request.Actor);
+        DateTimeOffset now=clock.GetUtcNow();
+        var intent=publication.Intent;
+        if(scope.Environment!="TEST"||scope.Role!=RecoveryRole.Sender||request.Environment!=scope.Environment
+            ||request.AccountAlias!=scope.AccountAlias||!scope.SourceKeys.Contains(intent.Source,StringComparer.Ordinal)
+            ||!routes.Admits(command)||replay.State!=ReplayExecutionPhase.Ready||!ReplayLedger.Tag(replay.StoreETag)
+            ||request.OriginalJobId!=command.JobId||plan.JobId!=command.JobId||intent.JobId!=command.JobId
+            ||request.OriginalSource!=intent.Source||request.OriginalPost!=intent.Post
+            ||request.PublicationETag!=publication.ETag||request.PlanSha256!=plan.PlanSha256
+            ||request.TargetKey!=originalTarget.Target.TargetKey||originalTarget.Target.AccountAlias!=scope.AccountAlias
+            ||request.TargetSnapshotSha256!=originalTarget.Target.SnapshotSha256
+            ||request.OriginalTargetVersion!=originalTarget.Version||request.OriginalTargetETag!=originalTarget.StoreETag
+            ||request.OperationCount!=originalTarget.Target.Operations.Length||!ReplayLedger.Eligible(originalTarget,now)
+            ||intent.State is not(PublicationIntent.Publishing or PublicationIntent.Acknowledged)
+            ||intent.PayloadSha256!=plan.PayloadSha256||intent.PayloadLength!=plan.PayloadLength
+            ||string.IsNullOrWhiteSpace(claimId)||claimId.Length>128)
+            return null;
+        var selected=plan.Targets.SingleOrDefault(t=>t.TargetKey==request.TargetKey);
+        if(selected is null)return null;
+        TargetDeliveryLedger.RequireSameSnapshot(originalTarget,selected);
+
+        // A deliberate replay is a separate custody row, so do not rely on
+        // an original-target write as an ownership check. Reopen every exact
+        // source/manifest/target/replay identity before issuing the gate permit.
+        var source=await publications.ReadAsync(intent.Source,intent.Post,token);
+        if(source is null||source.ETag!=publication.ETag||source.Intent!=intent)return null;
+        byte[] bytes=await payloads.ReadAsync(intent.PayloadSha256,intent.PayloadLength,token);
+        var frozen=PublicationIntentTransitions.Decode(intent,bytes);
+        _=TargetDeliveryLedger.ValidatePayload(plan,bytes);
+        if(!JsonSerializer.SerializeToUtf8Bytes(frozen).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(command)))
+            return null;
+        var manifest=await targets.ReadPlanAsync(command.JobId,token);
+        if(manifest is null)return null;
+        TargetDeliveryLedger.RequireSamePlan(plan,manifest);
+        var target=await targets.ReadAsync(command.JobId,request.TargetKey,token);
+        if(target is null||target.Version!=originalTarget.Version||target.StoreETag!=originalTarget.StoreETag
+            ||!ReplayLedger.Eligible(target,clock.GetUtcNow()))return null;
+        TargetDeliveryLedger.ValidateState(target);
+        TargetDeliveryLedger.RequireSameSnapshot(target,selected);
+        var actual=await replays.ReadAsync(scope,replay.ReplayId,token);
+        if(actual is null||actual.StoreETag!=replay.StoreETag||!ReplayLedger.Exact(actual,replay))return null;
+        var audit=await audits.ReadAuditAsync(scope,replay.ReplayId,token);
+        if(audit is null||audit.NewReplayRequestId!=replay.ReplayId||audit.OriginalJobId!=command.JobId
+            ||audit.FrozenPlanDigest!=plan.PlanSha256)return null;
+        var action=new RecoveryAction(request.ReplayId,scope.Environment,scope.AccountAlias,request.Actor,
+            RecoveryActionKind.RequestReplay,request.Reason,command.JobId,request.TargetKey,request.EvidenceSha256);
+        OperatorRecovery.RequireSameAction(audit,action,scope,request.Actor);
+        if(audit.Action.ReplayEvidenceSha256!=request.EvidenceSha256)return null;
+        var current=await store.ReadGateAsync(scope,token);
+        if(current is null||current.Paused)return null;
+        now=clock.GetUtcNow();
+        var permit=new ReplayAdmissionPermit(replay.ReplayId,command.JobId,request.TargetKey,replay.Version,
+            replay.StoreETag!,claimId,now.AddSeconds(20));
+        var next=current with { Version=checked(current.Version+1) };
+        var grant=new TableRecoveryControlStore.ReplayGrant(permit,Guid.NewGuid(),next.Version,intent.Source,
+            request.PublicationETag,request.OriginalTargetVersion,request.OriginalTargetETag,request.EvidenceSha256,now);
+        return await store.TryGrantReplayAsync(current,next,grant,token)&&clock.GetUtcNow()<permit.ExpiresAt
+            ? permit:null;
     }
 }

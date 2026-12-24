@@ -80,6 +80,20 @@ public sealed class VersionedRewriteTests
     }
 
     [TestMethod]
+    public async Task ExistingSavedRewriteRefusesChangedProviderWithSameProfileVersion()
+    {
+        Store store=new();
+        Adapter writer=new("Revised 15 NZD.");
+        VersionedRewrite flow=new(writer,store);
+        var original=new RewriteProfile("caption","v1","Fixture instructions",100,["15 NZD"],"OpenAI:model-a");
+        SavedRewrite saved=await flow.PrepareAsync(Command(),original,default);
+        Assert.AreEqual("OpenAI:model-a",saved.ProviderConfiguration);
+        var changed=new RewriteProfile("caption","v1","Fixture instructions",100,["15 NZD"],"OpenAI:model-b");
+        await Assert.ThrowsAsync<InvalidDataException>(()=>flow.PrepareAsync(Command(),changed,default));
+        Assert.AreEqual(1,writer.Calls);
+    }
+
+    [TestMethod]
     public async Task AcceptedButLostWriteReusesPersistedResultAndCorruptionBlocksDispatch()
     {
         Store store = new() { FailAfterCreate = true };

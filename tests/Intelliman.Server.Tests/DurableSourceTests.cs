@@ -1,5 +1,8 @@
 using System.Net;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Preprocessing;
+using Intelliman.Core.Preprocessing;
+using Niobium.Messaging.Dapr;
 using Intelliman.Core.Direct;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,6 +65,73 @@ internal sealed class SourceOutboxFixture : IPublicationIntentStore, IPublicatio
 
 public sealed partial class PagePollingTests
 {
+    [TestMethod]
+    public async Task RealPageQueueNextHopCapturesOnlyTypedPreprocessInputAndRetainsItAfterLostSignal()
+    {
+        var settings=Settings();
+        settings["Intelliman:Relay:PublicationOutbox:Enabled"]="true";
+        settings["Intelliman:Relay:PreprocessSource:Enabled"]="true";
+        settings["SCRAPECREATORS_API_KEY"]="fixture-scrape";
+        string route="Intelliman:Routes:FacebookPage:pages:";
+        settings.Remove(route+"Destinations:0");
+        settings[route+"NextHop:Kind"]="Queue";
+        settings[route+"NextHop:Queue"]="preprocesspostcommand";
+        settings[route+"Preprocess:ProfileId"]="caption";
+        settings[route+"Preprocess:ProfileVersion"]="v1";
+        settings[route+"Preprocess:Destinations:0"]="no-send";
+        using DirectHostTests.TableTransport table=new();
+        SourceOutboxFixture directStore=new();
+        var typed=new PreprocessInputFixture();
+        var typedSink=new TypedSink{Fail=true};
+        MemoryFiles files=new();
+        Sink directSink=new();
+        void Configure(IServiceCollection services)
+        {
+            directStore.Register(services);
+            services.AddSingleton<IPreprocessInputStore>(typed);
+            services.AddSingleton<IDaprQueuePublisher<PreprocessPostCommand>>(typedSink);
+        }
+        using(var provider=new SwitchFixture(false))
+        {
+            await using ScaffoldServerFactory factory=new("Staging",settings);
+            await using var app=Create(factory,provider,table,files,directSink,configure:Configure);
+            var result=await app.Services.GetRequiredService<PagePoller>().PollAsync(Selection,2,default);
+            Assert.AreEqual(1,result.PersistedPending);
+            Assert.IsEmpty(directSink.Messages);
+            Assert.IsEmpty(directStore.Rows);
+            Assert.HasCount(1,typed.Rows.Rows);
+            Assert.HasCount(1,typedSink.Messages);
+            Assert.AreEqual("caption",typedSink.Messages[0].ProfileId);
+            Assert.AreEqual(1,typedSink.Messages[0].Original.Post.Media.Count);
+            Assert.AreEqual(PublicationIntent.Ready,typed.Rows.Rows.Values.Single().Intent.State);
+        }
+        using(var provider=new SwitchFixture(false))
+        {
+            await using ScaffoldServerFactory factory=new("Staging",settings);
+            await using var app=Create(factory,provider,table,files,directSink,configure:Configure);
+            var result=await app.Services.GetRequiredService<PagePoller>().PollAsync(Selection,2,default);
+            Assert.AreEqual(1,result.Known);
+            Assert.AreEqual(0,provider.PhotoReads);
+            Assert.IsEmpty(directSink.Messages);
+            Assert.HasCount(1,typedSink.Messages);
+        }
+    }
+
+    private sealed class PreprocessInputFixture:IPreprocessInputStore
+    {
+        internal SourceOutboxFixture Rows {get;}=new();
+        public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)=>Rows.ReadAsync(source,post,token);
+        public Task<bool> TryCreateAsync(PublicationIntent input,CancellationToken token)=>Rows.TryCreateAsync(input,token);
+        public Task<bool> TryReplaceAsync(string etag,PublicationIntent input,CancellationToken token)=>Rows.TryReplaceAsync(etag,input,token);
+    }
+    private sealed class TypedSink:IDaprQueuePublisher<PreprocessPostCommand>
+    {
+        internal bool Fail;
+        internal List<PreprocessPostCommand> Messages=[];
+        public Task PublishAsync(PreprocessPostCommand message,CancellationToken token)
+        {Messages.Add(message);return Fail?Task.FromException(new IOException("fixture")):Task.CompletedTask;}
+    }
+
     [TestMethod]
     public async Task DurablePageCaptureSurvivesAmbiguousPublishAndRestart()
     {

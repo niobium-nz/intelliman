@@ -10,6 +10,7 @@ const {setTimeout: sleep} = require('node:timers/promises');
 const {configure, handler} = require('./guard.cjs');
 const {catalogClaim} = require('./catalog-claim.cjs');
 const {selectedVendor, withCatalogProof} = require('./catalog-worker.cjs');
+const {createGroupAdminCatalog, administrationHandler} = require('./group-admin-catalog.cjs');
 const senderWebVersion = require('../poc/sender-version.cjs');
 
 // Never include provider responses, filesystem names, identifiers, or exception text.
@@ -29,7 +30,7 @@ function main() {
         return;
     }
     const secret = process.env.WHATSAPP_SENDER_GUARD_KEY;
-    if (!['worker', 'operator'].includes(mode) || !/^[0-9a-f]{64}$/.test(secret || '')) process.exit(1);
+    if (!['worker', 'operator', 'administration'].includes(mode) || !/^[0-9a-f]{64}$/.test(secret || '')) process.exit(1);
     const slot = process.env.INTELLIMAN_CATALOG_SLOT;
     const fingerprint = process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT;
     const claim = catalogClaim('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), slot);
@@ -37,7 +38,7 @@ function main() {
     let phase = 'idle', stage = 'claim-acquire', child, exited, startup, monitor, shutdown;
     const active = () => ['starting', 'ready'].includes(phase);
     const ready = () => phase === 'ready';
-    async function rawVendor(path, method = 'GET', data, signal = AbortSignal.timeout(3500)) {
+    async function rawVendor(path, method = 'GET', data, signal = AbortSignal.timeout(3500), administration = false) {
         if (phase === 'starting') {
             stage = path === '/api/server/version' ? 'vendor-version' : path === '/api/sessions?all=true' ? 'vendor-list'
                 : path.endsWith('/start') ? 'vendor-start' : path.endsWith('/me') ? 'vendor-identity' : 'vendor-selected';
@@ -45,7 +46,7 @@ function main() {
         const response = await fetch('http://127.0.0.1:3001' + path, {method, signal, redirect: 'error',
             headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: 'application/json'},
             body: data ? JSON.stringify(data) : undefined});
-        assert.ok(response.status === 200 || (method === 'POST' && response.status === 201));
+        if (!administration) assert.ok(response.status === 200 || (method === 'POST' && response.status === 201));
         return response;
     }
     const vendor = selectedVendor(rawVendor, slot, fingerprint);
@@ -114,7 +115,10 @@ function main() {
     process.on('SIGTERM', () => stop(false));
     process.on('SIGINT', () => stop(false));
     const guard = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
-    const handle = mode === 'worker' ? withCatalogProof(guard, fingerprint) : guard;
+    const handle = mode === 'administration' ? administrationHandler({secret,start,ready,
+        adapter:createGroupAdminCatalog({vendor:(path,method,body,signal)=>rawVendor(path,method,body,signal,true),
+            verifyOwned:async()=>{await verify();return ready();},slot,fingerprint,groups:JSON.parse(process.env.INTELLIMAN_ADMIN_GROUPS||'[]'),key:secret})})
+        : mode === 'worker' ? withCatalogProof(guard, fingerprint) : guard;
     createServer((req, res) => handle(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
         res.end();

@@ -132,12 +132,13 @@ internal static class PreprocessorHost
             RelaySettings.Enabled(root)||root.GetValue<bool>("Dispatch:Enabled")||
             root.GetValue<bool>("WhatsApp:Runtime:Enabled")||root.GetValue<bool>("WhatsAppOnboarding:Enabled")||
             root.GetValue<bool>("DeadLetterOperator:Enabled")||root.GetValue<bool>("SenderSignIn:Enabled")
+            ||root.GetValue<bool>("GroupAdministration:Enabled")||root.GetValue<bool>("Relay:RecoveryControl:Enabled")
             ||root["Dapr:AppId"]!=PreprocessRegistration.AppId||root["Dapr:PubSubName"]!=PreprocessRegistration.Component)
             throw new InvalidOperationException("Preprocessor requires its isolated TEST-only role and exact component.");
 #if !INTELLIMAN_NIOBIUM_AI
         throw new InvalidOperationException("The Niobium AI package/source is not enabled in this build.");
 #else
-        var routes=PreprocessRouteSettings.Read(root,Enum.GetValues<SourceKind>(),true);
+        var routes=PreprocessRouteSettings.Read(root,Enum.GetValues<SourceKind>(),true,requireQueue:true);
         var configuration=new PreprocessorSettings(settings,routes);
         string key=builder.Configuration["OPENAI_API_KEY"]??"";
         if(string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Preprocessor provider credential is unavailable.");

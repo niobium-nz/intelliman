@@ -222,17 +222,6 @@ internal static class DirectComposition
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PublicationRetryPolicy>()));
     }
 
-    private static List<DirectRoute> ReadRoutes(IConfiguration root, SourceKind kind)
-    {
-        List<DirectRoute> routes = [];
-        foreach (IConfigurationSection route in root.GetSection($"Routes:{kind}").GetChildren())
-        {
-            routes.Add(RelaySettings.ReadRoute(route, kind));
-        }
-
-        return routes.Count > 0 ? routes : throw new InvalidOperationException("Missing routes for enabled source.");
-    }
-
     private static string Endpoint(IConfiguration root, string purpose, string service)
     {
         string value = root[$"Storage:{purpose}"] ?? "";
