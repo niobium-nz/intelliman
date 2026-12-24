@@ -264,6 +264,93 @@ public sealed class DurableDispatchRuntimeTests
         CollectionAssert.AreEqual(new[] { 0 }, failures);
     }
 
+    [TestMethod]
+    public async Task ActualHostedRecoveryResolvesBothLanesAndCancelsAnInProgressTargetScanOnStop()
+    {
+        var builder = Builder();
+        Assert.IsTrue(builder.AddDirect(Profile));
+        var source = new SourceOutboxFixture();
+        source.Register(builder.Services);
+        var scans = new HostedRecoveryScans();
+        builder.Services.AddSingleton<IAcknowledgedPublicationScan>(scans);
+        builder.Services.AddSingleton<ITargetRecoveryScan>(scans);
+        builder.Services.AddSingleton<TimeProvider>(new AcceleratedRecoveryClock(source.Clock.Now));
+        builder.Services.AddSingleton<ITargetDeliveryStore>(new TargetStore());
+        builder.Services.AddSingleton<IFileService>(new MemoryFiles());
+        var vendor = new Vendor();
+        builder.Services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new VendorTransport(vendor));
+        await using var provider = builder.Services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<DurableTargetRecoveryHostedService>().Single();
+        using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await worker.StartAsync(safety.Token);
+        try
+        {
+            await scans.TargetEntered.Task.WaitAsync(safety.Token);
+            Assert.AreEqual(1, scans.AcknowledgedPages);
+            Assert.AreEqual(1, scans.AcknowledgedAdvances);
+            Assert.AreEqual(0, scans.TargetAdvances);
+            Assert.AreEqual(25, scans.AcknowledgedLimit);
+            Assert.AreEqual(25, scans.TargetLimit);
+            Assert.AreEqual(source.Clock.Now, scans.TargetCutoff);
+            // No overlap or provider work: only the second lane waits.
+            Assert.IsEmpty(vendor.Sends);
+        }
+        finally { await worker.StopAsync(safety.Token); }
+        Assert.IsTrue(scans.TargetCancelled.Task.IsCompletedSuccessfully);
+        Assert.AreEqual(0, scans.TargetAdvances); // no cursor advance after cancelled page read.
+        Assert.AreEqual(1, scans.AcknowledgedPages);
+        Assert.IsEmpty(vendor.Sends);
+    }
+
+    private sealed class AcceleratedRecoveryClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => base.CreateTimer(callback, state, dueTime == TimeSpan.FromSeconds(30) ? TimeSpan.FromMilliseconds(5) : dueTime, period);
+    }
+
+    private sealed class HostedRecoveryScans : IAcknowledgedPublicationScan, ITargetRecoveryScan
+    {
+        internal int AcknowledgedPages, AcknowledgedAdvances, TargetAdvances, AcknowledgedLimit, TargetLimit;
+        internal DateTimeOffset TargetCutoff;
+        internal TaskCompletionSource TargetEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource TargetCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AcknowledgedPublicationCursor?> IAcknowledgedPublicationScan.ReadCursorAsync(CancellationToken token)
+            => Task.FromResult<AcknowledgedPublicationCursor?>(null);
+        public Task<PublicationScanPage> ReadPageAsync(string? continuation, int limit, CancellationToken token)
+        {
+            AcknowledgedPages++;
+            AcknowledgedLimit = limit;
+            return Task.FromResult(new PublicationScanPage([], null));
+        }
+        public Task<bool> TryAdvanceAsync(AcknowledgedPublicationCursor? expected, string? continuation, CancellationToken token)
+        {
+            AcknowledgedAdvances++;
+            return Task.FromResult(true);
+        }
+        Task<TargetRecoveryCursor?> ITargetRecoveryScan.ReadCursorAsync(CancellationToken token)
+            => Task.FromResult<TargetRecoveryCursor?>(null);
+        public async Task<TargetRecoveryPage> ReadPageAsync(DateTimeOffset cutoff, string? continuation, int limit, CancellationToken token)
+        {
+            TargetCutoff = cutoff;
+            TargetLimit = limit;
+            TargetEntered.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                TargetCancelled.TrySetResult();
+                throw;
+            }
+            throw new AssertFailedException("Synthetic read must wait for shutdown cancellation.");
+        }
+        public Task<bool> TryAdvanceAsync(TargetRecoveryCursor? expected, DateTimeOffset cutoff, string? continuation,
+            CancellationToken token)
+        {
+            TargetAdvances++;
+            return Task.FromResult(true);
+        }
+    }
+
     private static async Task<DispatchPostCommand> CaptureAsync(SourceOutboxFixture source, IReadOnlyList<MediaReference> media)
     {
         RelayPost original = new(new(SourceKind.WhatsApp, "source"), "post-id", source.Clock.Now,

@@ -126,6 +126,58 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
+    public async Task PrivateGateEndpointNeverClaimsAnUnavailableOrUnconfirmedPause()
+    {
+        var store = new OperatorFixture();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<IRecoveryGateControl>(store);
+        await using var app = builder.Build();
+        app.Use((context, continuation) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            return continuation(context);
+        });
+        new RecoveryAdmissionEndpoint(new string('a', 64), Scope, Actor, new Clock()).Map(app);
+        await app.StartAsync();
+        using HttpClient client = app.GetTestClient();
+        const string path = "/operator/recovery/admission";
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new string('a', 64));
+        async Task<HttpStatusCode> Post(string operation, string id, string? purpose)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path + "/" + operation)
+            { Content = new StringContent(JsonSerializer.Serialize(new { actionId = id, reason = "fixture only" }), Encoding.UTF8, "application/json") };
+            if (purpose != null) request.Headers.Add("X-Intelliman-Operation", purpose);
+            using var result = await client.SendAsync(request);
+            return result.StatusCode;
+        }
+        Guid actionId = Guid.NewGuid();
+        Assert.AreEqual(HttpStatusCode.NotFound, await Post("pause", actionId.ToString("D"), "resume"));
+        Assert.AreEqual(HttpStatusCode.NotFound, await Post("logout", actionId.ToString("D"), "logout"));
+        Assert.AreEqual(HttpStatusCode.NotFound, await Post("pause", actionId.ToString("D"), null));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Post("pause", "not-a-guid", "pause"));
+        using (var malformed = new HttpRequestMessage(HttpMethod.Post, path + "/pause")
+        { Content = new StringContent(JsonSerializer.Serialize(new { actionId = actionId.ToString("D"), reason = "fixture", actor = "not allowed" }), Encoding.UTF8, "application/json") })
+        {
+            malformed.Headers.Add("X-Intelliman-Operation", "pause");
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await client.SendAsync(malformed)).StatusCode);
+        }
+        Assert.IsEmpty(store.Audits);
+        store.GateMissing = true;
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync(path)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, await Post("pause", actionId.ToString("D"), "pause"));
+        store.GateMissing = false;
+        store.GateReadFailure = true;
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (await client.GetAsync(path)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, await Post("pause", actionId.ToString("D"), "pause"));
+        store.GateReadFailure = false;
+        store.UnconfirmedWrite = true;
+        Assert.AreEqual(HttpStatusCode.Conflict, await Post("pause", actionId.ToString("D"), "pause"));
+        Assert.IsFalse(store.Gate.Paused);
+        Assert.IsEmpty(store.Audits);
+    }
+
+    [TestMethod]
     public async Task ActualReplayPermitBatchesGateAndOneExactSeparateReplayClaim()
     {
         using Wire wire=new();
@@ -222,13 +274,15 @@ public sealed class RecoveryGateStorageTests
     {
         internal RecoveryGate Gate = new("TEST", "sender", 0, false) { StoreETag = "tag-0" };
         internal Dictionary<Guid, RecoveryActionAudit> Audits = [];
-        internal bool LoseReply;
-        public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope, CancellationToken token) => Task.FromResult<RecoveryGate?>(Gate);
+        internal bool LoseReply, GateMissing, GateReadFailure, UnconfirmedWrite;
+        public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope, CancellationToken token)
+            => GateReadFailure ? Task.FromException<RecoveryGate?>(new IOException("fixture read unavailable"))
+                : Task.FromResult<RecoveryGate?>(GateMissing ? null : Gate);
         public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope, Guid actionId, CancellationToken token)
             => Task.FromResult(Audits.GetValueOrDefault(actionId));
         public Task<bool> TryApplyAsync(RecoveryGate expected, RecoveryGate replacement, RecoveryActionAudit audit, CancellationToken token)
         {
-            if (expected.StoreETag != Gate.StoreETag || !Audits.TryAdd(audit.Action.ActionId, audit))
+            if (UnconfirmedWrite || expected.StoreETag != Gate.StoreETag || !Audits.TryAdd(audit.Action.ActionId, audit))
                 return Task.FromResult(false);
             Gate = replacement with { StoreETag = "tag-" + replacement.Version };
             if (LoseReply) { LoseReply = false; throw new IOException("fixture response loss"); }
