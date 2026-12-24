@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const os=require('node:os');
 const {randomUUID}=require('node:crypto');
-const {inspect,release}=require('./test-only-catalog-claim-recovery.cjs');
+const {inspect,release,oldClaim}=require('./test-only-catalog-claim-recovery.cjs');
 test('remove only exact stable orphan marker, not named session files', async t=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-recovery-fixture-'));
     t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -22,4 +22,19 @@ test('remove only exact stable orphan marker, not named session files', async t=
     await release(root,(await inspect(root)).proof);
     assert.equal(await fs.readFile(root+'/noweb/fictional','utf8'),'fixture');
     await assert.rejects(fs.lstat(owner),{code:'ENOENT'});
+});
+
+test('an old incident marker can be identified, but a newer marker is never eligible', async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-recovery-age-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const owner=root+'/owner', marker=owner+'/'+randomUUID();
+    await fs.mkdir(owner);await fs.writeFile(marker,randomUUID());
+    const cutoff=Date.now()-60000;
+    await assert.rejects(oldClaim(root,cutoff));
+    const old=new Date(cutoff-60000);
+    await fs.utimes(marker,old,old);await fs.utimes(owner,old,old);
+    assert.equal((await oldClaim(root,cutoff)).proof,(await inspect(root)).proof);
+    await fs.utimes(marker,new Date(),new Date());
+    await assert.rejects(oldClaim(root,cutoff));
+    assert.ok((await fs.lstat(marker)).isFile());
 });

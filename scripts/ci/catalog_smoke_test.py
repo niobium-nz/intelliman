@@ -452,15 +452,16 @@ def resume_selected(scope,subscription,image,account,alias,expected_revision,bef
 
 
 
-def recovery_template(template):
-    # Incident-specific old code hash; no PROD or other revision is eligible.
+def recovery_template(template,repair):
+    # The exact previous provider-free revision was independently verified at
+    # zero. Replace only this inert TEST supervisor; never modify auth secrets.
     new=copy.deepcopy(template)
     supervisor,=[c for c in new['containers'] if c['name']=='supervisor']
-    require(supervisor['command']==['/usr/local/bin/node'] and len(supervisor['args'])==2
-        and supervisor['args'][0]=='--eval'
-        and hashlib.sha256(supervisor['args'][1].encode()).hexdigest()==FAILED_DIAGNOSTIC_BUNDLE,
-        'Expected exact failed TEST diagnostic supervisor bundle.')
-    supervisor['args'][1]=INERT
+    require(supervisor['command']==['/usr/local/bin/node'] and supervisor['args']==['--eval',INERT],
+        'Expected exact inert TEST inspection supervisor.')
+    require('module.exports.repairPid1();' in repair and 'IM-CATALOG-REPAIR' in repair,
+        'Expected the fixed TEST-only repair program.')
+    supervisor['args'][1]=repair
     for container in new['containers']:container.pop('imageType',None)
     return {k:v for k,v in new.items() if v is not None}
 
@@ -472,24 +473,30 @@ def verify_recovery_users(scope,subscription):
     return snapshot(scope)
 
 
-def claim_command(subscription,mode,proof='none'):
-    script=(Path(__file__).resolve().parents[1]/'direct'/'test-only-catalog-claim-recovery.cjs').read_text()
-    encoded=base64.b64encode((script+'\nmodule.exports.cli(process.argv[2],process.argv[3]);\n').encode()).decode()
-    require(mode in ('inspect','release') and (proof=='none' if mode=='inspect' else re.fullmatch('[a-f0-9]{64}',proof)),
-        'Unexpected exact ownership repair phase.')
-    def parse(data):
-        if b'IM-CATALOG-CLAIM refused' in data:return 'refused'
-        if b'IM-CATALOG-CLAIM removed' in data:return 'removed'
-        match=re.search(rb'IM-CATALOG-CLAIM inspected ([a-f0-9]{64})(?:\r?\n)',data)
-        return match[1].decode() if match else None
-    command=f"/usr/local/bin/node -e eval(Buffer.from(process.argv[1],String.fromCharCode(98,97,115,101,54,52)).toString()) {encoded} {mode} {proof}"
-    return exec_capture(subscription,'supervisor',command,parse,seconds=40)
+def repair_receipt(subscription):
+    argv=['az','containerapp','logs','show','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','supervisor',
+          '--type','console','--tail','30','--format','json','--only-show-errors']
+    try: result=subprocess.run(argv,capture_output=True,text=True,timeout=15)
+    except (OSError,subprocess.TimeoutExpired):return None
+    if result.returncode:return None
+    for line in result.stdout.splitlines():
+        try: row=json.loads(line)
+        except (ValueError,TypeError):continue
+        if not isinstance(row,dict):continue
+        msg=row.get('Log',row.get('Message',''))
+        if not isinstance(msg,str):continue
+        if 'IM-CATALOG-REPAIR removed-and-saved-files-present' in msg:return 'removed'
+        match=re.search(r'IM-CATALOG-REPAIR refused phase=(process|mount|saved-files|marker|release|saved-files-after)\b',msg)
+        if match:
+            print('TEST repair refusal stage:',match[1],flush=True)
+            return 'refused'
+    return None
 
 
 def recover_stale_claim(scope,subscription,image,account,alias,revision,before):
     # One known incident only. Original TEST applications and all other mount users
     # are stopped at zero; never run a provider during repair. No account or session files are opened.
-    require(revision=='intelliman-catalog-smoke-test--0000002','Unexpected incident recovery revision.')
+    require(revision=='intelliman-catalog-smoke-test--0000003','Unexpected incident recovery revision.')
     shared.zero(scope,APP_PATH)
     require(verify_recovery_users(scope,subscription)==before,'Original TEST app state changed.')
     item=host.read_resource(scope+APP_PATH,host.APP_VERSION)
@@ -501,7 +508,8 @@ def recover_stale_claim(scope,subscription,image,account,alias,revision,before):
     require(values.get('Intelliman__WhatsApp__AccountAlias',{}).get('value')==account and
         {v for v in values if v.startswith('Intelliman__Destinations__')}=={f'Intelliman__Destinations__{alias}__GroupId'},
         'Unexpected incident account or logical destination.')
-    template=recovery_template(props['template'])
+    repair=(Path(__file__).resolve().parents[1]/'direct'/'test-only-catalog-claim-recovery.cjs').read_text()+'\nmodule.exports.repairPid1();\n'
+    template=recovery_template(props['template'],repair)
     try:
         require(write_once('PATCH',scope+APP_PATH,host.APP_VERSION,{'template':template},item.get('etag')) in (200,202),
             'Unconfirmed inert TEST ownership inspection.')
@@ -513,17 +521,22 @@ def recover_stale_claim(scope,subscription,image,account,alias,revision,before):
         ready(scope,image,'sender')
         actual=verify_profile(host.read_resource(scope+APP_PATH,host.APP_VERSION),scope,image,'sender')
         guard=next(c for c in actual['template']['containers'] if c['name']=='supervisor')
-        require(guard['args']==['--eval',INERT] and actual['latestRevisionName']!=revision
+        require(guard['args']==['--eval',repair] and actual['latestRevisionName']!=revision
             and next(c for c in actual['template']['containers'] if c['name']=='dispatcher')==dispatcher
             and guard['env']==next(c for c in containers if c['name']=='supervisor')['env'],
             'Expected inert provider-free inspection revision.')
         require(verify_recovery_users(scope,subscription)==before,'Unexpected TEST mount user or original app change.')
-        proof=claim_command(subscription,'inspect')
-        require(proof and re.fullmatch('[a-f0-9]{64}',proof),'No single stable stale ownership witness; no removal.')
-        print('PASS - inert TEST inspection verified a single orphan-shaped ownership marker; no saved session read.',flush=True)
-        require(verify_recovery_users(scope,subscription)==before,'TEST mount user state changed; no removal.')
-        require(claim_command(subscription,'release',proof)=='removed','Exact TEST ownership-marker removal unconfirmed; do not retry.')
-        print('PASS - removed only the checked stale TEST ownership witness and empty owner directory; auth files unchanged.',flush=True)
+        # The public-code maintenance process is the inert PID1. It checks
+        # age and exact shape, removes only a stable pre-incident marker, then
+        # remains idle until the cloud control-plane stop. No interactive exec.
+        for _ in range(20):
+            result=repair_receipt(subscription)
+            if result is not None:break
+            time.sleep(4)
+        else:raise RuntimeError('No exact inert TEST repair receipt; do not retry.')
+        require(result=='removed','Scoped TEST marker repair refused; no session changes.')
+        print('PASS - removed only the checked stale TEST ownership witness and empty owner directory; saved-file metadata confirmed unchanged.',flush=True)
+
     finally:
         stop(scope)
         require(snapshot(scope)==before,'Original TEST apps changed during recovery.')

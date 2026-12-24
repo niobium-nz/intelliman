@@ -55,4 +55,47 @@ async function cli(mode, proof) {
         } else throw Error();
     } catch { console.log('IM-CATALOG-CLAIM refused'); process.exitCode=2; }
 }
-module.exports={inspect,release,cli};
+// The independent live readback established the marker existed by this UTC
+// cutoff, while the other mount users were stopped. Reject any newer marker.
+const incidentCutoff=Date.parse('2026-12-24T01:27:00Z');
+async function oldClaim(root, cutoff) {
+    const checked=await inspect(root);
+    const owner=await fs.lstat(checked.owner), witness=await fs.lstat(checked.witness);
+    assert.ok(owner.mtimeMs<=cutoff && witness.mtimeMs<=cutoff);
+    return checked;
+}
+async function repairPid1() {
+    let phase='process';
+    try {
+        // This profile never spawns WAHA. The checked ARM workflow alone installs
+        // the repair as the PID1 command after all other mount users stop.
+        assert.equal(process.pid,1);
+        assert.equal(process.env.INTELLIMAN_SENDER_MODE,'operator');
+        const slot=process.env.INTELLIMAN_CATALOG_SLOT || '';
+        assert.match(slot,/^im-[a-f0-9]{32}$/);
+        assert.match(process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT || '',digest);
+        const root='/mnt/sender';
+        phase='mount';
+        assert.ok((await fs.readFile('/proc/self/mountinfo','utf8')).split('\n').some(line=>line.split(' ')[4]===root&&line.includes(' - cifs ')));
+        async function savedFiles() {
+            for (const name of ['.waha.session.config.json','creds.json']) {
+                const stat=await fs.lstat(root+'/noweb/'+slot+'/'+name);
+                assert.ok(stat.isFile()&&stat.size>0);
+            }
+        }
+        phase='saved-files';await savedFiles();
+        phase='marker';
+        const first=await oldClaim(root,incidentCutoff);
+        await new Promise(resolve=>setTimeout(resolve,500));
+        const second=await oldClaim(root,incidentCutoff);
+        assert.equal(first.proof,second.proof);
+        phase='release';await release(root,first.proof);
+        phase='saved-files-after';await savedFiles();
+        console.log('IM-CATALOG-REPAIR removed-and-saved-files-present');
+    } catch {
+        console.log('IM-CATALOG-REPAIR refused phase='+phase);
+    }
+    // Stay inert for the bounded cloud readback; no restart, provider or network.
+    setInterval(()=>{},1000);
+}
+module.exports={inspect,release,cli,oldClaim,repairPid1};

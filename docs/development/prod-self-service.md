@@ -80,8 +80,9 @@ subscription selected explicitly (the other Dispatcher stays stopped):
 ```sh
 az containerapp update --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
   -n intelliman-onboarding-prod --min-replicas 1 --output none
-az containerapp start --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
-  -n intelliman-onboarding-prod --output none
+OPERATOR_ID=$(az containerapp show --subscription "$PROD_SUBSCRIPTION_ID" \
+  -g rg-intelliman-prod -n intelliman-onboarding-prod --query id -o tsv)
+az rest --method post --url "https://management.azure.com${OPERATOR_ID}/start?api-version=2025-07-01" --output none
 ```
 
 Check that the selected app has one active private replica. Open the private operator
@@ -117,7 +118,14 @@ Before closing the private operator page, **Pause** the selected saved account
 and wait until its displayed status is **Stopped**. Export or group lookup can
 resume the selected account; pause is not logout and preserves its saved link.
 This lets the provider close cleanly before the host releases the exclusive
-mount. Close the operator page and stop only `intelliman-onboarding-prod`. After it
+mount. Close the operator page and stop only `intelliman-onboarding-prod`:
+
+```sh
+az rest --method post --url "https://management.azure.com${OPERATOR_ID}/stop?api-version=2025-07-01" --output none
+```
+
+These ARM start/stop operations also work with CLI versions that lack the
+`az containerapp start/stop` convenience commands. After it
 is stopped, return its desired minimum to zero (`az containerapp update` with
 `--min-replicas 0`) and verify actual power; if that creates a new running
 revision, stop the same app again. Verify the

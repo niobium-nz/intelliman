@@ -169,19 +169,18 @@ class CatalogSmokeTest(unittest.TestCase):
             self.assertEqual([x.args[0]['path'].split('/')[-1] for x in c.request.call_args_list],
                 ['groups','status','export','pause','pause'])
 
-    def test_recovery_template_only_known_bundle_and_inert_supervisor(self):
-        old='fictional diagnostic code'
+    def test_recovery_template_only_known_inert_supervisor(self):
+        repair='IM-CATALOG-REPAIR; module.exports.repairPid1();'
         template={'scale':{'minReplicas':1,'maxReplicas':1,'rules':[]},
             'containers':[{'name':'dispatcher','env':[{'name':'alias','secretRef':'dest'}]},
-                          {'name':'supervisor','command':['/usr/local/bin/node'],'args':['--eval',old],
+                          {'name':'supervisor','command':['/usr/local/bin/node'],'args':['--eval',smoke.INERT],
                            'env':[{'name':'slot','secretRef':'catalog-slot'}]}]}
-        with patch.object(smoke,'FAILED_DIAGNOSTIC_BUNDLE',hashlib.sha256(old.encode()).hexdigest()):
-            t=smoke.recovery_template(template)
-            self.assertEqual(t['containers'][1]['args'],['--eval',smoke.INERT])
-            self.assertEqual(t['containers'][0],template['containers'][0])
-            self.assertEqual(t['containers'][1]['env'],template['containers'][1]['env'])
-            template['containers'][1]['args'][1]='unrecognized'
-            with self.assertRaises(RuntimeError):smoke.recovery_template(template)
+        t=smoke.recovery_template(template,repair)
+        self.assertEqual(t['containers'][1]['args'],['--eval',repair])
+        self.assertEqual(t['containers'][0],template['containers'][0])
+        self.assertEqual(t['containers'][1]['env'],template['containers'][1]['env'])
+        template['containers'][1]['args'][1]='unrecognized'
+        with self.assertRaises(RuntimeError):smoke.recovery_template(template,repair)
 
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),
