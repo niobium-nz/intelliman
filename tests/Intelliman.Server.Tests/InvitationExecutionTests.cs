@@ -10,6 +10,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Messaging.Dapr;
+#if INTELLIMAN_WAHA_INVITATION
+using Niobium.WhatsApp.Waha;
+using System.Net.Http.Json;
+using Intelliman.Server.Direct;
+#endif
 
 namespace Intelliman.Server.Tests;
 [TestClass]
@@ -55,14 +60,14 @@ public sealed class InvitationExecutionTests
         {
             Reads++;
             if(Unavailable)throw new IOException("fictional preflight unavailable");
-            var proof=new InvitationRuntimeProof("TEST","sender",Digest,Link,audit.RecipientCommitment,Now,true,true,
+            var proof=new InvitationRuntimeProof("TEST","sender",Digest,WrongLink?new string('b',64):Link,audit.RecipientCommitment,Now,true,true,
                 Member?InviteContactState.VerifiedMember:InviteContactState.VerifiedNonMember);
-            return Task.FromResult(new ExistingLinkObservation(proof,WrongLink?"AnotherFictionalCode":Code,Number[1..]+"@c.us"));
+            return Task.FromResult(new ExistingLinkObservation(proof));
         }
-        public Task<InvitationProviderResult> SendPrivateInviteOnceAsync(string address,string message,CancellationToken token)
+        public Task<InvitationProviderResult> SendPrivateInviteOnceAsync(InviteWhatsAppGroupMemberCommand command,InvitationAudit claimed,CancellationToken token)
         {
-            Sends++;Assert.AreEqual(Number[1..]+"@c.us",address);
-            Assert.AreEqual("You are invited to join this WhatsApp group if you wish: https://chat.whatsapp.com/"+Code,message);
+            Sends++;Assert.AreEqual(Number,command.MobileNumber);Assert.AreEqual(command.CommandId,claimed.CommandId);
+            Assert.AreEqual(InviteState.Submitting,claimed.State);Assert.AreEqual(Link,claimed.Binding!.ExistingLinkDigest);
             if(Lost)throw new IOException("fictional uncertain send");
             return Task.FromResult(new InvitationProviderResult(InviteProviderDecision.Accepted,new string('d',64)));
         }
@@ -143,4 +148,157 @@ public sealed class InvitationExecutionTests
         Assert.AreEqual("SUCCESS",await Invoke("producer-app","producer-invitations",InviteWhatsAppGroupMemberCommand.Queue));
         Assert.AreEqual(1,f.Wire.Sends);
     }
+
+#if INTELLIMAN_WAHA_INVITATION
+    private sealed class ProviderWire:DelegatingHandler
+    {
+        internal bool Lost,Member,Unmapped,WrongLink,NotAdmin;
+        internal int Reads,Posts,Contacts;
+        internal Action? DuringSecondContact;
+        internal const string Slot="im-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",Group="12345@g.us";
+        internal static readonly string Fingerprint=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("900@c.us")));
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
+        {
+            Assert.AreEqual("127.0.0.1",req.RequestUri!.Host);
+            Assert.AreEqual("fictional-key",req.Headers.GetValues("X-Api-Key").Single());
+            string path=Uri.UnescapeDataString(req.RequestUri.PathAndQuery);
+            if(req.Method==HttpMethod.Post)
+            {
+                Assert.AreEqual("/api/sendText",path);Posts++;
+                using var body=JsonDocument.Parse(await req.Content!.ReadAsByteArrayAsync(token));
+                Assert.AreEqual(Slot,body.RootElement.GetProperty("session").GetString());
+                Assert.AreEqual(Number[1..]+"@c.us",body.RootElement.GetProperty("chatId").GetString());
+                Assert.AreEqual("You are invited to join this WhatsApp group if you wish: https://chat.whatsapp.com/"+Code,body.RootElement.GetProperty("text").GetString());
+                Assert.IsFalse(body.RootElement.GetProperty("linkPreview").GetBoolean());
+                if(Lost)throw new IOException("fictional lost response");
+                return new(HttpStatusCode.Created){Content=JsonContent.Create(new{key=new{id="fictional-receipt",remoteJid=Number[1..]+"@s.whatsapp.net",fromMe=true}})};
+            }
+            Assert.AreEqual(HttpMethod.Get,req.Method);Reads++;
+            HttpContent result;
+            if(path=="/api/server/version")result=JsonContent.Create(new{version="2026.11.1",engine="NOWEB"});
+            else if(path=="/api/sessions/"+Slot)result=JsonContent.Create(new{name=Slot,status="WORKING",config=new{noweb=new{store=new{enabled=false}},webhooks=Array.Empty<string>()}});
+            else if(path=="/api/sessions/"+Slot+"/me")result=JsonContent.Create(new{id="900@c.us",lid="901@lid"});
+            else if(path=="/api/"+Slot+"/groups/"+Group+"/participants/v2")result=JsonContent.Create(new[]{
+                new{id="901@lid",pn=(string?)"900@c.us",role=NotAdmin?"participant":"admin"},
+                new{id="902@lid",pn=Unmapped?null:Member?Number[1..]+"@c.us":"903@c.us",role="participant"}});
+            else if(path=="/api/"+Slot+"/groups/"+Group+"/invite-code")result=JsonContent.Create(WrongLink?"OtherFictionalCode":Code);
+            else if(path=="/api/contacts/check-exists?phone="+Number[1..]+"&session="+Slot)
+            {
+                Contacts++;if(Contacts==2)DuringSecondContact?.Invoke();
+                result=JsonContent.Create(new{numberExists=true,chatId=Number[1..]+"@c.us"});
+            }
+            else throw new AssertFailedException("Unexpected test provider path");
+            return new(HttpStatusCode.OK){Content=result};
+        }
+    }
+    private sealed class ActualFixture : IAsyncDisposable
+    {
+        internal readonly Store Audit=new();
+        internal readonly ProviderWire Provider=new();
+        internal readonly Consents Consent;
+        internal readonly InvitationExecution Runner;
+        internal readonly ScopedExistingLinkWire Wire;
+        internal readonly InviteWhatsAppGroupMemberCommand Command;
+        internal readonly InvitationPolicy Policy;
+        internal readonly InvitationAdmission Admission=new(new byte[32],"fixture");
+        private readonly ServiceProvider host;
+        internal ActualFixture(bool wrongBinding=false)
+        {
+            Command=new(1,Guid.NewGuid(),Number,"group","sender",Now,Now.AddMinutes(10));
+            Consent=new(Admission,Command);
+            string binding=CatalogDispatchBindings.BindingDigest("sender","group",ProviderWire.Group,ProviderWire.Fingerprint);
+            Policy=new("TEST",[new("sender","group",wrongBinding?Digest:binding,Link,true,InviteMode.ExistingLink)],
+                [("producer","sender","group")],true);
+            var services=new ServiceCollection().AddWahaExistingLinkInvitation("fictional-key",ProviderWire.Slot);
+            services.AddHttpClient(typeof(IWahaExistingLinkInvitation).FullName!).AddHttpMessageHandler(()=>Provider);
+            host=services.BuildServiceProvider();
+            Wire=new(host.GetRequiredService<IWahaExistingLinkInvitation>(),Admission,Audit,Consent,Policy,"sender",ProviderWire.Fingerprint,
+                new Dictionary<string,string>{{"group",ProviderWire.Group}},new Clock());
+            var typed=new ExistingLinkInvitation(Wire,new Clock());
+            Runner=new(Admission,Audit,Consent,typed,typed,new Clock());
+        }
+        public async ValueTask DisposeAsync(){await host.DisposeAsync();Provider.Dispose();}
+    }
+    [TestMethod]
+    public async Task ActualTypedInvitationAdapterRechecksExactConsentAndDurableClaimBeforeSingleFixedProviderSend()
+    {
+        await using var f=new ActualFixture();
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+        var saved=(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!;
+        Assert.AreEqual(InviteState.Accepted,saved.State);Assert.AreEqual(1,f.Provider.Posts);Assert.AreEqual(2,f.Provider.Contacts);
+        Assert.AreEqual(1,f.Audit.Reservations);
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+        Assert.AreEqual(1,f.Provider.Posts);
+        var audit=JsonSerializer.Serialize(saved);
+        Assert.DoesNotContain(Number,audit);Assert.DoesNotContain(Code,audit);Assert.DoesNotContain(ProviderWire.Group,audit);
+    }
+    [TestMethod]
+    public async Task ActualTypedInvitationNeverSendsOnConsentRevokedAfterClaimOrChangedLinkOrUnknownMembership()
+    {
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.DuringSecondContact=()=>f.Consent.Revoked=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Audit.Reservations);Assert.AreEqual(0,f.Provider.Posts);
+            Assert.AreEqual(InviteState.ProviderRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.DuringSecondContact=()=>{
+                var current=f.Audit.ReadAsync("TEST",f.Command.CommandId,default).GetAwaiter().GetResult()!;
+                Assert.IsTrue(f.Audit.TryReplaceAsync(current,current with{Version=current.Version+1,State=InviteState.Unknown},default).GetAwaiter().GetResult());
+            };
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Audit.Reservations);Assert.AreEqual(0,f.Provider.Posts);
+            Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.WrongLink=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.PolicyRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.NotAdmin=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.PolicyRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Member=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.AlreadyMember,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Unmapped=true;
+            for(int i=0;i<3;i++)await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture(wrongBinding:true))
+        {
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Reads);Assert.AreEqual(0,f.Provider.Posts);
+        }
+    }
+    [TestMethod]
+    public async Task ActualAdapterLostProviderResponseAndLostClaimRemainNoReplay()
+    {
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Lost=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Provider.Posts);Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Audit.LoseClaim=true;
+            await Assert.ThrowsExactlyAsync<IOException>(()=>f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.Submitting,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+    }
+#endif
 }

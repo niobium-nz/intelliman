@@ -8,6 +8,9 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NiobiumWahaInvitation)' == 'true' And '$(NiobiumReliabilitySourceRoot)' != ''">
+    <DefineConstants>$(DefineConstants);INTELLIMAN_WAHA_INVITATION</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <!-- This repository uses SHA-256 Git object IDs. The SDK-bundled provider
          rejects 64-character revision IDs; 11.0.101 supports SHA-1 and SHA-256.
