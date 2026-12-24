@@ -49,7 +49,8 @@ operator actor/reason, action and redacted evidence. This is an admission
 record, not execution or broker settlement. A future consumer must
 revalidate actual current target ownership and use the target CAS; a repair
 intent cannot bypass #24 gate permits, #20 attempt/receipt semantics, or
-queue settlement safeguards. No automatic redrive exists here.
+queue settlement safeguards. The explicitly authorized normal coordinator
+repair below is one operation only; no automatic broker redrive exists.
 
 ## Integration and actual TEST gaps
 
@@ -80,3 +81,145 @@ while repair intent is admitted, independently reconcile application target
 state and queue/DLQ counts, and separate approval for any actual operation
 beyond readback. No live broker, provider, data, settlement or redrive was
 used for this candidate.
+
+## Dedicated callable TEST operator profile
+
+Opt in with Intelliman:DeadLetterOperator:Enabled = true on a **dedicated
+TEST Dispatcher** with Direct/Relay, Dapr workers, onboarding, WAHA runtime,
+watchers and probes disabled. This host is separate from the active relay;
+Program returns before any normal worker registration or mapping.
+
+Use the existing exact TEST Service Bus namespace and storage endpoints:
+
+- Namespace: intelliman-sb-test.servicebus.windows.net
+- TableEndpoint: https://intellimanstdtest.table.core.windows.net/
+- BlobEndpoint: https://intellimanstdtest.blob.core.windows.net/
+
+All settings are under Intelliman:DeadLetterOperator. Supply ClientId
+(the reviewed user-assigned operator managed identity). Reuse the existing
+WHATSAPP_SENDER_OPERATOR_KEY and Relay:RecoveryControl:OperatorTenantId /
+OperatorSubjectId (the configured owning actor); no second credential or
+actor configuration. Set PublisherApp and PublisherComponent (one exact
+trusted Edge Dapr producer), optionally RecoveryPublisherApp and
+RecoveryPublisherComponent for the exact intelliman-sender-test /
+intelliman-sender-test-bus recovery pair. Cross-pair combinations are rejected.
+RoutingRevision, AccountAlias, CatalogAccountFingerprint, Routes and
+Destinations from the existing private owning route projection. The current
+attempt cap is exactly 3. The profile rejects cross-environment or cohosted
+worker settings. It constructs the candidate ServiceBus inspector with
+managed identity only, Table through existing Niobium repositories (query
+publication/manifest/target and add only to the repair-intent table), and
+the existing publication payload store with an explicitly managed identity
+read-only bounded Blob adapter. Names and account details are not request
+parameters. Actual deployment must apply corresponding least-privilege Azure
+grants; no deployment or grants are included here.
+
+All endpoints are POST, loopback only, no query or forwarded requests,
+no-cache, existing private operator bearer convention plus
+X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
+rather than public ingress. Never include credentials in URL or logs.
+
+- /operator/dead-letter/inspect: JSON fromSequenceNumber and maximumMessages
+  (1–50).
+- /operator/dead-letter/preview: JSON evidence (one exact returned item),
+  action (RepairAction numeric enum), repairId (stable UUID), reason and
+  optional targetKey. The initial preview lists eligible exhausted targets
+  as logical target keys and current operation/version/attempt count.
+  Select one targetKey and repeat preview before admitting ResumeExhausted.
+  Returns preview and request with a five-minute HMAC receipt bound to
+  the authenticated actor, exact evidence/action/target, repair ID, reason
+  and current ownership digest.
+  The server generates its own process-local HMAC key; no additional
+  operator-maintained secret. Restart invalidates previews, not durable intents. Keep this private host
+  single-replica; a preview is local to that process.
+- /operator/dead-letter/admit: explicit authenticated POST confirmation.
+  JSON repairId (same stable UUID), reason (same), request (unchanged preview),
+  expectedOwnershipSha256 (preview value), confirm=true. Records conditional
+  repair grant with actor/reason, selected immutable target operation, version,
+  ETag, next attempt and publication/manifest ownership. Returns job/repair ID,
+  ownershipKey and executableGrant; executionAvailable=false on this dedicated
+  inspection host. The operator never settles the original DLQ row.
+- /operator/dead-letter/status: bearer-only authenticated exact point read
+  of previously recorded intent using repairId, evidence and
+  expectedOwnershipSha256. No broker I/O and no re-admission. This allows
+  readback after a lost response even after the preview receipt expires;
+  returned originalNotSettledByOperator describes our action, not a claim
+  that other actors have not changed the DLQ since admission.
+
+The route projection uses the identical configured fingerprint/group digest
+formula as CatalogDispatchBindings from the durable Dispatcher candidate.
+It establishes configuration continuity, not a live provider identity check.
+Extract this formula into the common binding helper when merging the two
+features so they cannot drift.
+
+## Explicit one-use execution on the normal gated TEST Dispatcher
+
+Opt in only on the existing consuming durable TEST Dispatcher with
+Relay:RecoveryControl:Enabled and Relay:DurableDispatch:RepairExecution:Enabled.
+Reuse its mapped owning RecoveryScope/actor and WHATSAPP_SENDER_OPERATOR_KEY.
+No additional actor or credential. Register only after the actual admission
+gate is available. Grant the Dispatcher read-only access to the approved
+repair intent table; inspection host has create-if-absent access. Do not
+grant it broker DLQ settlement/send rights just for repair.
+
+POST /operator/dead-letter/execute on the owning Dispatcher's loopback operator
+surface, same bearer and X-Intelliman-Operation: dead-letter. JSON:
+ownershipKey (from admission), repairId (same UUID), confirm=true. This route
+is not mapped on the dedicated inspection host. It point-reads the exact
+durable grant, requires matching authenticated actor, immutable publication
+source/post/payload, active revision/live owning binding, exact whole manifest
+and current ownership digest, and the selected target's original ETag,
+version, operation index and granted attempt. No raw job, group or new
+business ID can be supplied to the endpoint.
+
+A repair is only eligible when the selected existing operation is Ready and
+has exhausted the ordinary cap of three. The actual #24 gate grants the same
+bounded claim permit as ordinary work, checked before and after target CAS
+and at the transport submission deadline. The conditional claim atomically
+records repair ID, grant fingerprint, operation and granted attempt in the
+target state. Exactly one extra operation is submitted through the ordinary
+receipt transport, conditional acknowledgement and known-identity
+reconciliation; do not reset attempts or receipts. A confirmed accepted
+operation retains its repair ID with its provider receipt. Other targets
+and following album operations are not part of this one-use grant.
+
+If claim or acknowledgement response is lost, exact readback is required.
+Only the current invocation's distinct claim ID may start transport; further
+calls with the same grant return observed status without submission.
+Concurrent different callers cannot win the same target ETag. A proven
+pre-submit refusal consumes the grant and increments attempts; a different
+individually authorized repair of the changed Ready state may add one more
+attempt. After an unknown result, the ordinary cap remains exhausted even
+after its reconciliation window; no automatic extra retry and no blind
+operator reattempt. Explicit ReconcileUncertain remains a recorded intent
+until exact or otherwise separately authorized recovery evidence is
+available; current WAHA history does not establish that evidence. The
+latest grant marker persists through completion, and accepted receipts
+record its repair ID; older grant retries also fail their stale original
+version/ETag even if superseded by a later individually approved grant.
+This is not an exhaustive historical execution ledger for every failed
+grant: immutable admission rows and authoritative latest state are retained.
+
+An aggregate ownership digest is a verified set of point reads, not a
+transaction across publication and target partitions. The final selected
+target ETag CAS is the atomic admission boundary; siblings can progress
+after the aggregate read but the repair cannot change their state or
+submit their operations. Never settle/delete/purge/redrive the original
+DLQ row based on admission, execution response, ambiguity or operator click.
+No broker operation is part of this endpoint.
+
+## Evidence and remaining release / TEST work
+
+In-memory HTTP tests exercise both separate registrations and endpoints,
+one actor/reason/target/ownership signed preview, unauthorized/stale
+rejection, exact status readback and explicit one-use execution through the
+actual named WAHA receipt client over fictional SDK transport. Synthetic
+Niobium Table SDK conditional requests prove competing CAS claims,
+persisted attempt/repair ID and exact readback; Core fixtures prove lost
+claim/ack response, partial album preservation, ordinary attempt cap,
+distinct individually approved repair, wrong actor/revision/binding,
+paused/expired permit, and unknown result refusal. No native host or real
+broker, group, account, provider, deployment, or send was used. Release the
+reviewed shared candidates and update consuming pins/locks normally, wire
+the actual gate and private TEST least-privilege grants/table, and perform
+the separately authorized controlled Basic-tier receipt before acceptance.

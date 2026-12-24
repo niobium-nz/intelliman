@@ -30,19 +30,26 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
         var preview = await inspection.PreviewRepairAsync(repair.Request, token);
         if (preview.FrozenJobId == null || preview.OwnershipSha256 != repair.ExpectedOwnershipSha256)
             throw new InvalidOperationException("Repair ownership has changed.");
-        string scopeKey = Hash(repair.Request.Evidence.Scope);
+        DeadLetterRepairSnapshot? selected = preview.ExecutionSnapshot;
+        if (repair.Request.Action == RepairAction.ResumeExhausted && selected == null)
+            throw new InvalidOperationException("Select one exact exhausted target before admission.");
+        string scopeKey = ScopeKey(repair.Request.Evidence.Scope);
         string id = repair.RepairId.ToString("N");
         // Competing operator IDs cannot own the same DLQ evidence and target
         // snapshot. A different snapshot requires a fresh explicit approval.
-        string ownershipKey = Hash(new { repair.Request.Evidence.SequenceNumber, repair.Request.Evidence.BrokerMessageIdSha256,
-            repair.Request.Evidence.BodySha256, repair.ExpectedOwnershipSha256 });
+        string ownershipKey = OwnershipKey(repair.Request.Evidence,repair.ExpectedOwnershipSha256);
         var intent = new DeadLetterRepairIntent
         {
             ScopeKey = scopeKey, OwnershipKey = ownershipKey, RepairId = id, Fingerprint = Hash(repair), JobId = preview.FrozenJobId,
             OwnershipSha256 = repair.ExpectedOwnershipSha256, RecordedAt = clock.GetUtcNow(),
             ActorTenant = repair.ActorTenant, ActorSubject = repair.ActorSubject, Reason = repair.Reason,
             Action = (int)repair.Request.Action, SequenceNumber = repair.Request.Evidence.SequenceNumber,
-            BrokerMessageIdSha256 = repair.Request.Evidence.BrokerMessageIdSha256!, BodySha256 = repair.Request.Evidence.BodySha256!
+            BrokerMessageIdSha256 = repair.Request.Evidence.BrokerMessageIdSha256!, BodySha256 = repair.Request.Evidence.BodySha256!,
+            PublicationSource = selected?.PublicationSource, PublicationPost = selected?.PublicationPost,
+            PublicationETag = selected?.PublicationETag, PlanSha256 = selected?.PlanSha256,
+            TargetKey = selected?.Target.TargetKey, TargetETag = selected?.TargetETag,
+            OperationIndex = selected?.Target.OperationIndex, TargetVersion = selected?.Target.Version,
+            GrantedAttempt = selected == null ? null : checked(selected.Target.Attempts + 1)
         };
         var current = await store.ReadAsync(scopeKey, ownershipKey, token);
         if (current == null)
@@ -56,10 +63,39 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
             || current.JobId != intent.JobId || current.OwnershipSha256 != intent.OwnershipSha256
             || current.ActorTenant != intent.ActorTenant || current.ActorSubject != intent.ActorSubject
             || current.Reason != intent.Reason || current.Action != intent.Action || current.SequenceNumber != intent.SequenceNumber
-            || current.BrokerMessageIdSha256 != intent.BrokerMessageIdSha256 || current.BodySha256 != intent.BodySha256)
+            || current.BrokerMessageIdSha256 != intent.BrokerMessageIdSha256 || current.BodySha256 != intent.BodySha256
+            || current.PublicationSource != intent.PublicationSource || current.PublicationPost != intent.PublicationPost
+            || current.PublicationETag != intent.PublicationETag || current.PlanSha256 != intent.PlanSha256
+            || current.TargetKey != intent.TargetKey || current.TargetETag != intent.TargetETag
+            || current.OperationIndex != intent.OperationIndex || current.TargetVersion != intent.TargetVersion || current.GrantedAttempt != intent.GrantedAttempt)
             throw new InvalidOperationException("Repair intent identity conflict or unconfirmed write.");
         return current;
     }
+
+    // Exact point read for the authenticated operator after a lost response,
+    // even if the preview receipt has expired. No new admission or execution.
+    public async Task<DeadLetterRepairIntent?> ReadRecordedAsync(DeadLetterEvidence evidence, string ownershipSha256,
+        Guid repairId, Guid actorTenant, Guid actorSubject, CancellationToken token)
+    {
+        if (repairId == Guid.Empty || actorTenant == Guid.Empty || actorSubject == Guid.Empty
+            || evidence.SequenceNumber < 0 || !Digest(evidence.BrokerMessageIdSha256!) || !Digest(evidence.BodySha256!)
+            || !Digest(ownershipSha256))
+            throw new ArgumentException("Invalid repair readback.");
+        string scopeKey = ScopeKey(evidence.Scope), ownershipKey = OwnershipKey(evidence,ownershipSha256);
+        var row = await store.ReadAsync(scopeKey,ownershipKey,token);
+        if (row == null || row.ScopeKey != scopeKey || row.OwnershipKey != ownershipKey
+            || row.RepairId != repairId.ToString("N") || row.ActorTenant != actorTenant || row.ActorSubject != actorSubject
+            || row.JobId != evidence.JobId || row.SequenceNumber != evidence.SequenceNumber
+            || row.BrokerMessageIdSha256 != evidence.BrokerMessageIdSha256 || row.BodySha256 != evidence.BodySha256
+            || row.OwnershipSha256 != ownershipSha256 || string.IsNullOrWhiteSpace(row.ETag) || row.ETag == "*")
+            return null;
+        return row;
+    }
+
+    private static string OwnershipKey(DeadLetterEvidence evidence,string ownershipSha256)
+        => Hash(new { evidence.SequenceNumber, evidence.BrokerMessageIdSha256, evidence.BodySha256, ExpectedOwnershipSha256 = ownershipSha256 });
+
+    public static string ScopeKey(DeadLetterScope scope) => Hash(scope);
 
     private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
     private static bool Digest(string value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);

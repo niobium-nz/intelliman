@@ -1,6 +1,9 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Recovery;
+using Intelliman.Core.Recovery;
+using System.Security.Cryptography;
 
 namespace Intelliman.Core.Direct;
 
@@ -34,6 +37,8 @@ public interface IDurableDispatchTransport
 
 public enum DurableDispatchOutcome { ProviderAccepted, Retryable, InFlight, Uncertain, ActionRequired }
 public sealed record DurableDispatchTargetResult(string TargetKey, DurableDispatchOutcome Outcome, int AcceptedOperations);
+public sealed record DurableDispatchRepairResult(Guid RepairId,string TargetKey,int OperationIndex,bool GrantConsumed,bool OperationAccepted,
+    DurableDispatchOutcome Outcome,int AcceptedOperations);
 public sealed record DurableDispatchResult(string JobId, ImmutableArray<DurableDispatchTargetResult> Targets)
 {
     public bool AllProviderAccepted => Targets.All(t => t.Outcome == DurableDispatchOutcome.ProviderAccepted);
@@ -43,7 +48,7 @@ public sealed record DurableDispatchResult(string JobId, ImmutableArray<DurableD
 // #20 manifest/target state. A queue retry invokes this coordinator, not the transport.
 public sealed class DurableDispatchCoordinator(IPublicationIntentStore publications, IPublicationPayloadStore payloads,
     ITargetDeliveryStore targets, IDispatchBindingResolver bindings, IDurableDispatchTransport transport,
-    ITargetHistory history, TimeProvider clock)
+    ITargetHistory history, TimeProvider clock, IDispatchAdmissionGate? gate = null, IDeadLetterRepairIntentStore? repairIntents = null)
 {
     public const int MaximumAttemptsPerOperation = 3;
     private static readonly TimeSpan OperationBudget = TimeSpan.FromSeconds(20);
@@ -51,6 +56,19 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
     private static readonly TimeSpan HistoryBudget = TimeSpan.FromSeconds(10);
 
     public async Task<DurableDispatchResult> RunAsync(DispatchPostCommand received, CancellationToken token)
+    {
+        var (publication,command,plan) = await PrepareAsync(received,true,token);
+        var results = ImmutableArray.CreateBuilder<DurableDispatchTargetResult>();
+        foreach (var target in plan.Targets)
+        {
+            token.ThrowIfCancellationRequested();
+            results.Add(await RunTargetAsync(publication,command,plan,target,token));
+        }
+        return new(command.JobId,results.ToImmutable());
+    }
+
+    private async Task<(StoredPublicationIntent Publication,DispatchPostCommand Command,FrozenDispatchPlan Plan)> PrepareAsync(
+        DispatchPostCommand received,bool allowCreate,CancellationToken token)
     {
         var key = SourceObservation.Identity(received.Post.Source, received.Post.ProviderPostId);
         StoredPublicationIntent row = await publications.ReadAsync(key.Source, key.Post, token)
@@ -78,6 +96,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
         var plan = await targets.ReadPlanAsync(command.JobId, token);
         if (plan == null)
         {
+            if (!allowCreate) throw new InvalidOperationException("Repair requires an existing frozen manifest.");
             // A lost create response is safe only after exact manifest readback.
             try { _ = await targets.TryCreatePlanAsync(expected, token); }
             catch (Exception) when (!token.IsCancellationRequested) { /* read back */ }
@@ -94,21 +113,17 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             var state = await targets.ReadAsync(target.JobId, target.TargetKey, token);
             if (state == null)
             {
+                if (!allowCreate) throw new InvalidOperationException("Repair requires existing target rows.");
                 try { _ = await targets.TryCreateAsync(TargetDeliveryLedger.Initial(target), token); }
                 catch (Exception) when (!token.IsCancellationRequested) { /* read back */ }
             }
             _ = await ReadAsync(target, token);
         }
-        var results = ImmutableArray.CreateBuilder<DurableDispatchTargetResult>();
-        foreach (var target in plan.Targets)
-        {
-            token.ThrowIfCancellationRequested();
-            results.Add(await RunTargetAsync(command, target, token));
-        }
-        return new(command.JobId, results.ToImmutable());
+        return (row,command,plan);
     }
 
-    private async Task<DurableDispatchTargetResult> RunTargetAsync(DispatchPostCommand command, FrozenTarget target, CancellationToken token)
+    private async Task<DurableDispatchTargetResult> RunTargetAsync(StoredPublicationIntent publication,
+        DispatchPostCommand command,FrozenDispatchPlan plan,FrozenTarget target,CancellationToken token)
     {
         // Each successful iteration completes exactly one ordered operation. Stop
         // immediately on a refused/unknown operation; other targets remain independent.
@@ -146,26 +161,47 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
                 return Result(state, DurableDispatchOutcome.ActionRequired);
 
             string claimId = Guid.NewGuid().ToString("N");
-            var claim = TargetDeliveryLedger.Admit(state, now, claimId).State;
-            var admitted = await ReplaceReadAsync(state, claim, token);
-            if (admitted == null)
-                return Result(state, DurableDispatchOutcome.InFlight);
+            var permit = gate == null ? null : await gate.TryGrantAsync(command,publication,plan,state,claimId,null,token);
+            if (gate != null && !ValidPermit(permit,state,claimId,clock.GetUtcNow()))
+                return Result(state,DurableDispatchOutcome.Retryable);
+            var claim = TargetDeliveryLedger.Admit(state,clock.GetUtcNow(),claimId).State;
+            var admitted = await ReplaceReadAsync(state,claim,token);
+            if (admitted == null) return Result(state,DurableDispatchOutcome.InFlight);
+            var (recorded,outcome) = await SubmitClaimAsync(command,target,admitted,permit,token);
+            if (recorded.Index <= admitted.Index || recorded.State == TargetState.Complete)
+                return Result(recorded,outcome);
+            token.ThrowIfCancellationRequested();
+        }
+        // Concurrency may have progressed a row between iterations; final read is
+        // authoritative, and an incomplete row is not claimed as accepted.
+        var final = await ReadAsync(target, token);
+        return Result(final, final.State == TargetState.Complete ? DurableDispatchOutcome.ProviderAccepted : DurableDispatchOutcome.Retryable);
+    }
+
+    private async Task<(TargetDeliveryState State,DurableDispatchOutcome Outcome)> SubmitClaimAsync(
+        DispatchPostCommand command,FrozenTarget target,TargetDeliveryState admitted,DispatchAdmissionPermit? permit,CancellationToken token)
+    {
+        string claimId = admitted.ClaimId!;
             // Unique claim AND fresh read ETag are required even when CAS returned
             // success; if the response was lost, exact readback may prove ownership.
-            now = clock.GetUtcNow();
+            var now = clock.GetUtcNow();
             var deadline = now + OperationBudget;
+            if (permit != null && permit.ExpiresAt < deadline) deadline = permit.ExpiresAt;
+            if (deadline <= now)
+                return (admitted,DurableDispatchOutcome.Uncertain);
+            var callBudget = deadline - now;
             if (admitted.ClaimExpiresAt <= deadline + PersistenceBudget)
-                return Result(admitted, DurableDispatchOutcome.Uncertain);
+                return (admitted,DurableDispatchOutcome.Uncertain);
             token.ThrowIfCancellationRequested();
 
             DispatchSubmissionResult response;
-            using (var budget = new CancellationTokenSource(OperationBudget, clock))
+            using (var budget = new CancellationTokenSource(callBudget, clock))
             using (var call = CancellationTokenSource.CreateLinkedTokenSource(token, budget.Token))
             {
                 try
                 {
                     response = await transport.SubmitAsync(new(command, target, admitted.Index, claimId, deadline), call.Token)
-                        .WaitAsync(OperationBudget, clock, token);
+                        .WaitAsync(callBudget, clock, token);
                 }
                 catch (Exception)
                 {
@@ -177,7 +213,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             using var cleanup = new CancellationTokenSource(PersistenceBudget, clock);
             now = clock.GetUtcNow();
             if (now >= admitted.ClaimExpiresAt)
-                return Result(admitted, DurableDispatchOutcome.Uncertain);
+                return (admitted,DurableDispatchOutcome.Uncertain);
             bool hasVerifiedIdentity = response.VerifiedBindingSha256 == target.BindingSha256
                 && Digest(response.VerifiedProviderIdentitySha256);
             bool accepted = response.Outcome == DispatchSubmissionOutcome.ProviderAccepted && hasVerifiedIdentity;
@@ -212,25 +248,99 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
                     var uncertain = TargetDeliveryLedger.MarkUncertain(current, current.Version, claimId, now,
                         response.VerifiedProviderIdentitySha256);
                     var preserved = await ReplaceReadAsync(current, uncertain, cleanup.Token);
-                    return Result(preserved ?? admitted, DurableDispatchOutcome.Uncertain);
+                    return (preserved ?? admitted,DurableDispatchOutcome.Uncertain);
                 }
                 if (ExactReceipt(current, admitted, response.VerifiedProviderIdentitySha256!))
                     recorded = current;
             }
             if (recorded == null)
-                return Result(admitted, DurableDispatchOutcome.Uncertain);
+                return (admitted,DurableDispatchOutcome.Uncertain);
             if (!accepted)
-                return Result(recorded, refused
+                return (recorded,refused
                     ? recorded.Attempts >= MaximumAttemptsPerOperation ? DurableDispatchOutcome.ActionRequired : DurableDispatchOutcome.Retryable
                     : DurableDispatchOutcome.Uncertain);
-            if (recorded.State == TargetState.Complete)
-                return Result(recorded, DurableDispatchOutcome.ProviderAccepted);
-            token.ThrowIfCancellationRequested();
+        return (recorded,recorded.State == TargetState.Complete ? DurableDispatchOutcome.ProviderAccepted : DurableDispatchOutcome.Retryable);
+    }
+
+    private static bool ValidPermit(DispatchAdmissionPermit? permit,TargetDeliveryState target,string claimId,DateTimeOffset now)
+        => permit != null && permit.JobId == target.Target.JobId && permit.TargetKey == target.Target.TargetKey
+            && permit.TargetVersion == target.Version && permit.TargetETag == target.StoreETag && permit.ClaimId == claimId
+            && permit.ExpiresAt.Offset == TimeSpan.Zero && permit.ExpiresAt > now;
+
+    // Explicit one admitted repair grant, exactly one operation. It never
+    // requeues a message, recreates a plan, resets attempts, or processes siblings.
+    // The normal Dispatcher must supply its actual gate and authoritative store.
+    public async Task<DurableDispatchRepairResult> RunRepairAsync(DeadLetterScope scope,string ownershipKey,Guid repairId,Guid actorTenant,Guid actorSubject,CancellationToken token)
+    {
+        if (gate == null || repairIntents == null || scope.Environment != Intelliman.Contracts.Configuration.DeploymentEnvironment.Test
+            || scope.NamespaceAlias != "intelliman-sb-test" || scope.Queue != RelayQueue.Dispatch
+            || repairId == Guid.Empty || actorTenant == Guid.Empty || actorSubject == Guid.Empty || !Digest(ownershipKey))
+            throw new InvalidOperationException("Audited repair execution is unavailable.");
+        string scopeKey = DeadLetterRepairAdmission.ScopeKey(scope);
+        var grant = await repairIntents.ReadAsync(scopeKey,ownershipKey,token);
+        if (grant == null || grant.ScopeKey != scopeKey || grant.OwnershipKey != ownershipKey || grant.RepairId != repairId.ToString("N")
+            || string.IsNullOrWhiteSpace(grant.ETag) || grant.ETag == "*" || grant.Action != (int)RepairAction.ResumeExhausted
+            || grant.ActorTenant != actorTenant || grant.ActorSubject != actorSubject || string.IsNullOrWhiteSpace(grant.Reason)
+            || !Digest(grant.JobId) || !Digest(grant.Fingerprint) || !Digest(grant.OwnershipSha256) || !Digest(grant.PlanSha256)
+            || !Digest(grant.TargetKey) || !Digest(grant.PublicationPost) || string.IsNullOrWhiteSpace(grant.PublicationSource)
+            || string.IsNullOrWhiteSpace(grant.PublicationETag) || grant.PublicationETag == "*"
+            || string.IsNullOrWhiteSpace(grant.TargetETag) || grant.TargetETag == "*" || grant.OperationIndex is null or < 0
+            || grant.TargetVersion is null or < 0 || grant.GrantedAttempt is null or < 4
+            || grant.RecordedAt.Offset != TimeSpan.Zero || grant.RecordedAt > clock.GetUtcNow())
+            throw new InvalidOperationException("Exact durable repair grant unavailable.");
+        var saved = await publications.ReadAsync(grant.PublicationSource,grant.PublicationPost!,token)
+            ?? throw new InvalidOperationException("Repair publication missing.");
+        if (saved.Intent.JobId != grant.JobId || saved.Intent.Source != grant.PublicationSource || saved.Intent.Post != grant.PublicationPost)
+            throw new InvalidOperationException("Repair publication identity changed.");
+        var bytes = await payloads.ReadAsync(saved.Intent.PayloadSha256,saved.Intent.PayloadLength,token);
+        var received = PublicationIntentTransitions.Decode(saved.Intent,bytes);
+        var (publication,command,plan) = await PrepareAsync(received,false,token);
+        var target = plan.Targets.SingleOrDefault(t => t.TargetKey == grant.TargetKey)
+            ?? throw new InvalidOperationException("Repair target not in frozen manifest.");
+        var current = await ReadAsync(target,token);
+        string fingerprint = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grant)));
+        var audit = new TargetRepairClaim(repairId,fingerprint,grant.OperationIndex.Value,grant.GrantedAttempt.Value,grant.TargetVersion.Value);
+        if (current.LastRepairClaim?.RepairId == repairId)
+        {
+            if (current.LastRepairClaim != audit) throw new InvalidOperationException("Repair identity conflict.");
+            // The grant was consumed atomically with its claim; restart or lost
+            // acknowledgement may read status only, never invoke transport again.
+            return RepairResult(current,audit);
         }
-        // Concurrency may have progressed a row between iterations; final read is
-        // authoritative, and an incomplete row is not claimed as accepted.
-        var final = await ReadAsync(target, token);
-        return Result(final, final.State == TargetState.Complete ? DurableDispatchOutcome.ProviderAccepted : DurableDispatchOutcome.Retryable);
+        if (publication.ETag != grant.PublicationETag || plan.PlanSha256 != grant.PlanSha256
+            || current.StoreETag != grant.TargetETag || current.Version != grant.TargetVersion || current.Index != grant.OperationIndex
+            || current.State != TargetState.Ready || current.Attempts < MaximumAttemptsPerOperation
+            || grant.GrantedAttempt != checked(current.Attempts + 1))
+            throw new InvalidOperationException("Repair ownership or operation changed.");
+        List<TargetDeliveryState> rows = [];
+        foreach (var frozen in plan.Targets) rows.Add(await ReadAsync(frozen,token));
+        if (DeadLetterOwnership.Compute(scope,publication,plan,rows) != grant.OwnershipSha256
+            || rows.Any(r => r.State is TargetState.Claimed or TargetState.Uncertain))
+            throw new InvalidOperationException("Repair ownership evidence changed or unresolved target remains.");
+        string claimId = Guid.NewGuid().ToString("N");
+        var permit = await gate.TryGrantAsync(command,publication,plan,current,claimId,repairId,token);
+        if (!ValidPermit(permit,current,claimId,clock.GetUtcNow()))
+            return new(repairId,target.TargetKey,audit.OperationIndex,false,false,DurableDispatchOutcome.Retryable,current.Index);
+        var claimed = TargetDeliveryLedger.AdmitRepair(current,clock.GetUtcNow(),claimId,audit);
+        var admitted = await ReplaceReadAsync(current,claimed,token);
+        if (admitted == null)
+        {
+            var observed = await ReadAsync(target,token);
+            if (observed.LastRepairClaim == audit) return RepairResult(observed,audit);
+            throw new InvalidOperationException("Repair claim ownership lost.");
+        }
+        var (recorded,_) = await SubmitClaimAsync(command,target,admitted,permit,token);
+        return RepairResult(recorded,audit);
+    }
+
+    private DurableDispatchRepairResult RepairResult(TargetDeliveryState state,TargetRepairClaim audit)
+    {
+        bool accepted = state.Index > audit.OperationIndex;
+        DurableDispatchOutcome outcome = accepted ? DurableDispatchOutcome.ProviderAccepted
+            : state.State == TargetState.Claimed && clock.GetUtcNow() < state.ClaimExpiresAt ? DurableDispatchOutcome.InFlight
+            : state.State is TargetState.Claimed or TargetState.Uncertain ? DurableDispatchOutcome.Uncertain
+            : DurableDispatchOutcome.ActionRequired;
+        return new(audit.RepairId,state.Target.TargetKey,audit.OperationIndex,true,accepted,outcome,state.Index);
     }
 
     private async Task<TargetDeliveryState?> TryHistoryAsync(TargetDeliveryState state, CancellationToken token)
@@ -294,7 +404,9 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
 
     private static bool ExactReceipt(TargetDeliveryState current, TargetDeliveryState claim, string identity)
         => current.Index > claim.Index && current.Receipts.Take(claim.Index).SequenceEqual(claim.Receipts)
-            && current.Receipts[claim.Index] == new TargetReceipt(claim.Index, claim.Attempts, identity, false);
+            && current.Receipts[claim.Index] == new TargetReceipt(claim.Index,claim.Attempts,identity,false,
+                claim.LastRepairClaim is { } repair && repair.OperationIndex == claim.Index && repair.GrantedAttempt == claim.Attempts
+                    ? repair.RepairId : null);
 
     private static DurableDispatchTargetResult Result(TargetDeliveryState state, DurableDispatchOutcome outcome)
         => new(state.Target.TargetKey, outcome, state.Index);

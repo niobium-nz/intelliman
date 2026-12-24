@@ -37,6 +37,12 @@ public sealed class TableDeadLetterRepairIntentStore(IRepository<DeadLetterRepai
     private static void Validate(DeadLetterRepairIntent row)
     {
         static bool Digest(string value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+        bool executable = row.Action == (int)RepairAction.ResumeExhausted;
+        if (executable && (!Digest(row.TargetKey!) || !Digest(row.PlanSha256!) || !Digest(row.PublicationPost!)
+            || string.IsNullOrWhiteSpace(row.PublicationSource) || string.IsNullOrWhiteSpace(row.PublicationETag) || row.PublicationETag == "*"
+            || string.IsNullOrWhiteSpace(row.TargetETag) || row.TargetETag == "*" || row.OperationIndex is null or < 0
+            || row.TargetVersion is null or < 0 || row.GrantedAttempt is null or < 4))
+            throw new InvalidDataException("Executable repair grant is incomplete.");
         if (!Digest(row.ScopeKey) || !Digest(row.OwnershipKey) || !Guid.TryParseExact(row.RepairId, "N", out var id) || id == Guid.Empty
             || !Digest(row.Fingerprint) || !Digest(row.JobId) || !Digest(row.OwnershipSha256)
             || !Digest(row.BrokerMessageIdSha256) || !Digest(row.BodySha256) || row.SequenceNumber < 0

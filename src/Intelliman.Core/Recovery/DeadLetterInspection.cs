@@ -23,7 +23,7 @@ public interface IDeadLetterJobDecoder
 
 public enum RecoveryDisposition { Absent, Complete, Ready, Uncertain, Exhausted }
 public sealed record FrozenRecoveryState(string JobId, string BodySha256, long Version,
-    RecoveryDisposition Disposition, bool HasUncertainTarget, string? OwnershipSha256 = null, bool HasActiveTarget = false);
+    RecoveryDisposition Disposition, bool HasUncertainTarget, string? OwnershipSha256 = null, bool HasActiveTarget = false, IReadOnlyList<DeadLetterRepairSnapshot>? EligibleTargets = null);
 
 // Authoritative durable job/target state. The adapter checks exact saved envelope relation,
 // not a caller-controlled claim. No mutation is available at the preview boundary.
@@ -110,7 +110,12 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
 
         // Preview only. The future durable repair execution must condition on the same current version
         // and receipt; a preview cannot authorize external delivery or settle a dead-letter.
-        return new(evidence, request.Action, state.JobId, state.Version, state.OwnershipSha256);
+        var eligible = state.EligibleTargets ?? [];
+        var selected = request.TargetKey == null ? null : eligible.SingleOrDefault(t => t.Target.TargetKey == request.TargetKey);
+        if (request.TargetKey != null && (request.Action != RepairAction.ResumeExhausted || selected == null))
+            throw new InvalidOperationException("Selected repair target is not eligible.");
+        return new(evidence, request.Action, state.JobId, state.Version, state.OwnershipSha256,
+            eligible.Select(t => t.Target).ToArray()) { ExecutionSnapshot = selected };
     }
 
     private DeadLetterEvidence ToEvidence(PeekedDeadLetter row)

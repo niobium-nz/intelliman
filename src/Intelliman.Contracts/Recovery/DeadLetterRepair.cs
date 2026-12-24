@@ -30,10 +30,18 @@ public sealed record DeadLetterEvidence(DeadLetterScope Scope, long SequenceNumb
     string? BodySha256, int BodyLength, DeadLetterKind Kind, int DeliveryCount, string? JobId, string? BrokerMessageIdSha256 = null);
 
 // Receipt reference is not authorization by itself. A trusted verifier must grant the exact action and evidence scope.
-public sealed record DeadLetterRepairRequest(DeadLetterEvidence Evidence, RepairAction Action, string ReceiptReference);
+public sealed record DeadLetterRepairRequest(DeadLetterEvidence Evidence, RepairAction Action, string ReceiptReference, string? TargetKey = null);
 
+public sealed record DeadLetterRepairTarget(string TargetKey,int OperationIndex,long Version,int Attempts);
+public sealed record DeadLetterRepairSnapshot(string PublicationSource,string PublicationPost,string PublicationETag,
+    string PlanSha256,DeadLetterRepairTarget Target,string TargetETag);
 public sealed record DeadLetterRepairPreview(DeadLetterEvidence Evidence, RepairAction Action,
-    string? FrozenJobId, long? RecoveryVersion, string? OwnershipSha256 = null);
+    string? FrozenJobId, long? RecoveryVersion, string? OwnershipSha256 = null,
+    IReadOnlyList<DeadLetterRepairTarget>? EligibleTargets = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DeadLetterRepairSnapshot? ExecutionSnapshot { get; init; }
+}
 
 // An explicit repair intent is not a send or queue settlement authorization.
 // The protected receipt verifier must bind every field, including actor/reason.
@@ -64,4 +72,13 @@ public sealed record DeadLetterRepairIntent
     public string BrokerMessageIdSha256 { get; init; } = null!;
     public string BodySha256 { get; init; } = null!;
     public DateTimeOffset RecordedAt { get; init; }
+    public string? PublicationSource { get; init; }
+    public string? PublicationPost { get; init; }
+    public string? PublicationETag { get; init; }
+    public string? PlanSha256 { get; init; }
+    public string? TargetKey { get; init; }
+    public string? TargetETag { get; init; }
+    public int? OperationIndex { get; init; }
+    public long? TargetVersion { get; init; }
+    public int? GrantedAttempt { get; init; }
 }

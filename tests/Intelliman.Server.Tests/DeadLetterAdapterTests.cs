@@ -56,7 +56,9 @@ public sealed class DeadLetterAdapterTests
             Fingerprint = new string('b',64), JobId = new string('c',64), OwnershipSha256 = new string('d',64),
             ActorTenant = Guid.NewGuid(), ActorSubject = Guid.NewGuid(), Reason = "fixture", Action = (int)RepairAction.ResumeExhausted,
             SequenceNumber = 20, BrokerMessageIdSha256 = new string('e',64), BodySha256 = new string('f',64),
-            RecordedAt = new(2026,12,25,0,0,0,TimeSpan.Zero) };
+            RecordedAt = new(2026,12,25,0,0,0,TimeSpan.Zero), PublicationSource = "1-source",
+            PublicationPost = new string('1',64), PublicationETag = "publication-etag", PlanSha256 = new string('2',64),
+            TargetKey = new string('3',64), TargetETag = "target-etag", OperationIndex = 0, TargetVersion = 6, GrantedAttempt = 4 };
         Assert.IsNull(await store.ReadAsync(intent.ScopeKey,intent.OwnershipKey,default));
         Assert.IsTrue(await store.TryCreateAsync(intent,default));
         Assert.IsFalse(await store.TryCreateAsync(intent with { Reason = "changed" },default));

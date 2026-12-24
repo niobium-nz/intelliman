@@ -28,6 +28,7 @@ public sealed class DurableDeadLetterRecoveryState(DeadLetterScope scope, DaprDi
         if (saved == null || saved.Intent.Source != key.Source || saved.Intent.Post != key.Post
             || saved.Intent.JobId != command.JobId) return null;
         var intent = saved.Intent;
+        if (intent.State is not (PublicationIntent.Publishing or PublicationIntent.Acknowledged)) return null;
         byte[] payload = await payloads.ReadAsync(intent.PayloadSha256, intent.PayloadLength, cancellationToken);
         _ = PublicationIntentTransitions.Decode(intent, payload);
         if (!payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(command, JsonSerializerOptions.Web))) return null;
@@ -38,25 +39,29 @@ public sealed class DurableDeadLetterRecoveryState(DeadLetterScope scope, DaprDi
 
         long version = intent.Version;
         bool allComplete = true, uncertain = false, active = false, exhausted = false;
-        List<object> ownership = [new { scope.Environment, scope.NamespaceAlias, scope.Queue, intent.JobId, saved.ETag, plan.PlanSha256 }];
+        List<TargetDeliveryState> rows = [];
+        List<DeadLetterRepairSnapshot> eligible = [];
         foreach (var target in plan.Targets)
         {
             var row = await targets.ReadAsync(plan.JobId, target.TargetKey, cancellationToken);
             if (row == null || string.IsNullOrWhiteSpace(row.StoreETag) || row.StoreETag == "*") return null;
             TargetDeliveryLedger.ValidateState(row);
             TargetDeliveryLedger.RequireSameSnapshot(row, target);
-            ownership.Add(new { target.TargetKey, row.Version, row.StoreETag });
+            rows.Add(row);
+            if (row.State == TargetState.Ready && row.Attempts >= maximumAttempts)
+                eligible.Add(new(intent.Source,intent.Post,saved.ETag,plan.PlanSha256,
+                    new(target.TargetKey,row.Index,row.Version,row.Attempts),row.StoreETag));
             version = Math.Max(version, row.Version);
             allComplete &= row.State == TargetState.Complete;
             active |= row.State == TargetState.Claimed && clock.GetUtcNow() < row.ClaimExpiresAt;
             uncertain |= row.State == TargetState.Uncertain || (row.State == TargetState.Claimed && clock.GetUtcNow() >= row.ClaimExpiresAt);
             exhausted |= row.State == TargetState.Ready && row.Attempts >= maximumAttempts;
         }
-        string digest = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(ownership)));
+        string digest = DeadLetterOwnership.Compute(scope,saved,plan,rows);
         RecoveryDisposition disposition = allComplete ? RecoveryDisposition.Complete
             : uncertain || active ? RecoveryDisposition.Uncertain : exhausted ? RecoveryDisposition.Exhausted : RecoveryDisposition.Ready;
         // Any outstanding claim blocks ResumeExhausted. An ownership digest is
         // a point-in-time set of ETags, not a cross-partition atomic snapshot.
-        return new(command.JobId, evidence.BodySha256!, version, disposition, uncertain, digest, active);
+        return new(command.JobId, evidence.BodySha256!, version, disposition, uncertain, digest, active, eligible);
     }
 }

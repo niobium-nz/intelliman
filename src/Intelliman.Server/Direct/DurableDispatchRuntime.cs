@@ -48,7 +48,7 @@ internal sealed class CatalogDispatchBindings(EdgeRoutes routes, SenderDestinati
                 d.DestinationId, BindingDigest(destinations.AccountAlias, d.DestinationId, groups[i], proof), true))]), groups);
     }
 
-    private static string BindingDigest(string account, string alias, string address, string fingerprint)
+    internal static string BindingDigest(string account, string alias, string address, string fingerprint)
         => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { Schema = 1, Account = account, Alias = alias, Address = address, Fingerprint = fingerprint })));
 

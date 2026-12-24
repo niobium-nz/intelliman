@@ -28,6 +28,24 @@ public sealed class DeadLetterInspectionTests
         new(scope ?? Scope, fixture, new DaprDispatchDeadLetterDecoder("edge", "producer"), fixture, fixture);
 
     [TestMethod]
+    public void OnlyConfiguredExactEdgeAndRecoveryProducerPairsAreDecoded()
+    {
+        byte[] Body(string source,string component) => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            specversion = "1.0",type = "com.dapr.event.sent",id = "fixture",source,pubsubname = component,
+            topic = "dispatchpostcommand",datacontenttype = "application/json",data = Command
+        },JsonSerializerOptions.Web);
+        var legacy = new DaprDispatchDeadLetterDecoder("edge","producer");
+        var both = new DaprDispatchDeadLetterDecoder("edge","producer","intelliman-sender-test","intelliman-sender-test-bus");
+        Assert.AreEqual(Command.JobId,legacy.DecodeJobId(Scope,Body("edge","producer")));
+        Assert.IsNull(legacy.DecodeJobId(Scope,Body("intelliman-sender-test","intelliman-sender-test-bus")));
+        Assert.AreEqual(Command.JobId,both.DecodeJobId(Scope,Body("intelliman-sender-test","intelliman-sender-test-bus")));
+        Assert.IsNull(both.DecodeJobId(Scope,Body("edge","intelliman-sender-test-bus")));
+        Assert.IsNull(both.DecodeJobId(Scope,Body("intelliman-sender-test","producer")));
+        Assert.IsNull(both.DecodeJobId(Scope,Body("other","producer")));
+    }
+
+    [TestMethod]
     public async Task BoundedPeekReturnsOnlySafeEvidenceAndExplicitCursor()
     {
         Fixture f = new() { Rows = [Valid(), new(24, Encoding.UTF8.GetBytes("private-synthetic-malformed"),

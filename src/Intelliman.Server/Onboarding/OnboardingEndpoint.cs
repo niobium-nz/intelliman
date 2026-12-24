@@ -233,10 +233,10 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         _ => 503
     });
 
-    internal static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token, int maximumValueLength = 128)
+    internal static async Task<Dictionary<string, string>> BodyAsync(HttpRequest request, string[] keys, CancellationToken token, int maximumValueLength = 128, string requiredOperation = "onboarding")
     {
         if (!request.HasJsonContentType() || request.ContentLength is not (>= 2 and <= 1024)
-            || request.Headers["X-Intelliman-Operation"].ToString() != "onboarding")
+            || request.Headers["X-Intelliman-Operation"].ToString() != requiredOperation)
         {
             throw new OnboardingException(OnboardingProblem.Invalid);
         }

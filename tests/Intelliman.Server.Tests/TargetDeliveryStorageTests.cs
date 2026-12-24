@@ -77,6 +77,43 @@ public sealed class TargetDeliveryStorageTests
     }
 
     [TestMethod]
+    public async Task ActualTableConsumesOneRepairGrantWithClaimAndPreservesReceiptIdentity()
+    {
+        using Wire wire = new();
+        var store = Store(wire);
+        var plan = Plan(Command(1));
+        Assert.IsTrue(await store.TryCreatePlanAsync(plan,Token));
+        var target = plan.Targets.Single();
+        Assert.IsTrue(await store.TryCreateAsync(TargetDeliveryLedger.Initial(target),Token));
+        var state = (await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        for (int i=0;i<3;i++)
+        {
+            var admitted = TargetDeliveryLedger.Admit(state,Now,Guid.NewGuid().ToString("N")).State;
+            Assert.IsTrue(await store.TryReplaceAsync(state,admitted,Token));
+            state = (await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+            var refused = TargetDeliveryLedger.RefuseBeforeSubmit(state,state.Version,state.ClaimId!,Now);
+            Assert.IsTrue(await store.TryReplaceAsync(state,refused,Token));
+            state = (await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        }
+        var repair = new TargetRepairClaim(Guid.NewGuid(),new string('e',64),state.Index,4,state.Version);
+        var claim = TargetDeliveryLedger.AdmitRepair(state,Now,"repair-one",repair);
+        var competitor = TargetDeliveryLedger.AdmitRepair(state,Now,"repair-other",repair);
+        wire.WaitAtTwoPuts = true;
+        bool[] winners=await Task.WhenAll(store.TryReplaceAsync(state,claim,Token),Store(wire).TryReplaceAsync(state,competitor,Token));
+        Assert.AreEqual(1,winners.Count(v=>v));
+        var saved = (await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        Assert.AreEqual(repair,saved.LastRepairClaim);
+        Assert.AreEqual(4,saved.Attempts);
+        var complete = TargetDeliveryLedger.Acknowledge(saved,saved.Version,saved.ClaimId!,Now,new string('f',64));
+        Assert.IsTrue(await store.TryReplaceAsync(saved,complete,Token));
+        var restored = (await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        Assert.AreEqual(repair,restored.LastRepairClaim);
+        Assert.AreEqual(repair.RepairId,restored.Receipts.Single().RepairId);
+        Assert.AreEqual(4,restored.Receipts.Single().Attempt);
+        Assert.IsFalse(await store.TryReplaceAsync(state,claim,Token));
+    }
+
+    [TestMethod]
     public async Task LostResponsesRequirePointReadAndStaleWriterCannotOverride()
     {
         using Wire wire = new() { LoseCreate = true };

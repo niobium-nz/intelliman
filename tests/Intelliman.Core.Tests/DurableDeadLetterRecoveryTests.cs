@@ -36,7 +36,7 @@ public sealed class DurableDeadLetterRecoveryTests
         {
             Command = DispatchPostCommand.Create("route", "rev", new(new(SourceKind.WhatsApp,"source"),"post",Now,Now,"fixture",[]), [new("one","sender")]);
             Payload = JsonSerializer.SerializeToUtf8Bytes(Command, JsonSerializerOptions.Web);
-            Publication = PublicationIntentTransitions.Create(Command, Payload, Now);
+            Publication = PublicationIntentTransitions.Claim(PublicationIntentTransitions.Create(Command, Payload, Now),Now,TimeSpan.FromMinutes(1))!;
             Plan = TargetDeliveryLedger.FreezePlan(Command,"sender",[new string('a',64)]);
             Target = TargetDeliveryLedger.Initial(Plan.Targets[0]) with { StoreETag = "target-0" };
             for (int i=0;i<3;i++)
@@ -86,7 +86,7 @@ public sealed class DurableDeadLetterRecoveryTests
     private static async Task<DeadLetterRepairRequest> Request(Fixture f)
     {
         var evidence = (await f.Inspector().InspectAsync(0,1,default)).Items.Single();
-        return f.ApprovedPreview = new(evidence, RepairAction.ResumeExhausted,"fixture-receipt");
+        return f.ApprovedPreview = new(evidence, RepairAction.ResumeExhausted,"fixture-receipt",f.Target.Target.TargetKey);
     }
 
     [TestMethod]
@@ -140,7 +140,7 @@ public sealed class DurableDeadLetterRecoveryTests
         var uncertain = TargetDeliveryLedger.MarkUncertain(claim,claim.Version,"fixture-claim",Now);
         f.Target = uncertain with { StoreETag = "uncertain" };
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => f.Inspector().PreviewRepairAsync(request,default));
-        request = f.ApprovedPreview = request with { Action = RepairAction.ReconcileUncertain };
+        request = f.ApprovedPreview = request with { Action = RepairAction.ReconcileUncertain, TargetKey = null };
         Assert.AreEqual(RepairAction.ReconcileUncertain,(await f.Inspector().PreviewRepairAsync(request,default)).Action);
     }
 }

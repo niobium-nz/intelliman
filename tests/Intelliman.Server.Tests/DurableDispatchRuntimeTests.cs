@@ -1,8 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Intelliman.Server.Recovery;
 using System.Text.Json;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Recovery;
+using Intelliman.Core.Recovery;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Server.Direct;
@@ -53,6 +59,107 @@ public sealed class DurableDispatchRuntimeTests
             ["WHATSAPP_SENDER_OPERATOR_KEY"] = new string('b', 48)
         });
         return builder;
+    }
+
+    [TestMethod]
+    public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget()
+    {
+        var source = new SourceOutboxFixture();
+        var command = await CaptureAsync(source,[]);
+        var files = new MemoryFiles();
+        var targets = new TargetStore();
+        var vendor = new Vendor();
+        var builder = Builder();
+        Assert.IsTrue(builder.AddDirect(Profile));
+        source.Register(builder.Services);
+        builder.Services.AddSingleton<IFileService>(files);
+        builder.Services.AddSingleton<ITargetDeliveryStore>(targets);
+        var repairStore = new RepairStore();
+        Guid actorTenant=Guid.NewGuid(),actorSubject=Guid.NewGuid(),repairId=Guid.NewGuid();
+        builder.Configuration["Intelliman:Relay:RecoveryControl:Enabled"]="true";
+        builder.Configuration["Intelliman:Relay:DurableDispatch:RepairExecution:Enabled"]="true";
+        builder.Services.AddSingleton(new RecoveryScope("TEST",RecoveryRole.Sender,"sender",[new(actorTenant,actorSubject)],["1-source"]));
+        builder.Services.AddSingleton<IDispatchAdmissionGate>(new RepairGate(source.Clock));
+        Assert.IsTrue(DeadLetterRepairExecutionEndpoint.Register(builder,Profile,true));
+        builder.Services.AddSingleton<IDeadLetterRepairIntentStore>(repairStore);
+        builder.Services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(()=>new VendorTransport(vendor));
+        await using var services=builder.Services.BuildServiceProvider();
+        await using var scope=services.CreateAsyncScope();
+        var bindings=scope.ServiceProvider.GetRequiredService<CatalogDispatchBindings>().ResolveConfigured(command).Route;
+        var plan=TargetDeliveryLedger.FreezePlan(command,"sender",bindings.Bindings.Select(b=>b.BindingSha256).ToArray());
+        Assert.IsTrue(await targets.TryCreatePlanAsync(plan,default));
+        foreach (var target in plan.Targets)
+        {
+            Assert.IsTrue(await targets.TryCreateAsync(TargetDeliveryLedger.Initial(target),default));
+            var row=(await targets.ReadAsync(plan.JobId,target.TargetKey,default))!;
+            for (int i=0;i<(target.GroupAlias=="north" ? 1 : 3);i++)
+            {
+                var claim=TargetDeliveryLedger.Admit(row,source.Clock.Now,Guid.NewGuid().ToString("N")).State;
+                Assert.IsTrue(await targets.TryReplaceAsync(row,claim,default));
+                row=(await targets.ReadAsync(plan.JobId,target.TargetKey,default))!;
+                var outcome=target.GroupAlias=="north"
+                    ? TargetDeliveryLedger.Acknowledge(row,row.Version,row.ClaimId!,source.Clock.Now,new string('c',64))
+                    : TargetDeliveryLedger.RefuseBeforeSubmit(row,row.Version,row.ClaimId!,source.Clock.Now);
+                Assert.IsTrue(await targets.TryReplaceAsync(row,outcome,default));
+                row=(await targets.ReadAsync(plan.JobId,target.TargetKey,default))!;
+            }
+        }
+        var selected=targets.States.Values.Single(t=>t.Target.GroupAlias=="south");
+        var publication=source.Rows.Values.Single();
+        var dlqScope=new DeadLetterScope(DeploymentEnvironment.Test,"intelliman-sb-test",RelayQueue.Dispatch);
+        repairStore.Row=new DeadLetterRepairIntent{ ScopeKey=DeadLetterRepairAdmission.ScopeKey(dlqScope),OwnershipKey=new string('a',64),RepairId=repairId.ToString("N"),
+            ETag="repair-fixture",Fingerprint=new string('b',64),JobId=plan.JobId,OwnershipSha256=DeadLetterOwnership.Compute(dlqScope,publication,plan,
+                plan.Targets.Select(t=>targets.States[(plan.JobId,t.TargetKey)]).ToArray()),ActorTenant=actorTenant,ActorSubject=actorSubject,Reason="fixture",
+            Action=(int)RepairAction.ResumeExhausted,SequenceNumber=20,BrokerMessageIdSha256=new string('d',64),BodySha256=new string('e',64),
+            RecordedAt=source.Clock.Now,PublicationSource=publication.Intent.Source,PublicationPost=publication.Intent.Post,PublicationETag=publication.ETag,
+            PlanSha256=plan.PlanSha256,TargetKey=selected.Target.TargetKey,TargetETag=selected.StoreETag,OperationIndex=selected.Index,
+            TargetVersion=selected.Version,GrantedAttempt=4 };
+        var coordinator=scope.ServiceProvider.GetRequiredService<DurableDispatchCoordinator>();
+        // The real mapped execution endpoint uses only an immutable grant lookup.
+        // TestServer has no native listener or background worker; the coordinator
+        // still uses the real named receipt SDK over fictional HTTP transport.
+        var web=WebApplication.CreateBuilder();
+        web.WebHost.UseTestServer();
+        web.Services.AddSingleton(coordinator);
+        await using var app=web.Build();
+        app.Use((context,next)=> { context.Connection.RemoteIpAddress=IPAddress.Loopback; return next(context); });
+        services.GetRequiredService<DeadLetterRepairExecutionEndpoint>().Map(app);
+        await app.StartAsync();
+        using var client=app.GetTestClient();
+        client.BaseAddress=new Uri("http://localhost");
+        client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dead-letter");
+        object request=new { ownershipKey=repairStore.Row.OwnershipKey,repairId,confirm=true };
+        Assert.AreEqual(HttpStatusCode.Unauthorized,(await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,request)).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new string('b',48));
+        Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,
+            new { ownershipKey=repairStore.Row.OwnershipKey,repairId,confirm=false })).StatusCode);
+        var response=await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,request);
+        Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
+        var result=await response.Content.ReadFromJsonAsync<DurableDispatchRepairResult>();
+        Assert.IsTrue(result!.OperationAccepted);
+        Assert.AreEqual(1,vendor.Sends.Count);
+        Assert.AreEqual("222@g.us",vendor.Sends.Single().Group);
+        Assert.AreEqual(repairId,targets.States[(plan.JobId,selected.Target.TargetKey)].Receipts.Single().RepairId);
+        var repeated=await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,request);
+        Assert.IsTrue((await repeated.Content.ReadFromJsonAsync<DurableDispatchRepairResult>())!.OperationAccepted);
+        Assert.AreEqual(1,vendor.Sends.Count);
+    }
+
+    private sealed class RepairStore : IDeadLetterRepairIntentStore
+    {
+        internal DeadLetterRepairIntent? Row;
+        public Task<DeadLetterRepairIntent?> ReadAsync(string scope,string key,CancellationToken token) => Task.FromResult(Row);
+        public Task<bool> TryCreateAsync(DeadLetterRepairIntent intent,CancellationToken token) => throw new NotSupportedException();
+    }
+
+    private sealed class RepairGate(TimeProvider clock) : IDispatchAdmissionGate
+    {
+        public Task<DispatchAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,FrozenDispatchPlan plan,
+            TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)
+        {
+            Assert.IsNotNull(repairId);
+            return Task.FromResult<DispatchAdmissionPermit?>(new(command.JobId,target.Target.TargetKey,target.Version,target.StoreETag!,claimId,clock.GetUtcNow().AddSeconds(20)));
+        }
     }
 
     [TestMethod]

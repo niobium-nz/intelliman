@@ -18,7 +18,8 @@ public sealed record FrozenTarget(string JobId, string TargetKey, string Snapsho
 public sealed record FrozenDispatchPlan(string JobId, string PlanSha256, ImmutableArray<FrozenTarget> Targets,
     string PayloadSha256, int PayloadLength);
 
-public sealed record TargetReceipt(int Index, int Attempt, string ProviderIdentitySha256, bool FromHistory);
+public sealed record TargetReceipt(int Index, int Attempt, string ProviderIdentitySha256, bool FromHistory, Guid? RepairId = null);
+public sealed record TargetRepairClaim(Guid RepairId,string GrantFingerprint,int OperationIndex,int GrantedAttempt,long ExpectedVersion);
 
 public sealed record TargetDeliveryState(FrozenTarget Target, long Version, TargetState State, int Index, int Attempts,
     string? ClaimId, DateTimeOffset? ClaimExpiresAt, DateTimeOffset? ReconcileUntil,
@@ -26,6 +27,7 @@ public sealed record TargetDeliveryState(FrozenTarget Target, long Version, Targ
 {
     // Populated by a real adapter on read; not a provider message identifier.
     public string? StoreETag { get; init; }
+    public TargetRepairClaim? LastRepairClaim { get; init; }
 }
 
 // Implement atomic create-if-absent and atomic replacement conditioned on the version AND
@@ -192,8 +194,17 @@ public static class TargetDeliveryLedger
         {
             TargetReceipt receipt = state.Receipts[i];
             RequireDigest(receipt.ProviderIdentitySha256);
-            if (receipt.Index != i || receipt.Attempt < 1)
+            if (receipt.Index != i || receipt.Attempt < 1 || receipt.RepairId == Guid.Empty)
                 throw new InvalidDataException("Invalid operation receipt.");
+        }
+        if (state.LastRepairClaim is { } repair)
+        {
+            RequireDigest(repair.GrantFingerprint);
+            if (repair.RepairId == Guid.Empty || repair.OperationIndex < 0 || repair.OperationIndex >= state.Target.Operations.Length
+                || repair.OperationIndex > state.Index || repair.GrantedAttempt < 4
+                || repair.ExpectedVersion < 0 || repair.ExpectedVersion >= state.Version
+                || (repair.OperationIndex == state.Index && state.Attempts < repair.GrantedAttempt))
+                throw new InvalidDataException("Invalid consumed repair claim.");
         }
         if (state.PendingProviderIdentity != null)
             RequireDigest(state.PendingProviderIdentity);
@@ -288,6 +299,22 @@ public static class TargetDeliveryLedger
         });
     }
 
+    // A deliberate same-operation repair may add exactly one attempt to an
+    // exhausted Ready row. Do not reset attempts or receipts. The immutable
+    // grant's actor/owner/evidence is verified by coordinator before CAS.
+    public static TargetDeliveryState AdmitRepair(TargetDeliveryState current, DateTimeOffset now,
+        string claimId, TargetRepairClaim repair)
+    {
+        ValidateState(current);
+        RequireDigest(repair.GrantFingerprint);
+        if (current.State != TargetState.Ready || current.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation
+            || repair.RepairId == Guid.Empty || repair.RepairId == current.LastRepairClaim?.RepairId
+            || repair.OperationIndex != current.Index || repair.GrantedAttempt != checked(current.Attempts + 1)
+            || repair.ExpectedVersion != current.Version)
+            throw new InvalidOperationException("Repair grant does not match exhausted operation.");
+        return Admit(current,now,claimId).State with { LastRepairClaim = repair };
+    }
+
     // A direct response is accepted only by an adapter that has independently verified
     // the selected engine's response identity; no synthetic/content-derived identity is valid.
     public static TargetDeliveryState Acknowledge(TargetDeliveryState current, long claimVersion, string claimId,
@@ -364,7 +391,9 @@ public static class TargetDeliveryLedger
         TargetDeliveryState? candidate = null;
         if (replacement.State == TargetState.Claimed && replacement.ClaimExpiresAt is { } expiry)
         {
-            candidate = Admit(expected, expiry - ClaimWindow, replacement.ClaimId!).State;
+            candidate = replacement.LastRepairClaim != expected.LastRepairClaim && replacement.LastRepairClaim is { } repair
+                ? AdmitRepair(expected,expiry - ClaimWindow,replacement.ClaimId!,repair)
+                : Admit(expected, expiry - ClaimWindow, replacement.ClaimId!).State;
         }
         else if (expected.State == TargetState.Claimed && expected.ClaimExpiresAt is { } previousExpiry)
         {
@@ -408,7 +437,9 @@ public static class TargetDeliveryLedger
         int index = checked(current.Index + 1);
         return current with { Version = checked(current.Version + 1), Index = index,
             State = index == current.Target.Operations.Length ? TargetState.Complete : TargetState.Ready,
-            Receipts = current.Receipts.Add(new(current.Index, current.Attempts, identity, history)),
+            Receipts = current.Receipts.Add(new(current.Index, current.Attempts, identity, history,
+                current.LastRepairClaim is { } repair && repair.OperationIndex == current.Index
+                    && repair.GrantedAttempt == current.Attempts ? repair.RepairId : null)),
             Attempts = 0, ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null,
             PendingProviderIdentity = null, LastHistory = history ? HistoryStrength.ExactVerifiedIdentity : null };
     }
