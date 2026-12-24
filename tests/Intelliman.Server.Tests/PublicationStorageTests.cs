@@ -109,13 +109,51 @@ public sealed class PublicationStorageTests
             evidence with { CompletedAtUtc = evidence.CompletedAtUtc.AddMinutes(1) },Token));
     }
 
-    private sealed class ScanWire : HttpMessageHandler, IAzureTableClientFactory
+    [TestMethod]
+    public async Task PreprocessRecoveryPreservesEmptyPageContinuationAndRejectsCanceledOrStaleCheckpoint()
+    {
+        using TableWire cursorWire = new(PreprocessInputRecord.Table);
+        using ScanWire pageWire = new(PreprocessInputRecord.Table);
+        var repository = new CloudTableRepository<PreprocessInputCursor>(cursorWire,
+            NullLogger<CloudTableRepository<PreprocessInputCursor>>.Instance) { TableName = PreprocessInputRecord.Table };
+        var scan = new TablePreprocessScan(pageWire, repository);
+        Assert.IsNull(await scan.ReadCursorAsync(Token));
+
+        var empty = await scan.ReadPageAsync(null, 2, Token);
+        Assert.IsEmpty(empty.Keys);
+        Assert.IsNotNull(empty.Continuation);
+        Assert.IsTrue(await scan.AdvanceAsync(null, empty.Continuation, Token));
+        Assert.IsFalse(await scan.AdvanceAsync(null, null, Token));
+
+        var saved = await scan.ReadCursorAsync(Token);
+        Assert.AreEqual(empty.Continuation, saved!.Continuation);
+        Assert.AreEqual(1L, saved.Version);
+        Assert.AreEqual(cursorWire.ETag, saved.ETag);
+        var pending = await scan.ReadPageAsync(saved.Continuation, 2, Token);
+        Assert.AreEqual(new PublicationKey("1-fictional", new string('a', 64)), pending.Keys.Single());
+        Assert.IsNull(pending.Continuation);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            scan.AdvanceAsync(saved, pending.Continuation, new CancellationToken(true)));
+        Assert.AreEqual(0, cursorWire.Mutations);
+        var persisted = await scan.ReadCursorAsync(Token);
+        Assert.AreEqual(saved, persisted);
+
+        Assert.IsTrue(await scan.AdvanceAsync(persisted, pending.Continuation, Token));
+        Assert.IsFalse(await scan.AdvanceAsync(saved, empty.Continuation, Token));
+        Assert.AreEqual(1, cursorWire.Mutations);
+        var completed = await scan.ReadCursorAsync(Token);
+        Assert.AreEqual(2L, completed!.Version);
+        Assert.IsNull(completed.Continuation);
+    }
+
+    private sealed class ScanWire(string tableName = PublicationIntent.Table) : HttpMessageHandler, IAzureTableClientFactory
     {
         internal int Reads;
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition = null, CancellationToken cancellationToken = default)
         {
-            Assert.AreEqual(PublicationIntent.Table,table);
+            Assert.AreEqual(tableName,table);
             CollectionAssert.AreEqual(new[]{DatabasePermissions.Query},permissions.ToArray());
             return Task.FromResult(new TableServiceClient(new Uri("https://scan-fixture.table.invalid"),
                 new TableSharedKeyCredential("fixture", Convert.ToBase64String(new byte[32])),
@@ -313,6 +351,7 @@ public sealed class PublicationStorageTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition = null, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Assert.AreEqual(tableName, table);
             return Task.FromResult(new TableServiceClient(new Uri("https://fixture.table.invalid"),
                 new TableSharedKeyCredential("fixture", Convert.ToBase64String(new byte[32])),
