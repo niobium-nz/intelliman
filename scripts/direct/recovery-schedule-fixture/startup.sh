@@ -18,7 +18,7 @@ inventory="${2:?inventory missing}"
 app="${3:?app revision missing}"
 framework="${4:?framework revision missing}"
 restore_build="${5:?restore/build helper missing}"
-test "$app" = 'a77ac3f263d7174dbdf74c0edcc4132ae18e2f4c'
+test "$app" = '8073f6cb3f798b1229978e5ad8fa1901fc74dff3'
 test "$framework" = '91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4'
 test "$(uname -m)" = x86_64
 test -n "${IDENTITY_ENDPOINT:-}" && test -n "${IDENTITY_HEADER:-}"
