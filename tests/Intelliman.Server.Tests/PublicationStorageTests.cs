@@ -10,6 +10,9 @@ using Azure.Storage;
 using Azure.Storage.Blobs;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Contracts.Preprocessing;
+using Intelliman.Core.Preprocessing;
+using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Direct;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -245,6 +248,57 @@ public sealed class PublicationStorageTests
         {
             Assert.IsTrue(cache.TryRemove(endpoint, out _));
         }
+    }
+
+    [TestMethod]
+    public async Task ActualPreprocessTableUsesIndependentConditionalCustody()
+    {
+        using TableWire wire = new(PreprocessInputRecord.Table);
+        var adapter = new TablePreprocessInputStore(new CloudTableRepository<PreprocessInputRecord>(wire,
+            NullLogger<CloudTableRepository<PreprocessInputRecord>>.Instance){ TableName=PreprocessInputRecord.Table });
+        PublicationIntent input=Intent();
+        Assert.IsNull(await adapter.ReadAsync(input.Source,input.Post,Token));
+        Assert.IsTrue(await adapter.TryCreateAsync(input,Token));
+        Assert.IsFalse(await adapter.TryCreateAsync(input,Token));
+        var first=(await adapter.ReadAsync(input.Source,input.Post,Token))!;
+        Assert.AreEqual(input,first.Intent);
+        Assert.AreEqual(wire.ETag,first.ETag);
+        var claim=PublicationIntentTransitions.Claim(input,Now,TimeSpan.FromMinutes(2))!;
+        Assert.IsTrue(await adapter.TryReplaceAsync(first.ETag,claim,Token));
+        Assert.IsFalse(await adapter.TryReplaceAsync(first.ETag,claim,Token));
+        Assert.AreEqual(claim,(await adapter.ReadAsync(input.Source,input.Post,Token))!.Intent);
+    }
+
+    [TestMethod]
+    public async Task ActualRewriteTableStoresImmutablePayloadReference()
+    {
+        using TableWire wire = new(RewriteResultRecord.Table);
+        PayloadFixture blob=new();
+        var adapter=new TableRewriteResults(new CloudTableRepository<RewriteResultRecord>(wire,
+            NullLogger<CloudTableRepository<RewriteResultRecord>>.Instance){ TableName=RewriteResultRecord.Table },blob);
+        var command=DispatchPostCommand.Create("route","revision",
+            new RelayPost(new SourceIdentity(SourceKind.WhatsApp,"source"),"fixture",Now,Now,"Revised fact.",[]),
+            [new DestinationReference("group")]);
+        var saved=new SavedRewrite(1,new string('a',64),new string('b',64),"caption","v1",command,"OpenAI:fixture");
+        Assert.IsNull(await adapter.ReadAsync(command.JobId,Token));
+        Assert.IsTrue(await adapter.TryCreateAsync(command.JobId,saved,Token));
+        Assert.IsFalse(await adapter.TryCreateAsync(command.JobId,saved with { ProfileVersion="changed" },Token));
+        var restored=await adapter.ReadAsync(command.JobId,Token);
+        Assert.AreEqual("v1",restored!.ProfileVersion);
+        Assert.AreEqual(command.JobId,restored.Dispatch.JobId);
+        Assert.AreEqual(command.Post.Text,restored.Dispatch.Post.Text);
+        Assert.AreEqual(1,wire.Creates);
+        blob.Blobs.Values.First()[0]^=1;
+        await Assert.ThrowsAsync<InvalidDataException>(()=>adapter.ReadAsync(command.JobId,Token));
+    }
+
+    private sealed class PayloadFixture:IPublicationPayloadStore
+    {
+        internal Dictionary<string,byte[]> Blobs {get;}=[];
+        public Task PutAsync(string sha256,ReadOnlyMemory<byte> bytes,CancellationToken token)
+        { Blobs.TryAdd(sha256,bytes.ToArray());return Task.CompletedTask; }
+        public Task<byte[]> ReadAsync(string sha256,int maximumBytes,CancellationToken token)
+            =>Task.FromResult(Blobs[sha256].ToArray());
     }
 
     private sealed class TableWire(string tableName = PublicationIntent.Table) : HttpMessageHandler, IAzureTableClientFactory

@@ -43,6 +43,11 @@ public sealed class DeadLetterInspectionTests
         Assert.IsNull(both.DecodeJobId(Scope,Body("edge","intelliman-sender-test-bus")));
         Assert.IsNull(both.DecodeJobId(Scope,Body("intelliman-sender-test","producer")));
         Assert.IsNull(both.DecodeJobId(Scope,Body("other","producer")));
+        var three = new DaprDispatchDeadLetterDecoder("edge","producer","intelliman-sender-test","intelliman-sender-test-bus",
+            "intelliman-preprocessor-test","intelliman-preprocessor-test-bus");
+        Assert.AreEqual(Command.JobId,three.DecodeJobId(Scope,Body("intelliman-preprocessor-test","intelliman-preprocessor-test-bus")));
+        Assert.IsNull(three.DecodeJobId(Scope,Body("edge","intelliman-preprocessor-test-bus")));
+        Assert.IsNull(three.DecodeJobId(Scope,Body("intelliman-preprocessor-test","intelliman-sender-test-bus")));
     }
 
     [TestMethod]

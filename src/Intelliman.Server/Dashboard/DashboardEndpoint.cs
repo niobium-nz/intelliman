@@ -10,6 +10,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Core.Recovery;
 using Intelliman.Server.Direct;
+using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Recovery;
 using Niobium.Database.StorageTable;
 
@@ -32,8 +33,9 @@ internal sealed class DashboardEndpoint(string key,RecoveryActor actor,Immutable
             || !root.GetValue<bool>("Relay:DurableDispatch:Enabled") || !SessionOperator.IsSecret(key)
             || !builder.Services.Any(s=>s.ServiceType==typeof(RecoveryScope)))
             throw new InvalidOperationException("Dashboard requires the mapped private TEST recovery operator.");
+        bool preprocessing=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
         var routes=Enum.GetValues<SourceKind>().SelectMany(kind=>root.GetSection($"Routes:{kind}").GetChildren()
-            .Select(route=>RelaySettings.ReadRoute(route,kind))).ToImmutableArray();
+            .Select(route=>PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToImmutableArray();
         if (routes.IsDefaultOrEmpty) throw new InvalidOperationException("Dashboard routes unavailable.");
         var services=builder.Services;
         services.AddSingleton(sp=>new DashboardRouteCatalog(routes,sp.GetRequiredService<SenderDestinations>()));

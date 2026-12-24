@@ -12,7 +12,7 @@ public sealed record RewriteText(string? Text);
 public sealed class RewriteProfile
 {
     public RewriteProfile(string profileId, string version, string instructions,
-        int maximumTextLength, IEnumerable<string> requiredVerbatim)
+        int maximumTextLength, IEnumerable<string> requiredVerbatim, string? providerConfiguration = null)
     {
         ProfileId = SourceIdentity.RequireAlias(profileId);
         Version = SourceIdentity.RequireAlias(version);
@@ -26,12 +26,16 @@ public sealed class RewriteProfile
         Instructions = instructions;
         MaximumTextLength = maximumTextLength;
         RequiredVerbatim = Array.AsReadOnly(literals);
+        if (providerConfiguration is not null && (providerConfiguration.Length is <1 or >256 ||
+            providerConfiguration.Any(char.IsControl))) throw new ArgumentException("Invalid provider profile identity.");
+        ProviderConfiguration = providerConfiguration;
     }
 
     public string ProfileId { get; }
     public string Version { get; }
     public string Instructions { get; }
     public int MaximumTextLength { get; }
+    public string? ProviderConfiguration { get; }
     // These are profile-selected exact source facts, not model self-attestations.
     public IReadOnlyList<string> RequiredVerbatim { get; }
 }
@@ -44,7 +48,7 @@ public interface IStructuredPostRewriter
 // The adapter persists this immutable result before any dispatch publication.
 // TryCreate must be conditional (create-only); false means another writer already committed.
 public sealed record SavedRewrite(int SchemaVersion, string RequestDigest, string ProfileDigest,
-    string ProfileId, string ProfileVersion, DispatchPostCommand Dispatch);
+    string ProfileId, string ProfileVersion, DispatchPostCommand Dispatch, string? ProviderConfiguration = null);
 
 public interface IRewriteResults
 {
@@ -78,7 +82,7 @@ public sealed class VersionedRewrite(IStructuredPostRewriter rewriter, IRewriteR
         RewriteText? candidate = await rewriter.RewriteAsync(command.Original.Post, profile, cancellationToken);
         string text = Validate(candidate?.Text, command, profile);
         SavedRewrite proposed = new(ResultVersion, requestDigest, profileDigest,
-            profile.ProfileId, profile.Version, Transform(command, text));
+            profile.ProfileId, profile.Version, Transform(command, text),profile.ProviderConfiguration);
 
         // A concurrent or ambiguous publication attempt must reuse the stored winner, not its local candidate.
         // A thrown storage error is deliberately not treated as success; the queue retry rereads first.
@@ -93,7 +97,7 @@ public sealed class VersionedRewrite(IStructuredPostRewriter rewriter, IRewriteR
     {
         if (saved.SchemaVersion != ResultVersion || saved.RequestDigest != requestDigest ||
             saved.ProfileDigest != profileDigest || saved.ProfileId != profile.ProfileId ||
-            saved.ProfileVersion != profile.Version || saved.Dispatch is null)
+            saved.ProfileVersion != profile.Version || saved.ProviderConfiguration != profile.ProviderConfiguration || saved.Dispatch is null)
             throw new InvalidDataException("Saved rewrite does not match the frozen request and profile.");
 
         string text = Validate(saved.Dispatch.Post.Text, command, profile);

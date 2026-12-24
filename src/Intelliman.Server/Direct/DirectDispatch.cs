@@ -1,6 +1,7 @@
 using System.Net;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Server.Preprocessing;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Direct;
@@ -11,6 +12,7 @@ internal sealed class DispatchSubscription
     private readonly string publisher;
     private readonly string component;
     private readonly DaprPublisherSource? recoveryPublisher;
+    private readonly DaprPublisherSource? preprocessPublisher;
     public string RoutingRevision { get; }
 
     public DispatchSubscription(IConfiguration root)
@@ -28,6 +30,15 @@ internal sealed class DispatchSubscription
                 || publisher == appId || component == ownComponent)
                 throw new InvalidOperationException("Configure the exact independent TEST recovery publisher.");
             recoveryPublisher = new(appId, ownComponent);
+        }
+        if(root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled"))
+        {
+            if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root)
+                || root["Dapr:PreprocessorPublisherAppId"]!=PreprocessRegistration.AppId 
+                || root["Dapr:PreprocessorPublisherComponent"]!=PreprocessRegistration.Component
+                || publisher==PreprocessRegistration.AppId || component==PreprocessRegistration.Component)
+                throw new InvalidOperationException("Configure the exact independent TEST Preprocessor publisher.");
+            preprocessPublisher=new(PreprocessRegistration.AppId,PreprocessRegistration.Component);
         }
     }
 
@@ -47,8 +58,10 @@ internal sealed class DispatchSubscription
         });
         if (recoveryPublisher is null)
             local.MapDaprQueue(queue, publisher, component);
-        else
+        else if(preprocessPublisher is null)
             local.MapDaprQueue(queue, [new(publisher, component), recoveryPublisher]);
+        else
+            local.MapDaprQueue(queue, [new(publisher, component), recoveryPublisher,preprocessPublisher]);
     }
 }
 

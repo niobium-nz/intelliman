@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Preprocessing;
+using Intelliman.Server.Preprocessing;
 using Intelliman.Core.Hosting;
 using Niobium;
 using Niobium.Database.StorageTable;
@@ -22,6 +24,11 @@ internal static class DirectComposition
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
+        bool preprocessSource=root.GetValue<bool>("Relay:PreprocessSource:Enabled");
+        bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
+        if (preprocessSource && (profile.Role!=HostRole.Edge || preprocessDispatch)
+            || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)))
+            throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration.");
         if (DurableDispatchRegistration.Enabled(root) && !recovery)
             throw new InvalidOperationException("Durable dispatch requires cloud recovery.");
         if (root.GetValue<bool>("Relay:RecoveryControl:Enabled") && !DurableDispatchRegistration.Enabled(root))
@@ -78,20 +85,20 @@ internal static class DirectComposition
             if (recovery)
             {
                 KeyValuePair<string, string>[] frozenDestinations = destinations;
-                List<DirectRoute> current = Enum.GetValues<SourceKind>()
-                    .SelectMany(kind => root.GetSection($"Routes:{kind}").GetChildren()
-                        .Select(route => RelaySettings.ReadRoute(route, kind))).ToList();
+                RuntimeRoutes currentSelection=PreprocessRouteSettings.Read(root,Enum.GetValues<SourceKind>(),preprocessDispatch);
+                var current=currentSelection.Projection;
                 string account = SourceIdentity.RequireAlias(root["WhatsApp:AccountAlias"] ?? "");
                 if (current.Count == 0 || current.Any(route => route.Destinations.Any(d =>
                     (d.AccountAlias is not null && d.AccountAlias != account)
                     || !frozenDestinations.Any(item => item.Key == d.DestinationId))))
                     throw new InvalidOperationException("Recovery requires a current route snapshot for this sender.");
 
-                EdgeRoutes routesSnapshot = new(RelaySettings.RoutingRevision(root), current);
+                EdgeRoutes routesSnapshot = currentSelection.Edge;
                 services.AddSingleton(routesSnapshot);
                 RegisterTable(services, root);
                 RegisterPublisher(builder, root);
                 RegisterOutbox(services, root);
+                if(preprocessDispatch) PreprocessRegistration.RegisterDispatcher(services,currentSelection);
                 services.AddRepository<PublicationScanCursor>(PublicationIntent.Table);
                 services.AddTransient<IPublicationScanStore, TablePublicationScanStore>();
                 services.AddScoped(sp => new PublicationRecovery(sp.GetRequiredService<IPublicationScanStore>(),
@@ -107,18 +114,14 @@ internal static class DirectComposition
             throw new InvalidOperationException("Direct Edge requires an enabled source.");
         }
 
-        List<DirectRoute> routes = [];
-        if (profile.FacebookPageWatcherConfigured)
-        {
-            routes.AddRange(ReadRoutes(root, SourceKind.FacebookPage));
-        }
-
-        if (profile.WhatsAppWatcherConfigured)
-        {
-            routes.AddRange(ReadRoutes(root, SourceKind.WhatsApp));
-        }
-
-        services.AddSingleton(new EdgeRoutes(RelaySettings.RoutingRevision(root), routes));
+        List<SourceKind> enabledSources=[];
+        if(profile.FacebookPageWatcherConfigured) enabledSources.Add(SourceKind.FacebookPage);
+        if(profile.WhatsAppWatcherConfigured) enabledSources.Add(SourceKind.WhatsApp);
+        if(enabledSources.Any(kind=>!root.GetSection($"Routes:{kind}").GetChildren().Any()))
+            throw new InvalidOperationException("Missing routes for enabled source.");
+        RuntimeRoutes routeSelection=PreprocessRouteSettings.Read(root,enabledSources,preprocessSource);
+        IReadOnlyList<DirectRoute> routes=routeSelection.Projection;
+        services.AddSingleton(routeSelection.Edge);
         services.AddTransient<ImageWriter>();
         RegisterTable(services, root);
         services.AddRepository<SourceObservation>(SourceObservation.Table);
@@ -131,6 +134,8 @@ internal static class DirectComposition
         bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
         bool outbox = root.GetValue<bool>("Relay:PublicationOutbox:Enabled");
         bool history = root.GetValue<bool>("Relay:HistoryRecovery:Enabled");
+        if(preprocessSource && (!outbox || !(capture || poll)))
+            throw new InvalidOperationException("Preprocess next hop requires enabled durable source capture.");
         if (outbox && !(capture || poll))
             throw new InvalidOperationException("Publication outbox requires a running source.");
         if (history && (!poll || !outbox))
@@ -143,6 +148,7 @@ internal static class DirectComposition
         if (outbox)
         {
             RegisterOutbox(services, root);
+            if(preprocessSource) PreprocessRegistration.RegisterSource(builder,root,routeSelection);
             if (history)
             {
                 services.AddRepository<SourceHistoryWatermark>(SourceHistoryWatermark.Table);
@@ -164,6 +170,18 @@ internal static class DirectComposition
         }
 
         return true;
+    }
+
+    internal static void RegisterPreprocessorStorageAndDispatch(WebApplicationBuilder builder,IConfiguration root)
+    {
+        var services=builder.Services;
+        services.AddTransient(typeof(Lazy<>),typeof(LazyWrapper<>));
+        foreach(var item in Blob.Value) services.Add(item);
+        string blob=Endpoint(root,"Media","blob");
+        services.Configure<StorageBlobOptions>(o=>o.FullyQualifiedDomainName=blob);
+        RegisterTable(services,root);
+        RegisterPublisher(builder,root);
+        RegisterOutbox(services,root);
     }
 
     private static void RegisterTable(IServiceCollection services, IConfiguration root)

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Preprocessing;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.Messaging.Dapr;
@@ -33,7 +34,7 @@ internal sealed class CatalogAccountProof(string fingerprint) : DelegatingHandle
 }
 
 internal sealed class CatalogDispatchBindings(EdgeRoutes routes, SenderDestinations destinations,
-    string fingerprint, IWahaReceiptSender sender, TimeProvider clock) : IDispatchBindingResolver
+    string fingerprint, IWahaReceiptSender sender, TimeProvider clock, PreprocessDispatchCustody? custody = null) : IDispatchBindingResolver
 {
     // This is immutable configured account/group addressing from the private
     // owner route projection. Never take a physical group from the queue.
@@ -54,6 +55,7 @@ internal sealed class CatalogDispatchBindings(EdgeRoutes routes, SenderDestinati
 
     public async Task<VerifiedDispatchRoute> ResolveAsync(DispatchPostCommand command, CancellationToken token)
     {
+        await VerifyCustodyAsync(command,token);
         var configured = ResolveConfigured(command);
         // Retry only readiness reads. A named supervisor's Working response
         // entails selectedVendor's fresh provider identity check plus mount proof.
@@ -74,6 +76,9 @@ internal sealed class CatalogDispatchBindings(EdgeRoutes routes, SenderDestinati
             await Task.Delay(TimeSpan.FromMilliseconds(500), clock, linked.Token);
         }
     }
+
+    internal Task VerifyCustodyAsync(DispatchPostCommand command,CancellationToken token)
+        =>custody?.VerifyAsync(command,token)??Task.CompletedTask;
 
     internal async Task VerifyWorkingAsync(CancellationToken token)
     {
@@ -100,6 +105,7 @@ internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindi
         try
         {
             CheckDeadline();
+            await bindings.VerifyCustodyAsync(request.Command,token);
             var binding = bindings.ResolveConfigured(request.Command);
             int selected = -1;
             for (int i = 0; i < binding.Route.Bindings.Length; i++)
@@ -185,7 +191,8 @@ internal static class DurableDispatchRegistration
         services.AddTransient<ITargetHistory, UnavailableWahaTargetHistory>();
         services.AddScoped(sp => new CatalogDispatchBindings(sp.GetRequiredService<EdgeRoutes>(),
             sp.GetRequiredService<SenderDestinations>(), fingerprint,
-            sp.GetRequiredService<IWahaReceiptSender>(), sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<IWahaReceiptSender>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<PreprocessDispatchCustody>()));
         services.AddScoped<IDispatchBindingResolver>(sp => sp.GetRequiredService<CatalogDispatchBindings>());
         services.AddScoped<IDurableDispatchTransport, WahaDurableDispatchTransport>();
         services.AddScoped<DurableDispatchCoordinator>();

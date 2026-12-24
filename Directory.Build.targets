@@ -1,0 +1,13 @@
+<Project>
+  <!-- Optional, explicitly selected exact private source verification only.
+       Remove this temporary reference path when public versions are pinned.
+       Build the three source projects Release first; never publish these binaries. -->
+  <ItemGroup Condition="'$(NiobiumReliabilitySourceRoot)' != ''">
+    <PackageReference Remove="Niobium.WhatsApp.Waha" />
+    <PackageReference Remove="Niobium.Messaging.Dapr" />
+    <PackageReference Remove="Niobium.Messaging.ServiceBus" />
+    <Reference Include="Niobium.WhatsApp.Waha" HintPath="$(NiobiumReliabilitySourceRoot)/Niobium.WhatsApp.Waha/bin/Release/net10.0/Niobium.WhatsApp.Waha.dll" />
+    <Reference Include="Niobium.Messaging.Dapr" HintPath="$(NiobiumReliabilitySourceRoot)/Niobium.Messaging.Dapr/bin/Release/net10.0/Niobium.Messaging.Dapr.dll" />
+    <Reference Include="Niobium.Messaging.ServiceBus" HintPath="$(NiobiumReliabilitySourceRoot)/Niobium.Messaging.ServiceBus/bin/Release/net10.0/Niobium.Messaging.ServiceBus.dll" />
+  </ItemGroup>
+</Project>

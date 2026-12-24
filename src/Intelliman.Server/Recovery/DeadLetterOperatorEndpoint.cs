@@ -13,6 +13,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Core.Recovery;
 using Intelliman.Server.Direct;
+using Intelliman.Server.Preprocessing;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File;
@@ -130,8 +131,13 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         // The route projection is configuration only; this profile starts no
         // WAHA, Dapr, sender or watcher. The actual sender must verify live identity
         // before any future repair execution.
+        bool preprocessing=config.GetValue<bool>("PreprocessorPublisherEnabled");
+        if(preprocessing && (recoveryApp is null
+            ||config["PreprocessorPublisherApp"]!=PreprocessRegistration.AppId
+            ||config["PreprocessorPublisherComponent"]!=PreprocessRegistration.Component))
+            throw new InvalidOperationException("Configure the exact separate TEST preprocessing publisher for inspection.");
         var configuredRoutes = Enum.GetValues<SourceKind>().SelectMany(kind => config.GetSection($"Routes:{kind}").GetChildren()
-                .Select(route => RelaySettings.ReadRoute(route, kind))).ToArray();
+                .Select(route => PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToArray();
         if (configuredRoutes.Length == 0 || config.GetValue("MaximumAttempts", 3) != 3)
             throw new InvalidOperationException("Provide the owning route projection and current durable attempt cap.");
         var routes = new EdgeRoutes(RelaySettings.RoutingRevision(config),configuredRoutes);
@@ -142,7 +148,9 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         services.AddSingleton(new DeadLetterOperatorEndpoint(settings));
         services.AddSingleton(Scope);
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton(new DaprDispatchDeadLetterDecoder(settings.PublisherApp, settings.PublisherComponent,settings.RecoveryPublisherApp,settings.RecoveryPublisherComponent));
+        services.AddSingleton(new DaprDispatchDeadLetterDecoder(settings.PublisherApp, settings.PublisherComponent,
+            settings.RecoveryPublisherApp,settings.RecoveryPublisherComponent,
+            preprocessing?PreprocessRegistration.AppId:null,preprocessing?PreprocessRegistration.Component:null));
         services.AddSingleton(new DeadLetterConfiguredRoute(routes, destinations, fingerprint));
         services.AddSingleton(_ => new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D"))));
         services.AddSingleton(sp => new ServiceBusClient(Namespace, sp.GetRequiredService<ManagedIdentityCredential>(),

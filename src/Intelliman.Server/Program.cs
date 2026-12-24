@@ -5,6 +5,7 @@ using Intelliman.Server.Poc;
 using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
 using Intelliman.Server.Dashboard;
+using Intelliman.Server.Preprocessing;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -80,12 +81,13 @@ static HostProfile ReadProfile(IConfiguration configuration)
 
 HostProfile profile = ReadProfile(builder.Configuration);
 builder.Services.AddSingleton(profile);
-bool deadLetterOperator = DeadLetterOperatorEndpoint.Register(builder, profile);
-bool onboarding = !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
-bool direct = !deadLetterOperator && !onboarding && builder.AddDirect(profile);
-bool repairExecution = DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
-bool dashboard = DashboardEndpoint.Register(builder, profile, direct);
-if (!direct && !onboarding && !deadLetterOperator)
+bool preprocessor = PreprocessorHost.Register(builder,profile);
+bool deadLetterOperator = !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
+bool onboarding = !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
+bool direct = !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool repairExecution = !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
+bool dashboard = !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
+if (!preprocessor && !direct && !onboarding && !deadLetterOperator)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -95,6 +97,13 @@ if (!direct && !onboarding && !deadLetterOperator)
 WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
+
+if(preprocessor)
+{
+    app.Services.GetRequiredService<PreprocessorSubscription>().Map(app);
+    app.Run();
+    return;
+}
 
 if (deadLetterOperator)
 {

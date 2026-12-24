@@ -2,6 +2,15 @@
   <PropertyGroup>
     <ContainerRepository>niobiumnz/intelliman</ContainerRepository>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NiobiumAISourceRoot)' != '' Or '$(NiobiumAIPackageVersion)' != ''">
+    <DefineConstants>$(DefineConstants);INTELLIMAN_NIOBIUM_AI</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NiobiumAISourceRoot)' != ''">
+    <ProjectReference Include="$(NiobiumAISourceRoot)/src/Niobium.AI.OpenAI/Niobium.AI.OpenAI.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NiobiumAISourceRoot)' == '' And '$(NiobiumAIPackageVersion)' != ''">
+    <PackageReference Include="Niobium.AI.OpenAI" Version="$(NiobiumAIPackageVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Intelliman.Server.Tests" />
     <EmbeddedResource Include="Onboarding/Assets/index.html" LogicalName="Intelliman.Onboarding.index.html" />
@@ -12,6 +21,8 @@
     <ContainerLabel Include="nz.co.niobium.intelliman.edge-identity-check" Value="1" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
+    <PackageReference Include="Niobium.Platform.Notification.Email.Resend" Version="5.0.94" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <!-- Override IdentityModel's vulnerable 10.0.2 minimum (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />

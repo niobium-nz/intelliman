@@ -9,7 +9,8 @@ namespace Intelliman.Core.Recovery;
 // Read-only identification, not producer authentication. A native message body may differ from
 // a callback envelope; such a body remains unidentified until the actual Basic transport is proven.
 // The current Niobium.Messaging.Dapr 5.0.96 decoder is internal to its HTTP endpoint.
-public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string publisherComponent, string? recoveryPublisherAppId = null, string? recoveryPublisherComponent = null) : IDeadLetterJobDecoder
+public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string publisherComponent, string? recoveryPublisherAppId = null, string? recoveryPublisherComponent = null, string? preprocessPublisherAppId = null,
+    string? preprocessPublisherComponent = null) : IDeadLetterJobDecoder
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -45,7 +46,9 @@ public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string 
     private bool Matches(string source,string component)
         => source == publisherAppId && component == publisherComponent
             || recoveryPublisherAppId != null && recoveryPublisherComponent != null
-                && source == recoveryPublisherAppId && component == recoveryPublisherComponent;
+                && source == recoveryPublisherAppId && component == recoveryPublisherComponent
+            || preprocessPublisherAppId != null && preprocessPublisherComponent != null
+                && source == preprocessPublisherAppId && component == preprocessPublisherComponent;
 
     private sealed record Envelope(
         [property: JsonPropertyName("specversion")] string SpecVersion, string Id, string Source, string Type,
