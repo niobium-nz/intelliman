@@ -55,3 +55,32 @@ meter provenance in the separately reviewed operational record.
 ### New isolated saved-session lifecycle measurement, 24 December 2026 UTC
 
 [Run 51594572694](https://github.com/niobium-nz/intelliman/actions/runs/51594572694) reproduced a named Pause issue without sending. Application pause request 12.123 s, provider credential save 57.764 s, manager stop enter to finished marker 58.176 s. The application did not confirm Stopped in 164.123 s. The isolated host returned to zero replicas; this is a failed individual-session lifecycle test, not a successful pause or a storage throughput measurement. See [#173 phase evidence](issue-173-pause-trace.md).
+
+### Actual Azure metrics readback, 24 December 2026 UTC
+
+All below are existing TEST management-plane observations. No additional relay
+or provider call, data grant, or deployment was made. The namespace is Basic,
+the media account is Standard_LRS StorageV2 in West US 2. Every counter is
+provider-reported and rounded by its time grain; no billing inference is made.
+
+| Measure | Exact time window (UTC) and result |
+| --- | --- |
+| Two prior broker-activated cold samples | 22 December 02:45–03:15, Service Bus dispatch queue one-minute Total: 2 incoming (02:52, 03:00); 2 completed (02:53, 03:01). All 30 minute values present. The timestamps are minute buckets, not one-minute measured end-to-end latency. |
+| Sender replica and memory | Same 30-minute window, one-minute Average: both input time buckets had one replica, zero between active intervals (02:58–02:59). The first sample's 02:52–02:57 averages total 5.5 replica-minutes, as do the second sample's 03:00–03:05 averages. Peak sampled average working set 708,601,856 bytes and 683,753,472 bytes respectively (~676 and 652 MiB); no CPU sample at either initial queue bucket. The two samples differ in content and are not a matched benchmark. |
+| Storage operations | Same window account-wide Blob Transactions Total 22; Table Transactions Total 10 (30/30 samples each). These are service operations, not per-post costs. |
+| Blob retained capacity | Hourly account-wide BlobCapacity/BlobCount: 22 December 07:00–13:00 558 bytes/1 object; 14:00 86,498 bytes/2; 23 December 04:00 289,959 bytes/3; unchanged through 24 December 12:00. The two measured capacity deltas are +85,940 and +203,461 bytes (one object each). Account scope and hour grain do not attribute either delta uniquely to a specific message. |
+| Table capacity | Hourly TableCapacity 100 bytes on 22 December 00:00, 325 bytes from 19:00, 1,575 bytes from 23 December 16:00 through 24 December 12:00; TableCount 2→3 at the latter timestamp. This is table count, not row count; no raw entity inventory was read. |
+| Sender Files capacity | Hourly sender Files account FileCapacity/FileCount 23 December 00:00–01:00 1,058,900 bytes/1,135 files, 02:00 onward 1,071,380 bytes/1,147 files (+12,480 bytes/+12 files), unchanged through 24 December 12:00. No file contents or individual names read; earlier/latest missing marks not interpreted as zero. |
+| Latest saved-profile cold activation | [Run 51598427806](https://github.com/niobium-nz/intelliman/actions/runs/51598427806): exact selected sender profile ready at 13:58:34.772, first C# status receipt Unavailable at 13:58:57.584, Starting on next 3 reads, Working at 13:59:34.309 (59.537 s from management readiness, 36.725 s from first status receipt, including exec/readback); actual individual Stopped verified beforehand at 104.833 s and same account restored. No QR or send. Host zero at 14:00:45.868; original TEST profiles unchanged. |
+| Latest catalog resource sample | 24 December 13:49–14:03, 14 one-minute replica averages, max 1; 6 replica-minutes (~360 aggregate replica-seconds, not invoiced). Four resource samples; peak average working set 610,875,392 bytes (~583 MiB). Missing resource samples remain unmeasured. |
+
+The direct Blob content inventory was denied for the current management user,
+so no keys were fetched and no permissions changed; retain the management
+metrics as explicitly account-wide observations. The scoped Cost Management
+ActualCost query returned HTTP 429; monetary charges remain unavailable,
+not zero. No optional provider polling, additional send, or resource setting
+change was introduced. The actual TEST recovery, queue, lifecycle, retained
+storage and resource observations are now recorded; exact warm matched
+performance comparison or authoritative bill is not claimed. Keep the formal
+#18 release dependency and any selected future configuration comparisons open
+until their evidence is available.

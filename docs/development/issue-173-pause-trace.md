@@ -80,4 +80,26 @@ not restart, retry the stop, read messages or expose auth data. If it proves
 individual Stopped, the existing independently selected cold sender checks the same
 stored account reaches Working with no QR. That proves the provider lifecycle
 before whole-host shutdown, **not** that the current short-budget UI reconciled it.
-The application status/UX fix must be separately tested and promoted before #173 closes.
+An application status/UX enhancement is tracked separately below; do not
+conflate its release with the actual pinned-runtime acceptance.
+
+## Accepted existing release and separate optional enhancement
+
+[Second bounded TEST run 51598427806](https://github.com/niobium-nz/intelliman/actions/runs/51598427806)
+confirmed the exact existing named session through the published operator: HTTP 200
+Pausing after 12.050 s; read-only status confirmed Stopped after **104.833 s before
+host shutdown**. The repeated credential-save phase took 47.054 s; manager stop
+entry to finished marker 47.891 s. No second stop or direct fallback was needed.
+The subsequent selected saved sender returned Working without a QR; the isolated app
+stopped at zero and the original TEST apps remained unchanged and stopped.
+No message, pairing or production change. This satisfies the original issue's
+explicit uncertainty-handling, phase diagnosis and actual retained-link stop/restart
+acceptance; [#173 was closed with the scoped evidence](https://github.com/niobium-nz/intelliman/issues/173).
+It is not a vendor storage speed fix or a guarantee every future pause is confirmed.
+
+The [separately tested background-read enhancement](https://github.com/niobium-nz/intelliman/commit/5a5b5b4736191235b4199efc26f2ae1d7e5bea1e)
+is preserved in its feature branch (35 targeted tests and both hosted workflows passed).
+It improves the application status reporting and avoids overlapping slow provider reads.
+It is not deployed or relied on for the accepted live result. A new private registry
+or public image release solely for this additional improvement was not necessary
+to meet the original ticket scope.

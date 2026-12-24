@@ -2,6 +2,13 @@
 
 The owner authorized completion of all independently actionable open issues before selecting the first real PROD accounts, sources, destinations and routes. This changes the order of development, not the evidence required to close an issue or the scope of actual external operations.
 
+### Verified independent progress, 24 December 2026 UTC
+
+- #173 closed with actual phase diagnosis and verified same saved named-session Stopped/Working on the existing release. [Receipt](https://github.com/niobium-nz/intelliman/actions/runs/51598427806). Optional improved app readback is staged and tested, no new deployment.
+- #19–21 tested source/target/state components remotely preserved on [M2 WIP](https://github.com/niobium-nz/intelliman/commit/62f4a6ca5a2bd2339fcaf727a42662685105fb92), with passing hosted verification. These are not activated or released.
+- #25 reusable typed response/privacy [source WIP](https://github.com/niobium-nz/Niobium.AI/commit/1127d058a2ec2ae6aaaf0dd4c73baacd58a98ea8), five SDK synthetic tests. #20/#28 combined [WAHA source WIP](https://github.com/niobium-nz/Niobium/commit/0d86d91bb2210c2239b1ecbbc8a8aa86b139a725), 35 offline tests. No shared release yet.
+- #32 actual TEST queue, resource and retained-storage metric observations are in [the lifecycle record](lifecycle-capacity.md). Actual costs were not available; no new traffic or production changes.
+
 - Start with [#173](https://github.com/niobium-nz/intelliman/issues/173), the named WAHA pause uncertainty directly affecting onboarding. Use the previously verified private TEST account, phase diagnostics and one-stop/read-only reconciliation; no new link, message, or PROD configuration.
 - Implement and test cloud persistence/recovery [#19–24](https://github.com/niobium-nz/intelliman/issues/19) in dependency order. Preserve the existing Direct path and make new functionality independently testable, with real isolated TEST evidence where required. Do not present a later feature as enabled in PROD or bypass the #18 release dependency.
 - Prepare [AI adapter #25](https://github.com/niobium-nz/intelliman/issues/25), [optional preprocessing #26](https://github.com/niobium-nz/intelliman/issues/26), [WAHA group adapter #28](https://github.com/niobium-nz/intelliman/issues/28), [audited administration #29](https://github.com/niobium-nz/intelliman/issues/29) and [invitation command #172](https://github.com/niobium-nz/intelliman/issues/172) using typed fixtures and provider contracts. The selected-identity, real controlled member/consenting-recipient and new public package acceptance steps remain explicitly scoped; no unapproved external membership change or invitation.
