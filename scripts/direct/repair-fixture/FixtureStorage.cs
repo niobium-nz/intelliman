@@ -56,6 +56,28 @@ internal sealed class FixtureStorage(Manifest manifest, TokenCredential credenti
             throw new InvalidOperationException("Fixture container not empty.");
     }
 
+    // Bounded inventory of our nonce-only tables/container, not application
+    // inventory. Prove the later cleanup can contain only exact synthetic rows.
+    internal async Task RequireExactRetainedAsync(Dictionary<string,HashSet<(string Partition,string Row)>> expected,
+        HashSet<string> payloadHashes,CancellationToken token)
+    {
+        if(expected.Count!=3||payloadHashes.Count!=2)throw new InvalidOperationException("Fixture retained manifest differs.");
+        foreach(var entry in expected)
+        {
+            var actual=new HashSet<(string,string)>();
+            await foreach(var row in tables.GetTableClient(Map(entry.Key)).QueryAsync<TableEntity>(
+                maxPerPage:entry.Value.Count+1,select:["PartitionKey","RowKey"],cancellationToken:token))
+                if(!actual.Add((row.PartitionKey,row.RowKey))||actual.Count>entry.Value.Count)
+                    throw new InvalidDataException("Unexpected fixture retained Table row.");
+            if(!actual.SetEquals(entry.Value))throw new InvalidDataException("Fixture retained Table keys differ.");
+        }
+        var names=new HashSet<string>(StringComparer.Ordinal);
+        await foreach(var blob in blobs.GetBlobContainerClient(manifest.Container).GetBlobsAsync(cancellationToken:token))
+            if(!names.Add(blob.Name)||names.Count>payloadHashes.Count)throw new InvalidDataException("Unexpected fixture retained Blob.");
+        if(!names.SetEquals(payloadHashes.Select(x=>"publication/v1/"+x)))throw new InvalidDataException("Fixture retained Blob paths differ.");
+        Console.WriteLine("PASS phase B: exactly 2 synthetic publication rows, 4 target/manifest rows, 1 repair row, 2 immutable payload Blobs.");
+    }
+
     // Fixture-only physical map. Product BlobPublicationPayloadStore remains
     // responsible for exact hash/length/byte readback. No logical media account.
     private sealed class Files(BlobServiceClient service, Manifest expected) : IFileService
