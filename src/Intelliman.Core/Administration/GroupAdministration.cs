@@ -250,6 +250,8 @@ public static class GroupAdministration
     private static string ScopeFingerprint(AdminScope scope) => Hash(scope);
     private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
+    public static void ValidateConfiguredScope(AdminScope scope) => ValidateScope(scope);
+
     private static void ValidateScope(AdminScope scope)
     {
         if (scope.Environment is not ("TEST" or "PROD") || !ValidId(scope.SenderId)
