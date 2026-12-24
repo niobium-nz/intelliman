@@ -1,0 +1,358 @@
+#if INTELLIMAN_DASHBOARD_AZURE_FIXTURE
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Azure;
+using Azure.Data.Tables;
+using Azure.Identity;
+using Azure.Storage.Blobs;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Dashboard;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
+using Intelliman.Core.Recovery;
+using Intelliman.Server.Dashboard;
+using Intelliman.Server.Direct;
+using Intelliman.Server.Recovery;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Niobium;
+using Niobium.Database.StorageTable;
+using Niobium.File;
+
+namespace Intelliman.Server.Tests;
+
+// Explicit private test build only. Never invoked by normal CI; no real provider,
+// Dapr, notification, queue, ordinary host or access to any product storage.
+[TestClass, DoNotParallelize]
+public sealed class DashboardAzureFixtureTests
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    { Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions StateJson = new(JsonSerializerDefaults.Web);
+    private static readonly SourceIdentity Source = new(SourceKind.WhatsApp, "fictional-source");
+    private static readonly SourceIdentity Foreign = new(SourceKind.WhatsApp, "fictional-foreign");
+    private static readonly SourceIdentity Page = new(SourceKind.FacebookPage, "fictional-page");
+    private static readonly DestinationReference[] Destinations = [new("fixture-one", "fixture-sender"), new("fixture-two","fixture-sender")];
+    private static readonly string[] Tables = [SourceObservation.Table, FacebookPollProgress.Table,
+        PublicationIntent.Table, TargetDeliveryRecord.Table, TableSessionNoticeStore.Table, TableRecoveryControlStore.Table];
+    private const string Container = "dashboard-fixture";
+    private const string StatusPath = "/operator/dashboard/api/status";
+    private const string AdmissionPath = "/operator/recovery/admission";
+    private const string RunOptIn = "isolated-fictional-dashboard-once";
+    private static readonly DateTimeOffset Now = new(2026,12,25,0,0,0,TimeSpan.Zero);
+    private static string SourceKey(SourceIdentity source) => $"{(int)source.Provider}-{source.SourceId}";
+    private static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+
+    private sealed record Scope(string Account, Guid Identity)
+    {
+        internal static Scope Parse(string? mode, string? nonce, string? identity, string? account)
+        {
+            if (mode != RunOptIn || nonce is not { Length:16 } || !nonce.All(char.IsAsciiHexDigitLower)
+                || account != "imdashfx" + nonce || !Guid.TryParseExact(identity,"D",out var id) || id==Guid.Empty)
+                throw new InvalidOperationException("Exact disposable fixture scope required.");
+            return new(account,id);
+        }
+    }
+
+    [TestMethod]
+    public void FixtureScopeIsExplicitAndCannotNameExistingStorage()
+    {
+        const string nonce = "0123456789abcdef";
+        string id = Guid.NewGuid().ToString("D");
+        Assert.AreEqual("imdashfx"+nonce, Scope.Parse(RunOptIn,nonce,id,"imdashfx"+nonce).Account);
+        foreach(var arguments in new (string?,string?,string?,string?)[]
+        {
+            (null,nonce,id,"imdashfx"+nonce),(RunOptIn,nonce,id,"intellimanstdtest"),
+            (RunOptIn,nonce,id,"intellimanstdprod"),(RunOptIn,nonce,id,"imdashfx"+new string('0',16)),
+            (RunOptIn,nonce.ToUpperInvariant(),id,"imdashfx"+nonce),(RunOptIn,"123",id,"imdashfx123"),
+            (RunOptIn,nonce,Guid.Empty.ToString("D"),"imdashfx"+nonce),(RunOptIn,nonce,null,"imdashfx"+nonce)
+        }) Assert.ThrowsExactly<InvalidOperationException>(()=>Scope.Parse(arguments.Item1,arguments.Item2,arguments.Item3,arguments.Item4));
+    }
+
+    private sealed class Factory(TableServiceClient service) : IAzureTableClientFactory
+    {
+        internal int Calls;
+        internal int MutatingCalls;
+        public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,
+            string? partition=null,CancellationToken cancellationToken=default)
+        {
+            if(!Tables.Contains(table,StringComparer.Ordinal) || partition is null)
+                throw new InvalidOperationException("Fixture adapter requested an unbounded table.");
+            var requested=permissions.ToArray();
+            if(requested.Length==0 || requested.Any(p=>p!=DatabasePermissions.Query && (table!=TableRecoveryControlStore.Table
+                || partition!="TEST-sender-fixture-sender" || p is not (DatabasePermissions.Add or DatabasePermissions.Update))))
+                throw new InvalidOperationException("Unexpected fixture mutation.");
+            if(requested.Any(p=>p!=DatabasePermissions.Query)) Interlocked.Increment(ref MutatingCalls);
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(service);
+        }
+    }
+
+    private sealed class PayloadFiles(BlobContainerClient container) : IFileService
+    {
+        public async Task<Stream?> GetAsync(string partition,string filename,bool createIfNotExist=true,CancellationToken cancellationToken=default)
+        {
+            if(partition!=MediaReference.Container || createIfNotExist || !filename.StartsWith("/publication/v1/",StringComparison.Ordinal)
+                || filename[16..] is not {Length:64} digest || !digest.All(char.IsAsciiHexDigitLower))
+                throw new InvalidOperationException("Unscoped fixture Blob request.");
+            try { return (await container.GetBlobClient(filename.TrimStart('/')).DownloadStreamingAsync(cancellationToken:cancellationToken)).Value.Content; }
+            catch(RequestFailedException e) when(e.Status==404) { return null; }
+        }
+        public IAsyncEnumerable<string> GetPartitionsAsync(string? prefix=null,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+        public IAsyncEnumerable<string> ListAsync(string partition,string? prefix=null,bool createIfNotExist=true,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+        public Task PutAsync(string partition,string filename,Stream stream,bool replaceIfExist=false,IDictionary<string,string>? tags=null,bool createIfNotExist=true,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+        public Task TagAsync(string partition,string filename,IDictionary<string,string> tags,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+        public Task DeleteAsync(string partition,IEnumerable<string> filename,bool ignoreIfNotExist=true,bool createIfNotExist=true,CancellationToken cancellationToken=default)=>throw new NotSupportedException();
+    }
+
+    private static CloudTableRepository<T> Repo<T>(Factory factory,string table) where T:class,new()
+        => new(factory,NullLogger<CloudTableRepository<T>>.Instance){TableName=table};
+
+    // Independently seed real physical SDK rows. The product readers do not share
+    // these row projection helpers; actual service ETags/continuations are mandatory.
+    private sealed record PreparedJob(DispatchPostCommand Command,FrozenDispatchPlan Plan,TableEntity Publication,byte[] Payload,
+        TableEntity Manifest,TableEntity[] Targets);
+    private static PreparedJob PrepareJob(SourceIdentity source,string route,string post,bool missingTarget)
+    {
+        var command=DispatchPostCommand.Create(route,"fixture-revision",new(source,post,Now.AddMinutes(-5),Now.AddMinutes(-4),
+            "fictional private payload never in response",[]),Destinations);
+        var payload=JsonSerializer.SerializeToUtf8Bytes(command,StateJson);
+        var publication=PublicationIntentTransitions.Acknowledge(PublicationIntentTransitions.Claim(
+            PublicationIntentTransitions.Create(command,payload,Now.AddMinutes(-3)),Now.AddMinutes(-2),TimeSpan.FromMinutes(1))!,Now.AddMinutes(-2));
+        var row=new TableEntity(publication.Source,publication.Post)
+        {
+            ["SchemaVersion"]=publication.SchemaVersion,["JobId"]=publication.JobId,["PayloadSha256"]=publication.PayloadSha256,
+            ["PayloadLength"]=publication.PayloadLength,["State"]=publication.State,["Version"]=publication.Version,["Attempts"]=publication.Attempts,
+            ["CapturedAt"]=publication.CapturedAt,["NextAttemptAt"]=publication.NextAttemptAt,["AcknowledgedAt"]=publication.AcknowledgedAt!.Value
+        };
+        var plan=TargetDeliveryLedger.FreezePlan(command,"fixture-sender",[new string('a',64),new string('b',64)]);
+        var compact=new {plan.JobId,plan.PlanSha256,plan.PayloadSha256,plan.PayloadLength,Operations=plan.Targets[0].Operations,
+            Targets=plan.Targets.Select(t=>new {t.TargetKey,t.SnapshotSha256,t.AccountAlias,t.GroupAlias,t.BindingSha256})};
+        var manifest=new TableEntity(plan.JobId,DispatchTargetManifest.Row)
+            {["SchemaVersion"]=1,["PlanSha256"]=plan.PlanSha256,["PlanJson"]=JsonSerializer.Serialize(compact,StateJson)};
+        List<TableEntity> rows=[];
+        foreach(var target in plan.Targets.Take(missingTarget?1:2))
+        {
+            var claim=TargetDeliveryLedger.Admit(TargetDeliveryLedger.Initial(target),Now.AddMinutes(-1),"fictional-claim").State;
+            var state=TargetDeliveryLedger.Acknowledge(claim,claim.Version,"fictional-claim",Now.AddSeconds(-30),new string('e',64));
+            rows.Add(new TableEntity(plan.JobId,target.TargetKey)
+                {["SchemaVersion"]=1,["SnapshotSha256"]=target.SnapshotSha256,["StateJson"]=JsonSerializer.Serialize(state,StateJson)});
+        }
+        return new(command,plan,row,payload,manifest,[..rows]);
+    }
+
+    [TestMethod]
+    public void FictionalSeedRowsAreValidWithoutAzure()
+    {
+        var prepared=PrepareJob(Source,"fixture-route","offline",false);
+        var row=prepared.Publication;
+        var expected=new PublicationIntent{Source=row.PartitionKey,Post=row.RowKey,SchemaVersion=row.GetInt32("SchemaVersion")!.Value,
+            JobId=row.GetString("JobId")!,PayloadSha256=row.GetString("PayloadSha256")!,PayloadLength=row.GetInt32("PayloadLength")!.Value,
+            State=row.GetInt32("State")!.Value,Version=row.GetInt64("Version")!.Value,Attempts=row.GetInt32("Attempts")!.Value,
+            CapturedAt=row.GetDateTimeOffset("CapturedAt")!.Value,NextAttemptAt=row.GetDateTimeOffset("NextAttemptAt")!.Value,
+            AcknowledgedAt=row.GetDateTimeOffset("AcknowledgedAt")};
+        Assert.AreEqual(prepared.Command.JobId,PublicationIntentTransitions.Decode(expected,prepared.Payload).JobId);
+        _=TargetDeliveryLedger.ValidatePayload(prepared.Plan,prepared.Payload);
+        Assert.AreEqual(2,prepared.Targets.Length);
+        foreach(var targetRow in prepared.Targets)
+        {
+            var state=JsonSerializer.Deserialize<TargetDeliveryState>(targetRow.GetString("StateJson")!,StateJson)!;
+            TargetDeliveryLedger.ValidateState(state);
+            Assert.AreEqual(TargetState.Complete,state.State);
+            Assert.AreEqual(targetRow.RowKey,state.Target.TargetKey);
+            Assert.IsNull(state.StoreETag);
+        }
+        Assert.AreEqual(1,PrepareJob(Source,"fixture-route","offline-missing",true).Targets.Length);
+    }
+
+    private static async Task<(DispatchPostCommand Command,FrozenDispatchPlan Plan)> SeedJob(
+        TableServiceClient tables,BlobContainerClient blobs,SourceIdentity source,string route,string post,
+        bool missingTarget,bool missingBlob,CancellationToken token)
+    {
+        var prepared=PrepareJob(source,route,post,missingTarget);
+        await tables.GetTableClient(PublicationIntent.Table).AddEntityAsync(prepared.Publication,token);
+        if(!missingBlob) await blobs.GetBlobClient("publication/v1/"+prepared.Publication.GetString("PayloadSha256"))
+            .UploadAsync(BinaryData.FromBytes(prepared.Payload),overwrite:false,cancellationToken:token);
+        var targetTable=tables.GetTableClient(TargetDeliveryRecord.Table);
+        await targetTable.AddEntityAsync(prepared.Manifest,token);
+        foreach(var target in prepared.Targets) await targetTable.AddEntityAsync(target,token);
+        return (prepared.Command,prepared.Plan);
+    }
+
+    [TestMethod]
+    public async Task RealAzurePrivateEndpointEvidenceAndBoundedAdmission()
+    {
+        var scope=Scope.Parse(Environment.GetEnvironmentVariable("INTELLIMAN_DASHBOARD_FIXTURE_MODE"),
+            Environment.GetEnvironmentVariable("INTELLIMAN_DASHBOARD_FIXTURE_NONCE"),
+            Environment.GetEnvironmentVariable("INTELLIMAN_DASHBOARD_FIXTURE_IDENTITY"),
+            Environment.GetEnvironmentVariable("INTELLIMAN_DASHBOARD_FIXTURE_ACCOUNT"));
+        using var budget=new CancellationTokenSource(TimeSpan.FromMinutes(4));var token=budget.Token;
+        // No default credential chain, SAS, shared key, host or storage endpoint input.
+        var identity=new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(scope.Identity.ToString("D")));
+        var tables=new TableServiceClient(new Uri($"https://{scope.Account}.table.core.windows.net"),identity,
+            new TableClientOptions {Retry={MaxRetries=0}});
+        var blobs=new BlobContainerClient(new Uri($"https://{scope.Account}.blob.core.windows.net/{Container}"),identity,
+            new BlobClientOptions {Retry={MaxRetries=0}});
+        // Do not repair/reuse nonempty resources: fail before any seed writes.
+        foreach(string name in Tables)
+        {
+            await foreach(var unused in tables.GetTableClient(name).QueryAsync<TableEntity>(maxPerPage:1,cancellationToken:token))
+                Assert.Fail("Disposable fixture table is not empty.");
+        }
+        await foreach(var unused in blobs.GetBlobsAsync(cancellationToken:token)) Assert.Fail("Disposable fixture container is not empty.");
+
+        var observations=tables.GetTableClient(SourceObservation.Table);
+        foreach(var (source,post,at,skipped) in new[]{(Source,"earlier",Now.AddMinutes(-8),false),
+            (Source,"latest",Now.AddMinutes(-2),true),(Foreign,"foreign",Now.AddSeconds(-3),false)})
+            await observations.AddEntityAsync(new TableEntity(SourceKey(source),Digest(post))
+                {["ObservedAt"]=at,["SkippedUnsupported"]=skipped},token);
+        await tables.GetTableClient(FacebookPollProgress.Table).AddEntityAsync(new TableEntity(SourceKey(Page),"latest")
+            {["CompletedAt"]=Now.AddMinutes(-3)},token);
+        var monitors=tables.GetTableClient(TableSessionNoticeStore.Table);
+        foreach(var monitor in new[]{new SessionMonitor("TEST",RecoveryRole.Sender,"fixture-sender",1,0,false,RecoveryObservedSession.Working,Now.AddSeconds(-5)),
+            new SessionMonitor("TEST",RecoveryRole.Reader,"fixture-reader",1,1,true,RecoveryObservedSession.AuthenticationNeeded,Now.AddSeconds(-8)),
+            new SessionMonitor("TEST",RecoveryRole.Reader,"fixture-foreign",1,0,false,RecoveryObservedSession.Working,Now.AddSeconds(-1))})
+            await monitors.AddEntityAsync(new TableEntity(TableSessionNoticeStore.Partition(monitor.Environment,monitor.Role,monitor.AccountAlias),"monitor")
+                {["SchemaVersion"]=1,["StateJson"]=JsonSerializer.Serialize(monitor,StateJson)},token);
+        var accepted=await SeedJob(tables,blobs,Source,"fixture-route","accepted",false,false,token);
+        var missing=await SeedJob(tables,blobs,Source,"fixture-route","missing-target",true,false,token);
+        var noBlob=await SeedJob(tables,blobs,Source,"fixture-route","missing-blob",false,true,token);
+        var foreign=await SeedJob(tables,blobs,Foreign,"fixture-route","foreign-source",false,false,token);
+        var otherRoute=await SeedJob(tables,blobs,Source,"fixture-other-route","other-route",false,false,token);
+
+        var publicationKey=SourceObservation.Identity(accepted.Command.Post.Source,accepted.Command.Post.ProviderPostId);
+        var physicalPublication=(await tables.GetTableClient(PublicationIntent.Table).GetEntityAsync<TableEntity>(publicationKey.Source,publicationKey.Post,cancellationToken:token)).Value;
+        Assert.AreEqual(accepted.Command.JobId,physicalPublication.GetString("JobId"));
+        var storedBytes=(await blobs.GetBlobClient("publication/v1/"+physicalPublication.GetString("PayloadSha256")).DownloadContentAsync(token)).Value.Content.ToArray();
+        Assert.AreEqual(physicalPublication.GetString("PayloadSha256"),Convert.ToHexStringLower(SHA256.HashData(storedBytes)));
+        var physicalTarget=(await tables.GetTableClient(TargetDeliveryRecord.Table).GetEntityAsync<TableEntity>(accepted.Command.JobId,accepted.Plan.Targets[0].TargetKey,cancellationToken:token)).Value;
+        Assert.AreNotEqual(default(ETag),physicalTarget.ETag);
+
+        var actor=new RecoveryActor(Guid.NewGuid(),Guid.NewGuid()); string key=new string('a',64);
+        var gateTable=tables.GetTableClient(TableRecoveryControlStore.Table);const string gatePartition="TEST-sender-fixture-sender";
+        await gateTable.AddEntityAsync(new TableEntity(gatePartition,"gate")
+            {["SchemaVersion"]=1,["StateJson"]=JsonSerializer.Serialize(new RecoveryGate("TEST","fixture-sender",0,false),StateJson)},token);
+        var before=await gateTable.GetEntityAsync<TableEntity>(gatePartition,"gate",cancellationToken:token);
+        var factory=new Factory(tables);
+        var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[],EnvironmentName="Production"});builder.WebHost.UseTestServer();
+        builder.Configuration.Sources.Clear();
+        var config=new Dictionary<string,string?>
+        {
+            ["Intelliman:Environment"]="TEST",["Intelliman:WhatsApp:AccountAlias"]="fixture-sender",
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["Intelliman:Relay:RecoveryControl:OperatorTenantId"]=actor.TenantId.ToString("D"),
+            ["Intelliman:Relay:RecoveryControl:OperatorSubjectId"]=actor.SubjectId.ToString("D"),
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=key,["Intelliman:Watchers:WhatsApp:Sources:fictional-source:AccountAlias"]="fixture-reader"
+        };
+        foreach(var (kind,route,source) in new[]{("WhatsApp","fixture-route",Source.SourceId),("FacebookPage","fixture-page-route",Page.SourceId)})
+        {
+            var prefix=$"Intelliman:Routes:{kind}:{route}:";
+            config[prefix+"SourceId"]=source;config[prefix+"NextHop:Kind"]="Destination";
+            for(int i=0;i<Destinations.Length;i++){config[prefix+$"NextHop:Destinations:{i}:GroupAlias"]=Destinations[i].DestinationId;
+                config[prefix+$"NextHop:Destinations:{i}:AccountAlias"]="fixture-sender";}
+        }
+        builder.Configuration.AddInMemoryCollection(config);
+        builder.Services.AddSingleton<IAzureTableClientFactory>(factory);
+        builder.Services.AddSingleton<TimeProvider>(new Clock());
+        builder.Services.AddSingleton(new SenderDestinations("fixture-sender",[KeyValuePair.Create("fixture-one","10001@g.us"),KeyValuePair.Create("fixture-two","10002@g.us")]));
+        builder.Services.AddSingleton<IPublicationIntentStore>(new TablePublicationIntentStore(Repo<PublicationIntent>(factory,PublicationIntent.Table)));
+        builder.Services.AddSingleton<ITargetDeliveryStore>(new TableTargetDeliveryStore(Repo<DispatchTargetManifest>(factory,TargetDeliveryRecord.Table),Repo<TargetDeliveryRecord>(factory,TargetDeliveryRecord.Table)));
+        builder.Services.AddSingleton<IPublicationPayloadStore>(new BlobPublicationPayloadStore(new PayloadFiles(blobs)));
+        RecoveryAdmissionEndpoint.Register(builder.Services,builder.Configuration.GetSection("Intelliman"),key);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
+        builder.Services.AddSingleton<IRepository<FacebookPollProgress>>(Repo<FacebookPollProgress>(factory,FacebookPollProgress.Table));
+        await using var app=builder.Build();
+        app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});
+        app.Services.GetRequiredService<DashboardEndpoint>().Map(app);
+        app.Services.GetRequiredService<RecoveryAdmissionEndpoint>().Map(app);
+        await app.StartAsync(token);
+        using var client=app.GetTestClient();client.BaseAddress=new Uri("http://localhost");
+        var query=new DashboardQuery("TEST",SourceKey(Source),"fixture-route");
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(StatusPath,query,token)).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
+        client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dashboard");
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(StatusPath,query with {Environment="PROD"},token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(StatusPath,query with {SourceKey=SourceKey(Foreign)},token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(StatusPath,query with {RouteId="fixture-other-route"},token)).StatusCode);
+        Assert.AreEqual(0,factory.Calls);
+
+        async Task<DashboardView> Read(DashboardQuery q)
+        {
+            using var response=await client.PostAsJsonAsync(StatusPath,q,token);
+            Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
+            Assert.IsTrue(response.Headers.CacheControl!.NoStore);
+            var body=await response.Content.ReadAsStringAsync(token);
+            Assert.IsFalse(body.Contains("fictional private payload",StringComparison.Ordinal));
+            Assert.IsFalse(body.Contains("10001@g.us",StringComparison.Ordinal));
+            Assert.IsFalse(body.Contains(foreign.Command.JobId,StringComparison.Ordinal));
+            Assert.IsFalse(body.Contains(otherRoute.Command.JobId,StringComparison.Ordinal));
+            return JsonSerializer.Deserialize<DashboardView>(body,Json)!;
+        }
+        var view=await Read(query);
+        Assert.AreEqual(2,view.Jobs.Length);
+        Assert.IsFalse(view.JobListingComplete);Assert.IsTrue(view.SourceObservationListingComplete);
+        Assert.AreEqual(Now.AddMinutes(-2),view.Source.LastObservedAt);
+        Assert.AreEqual(true,view.Source.LastPostSkipped);
+        Assert.AreEqual(DashboardHostState.Unavailable,view.CloudDispatcher);
+        Assert.AreEqual(DashboardHostState.Unavailable,view.EdgeRoleSource);
+        Assert.AreEqual(RecoveryObservedSession.Working,view.Sender);
+        Assert.AreEqual(RecoveryObservedSession.AuthenticationNeeded,view.Reader);
+        Assert.AreEqual(RecoveryJobState.ProviderAccepted,view.Jobs.Single(x=>x.JobId==accepted.Command.JobId).Status.State);
+        var missingView=view.Jobs.Single(x=>x.JobId==missing.Command.JobId);
+        Assert.AreEqual(RecoveryJobState.Unavailable,missingView.Status.State);Assert.AreEqual(1,missingView.Status.UnknownTargets);
+        Assert.IsFalse(view.Jobs.Any(x=>x.JobId==noBlob.Command.JobId));
+        var selected=await Read(query with {JobId=accepted.Command.JobId,TargetKey=accepted.Plan.Targets[0].TargetKey});
+        Assert.AreEqual(1,selected.Jobs.Length);Assert.AreEqual(1,selected.Jobs[0].Targets.Length);
+        var page=await Read(new("TEST",SourceKey(Page),"fixture-page-route"));
+        Assert.AreEqual(Now.AddMinutes(-3),page.Source.LastPagePollCompletedAt);Assert.IsNull(page.Reader);
+        // Actual continuation beyond the 2x25 source scan limit, independently inserted.
+        var batch=Enumerable.Range(0,51).Select(i=>new TableTransactionAction(TableTransactionActionType.Add,
+            new TableEntity(SourceKey(Source),Digest("extra-"+i)){["ObservedAt"]=Now.AddMinutes(-4),["SkippedUnsupported"]=false})).ToArray();
+        await observations.SubmitTransactionAsync(batch,token);
+        var bounded=await Read(query with {JobId=accepted.Command.JobId});
+        Assert.IsFalse(bounded.SourceObservationListingComplete);Assert.IsNull(bounded.Source.LastObservedAt);
+        var readerRow=await monitors.GetEntityAsync<TableEntity>("TEST-reader-fixture-reader","monitor",cancellationToken:token);
+        await monitors.DeleteEntityAsync(readerRow.Value.PartitionKey,readerRow.Value.RowKey,readerRow.Value.ETag,token);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,(await Read(query with {JobId=accepted.Command.JobId})).Reader);
+        Assert.AreEqual(0,factory.MutatingCalls);
+        Assert.AreEqual(physicalPublication.ETag,(await tables.GetTableClient(PublicationIntent.Table).GetEntityAsync<TableEntity>(publicationKey.Source,publicationKey.Post,cancellationToken:token)).Value.ETag);
+        Assert.AreEqual(physicalTarget.ETag,(await tables.GetTableClient(TargetDeliveryRecord.Table).GetEntityAsync<TableEntity>(accepted.Command.JobId,accepted.Plan.Targets[0].TargetKey,cancellationToken:token)).Value.ETag);
+
+        // One explicit pause of a fictional gate only; never resume or send.
+        var actionId=Guid.NewGuid();var action=new {actionId=actionId.ToString("D"),reason="Fictional dashboard fixture pause"};
+        int reads=factory.Calls;
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(reads,factory.Calls);
+        client.DefaultRequestHeaders.Remove("X-Intelliman-Operation");client.DefaultRequestHeaders.Add("X-Intelliman-Operation","pause");
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new string('b',64));
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(reads,factory.Calls);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
+        Assert.AreEqual(HttpStatusCode.OK,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,(await client.PostAsJsonAsync(AdmissionPath+"/pause",action,token)).StatusCode);
+        var gate=await gateTable.GetEntityAsync<TableEntity>(gatePartition,"gate",cancellationToken:token);
+        var persisted=JsonSerializer.Deserialize<RecoveryGate>(gate.Value.GetString("StateJson")!,StateJson)!;
+        Assert.IsTrue(persisted.Paused);Assert.AreEqual(1L,persisted.Version);Assert.AreNotEqual(before.Value.ETag,gate.Value.ETag);
+        var audit=await gateTable.GetEntityAsync<TableEntity>(gatePartition,"action-"+actionId.ToString("N"),cancellationToken:token);
+        var receipt=JsonSerializer.Deserialize<RecoveryActionAudit>(audit.Value.GetString("StateJson")!,StateJson)!;
+        Assert.AreEqual(actionId,receipt.Action.ActionId);Assert.AreEqual(actor,receipt.Action.Actor);
+        Assert.AreEqual(RecoveryActionKind.PauseAdmission,receipt.Action.Kind);Assert.AreEqual(1L,receipt.GateVersion);
+        Assert.AreEqual(1,factory.MutatingCalls);
+        // No provider or app state mutation. The account and identity are disposed by
+        // the separately approved deployment owner, not this process.
+        Console.WriteLine("Dashboard fictional persisted source/job/target/session status, bounded authorization and one paused gate verified.");
+    }
+}
+#endif
