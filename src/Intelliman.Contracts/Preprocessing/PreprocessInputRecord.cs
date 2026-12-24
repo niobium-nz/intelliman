@@ -9,6 +9,7 @@ public sealed record PreprocessInputRecord
     [EntityKey(EntityKeyKind.RowKey)] public string Post { get; init; } = null!;
     [EntityKey(EntityKeyKind.ETag)] public string? ETag { get; init; }
     public int SchemaVersion { get; init; } = 1;
+    public required string JobId { get; init; }
     public int State { get; init; }
     public string IntentJson { get; init; } = null!;
 }

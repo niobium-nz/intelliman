@@ -18,7 +18,8 @@ public sealed class PreprocessRoutes(EdgeRoutes routes, IEnumerable<PreprocessRo
     private readonly Dictionary<string, PreprocessRoute> selected = configured.ToDictionary(
         x => SourceIdentity.RequireAlias(x.Route.RouteId), StringComparer.Ordinal);
 
-    public bool IsSelected(DispatchPostCommand command) => selected.ContainsKey(command.RouteId);
+    public bool IsSelectedRoute(string routeId) => selected.ContainsKey(routeId);
+    public bool IsSelected(DispatchPostCommand command) => IsSelectedRoute(command.RouteId);
     public PreprocessPostCommand? Select(DispatchPostCommand command)
     {
         if (!routes.Admits(command)) throw new InvalidDataException("Current source route does not admit this post.");
