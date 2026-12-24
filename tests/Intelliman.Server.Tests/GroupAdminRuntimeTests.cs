@@ -3,6 +3,9 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Intelliman.Core.Administration;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Core.Hosting;
+using Microsoft.Extensions.Configuration;
 using Intelliman.Server.Administration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
@@ -21,6 +24,8 @@ public sealed class GroupAdminRuntimeTests
     {
         public int Mutations, Inventories;
         public bool RevokeSecond, WrongProof, LoseMutation;
+        public string? OverrideFingerprint;
+        public HttpStatusCode InventoryStatus=HttpStatusCode.OK;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
         {
             string path=Uri.UnescapeDataString(req.RequestUri!.AbsolutePath);
@@ -30,6 +35,7 @@ public sealed class GroupAdminRuntimeTests
             else if(path.EndsWith("/participants/v2"))
             {
                 Inventories++;
+                if(InventoryStatus!=HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(InventoryStatus){Content=new StringContent("{}")});
                 data=RevokeSecond&&Inventories>=2
                 ? """[{"id":"900@c.us","role":"participant"},{"id":"901@lid","role":"admin"},{"id":"902@lid","role":"participant"}]"""
                 : """[{"id":"900@c.us","role":"admin"},{"id":"901@lid","role":"superadmin"},{"id":"902@lid","role":"participant"},{"id":"903@lid","role":"participant"}]""";
@@ -45,7 +51,7 @@ public sealed class GroupAdminRuntimeTests
             {Mutations++; data="""[{"requesterId":"904@lid","success":true}]""";}
             else throw new InvalidOperationException("Unexpected fixture path.");
             var r=new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(data,null,"application/json")};
-            r.Headers.Add("X-Intelliman-Guard","group-admin-v1");r.Headers.Add("X-Intelliman-Catalog-Account",WrongProof?new string('b',64):Fingerprint);
+            r.Headers.Add("X-Intelliman-Guard","group-admin-v1");r.Headers.Add("X-Intelliman-Catalog-Account",WrongProof?new string('b',64):OverrideFingerprint??Fingerprint);
             return Task.FromResult(r);
         }
     }
@@ -149,6 +155,130 @@ public sealed class GroupAdminRuntimeTests
         Assert.AreEqual(AdminDecision.Unknown,result.Targets.Single().Decision);
         Assert.AreEqual(result,await new GroupAdminRuntime(admin,store,TimeProvider.System).ExecuteAsync(Scope,Actor,cmd,default));
         Assert.AreEqual(1,wire.Mutations);
+    }
+
+    [TestMethod]
+    public async Task RegisteredPrivateInventoryAndCommandsUseOwnedScopeAndPersistOutcome()
+    {
+        var settings = AdminSettings();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(settings);
+        var profile = HostProfile.Create(new IntellimanOptions { Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher });
+        Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile));
+        using var wire=new Wire();
+        // Use the real registration's typed client and proof; replace its transport
+        // and table audit only, never contact the configured fictional account.
+        wire.OverrideFingerprint=settings["Intelliman:WhatsApp:CatalogAccountFingerprint"];
+        builder.Services.AddHttpClient(typeof(IWahaGroupAdmin).FullName!).AddHttpMessageHandler(()=>wire);
+        var audits=new Store();
+        builder.Services.AddSingleton<IGroupAdminAuditStore>(audits);
+        await using var app=builder.Build();
+        var admin=app.Services.GetRequiredService<GroupAdminEndpoint>();
+        Assert.IsTrue(admin.IsConfigured);
+        admin.Map(app);
+        var routes=((IEndpointRouteBuilder)app).DataSources.SelectMany(s=>s.Endpoints).OfType<RouteEndpoint>().ToArray();
+
+        async Task<(int Code,string Body)> Invoke(string path,string group="group",string? json=null,
+            string host="localhost",string? forwarded=null,string? marker="group-administration",string contentType="application/json")
+        {
+            await using var scope=app.Services.CreateAsyncScope();
+            DefaultHttpContext ctx=new(){RequestServices=scope.ServiceProvider};
+            ctx.Connection.RemoteIpAddress=IPAddress.Loopback;ctx.Request.Host=new HostString(host);
+            ctx.Request.Method=json==null?"GET":"POST";
+            ctx.Request.Headers.Authorization="Bearer "+settings["WHATSAPP_SENDER_OPERATOR_KEY"];
+            if(forwarded!=null)ctx.Request.Headers["X-Forwarded-Host"]=forwarded;
+            if(marker!=null)ctx.Request.Headers["X-Intelliman-Operation"]=marker;
+            ctx.Request.RouteValues["group"]=group;
+            if(json!=null){var bytes=System.Text.Encoding.UTF8.GetBytes(json);ctx.Request.Body=new MemoryStream(bytes);ctx.Request.ContentLength=bytes.Length;ctx.Request.ContentType=contentType;}
+            using var response=new MemoryStream();ctx.Response.Body=response;
+            await routes.Single(r=>r.RoutePattern.RawText=="/operator/group-administration"+path).RequestDelegate!(ctx);
+            return(ctx.Response.StatusCode,System.Text.Encoding.UTF8.GetString(response.ToArray()));
+        }
+
+        var list=await Invoke("/groups");
+        Assert.AreEqual(200,list.Code);StringAssert.Contains(list.Body,"group");Assert.DoesNotContain("100-10@g.us",list.Body);
+        Assert.AreEqual(404,(await Invoke("/groups",host:"example.invalid")).Code);
+        Assert.AreEqual(404,(await Invoke("/{group}/members",forwarded:"localhost")).Code);
+        Assert.AreEqual(404,(await Invoke("/{group}/pending",group:"unselected")).Code);
+        Assert.AreEqual(0,wire.Inventories);
+        var members=await Invoke("/{group}/members");
+        Assert.AreEqual(200,members.Code);StringAssert.Contains(members.Body,"902@lid");Assert.DoesNotContain("904@lid",members.Body);
+        var pending=await Invoke("/{group}/pending");
+        Assert.AreEqual(200,pending.Code);StringAssert.Contains(pending.Body,"904@lid");Assert.DoesNotContain("902@lid",pending.Body);
+
+        var id=Guid.NewGuid();
+        var body=JsonSerializer.Serialize(new{commandId=id,operation="approve",reason="fixture",participantIds=new[]{"904@lid"}});
+        Assert.AreEqual(400,(await Invoke("/{group}/commands",json:body,marker:null)).Code);
+        Assert.AreEqual(400,(await Invoke("/{group}/commands",json:body,contentType:"text/plain")).Code);
+        Assert.AreEqual(400,(await Invoke("/{group}/commands",json:new string(' ',8193))).Code);
+        Assert.AreEqual(400,(await Invoke("/{group}/commands",json:body.Replace("approve","invite"))).Code);
+        Assert.AreEqual(400,(await Invoke("/{group}/commands",json:body[..^1]+",\"operation\":\"remove\"}")).Code);
+        Assert.AreEqual(0,wire.Mutations);
+        var accepted=await Invoke("/{group}/commands",json:body);
+        Assert.AreEqual(200,accepted.Code);StringAssert.Contains(accepted.Body,"Accepted");
+        var stored=await audits.ReadAsync("TEST",id,default);
+        Assert.IsNotNull(stored);Assert.AreEqual(Actor,stored.Command.Actor);Assert.AreEqual(AdminAuditPhase.Recorded,stored.Phase);
+        Assert.AreEqual("rev-1",stored.Command.Revision);Assert.AreEqual("account",stored.Command.AccountAlias);
+        Assert.AreEqual(409,(await Invoke("/{group}/commands",json:body.Replace("fixture","different"))).Code);
+        Assert.AreEqual(1,wire.Mutations);
+
+        wire.RevokeSecond=true;
+        Assert.AreEqual(403,(await Invoke("/{group}/members")).Code);
+        wire.RevokeSecond=false;wire.InventoryStatus=HttpStatusCode.Forbidden;
+        Assert.AreEqual(403,(await Invoke("/{group}/pending")).Code);
+        wire.InventoryStatus=HttpStatusCode.ServiceUnavailable;
+        Assert.AreEqual(503,(await Invoke("/{group}/members")).Code);
+        wire.InventoryStatus=HttpStatusCode.OK;wire.WrongProof=true;
+        Assert.AreEqual(503,(await Invoke("/{group}/members")).Code);
+        Assert.AreEqual(1,wire.Mutations);
+    }
+
+    private static Dictionary<string,string?> AdminSettings()=>new()
+    {
+        ["Intelliman:GroupAdministration:Enabled"]="true",
+        ["WHATSAPP_SENDER_GUARD_KEY"]=new string('a',64),
+        ["WHATSAPP_SENDER_OPERATOR_KEY"]=new string('c',64),
+        ["Intelliman:GroupAdministration:Operator:TenantId"]=Actor.TenantId.ToString(),
+        ["Intelliman:GroupAdministration:Operator:SubjectId"]=Actor.SubjectId.ToString(),
+        ["AZURE_CLIENT_ID"]="30000000-0000-0000-0000-000000000001",
+        ["Intelliman:WhatsApp:AccountAlias"]="account",
+        ["Intelliman:GroupAdministration:SenderId"]="900@c.us",
+        ["Intelliman:WhatsApp:CatalogAccountFingerprint"]=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("900@c.us"))),
+        ["Intelliman:RoutingRevision"]="rev-1",
+        ["Intelliman:Destinations:group:GroupId"]="100-10@g.us",
+        ["Intelliman:GroupAdministration:Groups:group:OwnerAdminIds:0"]="900@c.us",
+        ["Intelliman:GroupAdministration:Groups:group:OwnerAdminIds:1"]="901@lid",
+        ["Intelliman:GroupAdministration:TableEndpoint"]="https://intellimanstdtest.table.core.windows.net/"
+    };
+
+    [TestMethod]
+    public void GroupAdminRequiresIndependentRoleAndVerifiedBindingAndExplicitOwners()
+    {
+        var test=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        var prod=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Prod,Role=HostRole.Dispatcher});
+        var edge=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Edge});
+        var disabled=WebApplication.CreateSlimBuilder();
+        Assert.IsFalse(GroupAdminEndpoint.Register(disabled,test));
+        foreach(var profile in new[]{prod,edge})
+        {
+            var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(AdminSettings());
+            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile));
+        }
+        foreach(var (key,value) in new (string,string?)[]
+        {
+            ("Intelliman:Dispatch:Enabled","true"),("Intelliman:Relay:Enabled","true"),
+            ("Intelliman:WhatsAppOnboarding:Enabled","true"),("Intelliman:Preprocessing:Enabled","true"),
+            ("WHATSAPP_SENDER_OPERATOR_KEY",new string('a',64)),
+            ("Intelliman:GroupAdministration:Operator:SubjectId",Guid.Empty.ToString()),
+            ("AZURE_CLIENT_ID","not-a-guid"),("Intelliman:WhatsApp:CatalogAccountFingerprint",new string('b',64)),
+            ("Intelliman:Destinations:group:GroupId",null),
+            ("Intelliman:GroupAdministration:Groups:group:OwnerAdminIds:1","900@s.whatsapp.net"),
+            ("Intelliman:GroupAdministration:TableEndpoint","https://other.invalid/")
+        })
+        {
+            var config=AdminSettings();config[key]=value;var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(config);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,test),key);
+        }
     }
 }
 #endif
