@@ -40,5 +40,5 @@ assert rules["publication-recovery"]=={"type":"cron","metadata":{"timezone":"Etc
 assert rules["queue"]["type"]=="azure-servicebus" and rules["queue"]["metadata"]=={"namespace":"intelliman-sb-test","queueName":"[variables('name')]","messageCount":"1"}
 assert "format('{0}-worker', variables('name'))" in rules["queue"]["identity"]
 assert len(m["outputs"]["cleanupIds"]["value"])==13
-assert v["sourceRevision"]=="8073f6cb3f798b1229978e5ad8fa1901fc74dff3" and v["frameworkRevision"]=="91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4"
+assert v["sourceRevision"]=="5a442cf652ed6510fdeaaf47af30f8a9e2ddcd08" and v["frameworkRevision"]=="91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4"
 print("PASS static 13-resource seed+app projection, six exact roles, one replica, exact UTC 00–15 cron/queue and explicit cooldown.")
