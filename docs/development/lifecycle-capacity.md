@@ -37,7 +37,7 @@ Use the already verified authorized TEST route only. No production selection, co
 3. Within the already authorized private TEST scope (obtain approval only for a new recipient/scope), measure one cold isolated dispatch and, one warm dispatch within that same scope in the same bounded worker window; one text and one known dummy image are enough to get phase timings and retained-byte deltas, not throughput. Record clock sources and UTC markers (source observed, broker accepted, first replica ready, WAHA working, sender accepted, independently observed delivery when available); also capture terminal queue figures, media versions, counts/bytes and replica duration. Use reason codes for absent telemetry. Separate short-window deltas from billing totals and don't compare text vs image as a cold/warm performance experiment. Compare before/after an operational setting only in bounded, authorized matched samples on the same inputs/path/config except that setting. Do not repeat an uncertain submission.
 4. Stop source first, allow only the approved in-flight job to settle, then return Dispatcher to verified stopped standby. Independently read both queues, active/ready revision, replica inventory, trigger and ingress; recheck Reader stopped and existing mounts preserved. Stop the check on any unknown acceptance, second owner, unauthorized route, nonempty queue or unexpected revision. Preserve evidence, do not replay or purge. A rollback uses a separately approved known-good release and existing mount, not a volume copy. Validate equivalent safeguards and all enabled adapters before any promotion.
 
-The retained state and operational rules are documented; historical single-owner, controlled relay, reader recreation, sender cold restart and synthetic version checks are evidence. Cloud startup phase timings, comparable warm recovery, aggregate retained-state growth, metered cost, and a matched exact-candidate lifecycle comparison remain unmeasured. Keep #32 open until its required TEST receipt exists. Do not claim either a production rollout or a capacity SLA.
+The retained state and operational rules are documented; historical single-owner, controlled relay, reader recreation, sender cold restart and synthetic version checks are evidence. The subsequent dated records below add measured cloud resource, retained-state and lifecycle observations and scoped actual-cost accounting. A matched warm comparison or candidate upgrade remains a separate check where required. Keep #32 open until its required release dependency and TEST evidence are satisfied. Do not claim either a production rollout or a capacity SLA.
 
 ### Offline receipt validation
 
@@ -84,3 +84,61 @@ storage and resource observations are now recorded; exact warm matched
 performance comparison or authoritative bill is not claimed. Keep the formal
 #18 release dependency and any selected future configuration comparisons open
 until their evidence is available.
+
+### Acceptance checkpoint, 24 December 2026 UTC
+
+The earlier ActualCost query was rate-limited. A single subsequent management-plane
+read succeeded for the existing TEST resource group only, with a custom UTC
+range 22–24 December 2026, daily granularity, ActualCost (PreTaxCost summed by
+ServiceName). All nine returned rows were NZD; no continuation was returned.
+The scoped totals are resource-group accounting observations, not workload
+allocation or a finalized invoice. No sign-in, resource, authorization, settings
+or workload change was needed.
+
+| UTC usage date | Storage (NZD) | Service Bus (NZD) | Bandwidth (NZD) |
+| --- | ---: | ---: | ---: |
+| 22 Dec | 0.049953 | 0.000119 | 0 |
+| 23 Dec | 0.717355 | 0.000084 | 0 |
+| 24 Dec | 0.255596 | 0.000007 | 0 |
+| Returned total | 1.022904 | 0.000211 | 0 |
+
+The unrounded combined amount is approximately NZ$1.023115. The 24 December
+row may be incomplete because cost data can lag and the current UTC day is not
+closed. Container Apps, telemetry and any other services absent from the
+response remain **unreported**, not zero; external Page provider credits are not
+part of this Azure group query. Do not divide these costs by the two observed
+messages, extrapolate a monthly bill, or attribute the storage cost to media
+bytes: these meters include the whole group and different activities.
+
+The hosted [verification 51602612002](https://github.com/niobium-nz/intelliman/actions/runs/51602612002)
+was a successful push run for [701f077e](https://github.com/niobium-nz/intelliman/commit/701f077e12b6a5fce165fefccc6d5a1bc8abe5a4).
+All substantive steps succeeded, including the guarded offline sender/reader,
+private operator, tests and isolated Linux image. Its Direct release manifest
+still pins source `cc4c5de7cca41cd8174acd1cdf66dc2b63b3c197`, publication
+[51024048395](https://github.com/niobium-nz/intelliman/actions/runs/51024048395),
+Server digest `sha256:e71f939781cc88ea596f32db2e340792e5721a5d5375d7c4c86bcdb70b89e747`.
+That manifest and a hosted build do not attest deployment of main. The
+[accepted #173 lifecycle receipt](https://github.com/niobium-nz/intelliman/issues/173#issuecomment-8035640101)
+confirms individual Stopped then same saved account Working without QR; its
+provider stop phase took 47.054 s, after an earlier 57.764 s reproduction and a
+provider-side 30 s limit. No blanket named-stop time guarantee is implied.
+
+| IM-126 acceptance | Assessment |
+| --- | --- |
+| Measured workload, versions, cold-start constraints | Supported for the recorded Direct TEST cases, including controlled delivery, storage growth and sampled cold activation. Not a throughput benchmark, warm comparison or SLA. |
+| Single owner and separate hosts | Existing Direct policy, separate Edge/Dispatcher and real exclusive saved-account handoff verified, including the [read-only post-shutdown ownership receipt](https://github.com/niobium-nz/intelliman/issues/173#issuecomment-8018665346). No concurrency change was selected. |
+| Retention and cleanup | Supported operational decisions for Direct: preserve unresolved jobs, images and checkpoints; no blanket expiry or destructive cleanup performed. If #19/#20 are enabled, keep immutable publication intents/payload/blob versions, broker handoff evidence, frozen target plans/attempts/receipts, unresolved deadlines and repair/replay audit together until an explicitly chosen retention horizon and reference proof exist. No such deletion horizon is yet validated. |
+| Upgrade and recovery | Historical TEST verifies both source routes and separate Reader recreation; named Sender recovery verified on the published operator. Exact enabled candidate / final production promotion must still verify Azure sender persistence, Reader local auth, and each enabled adapter (including provider identity if changed). |
+| Cost/capacity and verified recovery limits | Supported by the recorded settings, account-wide storage and sampled resource use, scoped accounting response, no-send lifecycle and its limits. Costs for absent meters and a matched comparative change remain unknown. |
+
+A matched before/after comparison is required **when an operational change is
+selected**; none was selected here. Do not introduce a change or extra traffic
+solely to produce a comparison. The explicit required dependency [#18](https://github.com/niobium-nz/intelliman/issues/18)
+remains open because the production pilot route and account are not selected;
+#19/#20 are conditional dependencies only when their new state is enabled.
+Close neither #18 nor #32 on this evidence alone. For the final release, attach
+existing exact-candidate no-send/recovery and source receipts where valid;
+otherwise use the bounded TEST procedure above on the selected release, and
+record final retention policy, immutable versions and verified standby. No
+additional production decision, recipient, provider call or paid activation
+was made for this checkpoint.
