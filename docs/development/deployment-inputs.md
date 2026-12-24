@@ -42,6 +42,24 @@ Record that one existing assignment in the protected GitHub **test** environment
 
 Run `inspect-direct-access` on protected main first. `RETAINED` means Azure showed that exact unconditional User Data Owner grant on the TEST subscription. An absent setting leaves the old comparison unchanged; malformed values stop the check. Another principal (including a workload), assignment, role or scope never inherits the exception. The six app grants, legacy sender checks, both federation checks and the separate [issuer hosting checks](edge-pod.md#verify-the-hosted-test-issuer) still apply.
 
+### Later TEST state preparation does not block Direct
+
+The owner authorized independent reliability work before PROD configuration.
+Later state-only templates prepare the existing TEST Edge storage or Dispatcher
+identity's exact table roles for publication, target recovery, replay, notices,
+dashboard and source-history evidence, plus Dispatcher Sender on the existing
+dispatch queue for its own persisted recovery publication. Treating those
+specific reviewed assignments as unexpected would block the old Direct path
+even though the approved topology has merely added inert recovery state.
+The management-plane comparison now accepts these exact optional TEST
+scope/identity/role tuples when present. It does not require them for Direct
+or create them, add a maintenance setting, initialize state, send or activate
+a workload. The original six required grants and exact federation/legacy
+checks stay mandatory. Other identities, parent-scope grants, conditional
+grants, role mismatches, duplicate rows and cross-environment grants remain
+unexpected. Keep future independently approved TEST state preparation aligned
+with the actual contracts rather than turning it into an accidental gate.
+
 This comparison covers named principals and the [visible role assignments](https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-resource-group?view=rest-authorization-2022-04-01) in and above the TEST group. It does not calculate effective access through group membership, custom roles or deny assignments. Verify actual workload sign-in, refresh, scoped data operations and delivery separately. No inspection authorizes a cutover or a live post.
 
 On 19 December 2026 UTC the [TEST inventory](https://github.com/niobium-nz/intelliman/actions/runs/50487110170) reported **BLOCKED**. Dispatcher receive matched. Edge federation, queue publishing, the two Table grants, Edge media writes, Dispatcher media reads and the check for additional bus roles did not pass. Both snapshots found the attached resolver at zero, both PoC consumers stopped and both queues empty. Recheck the live assignments before a cutover.
