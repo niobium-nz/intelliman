@@ -201,7 +201,33 @@ public sealed class SessionNoticeCoordinator(ISessionNoticeStore store)
         var (next, intents) = SessionNotifications.Observe(scope, current, observation, maintenance, now);
         if (next == current)
             return current;
-        if (!await store.TryObserveAsync(current, next, intents, token))
+        // A previously recorded maintenance revision/slot can become current again
+        // after configuration rollback. Its deterministic notice already owns the
+        // intent; do not re-add or reset it, or its duplicate would roll back an
+        // unrelated authentication transition in the same Table transaction.
+        List<SessionNotice> newIntents = [];
+        foreach (var intent in intents)
+        {
+            if (intent.Kind == SessionNoticeKind.MaintenanceReminder)
+            {
+                var prior = await store.ReadNoticeAsync(scope, intent.NoticeId, token);
+                if (prior != null)
+                {
+                    RequireTag(prior.StoreETag);
+                    if (prior.NoticeId != intent.NoticeId || prior.Environment != scope.Environment
+                        || prior.Role != scope.Role || prior.AccountAlias != scope.AccountAlias
+                        || prior.Kind != SessionNoticeKind.MaintenanceReminder
+                        || prior.PolicyDueAt != intent.PolicyDueAt)
+                        throw new InvalidDataException("Existing maintenance notice ownership differs.");
+                    // This immutable create-only identity remains in custody even if
+                    // already claimed, handed off, uncertain or exhausted. The actual
+                    // current monitor ETag still guards the remaining atomic writes.
+                    continue;
+                }
+            }
+            newIntents.Add(intent);
+        }
+        if (!await store.TryObserveAsync(current, next, newIntents, token))
             return null;
         return await store.ReadMonitorAsync(scope, token);
     }
