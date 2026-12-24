@@ -167,7 +167,49 @@ class CatalogSmokeTest(unittest.TestCase):
                 (200,'application/json',b'{"alias":"test-account","status":"Pausing"}'),PAUSED]
             self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
             self.assertEqual([x.args[0]['path'].split('/')[-1] for x in c.request.call_args_list],
-                ['groups','status','export','pause','pause'])
+                ['groups','status','export','pause','status'])
+
+    def test_ambiguous_pause_uses_status_only_and_never_resubmits(self):
+        for ambiguous in [(503,'application/json',b'{}'),TimeoutError('private fixture')]:
+            with self.subTest(ambiguous=type(ambiguous).__name__),patch.object(smoke.proxy,'Console') as ctor,patch.object(smoke.time,'sleep'):
+                c=ctor.return_value
+                c.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                    (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                    (200,'application/json',json.dumps(BINDING).encode()),ambiguous,
+                    (503,'application/json',b'{}'),
+                    (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),PAUSED]
+                self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
+                self.assertEqual([x.args[0]['path'].split('/')[-1] for x in c.request.call_args_list],
+                    ['groups','status','export','pause','status','status','status'])
+
+    def test_pause_readback_refuses_account_change(self):
+        with patch.object(smoke.proxy,'Console') as ctor,patch.object(smoke.time,'sleep'):
+            c=ctor.return_value
+            c.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                (200,'application/json',json.dumps(BINDING).encode()),
+                (200,'application/json',b'{"alias":"test-account","status":"Pausing"}'),
+                (200,'application/json',b'{"alias":"test-account","status":"AccountChanged"}')]
+            with self.assertRaisesRegex(RuntimeError,'changed during pause readback'):
+                smoke.selected_binding(SUB,'fictional','test-account','test-group')
+            self.assertEqual([x.args[0]['path'].split('/')[-1] for x in c.request.call_args_list],
+                ['groups','status','export','pause','status'])
+
+    def test_pause_trace_collects_only_fixed_classifications(self):
+        rows=[json.dumps({'Log':x}) for x in [
+            'IM-CATALOG-PAUSE stage=manager-stop-enter elapsedMs=15',
+            '2026-12-24 stderr F IM-CATALOG-PAUSE stage=credentials-save-return elapsedMs=95',
+            'IM-CATALOG-PAUSE stage=private-source elapsedMs=100',
+            'raw private provider payload',
+            'IM-CATALOG-PAUSE stage=manager-stop-return elapsedMs=1000']]
+        self.assertEqual(smoke.pause_stage_receipts('\n'.join(rows)),[('manager-stop-enter',15),('credentials-save-return',95),('manager-stop-return',1000)])
+        with patch.object(smoke.proxy,'Console') as ctor,patch.object(smoke,'catalog_pause_trace') as trace:
+            c=ctor.return_value
+            c.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                (200,'application/json',json.dumps(BINDING).encode()),PAUSED]
+            self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group',trace=True),BINDING)
+            trace.assert_called_once_with(SUB)
 
     def test_recovery_template_only_known_inert_supervisor(self):
         repair='IM-CATALOG-REPAIR; module.exports.repairPid1();'

@@ -8,13 +8,14 @@ MODULES = {"./guard.cjs": DIRECT / "guard.cjs", "../poc/sender-version.cjs": SEN
            "./catalog-claim.cjs": DIRECT / "catalog-claim.cjs",
            "./catalog-worker.cjs": DIRECT / "catalog-worker.cjs",
            "./catalog-worker-runtime.cjs": DIRECT / "catalog-worker-runtime.cjs",
-           "./catalog-operator-runtime.cjs": DIRECT / "catalog-operator-runtime.cjs"}
+           "./catalog-operator-runtime.cjs": DIRECT / "catalog-operator-runtime.cjs",
+           "./catalog-pause-observer.cjs": DIRECT / "catalog-pause-observer.cjs"}
 
 
 def bundle(entry):
     # Fixed source list, no external module downloads or caller-controlled JS evaluation.
-    dependencies = ["./catalog-claim.cjs", entry] if entry.endswith("operator-runtime.cjs") else [
-        k for k in MODULES if not k.endswith("operator-runtime.cjs")]
+    dependencies = ["./catalog-claim.cjs","./catalog-pause-observer.cjs",entry] if entry.endswith("operator-runtime.cjs") else [
+        k for k in MODULES if not k.endswith(("operator-runtime.cjs","pause-observer.cjs"))]
     bodies = ["'use strict';", "const modules = new Map();", "const cache = new Map();"]
     for name in dependencies:
         bodies += [f"modules.set({name!r}, (module, require) => {{", MODULES[name].read_text(), "});"]

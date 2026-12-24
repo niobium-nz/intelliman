@@ -158,7 +158,36 @@ JSON_TYPES=('application/json; charset=utf-8','application/json')
 LINK_STATES={'Linked','Starting','Stopped','ScanQrCode','Failed','Missing','AccountChanged'}
 
 
-def selected_binding(subscription,key,account,alias):
+def pause_stage_receipts(data):
+    allowed='manager-stop-enter credentials-save-enter credentials-save-return credentials-save-fault data-store-close-fault auth-store-close-fault manager-stop-fault manager-stop-return socket-close-timeout'.split()
+    pattern=re.compile(r'IM-CATALOG-PAUSE stage=('+'|'.join(allowed)+r') elapsedMs=(\d{1,10})\b')
+    receipts=[]
+    for line in data.splitlines():
+        try:row=json.loads(line)
+        except (ValueError,TypeError):continue
+        if not isinstance(row,dict):continue
+        msg=row.get('Log',row.get('Message',''))
+        if isinstance(msg,str) and (match:=pattern.search(msg)):
+            receipts.append((match[1],int(match[2])))
+    return receipts
+
+
+def catalog_pause_trace(subscription):
+    # Optional diagnostics never make a successful pause fail. The existing
+    # private TEST operator logs fixed phases only, never a raw provider line.
+    argv=['az','containerapp','logs','show','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','onboarding-waha',
+          '--type','console','--tail','100','--format','json','--only-show-errors']
+    try:result=subprocess.run(argv,capture_output=True,text=True,timeout=20)
+    except (OSError,subprocess.TimeoutExpired):
+        print('TEST catalog pause phase trace unavailable.',flush=True)
+        return
+    receipts=pause_stage_receipts(result.stdout) if result.returncode==0 else []
+    for stage,elapsed in receipts:
+        print(f'TEST catalog provider pause phase: {stage} providerElapsedMs={elapsed}.',flush=True)
+    if not receipts:print('TEST catalog pause phase trace unavailable.',flush=True)
+
+
+def selected_binding(subscription,key,account,alias,trace=False):
     console=proxy.Console(environment='TEST',subscription=subscription,catalog_smoke=True)
     prefix=proxy.BASE+'/api/accounts/'+account
     def call(method,path,body=None):
@@ -210,17 +239,38 @@ def selected_binding(subscription,key,account,alias):
                 require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
                 # Export may have resumed the selected linked session. Pause it through
                 # the existing identity-checked endpoint before stopping the host.
-                for _ in range(24):
+                pause_begin=time.monotonic()
+                pause_deadline=pause_begin+160
+                # A lost HTTP reply can mean the provider is still stopping. Submit
+                # exactly one pause and reconcile only through identity-checked
+                # status reads, including after the runtime's 120 s internal fence.
+                try:
                     pause,media,body=call('POST','/pause',{})
-                    require(pause==200,f'Selected saved TEST pause HTTP {pause}; do not re-pair.')
+                except (OSError,TimeoutError):
+                    pause,media,body=None,None,None
+                print(f'TEST catalog pause HTTP {pause if pause is not None else "NoReceipt"}, requestMs={round((time.monotonic()-pause_begin)*1000)}.',flush=True)
+                state='Unavailable'
+                if pause==200:
                     value=decode(media,body)
                     require(isinstance(value,dict) and value.get('alias')==account and value.get('status') in ('Pausing','Stopped'),
                         'Selected saved TEST pause not confirmed.')
-                    if value['status']=='Stopped':
+                    state=value['status']
+                elif pause not in (503,None):
+                    raise RuntimeError(f'Selected saved TEST pause HTTP {pause}; do not re-pair.')
+                for _ in range(24):
+                    print(f'TEST catalog pause state: {state}, totalMs={round((time.monotonic()-pause_begin)*1000)}.',flush=True)
+                    if state=='Stopped':
                         print('PASS - same selected saved TEST catalog account paused before host shutdown.',flush=True)
                         return selected
+                    require(state in ('Pausing','Linked','Starting','Unavailable'),'Saved TEST account changed during pause readback; no QR or second stop.')
+                    if time.monotonic()>=pause_deadline:break
                     time.sleep(5)
-                raise RuntimeError('Selected saved TEST account did not pause in the bounded window.')
+                    try:
+                        state=read_status()
+                    except (OSError,TimeoutError):
+                        print('TEST selected status transport unavailable during bounded readback.',flush=True)
+                        state='Unavailable'
+                raise RuntimeError('Selected saved TEST account did not pause in the bounded window; no second stop submitted.')
             code=start_code(media,body)
             print(f'TEST selected metadata export HTTP {status}, code {code}.',flush=True)
             require(status==503 and attempt==0,'Saved TEST catalog export not confirmed; no re-pair.')
@@ -230,6 +280,7 @@ def selected_binding(subscription,key,account,alias):
         raise RuntimeError('Saved TEST binding not confirmed; no re-pair.')
     finally:
         console.close()
+        if trace:catalog_pause_trace(subscription)
 
 
 def exec_capture(subscription,container,command,parse,seconds=44):
@@ -573,7 +624,7 @@ def run(root,subscription,account,alias,resume_revision=None,diagnostic=False,re
         attempted=True
         shared.submit(scope,'intelliman-test-catalog-'+run_id,model,values)
         ready(scope,image,'catalog')
-        binding=selected_binding(subscription,operator,account,alias)
+        binding=selected_binding(subscription,operator,account,alias,trace=True)
         print('PASS - Published TEST operator exported the same selected saved TEST binding, with no QR or send.',flush=True)
         stop(scope)
         require(snapshot(scope)==before,'Original TEST apps changed.')
