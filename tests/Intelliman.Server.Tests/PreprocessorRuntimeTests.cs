@@ -235,6 +235,78 @@ public sealed class PreprocessorRuntimeTests
     }
 
     [TestMethod]
+    public async Task RetiredQueueRevisionCannotRewriteOrRepublishSavedOutput()
+    {
+        var config = Configuration();
+        var selected = PreprocessRouteSettings.Read(config, Enum.GetValues<SourceKind>(), true);
+        var old = selected.Edge.Route(Post(SourceKind.FacebookPage, "ai-source"));
+        // Two ordered, immutable fictional media references and existing route binding.
+        var photo = new RelayPost(old.Post.Source, old.Post.ProviderPostId, old.Post.CreatedAt,
+            old.Post.ObservedAt, old.Post.Text,
+            [new MediaReference(new string('a', 64), "image/jpeg"), new MediaReference(new string('b', 64), "image/png")]);
+        var input = selected.Preprocess.Select(selected.Edge.Route(photo))!;
+        var clock = new FixtureClock { Now = DateTimeOffset.UnixEpoch.AddDays(1) };
+        var inputRows = new IntentRows();
+        var outputRows = new IntentRows();
+        var blobs = new Payloads();
+        var provider = new RewriteFixture();
+        int dispatchAttempts = 0;
+        PublicationOutbox Outbox() => new(outputRows, blobs, (_, _) => Task.CompletedTask,
+            (_, _) => { dispatchAttempts++; return Task.FromException(new IOException("Fixture known-before-send failure.")); }, clock);
+        var worker = new PreprocessorWorker(new PreprocessInputProcessor(inputRows, blobs, selected.Preprocess, clock),
+            new PreprocessorSettings(config.GetSection("Preprocessing"), selected), new VersionedRewrite(provider, provider),
+            Outbox(), outputRows, blobs, selected.Edge, NullLogger<PreprocessorWorker>.Instance);
+        var source = new PreprocessSourceOutbox(inputRows, blobs, (_, _) => Task.CompletedTask,
+            (_, _) => Task.CompletedTask, clock, selected.Preprocess);
+        await source.CaptureAsync(input, default);
+        await worker.HandleAsync(input, default);
+        var original = inputRows.Row!;
+        var pending = outputRows.Row!;
+        var saved = (await provider.ReadAsync(input.JobId, default))!;
+        var bytes = await blobs.ReadAsync(pending.Intent.PayloadSha256, pending.Intent.PayloadLength, default);
+        var inputBytes = await blobs.ReadAsync(original.Intent.PayloadSha256, original.Intent.PayloadLength, default);
+        Assert.AreEqual(PublicationIntent.Acknowledged, original.Intent.State);
+        Assert.AreEqual(PublicationIntent.Publishing, pending.Intent.State);
+        Assert.AreEqual(1, provider.Calls);
+        Assert.AreEqual(1, dispatchAttempts);
+        CollectionAssert.AreEqual(photo.Media.Select(m => (m.Sha256, m.ContentType)).ToArray(),
+            saved.Dispatch.Post.Media.Select(m => (m.Sha256, m.ContentType)).ToArray());
+
+        // Reconstruct the worker and outbox over the retained persistent stores,
+        // with the mandatory new routing revision and no Queue selection.
+        var directEdge = new EdgeRoutes("revision-retired", selected.Projection);
+        var directRoutes = new PreprocessRoutes(directEdge, []);
+        var after = new RuntimeRoutes(directEdge, directRoutes, selected.Projection);
+        Assert.IsNull(directRoutes.Select(directEdge.Route(photo)));
+        clock.Now += TimeSpan.FromMinutes(3);
+        var restarted = new PreprocessorWorker(new PreprocessInputProcessor(inputRows, blobs, directRoutes, clock),
+            new PreprocessorSettings(config.GetSection("Preprocessing"), after), new VersionedRewrite(provider, provider),
+            Outbox(), outputRows, blobs, directEdge, NullLogger<PreprocessorWorker>.Instance);
+        // Already acknowledged input never starts a new rewrite, even if a late
+        // duplicate exact old queue envelope arrives. Existing output is immutable.
+        await restarted.HandleAsync(input, default);
+        Assert.AreEqual(original, inputRows.Row);
+        Assert.AreEqual(1, provider.Calls);
+        Assert.AreEqual(1, dispatchAttempts);
+        // Retired route cannot acquire a new next-hop handoff. Retain exact
+        // immutable payload and mark the old intent for operator reconciliation.
+        await Assert.ThrowsAsync<InvalidDataException>(() => Outbox().TryPublishAsync(pending.Intent.Source,
+            pending.Intent.Post, TimeSpan.FromMinutes(2), default, directEdge.Admits));
+        Assert.AreEqual(PublicationIntent.ActionRequired, outputRows.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.RouteChanged, outputRows.Row.Intent.Problem);
+        Assert.AreEqual(pending.Intent.JobId, outputRows.Row.Intent.JobId);
+        Assert.AreEqual(pending.Intent.PayloadSha256, outputRows.Row.Intent.PayloadSha256);
+        Assert.AreEqual(pending.Intent.PayloadLength, outputRows.Row.Intent.PayloadLength);
+        Assert.AreEqual(saved, await provider.ReadAsync(input.JobId, default));
+        CollectionAssert.AreEqual(bytes, await blobs.ReadAsync(pending.Intent.PayloadSha256, pending.Intent.PayloadLength, default));
+        CollectionAssert.AreEqual(inputBytes, await blobs.ReadAsync(original.Intent.PayloadSha256, original.Intent.PayloadLength, default));
+        Assert.AreEqual(1, provider.Calls);
+        Assert.AreEqual(1, dispatchAttempts);
+        await Assert.ThrowsAsync<InvalidDataException>(() => new PreprocessDispatchCustody(directRoutes, inputRows, blobs, provider)
+            .VerifyAsync(saved.Dispatch, default));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task HostedSweepPersistsOnlyCompletedPagesAndStopsDuringCanceledScan(bool cancelScan)
