@@ -1,8 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Azure.Core.Pipeline;
+using Azure.Data.Tables;
+using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Preprocessing;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
 using Intelliman.Core.Preprocessing;
 using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Builder;
@@ -11,10 +16,17 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Niobium;
+using Niobium.Database.StorageTable;
 using Niobium.Messaging.Dapr;
 #if INTELLIMAN_NIOBIUM_AI
 using Microsoft.Extensions.AI;
 using Niobium.AI;
+using Niobium.AI.OpenAI;
+using OpenTelemetry.Instrumentation.Http;
 #endif
 
 namespace Intelliman.Server.Tests;
@@ -109,6 +121,313 @@ public sealed class PreprocessorRuntimeTests
         Assert.AreEqual(HttpStatusCode.Forbidden,blocked.StatusCode);
     }
 
+    [TestMethod]
+    [DataRow("Dispatch:Enabled", "true")]
+    [DataRow("WhatsApp:Runtime:Enabled", "true")]
+    [DataRow("GroupAdministration:Enabled", "true")]
+    [DataRow("Relay:RecoveryControl:Enabled", "true")]
+    [DataRow("Dapr:AppId", "edge-test")]
+    [DataRow("Dapr:PubSubName", "edge-test-bus")]
+    public void HostRejectsMixedRoleAndCrossedComponentsBeforeRegisteringWorkers(string key, string value)
+    {
+        var host = Host();
+        host.Configuration["Intelliman:" + key] = value;
+        var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile()));
+        StringAssert.Contains(error.Message, "isolated TEST-only role");
+        Assert.IsFalse(host.Services.Any(x => x.ServiceType == typeof(PreprocessorWorker)));
+    }
+
+    [TestMethod]
+    public void DisabledPreprocessingIsInertAndNonTestOrNonPreprocessorHostCannotEnableIt()
+    {
+        var disabled = Host();
+        disabled.Configuration["Intelliman:Preprocessing:Enabled"] = "false";
+        Assert.IsFalse(PreprocessorHost.Register(disabled, Profile(DeploymentEnvironment.Prod, HostRole.Dispatcher)));
+        Assert.IsFalse(disabled.Services.Any(x => x.ServiceType == typeof(PreprocessorSubscription)));
+
+        foreach (var profile in new[] { Profile(DeploymentEnvironment.Prod), Profile(DeploymentEnvironment.Local),
+            Profile(role: HostRole.Edge), Profile(role: HostRole.Dispatcher) })
+        {
+            var enabled = Host();
+            var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(enabled, profile));
+            StringAssert.Contains(error.Message, "isolated TEST-only role");
+            Assert.IsFalse(enabled.Services.Any(x => x.ServiceType == typeof(PreprocessorSubscription)));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("http://api.example.invalid/v1")]
+    [DataRow("https://localhost/v1")]
+    [DataRow("https://user@api.example.invalid/v1")]
+    [DataRow("https://api.example.invalid/v1?key=fixture")]
+    [DataRow("https://api.example.invalid/v1#fixture")]
+    public void ProviderBindingRejectsUntrustedEndpointShapes(string endpoint)
+    {
+        var config = Configuration();
+        config["Preprocessing:Endpoint"] = endpoint;
+        var routes = PreprocessRouteSettings.Read(config, Enum.GetValues<SourceKind>(), true);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new PreprocessorSettings(config.GetSection("Preprocessing"), routes));
+        StringAssert.Contains(error.Message, "explicit provider HTTPS endpoint");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DispatchCustodyIsFrozenBeforeBrokerHandoffAndRecoveryNeverRewrites(bool cancelHandoff)
+    {
+        var config = Configuration();
+        var routes = PreprocessRouteSettings.Read(config, Enum.GetValues<SourceKind>(), true);
+        var input = routes.Preprocess.Select(routes.Edge.Route(Post(SourceKind.FacebookPage, "ai-source")))!;
+        var clock = new FixtureClock();
+        var inputRows = new IntentRows();
+        var dispatchRows = new IntentRows();
+        var blobs = new Payloads();
+        var provider = new RewriteFixture();
+        using var cancellation = new CancellationTokenSource();
+        var sent = new List<DispatchPostCommand>();
+        var outbox = new PublicationOutbox(dispatchRows, blobs,
+            (_, _) => throw new AssertFailedException("The text fixture does not contain media."),
+            (cmd, token) =>
+            {
+                sent.Add(cmd);
+                if (sent.Count > 1) return Task.CompletedTask;
+                if (!cancelHandoff) return Task.FromException(new IOException("Synthetic unavailable broker."));
+                cancellation.Cancel();
+                return Task.FromCanceled(token);
+            }, clock);
+        var processor = new PreprocessInputProcessor(inputRows, blobs, routes.Preprocess, clock);
+        var settings = new PreprocessorSettings(config.GetSection("Preprocessing"), routes);
+        var worker = new PreprocessorWorker(processor, settings, new VersionedRewrite(provider, provider),
+            outbox, dispatchRows, blobs, routes.Edge, NullLogger<PreprocessorWorker>.Instance);
+        var inputs = new PreprocessSourceOutbox(inputRows, blobs, (_, _) => Task.CompletedTask,
+            (_, _) => Task.CompletedTask, clock, routes.Preprocess);
+        _ = await inputs.CaptureAsync(input, default);
+
+        if (cancelHandoff)
+            await Assert.ThrowsAsync<TaskCanceledException>(() => worker.HandleAsync(input, cancellation.Token));
+        else
+            await worker.HandleAsync(input, cancellation.Token);
+
+        Assert.AreEqual(cancelHandoff ? PublicationIntent.Publishing : PublicationIntent.Acknowledged,
+            inputRows.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.Publishing, dispatchRows.Row!.Intent.State);
+        Assert.AreEqual(1, provider.Calls);
+        Assert.HasCount(1, sent);
+        Assert.AreEqual("Rewritten 15 NZD.", sent[0].Post.Text);
+        var frozen = dispatchRows.Row.Intent;
+        Assert.AreEqual(input.JobId, frozen.JobId);
+
+        clock.Now += TimeSpan.FromMinutes(3);
+        var recovered = new PreprocessorWorker(new PreprocessInputProcessor(inputRows, blobs, routes.Preprocess, clock),
+            settings, new VersionedRewrite(provider, provider), outbox, dispatchRows, blobs, routes.Edge,
+            NullLogger<PreprocessorWorker>.Instance);
+        Assert.IsTrue(await recovered.ProcessAsync(new(frozen.Source, frozen.Post), null, default));
+        if (!cancelHandoff)
+            Assert.IsTrue(await outbox.TryPublishAsync(frozen.Source, frozen.Post, TimeSpan.FromMinutes(2), default, routes.Edge.Admits));
+
+        Assert.AreEqual(PublicationIntent.Acknowledged, inputRows.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.Acknowledged, dispatchRows.Row!.Intent.State);
+        Assert.AreEqual(frozen.PayloadSha256, dispatchRows.Row.Intent.PayloadSha256);
+        Assert.AreEqual(1, provider.Calls);
+        Assert.HasCount(2, sent);
+        Assert.AreEqual(JsonSerializer.Serialize(sent[0]), JsonSerializer.Serialize(sent[1]));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HostedSweepPersistsOnlyCompletedPagesAndStopsDuringCanceledScan(bool cancelScan)
+    {
+        var config = Configuration();
+        var routes = PreprocessRouteSettings.Read(config, Enum.GetValues<SourceKind>(), true);
+        var clock = new FixtureClock();
+        var inputs = new IntentRows();
+        var outputs = new IntentRows();
+        var blobs = new Payloads();
+        var rewriter = new RewriteFixture();
+        using var transport = new SweepTransport(cancelScan);
+        var repository = new CloudTableRepository<PreprocessInputCursor>(transport,
+            NullLogger<CloudTableRepository<PreprocessInputCursor>>.Instance) { TableName = PreprocessInputRecord.Table };
+        var services = new ServiceCollection();
+        services.AddScoped(_ => new TablePreprocessScan(transport, repository));
+        services.AddScoped(_ => new PreprocessorWorker(new PreprocessInputProcessor(inputs, blobs, routes.Preprocess, clock),
+            new PreprocessorSettings(config.GetSection("Preprocessing"), routes), new VersionedRewrite(rewriter, rewriter),
+            new PublicationOutbox(outputs, blobs, (_, _) => Task.CompletedTask,
+                (_, _) => throw new AssertFailedException("An empty sweep cannot dispatch."), clock),
+            outputs, blobs, routes.Edge, NullLogger<PreprocessorWorker>.Instance));
+        await using var provider = services.BuildServiceProvider();
+        using var worker = new PreprocessRecoveryHostedService(provider.GetRequiredService<IServiceScopeFactory>(), clock,
+            NullLogger<PreprocessRecoveryHostedService>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        await worker.StartAsync(timeout.Token);
+        try
+        {
+            try { await (cancelScan ? transport.ScanStarted.Task : transport.CursorSaved.Task).WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                Assert.Fail("Synthetic sweep did not reach the expected stage: " + string.Join(", ", transport.Requests));
+            }
+        }
+        finally { await worker.StopAsync(timeout.Token); }
+
+        Assert.IsTrue(worker.ExecuteTask!.IsCompletedSuccessfully);
+        Assert.AreEqual(1, transport.Pages);
+        Assert.AreEqual(cancelScan ? 0 : 1, transport.CursorWrites);
+        Assert.AreEqual(cancelScan, transport.ScanCanceled);
+        if (!cancelScan)
+        {
+            Assert.IsNotNull(transport.Continuation);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(transport.Continuation));
+        }
+        Assert.AreEqual(0, rewriter.Calls);
+    }
+
+    private sealed class SweepTransport(bool blockScan) : HttpMessageHandler, IAzureTableClientFactory
+    {
+        internal readonly TaskCompletionSource ScanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource CursorSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Requests = new();
+        internal int Pages, CursorWrites;
+        internal bool ScanCanceled;
+        internal string? Continuation;
+
+        public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
+            string? partition = null, CancellationToken cancellationToken = default)
+        {
+            Assert.AreEqual(PreprocessInputRecord.Table, table);
+            return Task.FromResult(new TableServiceClient(new Uri("https://preprocess-fixture.table.invalid"),
+                new TableSharedKeyCredential("fixture", Convert.ToBase64String(new byte[32])),
+                new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)),
+                    Retry = { MaxRetries = 0 } }));
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual("preprocess-fixture.table.invalid", request.RequestUri!.Host);
+            var path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
+            Requests.Enqueue(request.Method + " " + path);
+            if (path.Contains("(PartitionKey=", StringComparison.Ordinal))
+            {
+                Assert.AreEqual(HttpMethod.Get, request.Method);
+                var absent = new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("""{"odata.error":{"code":"ResourceNotFound","message":{"value":"synthetic"}}}""",
+                        null, "application/json")
+                };
+                absent.Headers.TryAddWithoutValidation("x-ms-error-code", "ResourceNotFound");
+                return absent;
+            }
+
+            Assert.IsTrue(path == "/" + PreprocessInputRecord.Table || path == "/" + PreprocessInputRecord.Table + "()", path);
+            if (request.Method == HttpMethod.Get)
+            {
+                Pages++;
+                ScanStarted.TrySetResult();
+                if (blockScan)
+                {
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        ScanCanceled = true;
+                        throw;
+                    }
+                }
+                var page = new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StringContent("""{"value":[]}""", null, "application/json") };
+                page.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey", "fixture-page");
+                page.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey", "fixture-row");
+                return page;
+            }
+
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Assert.AreEqual(PreprocessInputCursor.Partition, body.RootElement.GetProperty("PartitionKey").GetString());
+            Assert.AreEqual(PreprocessInputCursor.Row, body.RootElement.GetProperty("RowKey").GetString());
+            Continuation = body.RootElement.GetProperty("Continuation").GetString();
+            CursorWrites++;
+            CursorSaved.TrySetResult();
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+
+    private static HostProfile Profile(DeploymentEnvironment environment = DeploymentEnvironment.Test,
+        HostRole role = HostRole.Preprocessor) => HostProfile.Create(new() { Environment = environment, Role = role });
+
+    private static WebApplicationBuilder Host()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(Configuration().AsEnumerable()
+            .ToDictionary(x => "Intelliman:" + x.Key, x => x.Value));
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Intelliman:Preprocessing:Enabled"] = "true",
+            ["Intelliman:Dapr:AppId"] = PreprocessRegistration.AppId,
+            ["Intelliman:Dapr:PubSubName"] = PreprocessRegistration.Component,
+            ["Intelliman:Storage:Media"] = "https://fixture.blob.core.windows.net",
+            ["Intelliman:Storage:ApplicationState"] = "https://fixture.table.core.windows.net",
+            ["OPENAI_API_KEY"] = null
+        });
+        return builder;
+    }
+
+    private sealed class FixtureClock : TimeProvider
+    {
+        internal DateTimeOffset Now = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class IntentRows : IPreprocessInputStore, IPublicationIntentStore
+    {
+        internal StoredPublicationIntent? Row;
+        public Task<StoredPublicationIntent?> ReadAsync(string source, string post, CancellationToken token)
+            => Task.FromResult(Row?.Intent.Source == source && Row.Intent.Post == post ? Row : null);
+        public Task<bool> TryCreateAsync(PublicationIntent intent, CancellationToken token)
+        {
+            if (Row is not null) return Task.FromResult(false);
+            Row = new(intent, "fixture-1");
+            return Task.FromResult(true);
+        }
+        public Task<bool> TryReplaceAsync(string expectedETag, PublicationIntent replacement, CancellationToken token)
+        {
+            if (Row?.ETag != expectedETag) return Task.FromResult(false);
+            Row = new(replacement, "fixture-" + replacement.Version);
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed class Payloads : IPublicationPayloadStore
+    {
+        private readonly Dictionary<string, byte[]> values = [];
+        public Task PutAsync(string hash, ReadOnlyMemory<byte> bytes, CancellationToken token)
+        {
+            values.TryAdd(hash, bytes.ToArray());
+            return Task.CompletedTask;
+        }
+        public Task<byte[]> ReadAsync(string hash, int maximumBytes, CancellationToken token)
+            => Task.FromResult(values[hash].ToArray());
+    }
+
+    private sealed class RewriteFixture : IStructuredPostRewriter, IRewriteResults
+    {
+        internal int Calls;
+        private SavedRewrite? result;
+        public Task<SavedRewrite?> ReadAsync(string job, CancellationToken token) => Task.FromResult(result);
+        public Task<bool> TryCreateAsync(string job, SavedRewrite saved, CancellationToken token)
+        {
+            if (result is not null) return Task.FromResult(false);
+            result = saved;
+            return Task.FromResult(true);
+        }
+        public Task<RewriteText?> RewriteAsync(RelayPost original, RewriteProfile profile, CancellationToken token)
+        {
+            Calls++;
+            return Task.FromResult<RewriteText?>(new("Rewritten 15 NZD."));
+        }
+    }
+
     private sealed class QueueHandler : IDaprQueueHandler<PreprocessPostCommand>
     {
         public int Calls { get; private set; }
@@ -118,6 +437,41 @@ public sealed class PreprocessorRuntimeTests
     }
 
 #if INTELLIMAN_NIOBIUM_AI
+    [TestMethod]
+    public void HostRequiresAnExplicitCredentialAndDisablesContentAndNonTextCapabilities()
+    {
+        var host = Host();
+        var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile()));
+        StringAssert.Contains(error.Message, "provider credential is unavailable");
+        Assert.IsFalse(host.Services.Any(x => x.ServiceType == typeof(PreprocessorWorker)));
+        host.Configuration["OPENAI_API_KEY"] = "fixture-only-not-a-real-credential";
+        host.Services.Configure<HttpClientTraceInstrumentationOptions>(options =>
+            options.FilterHttpRequestMessage = request => request.Method == HttpMethod.Get);
+        Assert.IsTrue(PreprocessorHost.Register(host, Profile()));
+        Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IHostedService) &&
+            x.ImplementationType == typeof(PreprocessRecoveryHostedService)));
+        Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IDaprQueueHandler<PreprocessPostCommand>) &&
+            x.Lifetime == ServiceLifetime.Scoped));
+        using var services = host.Services.BuildServiceProvider();
+        var options = services.GetRequiredService<IOptions<OpenAIOptions>>().Value;
+        Assert.AreEqual("https://api.example.invalid/v1", options.ResponseEndpoint);
+        Assert.AreEqual("fixture-only-not-a-real-credential", options.ResponseEndpointKey);
+        Assert.AreEqual("", options.ImageEndpoint);
+        Assert.AreEqual("", options.ImageEndpointKey);
+        Assert.AreEqual("", options.VideoEndpoint);
+        Assert.AreEqual("", options.VideoEndpointKey);
+        Assert.IsFalse(options.EnableSensitiveDataTelemetry);
+        Assert.AreEqual(0, options.MaxRetries);
+        Assert.IsEmpty(options.RetryKeywords);
+        var filter = services.GetRequiredService<IOptions<HttpClientTraceInstrumentationOptions>>().Value.FilterHttpRequestMessage!;
+        using var provider = new HttpRequestMessage(HttpMethod.Get, "https://api.example.invalid/v1");
+        using var permitted = new HttpRequestMessage(HttpMethod.Get, "https://another.example.invalid/health");
+        using var previouslyDenied = new HttpRequestMessage(HttpMethod.Post, "https://another.example.invalid/health");
+        Assert.IsFalse(filter(provider));
+        Assert.IsTrue(filter(permitted));
+        Assert.IsFalse(filter(previouslyDenied));
+    }
+
     [TestMethod]
     public async Task SharedNiobiumTypedClientReceivesOnlyTextAndNoMediaOrDestinations()
     {

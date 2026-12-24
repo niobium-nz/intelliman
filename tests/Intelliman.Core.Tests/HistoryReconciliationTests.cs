@@ -133,6 +133,51 @@ public sealed class HistoryReconciliationTests
     }
 
     [TestMethod]
+    public async Task StalledProviderAfterCapturedPrefixLeavesTimeBudgetGapInsteadOfVerifiedCoverage()
+    {
+        Fixture fixture = new();
+        var bounded = new HistoryWindow(Start, Start, End, 3, 20, TimeSpan.FromSeconds(1));
+        async IAsyncEnumerable<HistoryPage> Stalled(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+        {
+            yield return new HistoryPage(Source, [fixture.Entry("prefix", Start)], true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new AssertFailedException("Provider should be canceled by the bounded scan.");
+        }
+        var coverage = await new HistoryReconciler(new FixedClock(), fixture.Known).ReconcileAsync(Source, bounded,
+            Stalled(), default);
+        Assert.AreEqual(1, coverage.Captured);
+        Assert.AreEqual(1, coverage.Pages);
+        Assert.HasCount(1, fixture.Stored);
+        Assert.IsFalse(coverage.VerifiedRetainedWindow);
+        Assert.IsTrue(((HistoryGap)coverage.GapFlags).HasFlag(HistoryGap.TimeBudget));
+        Assert.IsTrue(((HistoryGap)coverage.GapFlags).HasFlag(HistoryGap.ProviderCoverageUnknown));
+        Assert.AreEqual(Start, SourceHistoryWatermark.Start(Source, Start).Advance(coverage).CoveredThroughUtc);
+    }
+
+    [TestMethod]
+    public async Task OperatorCancellationOfStalledScanDoesNotManufactureTerminalCoverage()
+    {
+        Fixture fixture = new();
+        using CancellationTokenSource stop = new();
+        TaskCompletionSource stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<HistoryPage> Stalled(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+        {
+            yield return new HistoryPage(Source, [fixture.Entry("prefix", Start)], true);
+            stalled.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new AssertFailedException("Canceled reader must exit.");
+        }
+        Task<SourceHistoryCoverage> receipt = new HistoryReconciler(new FixedClock(), fixture.Known)
+            .ReconcileAsync(Source, Window, Stalled(), stop.Token);
+        await stalled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        stop.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => { _ = await receipt; });
+        Assert.HasCount(1, fixture.Stored);
+    }
+
+    [TestMethod]
     public void CannotAdvanceAcrossAnUnscannedIntervalOrBeforeConfiguredStart()
     {
         var watermark = SourceHistoryWatermark.Start(Source, Start);
