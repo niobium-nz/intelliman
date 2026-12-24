@@ -16,6 +16,26 @@ Only the already opt-in isolated TEST durable Dispatcher registration reads:
 - `Intelliman:Relay:DurableDispatch:MaximumRetryBackoffSeconds` (initial–300, default 300).
 
 Invalid settings fail registration; no existing live settings are changed.
+The supported private TEST deployment projection accepts these optional flags on
+`reliability_test_models.py parameters` (with `--mode worker`), or the analogous
+`preprocessor_test_models.py`, `gated_dispatch_test_models.py` and
+`session_notice_test_models.py` `parameters` command (with `--enable-worker`):
+
+```sh
+--target-max-attempts 3 --target-initial-backoff-seconds 30 --target-max-backoff-seconds 300
+```
+
+Omission gives the same defaults. A subset can be supplied; missing values
+use the defaults, and maximum delay must be at least initial delay. The
+common offline projection refuses custom values for standby, invalid ranges
+or inverted delays before writing output. Its typed ARM parameters enforce
+individual ranges and the common consuming guard refuses an inverted pair.
+Only the consuming durable Dispatcher receives the three environment entries;
+standby emits none, and the ordinary smoke, Edge, Preprocessor, route snapshot,
+credentials and supervisor remain unchanged. No separate variables or secrets
+need to be maintained. Continue existing private model verification and explicit
+TEST activation requirements in [the reliability projection runbook](test-reliability-sender-projection.md).
+
 Delay doubles per ordinary failed operation attempt, capped by the frozen
 maximum. The selected immutable policy is stored in a new target row, not
 in a second store or current configuration lookup. Distinct target rows are

@@ -81,17 +81,17 @@ def materialize(output, preprocessing=False):
 
 
 def parameters(binding, edge, digest, keys, enable_worker=False, operator=None,
-               profiles=None, provider_key=None, target_history=False):
+               profiles=None, provider_key=None, target_history=False, target_retry=None):
     CHECK(type(enable_worker) is bool and type(target_history) is bool, 'explicit worker mode')
     CHECK(not target_history or enable_worker, 'target history belongs to consuming TEST Dispatcher only')
     canonical_actor = actor(operator) if operator is not None else None
     CHECK(not enable_worker or canonical_actor is not None, 'gated worker requires verified actor metadata')
     if profiles is None:
         CHECK(provider_key is None, 'no provider key in Direct mode')
-        sender = direct.parameters(binding, edge, digest, keys, 'worker' if enable_worker else 'standby')
+        sender = direct.parameters(binding, edge, digest, keys, 'worker' if enable_worker else 'standby', target_retry)
         preprocessor = None
     else:
-        sender, preprocessor = mixed.parameters(binding, edge, profiles, digest, keys, enable_worker, provider_key)
+        sender, preprocessor = mixed.parameters(binding, edge, profiles, digest, keys, enable_worker, provider_key, target_retry)
     sender['parameters']['recoveryActor'] = {'value': canonical_actor if enable_worker else {}}
     sender['parameters']['targetHistoryEnabled'] = {'value': target_history}
     return sender, preprocessor
@@ -161,6 +161,7 @@ def main():
     params.add_argument('--operator-metadata',type=Path); params.add_argument('--private-profiles',type=Path)
     params.add_argument('--provider-key-file',type=Path); params.add_argument('--enable-worker',action='store_true')
     params.add_argument('--target-history',action='store_true')
+    direct.add_retry_arguments(params)
     params.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     try:
@@ -172,7 +173,7 @@ def main():
             if key is not None: CHECK(isinstance(key,dict) and set(key)=={'providerKey'},'separate provider key')
             sender,pre=parameters(read(args.binding),read(args.edge_settings),args.digest,read(args.keys),
                                   args.enable_worker,read(args.operator_metadata),read(args.private_profiles),
-                                  key['providerKey'] if key is not None else None,args.target_history)
+                                  key['providerKey'] if key is not None else None,args.target_history,direct.retry_arguments(args))
             args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
             catalog.create(args.output/'dispatcher.parameters.json',sender)
             if pre is not None: catalog.create(args.output/'preprocessor.parameters.json',pre)

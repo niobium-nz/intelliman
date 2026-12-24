@@ -55,6 +55,23 @@ class ReliabilityTestModels(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.params(mode='operator')
 
+    def test_bounded_retry_inputs_default_unchanged_and_no_standby_override(self):
+        names = [x[0] for x in reliability.TARGET_RETRY]
+        default = self.params(mode='worker')['parameters']
+        self.assertFalse(set(names) & default.keys())
+        output = reliability.parameters(self.binding, self.edge, 'e'*64, self.keys, 'worker', (2,9,18))['parameters']
+        self.assertEqual([output.pop(name)['value'] for name in names], [2,9,18])
+        self.assertEqual(output, default)
+        for values in ((1,1,1),(10,300,300),(None,1,None)):
+            result = reliability.retry_parameters(values, True)
+            self.assertEqual(list(result), names)
+        for values in ((0,1,1),(11,1,1),(1,0,1),(1,1,301),(1,20,19),(1,None,29),
+                       (True,1,1),(1,1,1.0),('2',1,1),(1,2),(None,None,0)):
+            with self.subTest(values=values),self.assertRaises(ValueError):
+                reliability.retry_parameters(values, True)
+        with self.assertRaises(ValueError):
+            reliability.parameters(self.binding,self.edge,'e'*64,self.keys,'standby',(2,9,18))
+
     def test_legacy_revision_and_scalar_explicit_destination_are_not_rewritten(self):
         edge = deepcopy(self.edge)
         root = edge['Intelliman']

@@ -65,6 +65,10 @@ The digest argument is the 64-hex digest of the independently verified immutable
 TEST Server release. The default is standby. No release digest, key, account,
 group, source or revision is guessed. The output is created once with mode 0600;
 neither command contacts Azure, WAHA, Service Bus or a real provider.
+For an explicitly consuming `--mode worker` projection, optional bounded target
+retry flags are documented in [the target retry policy](target-retry-policy.md).
+All other standard TEST Dispatcher worker projections use the same options;
+no retry values are emitted for standby or other roles.
 
 ## Before a later explicit TEST worker trial
 
