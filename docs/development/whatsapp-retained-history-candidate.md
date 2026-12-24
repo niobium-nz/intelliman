@@ -40,7 +40,7 @@ and a deliberate UTC `WatchStartUtc`; protected
 `Watchers:WhatsApp:Runtime:AccountFingerprint` must come from the existing
 owner-selected reader identity projection, not an invented identity. Other
 accounts/sources are not read. Legacy/default host has no history registration.
-This creates a callable DI service only, no auto-scan, public HTTP path,
+This enables a callable DI service and explicit private container command, no auto-scan, public HTTP path,
 scheduled replay, session start, or extra provider call. The caller must
 explicitly supply the configured source and a fixed half-open watch interval.
 Limits: at most 24-hour requested interval, 8 pages / 200 raw offset, 25 per
@@ -106,3 +106,50 @@ history coverage when either selected history path enabled and checks
 durable TEST reader; ReaderCapture.cs adds explicit registration after
 existing reader. Preserve current parent composition/receipt package graph.
 Do not copy scratch restored locks, binaries or generated artifacts.
+
+
+## Explicit TEST operator command (source candidate)
+
+Inside the existing opted-in reader container only, use the same private
+container exec authority as the Page history command:
+
+`dotnet Intelliman.Server.dll --recover-whatsapp-history TEST <source-alias> <from-UTC> <through-UTC> <max-pages> <max-items> <seconds>`
+
+Dates have exact form YYYY-MM-DDTHH:MM:SSZ. Example bounds are 1 page,
+25 items, 60 seconds. The command never starts the web host, listener or
+WAHA, and obtains the existing selected account and source from DI rather
+than taking these as arbitrary command arguments. The runtime must already
+be Working on the exact saved identity; no command-side start is performed.
+A local exclusive lock prevents concurrently executing these private
+commands, distinct from normal live capture; ordinary outbox conditional
+custody deduplicates live and retained event IDs. Output is an aggregate
+receipt, never source group/account/message/body. Exit 4 denotes persisted
+but unresolved coverage, 2 preflight rejection, 3 incomplete/unknown
+outcome, 0 reserved for actually verified full coverage. There is no such
+proof with this provider. The existing supervisor/guard's ordinary history
+GET restriction remains; this command needs a separately verified
+role-local read-only transport admission before an actual scan.
+Do not enable it in the deployed release.
+
+The standalone Node `target-history-claim-fixture.cjs` adds only an
+independent source candidate for a single exact outbound query. It is not
+an HTTP endpoint or part of any released guard/worker. It requires a trusted
+current immutable durable claim reader and selected mount proof injected by
+its caller, rejects changed ETag or linked account, fixed inclusive seconds,
+single exact fromMe=true bounded offset-zero query with no media, denies
+other methods and destinations, and strips all body/attachment fields.
+Its identity projection currently omits participant-specific identity rows
+unless no participant exists; those cannot yield exact verification. This
+is not a substitute for the C# transport's identity/status handshake.
+The existing sender supervisor does not own the authoritative Target
+Delivery Table/claim nor have a trusted handoff for a currently reserved
+history claim. Do not wire this fixture to caller-supplied request/header JSON
+or expand the existing guard allowlist. Actual integration requires an
+independently verified private claim bridge, selected binding proof and the
+existing runtime account checks; remain disabled until then.
+
+Private combined server build: zero warnings/errors, six filtered real
+composition/storage/claim tests passed, including invocation through the
+private command's RunAsync with an held lock rejection and durable retained
+text outcome (exit 4); no live calls. Three standalone Node claim fixture
+tests passed. These are offline fictional fixtures.

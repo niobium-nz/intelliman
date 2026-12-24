@@ -10,6 +10,28 @@ using Intelliman.Server.Administration;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
+#if INTELLIMAN_WAHA_HISTORY
+bool whatsappHistoryRequested = args.Any(arg => arg.StartsWith(WhatsAppHistoryCommand.Command, StringComparison.OrdinalIgnoreCase));
+WhatsAppHistoryCommand? whatsappHistoryCommand = null;
+if (whatsappHistoryRequested)
+{
+    whatsappHistoryCommand = WhatsAppHistoryCommand.Parse(args);
+    if (whatsappHistoryCommand is null)
+    {
+        await Console.Out.WriteLineAsync(WhatsAppHistoryCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+}
+#else
+if (args.Any(arg => arg.StartsWith("--recover-whatsapp-history", StringComparison.OrdinalIgnoreCase)))
+{
+    await Console.Out.WriteLineAsync("WhatsApp history is unavailable in this build.");
+    Environment.ExitCode = 2;
+    return;
+}
+#endif
+
 // Private commands run inside existing containers without starting another host or workers.
 if (args.Any(arg => arg.StartsWith("--edge-identity", StringComparison.OrdinalIgnoreCase)))
 {
@@ -37,7 +59,11 @@ if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or Onboarding
     return;
 }
 
+#if INTELLIMAN_WAHA_HISTORY
+WebApplicationBuilder builder = WebApplication.CreateBuilder(whatsappHistoryRequested ? [] : args);
+#else
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+#endif
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.
 builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
@@ -81,6 +107,14 @@ static HostProfile ReadProfile(IConfiguration configuration)
 }
 
 HostProfile profile = ReadProfile(builder.Configuration);
+#if INTELLIMAN_WAHA_HISTORY
+if (whatsappHistoryRequested && !WhatsAppHistoryCommand.IsAdmissible(profile, builder.Configuration))
+{
+    await Console.Out.WriteLineAsync("WhatsApp history recovery requires the opted-in TEST Edge reader.");
+    Environment.ExitCode = 2;
+    return;
+}
+#endif
 builder.Services.AddSingleton(profile);
 bool admin = GroupAdminEndpoint.Register(builder,profile);
 bool preprocessor = !admin && PreprocessorHost.Register(builder,profile);
@@ -99,6 +133,17 @@ if (!admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
 
 WebApplication app = builder.Build();
 
+#if INTELLIMAN_WAHA_HISTORY
+if (whatsappHistoryCommand != null)
+{
+    await using (app)
+    {
+        Environment.ExitCode = await whatsappHistoryCommand.RunAsync(app.Services, Console.Out,
+            "/tmp/intelliman-whatsapp-history.lock", CancellationToken.None);
+    }
+    return;
+}
+#endif
 app.MapContainerHealthEndpoints();
 
 if(admin)

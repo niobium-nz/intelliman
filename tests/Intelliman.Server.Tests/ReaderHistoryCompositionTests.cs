@@ -62,12 +62,21 @@ public sealed partial class ReaderCaptureTests
         using var evt=Event(timestamp:(int)at.ToUnixTimeSeconds());
         Assert.AreEqual(HttpStatusCode.NoContent,(await client.SendAsync(evt)).StatusCode);
         Assert.HasCount(1,sink.Messages);
-        await using var scope=app.Services.CreateAsyncScope();
+        var command=new Intelliman.Server.Direct.WhatsAppHistoryCommand("group",start,durable.Clock.Now,1,25,60);
+        string lease=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        using var output=new StringWriter();
+        try
+        {
+            using (var held=File.Open(lease,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+                Assert.AreEqual(2,await command.RunAsync(app.Services,output,lease,default));
+            Assert.AreEqual(0,retained.Calls);
+            Assert.AreEqual(4,await command.RunAsync(app.Services,output,lease,default));
+        }
+        finally {File.Delete(lease);}
+        Assert.AreEqual(1,retained.Calls);Assert.AreEqual(1,coverage.Attempt!.AlreadyKnown);Assert.AreEqual(1,coverage.Attempt.Captured);
+        Assert.AreEqual(1,coverage.Attempt.UnresolvedItems);
+        Assert.DoesNotContain("fiction recovered",output.ToString());
         var source=new SourceIdentity(SourceKind.WhatsApp,"group");
-        var receipt=await scope.ServiceProvider.GetRequiredService<WhatsAppHistoryRecovery>().RecoverAsync(source,
-            new HistoryWindow(start,start,durable.Clock.Now,1,25,TimeSpan.FromMinutes(1)),default);
-        Assert.AreEqual(1,retained.Calls);Assert.AreEqual(1,receipt.Attempt.AlreadyKnown);Assert.AreEqual(1,receipt.Attempt.Captured);
-        Assert.AreEqual(1,receipt.Attempt.UnresolvedItems);Assert.IsFalse(receipt.WatermarkAdvanced);
         Assert.HasCount(1,sink.Messages); // history creates durable original, no immediate queue send.
         var key=SourceObservation.Identity(source,"retained-new");
         Assert.AreEqual(PublicationIntent.Ready,durable.Rows[key].Intent.State);
