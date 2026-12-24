@@ -25,11 +25,11 @@ class NoticeProjectionTests(unittest.TestCase):
             wa['Sources']['inbox']['AccountAlias']='reader-one'
             wa['Runtime']={'AccountAlias':'reader-one','AccountFingerprint':'f'*64}
 
-    def params(self,fixture=None,edge=None,enabled=True,config=CONFIG,actor=gate_tests.ACTOR):
+    def params(self,fixture=None,edge=None,enabled=True,config=CONFIG,actor=gate_tests.ACTOR,target_history=False):
         fixture=fixture or self.d
         profile=fixture.profile if fixture is self.m else None
         return notice.parameters(fixture.binding,fixture.edge if edge is None else edge,'e'*64,fixture.keys,
-                                 enabled,actor,profile,'fictional-ai-key' if profile else None,config)
+                                 enabled,actor,profile,'fictional-ai-key' if profile else None,config,target_history)
 
     def test_default_unchanged_and_no_credentials(self):
         for f in (self.d,self.m):
@@ -41,6 +41,16 @@ class NoticeProjectionTests(unittest.TestCase):
                 if pre:self.assertNotIn('noticeProjection',pre['parameters'])
         with self.assertRaises(ValueError):self.params(enabled=False)
         with self.assertRaises(ValueError):self.params(actor=None)
+
+    def test_same_target_history_switch_with_or_without_notices(self):
+        for f in (self.d,self.m):
+            for config in (None,CONFIG):
+                off,pre_off,edge_off=self.params(f,config=config)
+                on,pre_on,edge_on=self.params(f,config=config,target_history=True)
+                self.assertEqual(off['parameters'].pop('targetHistoryEnabled'),{'value':False})
+                self.assertEqual(on['parameters'].pop('targetHistoryEnabled'),{'value':True})
+                self.assertEqual(off,on);self.assertEqual(pre_off,pre_on);self.assertEqual(edge_off,edge_on)
+        with self.assertRaises(ValueError):self.params(enabled=False,config=None,target_history=True)
 
     def test_notice_sender_only_mail_and_identity_from_same_gate(self):
         for f in (self.d,self.m):
@@ -136,8 +146,9 @@ class NoticeProjectionTests(unittest.TestCase):
             proc=subprocess.run([sys.executable,'-B',str(Path(notice.__file__).resolve()),'parameters',
                 str(root/'binding'),str(root/'edge'),'--digest','e'*64,'--keys',str(root/'keys'),
                 '--operator-metadata',str(root/'actor'),'--private-notice',str(root/'notice'),
-                '--enable-worker','--output',str(root/'out')],capture_output=True,text=True)
+                '--enable-worker','--target-history','--output',str(root/'out')],capture_output=True,text=True)
             self.assertEqual(proc.returncode,0,proc.stderr)
+            self.assertTrue(json.loads((root/'out/dispatcher.parameters.json').read_bytes())['parameters']['targetHistoryEnabled']['value'])
             self.assertEqual((root/'out').stat().st_mode&0o777,0o700)
             for p in (root/'out').iterdir(): self.assertEqual(p.stat().st_mode&0o777,0o600)
             for v in (CONFIG['from'],CONFIG['to'],CONFIG['resendApiKey']):

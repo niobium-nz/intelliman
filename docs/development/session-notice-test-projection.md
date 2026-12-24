@@ -82,3 +82,8 @@ and exact derived logical reader scope were added; all gated worker,
 route, private role, Dapr/publisher, identity, mount, queue/cron and zero
 standby settings are unchanged. Add these optional compile comparisons
 and tests to the existing source CI when integrating.
+
+
+### Current source-only target history projection
+
+The single optional `--target-history` input in the gated TEST Dispatcher generator (including mixed and notice variants) now generates both C# and named-supervisor switches from the one consuming mode; no manual dual maintenance or Edge/provider/PROD change. See [the exact tested projection](target-history-test-projection.md). The earlier source-only no-template state above is superseded only for this explicit generated TEST option; actual matching published image and controlled acceptance are still required.

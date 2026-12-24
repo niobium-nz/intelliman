@@ -29,6 +29,7 @@ class GatedDispatcherTests(unittest.TestCase):
                                         operator=ACTOR,profiles=profile)
             self.assertEqual(sender['parameters']['mode']['value'],'standby')
             self.assertEqual(sender['parameters']['recoveryActor'],{'value':{}})
+            self.assertEqual(sender['parameters']['targetHistoryEnabled'],{'value':False})
             self.assertNotIn(ACTOR['tenantId'],json.dumps(sender))
             self.assertNotIn(ACTOR['subjectId'],json.dumps(sender))
             if pre is not None:
@@ -48,9 +49,22 @@ class GatedDispatcherTests(unittest.TestCase):
                 base=direct.parameters(fixture.binding,fixture.edge,'e'*64,fixture.keys,'worker')
                 self.assertIsNone(p)
             self.assertEqual(s['parameters'].pop('recoveryActor'),{'value':ACTOR})
+            self.assertEqual(s['parameters'].pop('targetHistoryEnabled'),{'value':False})
             self.assertEqual(s,base)
             self.assertEqual(s['parameters']['operatorKey']['value'],fixture.keys['operatorKey'])
             self.assertNotIn('fictional-provider-key',json.dumps(s))
+
+    def test_one_target_history_switch_is_mode_gated_and_dispatcher_only(self):
+        for f,profile in ((self.d,None),(self.m,self.m.profile)):
+            key='fictional-provider-key' if profile else None
+            off,p0=gated.parameters(f.binding,f.edge,'e'*64,f.keys,True,ACTOR,profile,key)
+            on,p1=gated.parameters(f.binding,f.edge,'e'*64,f.keys,True,ACTOR,profile,key,True)
+            self.assertEqual(on['parameters'].pop('targetHistoryEnabled'),{'value':True})
+            self.assertEqual(off['parameters'].pop('targetHistoryEnabled'),{'value':False})
+            self.assertEqual(on,off);self.assertEqual(p0,p1)
+            for enabled,history in ((False,True),(True,'true'),(True,1)):
+                with self.assertRaises(ValueError):
+                    gated.parameters(f.binding,f.edge,'e'*64,f.keys,enabled,ACTOR,profile,key,history)
 
     def test_reject_missing_wrong_or_malformed_actor_for_worker(self):
         bad=(None,{},{'environment':'PROD',**{k:v for k,v in ACTOR.items() if k!='environment'}},
@@ -78,6 +92,12 @@ class GatedDispatcherTests(unittest.TestCase):
             output=gated.gate_model(base)
             self.assertIn("param recoveryActor object = {}",output)
             self.assertIn("var recoveryControlEnv = consuming ? [",output)
+            self.assertIn("param targetHistoryEnabled bool = false",output)
+            self.assertIn("var targetHistoryActive = consuming && targetHistoryEnabled",output)
+            self.assertEqual(output.count("value: string(targetHistoryActive)"),2)
+            self.assertIn("Intelliman__Relay__HistoryRecovery__TargetEnabled",output)
+            self.assertIn("INTELLIMAN_TARGET_HISTORY_ENABLED",output)
+            self.assertNotIn("TargetHistoryEnabled",base)
             self.assertIn("...recoveryControlEnv",output)
             self.assertIn("mode: consuming ? 'consume' : 'standby'",output)
             self.assertIn("recoveryEnabled: consuming",output)
@@ -99,7 +119,9 @@ class GatedDispatcherTests(unittest.TestCase):
                     '--output',str(root/output),*flags],capture_output=True,text=True)
             refused=invoke('bad','--enable-worker')
             self.assertEqual(refused.returncode,2);self.assertFalse((root/'bad').exists())
-            saved=invoke('ok','--enable-worker','--operator-metadata',str(root/'actor'))
+            history_closed=invoke('history-closed','--target-history','--operator-metadata',str(root/'actor'))
+            self.assertEqual(history_closed.returncode,2);self.assertFalse((root/'history-closed').exists())
+            saved=invoke('ok','--enable-worker','--target-history','--operator-metadata',str(root/'actor'))
             self.assertEqual(saved.returncode,0)
             self.assertNotIn(ACTOR['tenantId'],saved.stdout+saved.stderr)
             self.assertNotIn(ACTOR['subjectId'],saved.stdout+saved.stderr)
@@ -107,6 +129,7 @@ class GatedDispatcherTests(unittest.TestCase):
             path=root/'ok/dispatcher.parameters.json'
             self.assertEqual(path.stat().st_mode & 0o777,0o600)
             self.assertEqual(json.loads(path.read_bytes())['parameters']['recoveryActor']['value'],ACTOR)
+            self.assertTrue(json.loads(path.read_bytes())['parameters']['targetHistoryEnabled']['value'])
 
 
 if __name__=='__main__': unittest.main()

@@ -210,3 +210,8 @@ check/test and this document. No unrelated current main changes or
 generated artifacts. Parent combined branch may independently have Page
 history CLI changes; preserve both Program handlers. Do not alter pending
 shared package PR #23 or publish any new package from this draft.
+
+
+### Current source-only target history projection
+
+The single optional `--target-history` input in the gated TEST Dispatcher generator (including mixed and notice variants) now generates both C# and named-supervisor switches from the one consuming mode; no manual dual maintenance or Edge/provider/PROD change. See [the exact tested projection](target-history-test-projection.md). The earlier source-only no-template state above is superseded only for this explicit generated TEST option; actual matching published image and controlled acceptance are still required.

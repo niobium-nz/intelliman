@@ -35,10 +35,14 @@ internal static class InvitationWorkerRegistration
         throw new InvalidOperationException("Invitation requires the reviewed private source build.");
 #else
         var services=builder.Services;
-        // No inferred consent or dummy default. A real independently verified
-        // consent reader must be supplied before this host can be enabled.
-        if(!services.Any(d=>d.ServiceType==typeof(IInvitationConsentReader)))
-            throw new InvalidOperationException("An independently verified invitation consent reader must be configured.");
+        // An explicit custom reader remains supported. No inferred consent,
+        // dummy default, competing registration or implicit Table selection.
+        string? consentStore=options["ConsentStore"];
+        int customReaders=services.Count(d=>d.ServiceType==typeof(IInvitationConsentReader));
+        bool azureTable=consentStore=="AzureTable";
+        if(options.GetSection("ConsentStore").GetChildren().Any()
+            ||(consentStore!=null&&!azureTable)||(azureTable?customReaders!=0:customReaders!=1))
+            throw new InvalidOperationException("Choose exactly one independently verified invitation consent reader.");
         var account=SourceIdentity.RequireAlias(root["WhatsApp:AccountAlias"]??"");
         var fingerprint=CatalogAccountProof.RequireFingerprint(root["WhatsApp:CatalogAccountFingerprint"]);
         var key=builder.Configuration["WHATSAPP_SENDER_GUARD_KEY"]??"";
@@ -73,6 +77,25 @@ internal static class InvitationWorkerRegistration
         var policy=new InvitationPolicy("TEST",[..scoped],[..scoped.Select(b=>(producer,b.AccountAlias,b.DestinationId))],true,producerLimit,groupLimit);
         if(!Guid.TryParseExact(builder.Configuration["AZURE_CLIENT_ID"],"D",out Guid identity)||identity==Guid.Empty)
             throw new InvalidOperationException("Existing TEST invitation audit access required.");
+        if(azureTable)
+        {
+            // Read-only projection of an independently authorized issuer.
+            // Only this explicit invitation role receives the reader; the
+            // separate consent table must never have the worker's audit write grant.
+            services.AddSingleton<IInvitationConsentReader>(_ =>
+            {
+                var consentOptions=new TableClientOptions();
+                consentOptions.Diagnostics.IsLoggingContentEnabled=false;
+                consentOptions.Diagnostics.IsLoggingEnabled=false;
+                consentOptions.Diagnostics.IsDistributedTracingEnabled=false;
+                consentOptions.Retry.MaxRetries=0;
+                var consentClient=new TableClient(new Uri(TableInvitationConsentReader.TestEndpoint),
+                    TableInvitationConsentReader.TableName,
+                    new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity.ToString("D"))),consentOptions);
+                return new TableInvitationConsentReader(consentClient,"TEST",producer,keyVersion,
+                    policy.Bindings.Select(binding=>binding.BindingDigest));
+            });
+        }
         // The existing scoped audit Table; no account-wide permission assumed.
         services.AddSingleton<IInvitationAuditStore>(_ =>
         {

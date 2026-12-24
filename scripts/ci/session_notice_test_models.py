@@ -103,8 +103,8 @@ def edge_projection(edge, notice, accounts, selected, actor):
     return result
 
 def parameters(binding,edge,digest,keys,enable_worker=False,operator=None,
-               profiles=None,provider_key=None,notice=None):
-    sender,pre=gated.parameters(binding,edge,digest,keys,enable_worker,operator,profiles,provider_key)
+               profiles=None,provider_key=None,notice=None,target_history=False):
+    sender,pre=gated.parameters(binding,edge,digest,keys,enable_worker,operator,profiles,provider_key,target_history)
     validated=private_notice(notice) if notice is not None else None
     CHECK(validated is None or enable_worker,'notice mode requires explicitly consuming gated Dispatcher')
     if validated:
@@ -198,7 +198,7 @@ def main():
     par.add_argument('--digest',required=True);par.add_argument('--keys',type=Path,required=True)
     par.add_argument('--operator-metadata',type=Path);par.add_argument('--private-profiles',type=Path)
     par.add_argument('--provider-key-file',type=Path);par.add_argument('--private-notice',type=Path)
-    par.add_argument('--enable-worker',action='store_true');par.add_argument('--output',type=Path,required=True)
+    par.add_argument('--enable-worker',action='store_true');par.add_argument('--target-history',action='store_true');par.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     try:
         if args.command=='materialize':materialize(args.output,args.mixed)
@@ -209,7 +209,7 @@ def main():
             if key is not None:CHECK(isinstance(key,dict) and set(key)=={'providerKey'},'separate provider key')
             sender,pre,edge=parameters(read(args.binding),read(args.edge_settings),args.digest,read(args.keys),
                 args.enable_worker,read(args.operator_metadata),read(args.private_profiles),
-                key['providerKey'] if key else None,read(args.private_notice))
+                key['providerKey'] if key else None,read(args.private_notice),args.target_history)
             args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
             catalog.create(args.output/'dispatcher.parameters.json',sender)
             catalog.create(args.output/'edge-settings.json',edge)
