@@ -2,7 +2,7 @@
 
 This is not deployment authorization or an actual KEDA result. Product baseline
 8ebb2d22b2b6440baece3669dac267427ef6a693, linked harness pinned at
-a77ac3f263d7174dbdf74c0edcc4132ae18e2f4c, framework
+8073f6cb3f798b1229978e5ad8fa1901fc74dff3, framework
 91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4. Only fixture code was added. The prior
 actual IM-116 Phase B receipt establishes the same real conditional Table/Blob
 and Dapr transport on the pinned SDK; it did not prove KEDA.
@@ -48,7 +48,7 @@ on the nonce queue. Read exact two source rows + one durable cursor and
 two Blob payloads. Final fixture queue empty; product hosted loop stays
 alive until ACA terminates it on actual scale-down. Additional app shell
 deadline +24min; startup refuses outside the single authorized window.
-An application restart after first ack fails closed rather than republishing.
+The fixture additionally allows exactly one actual Dapr transport invocation per fictional job in its process; an ambiguous call is not followed by another actual broker submission even if product retry later becomes due. An application restart after first claim/ack fails closed rather than republishing. The refusal is verified with an offline duplicate invocation test.
 If ACA unexpectedly restarts, management must stop this isolated app and
 reconcile, not deliberately retry. No provider operation is in the executable.
 
