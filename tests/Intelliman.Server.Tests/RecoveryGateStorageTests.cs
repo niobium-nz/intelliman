@@ -217,6 +217,69 @@ public sealed class RecoveryGateStorageTests
         Assert.AreEqual(2,wire.Batches);
     }
 
+    [TestMethod]
+    public async Task ExplicitBootstrapCreatesPausedOnceAndNeverResetsExistingGate()
+    {
+        using Wire wire = new() { MissingGate = true };
+        using var services = new ServiceCollection().AddSingleton(Scope)
+            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+        using StringWriter output = new();
+        Assert.AreEqual(0, await RecoveryGateBootstrap.RunAsync(services, output, default));
+        StringAssert.Contains(output.ToString(), "\"createConfirmed\":true");
+        StringAssert.Contains(output.ToString(), "\"paused\":true");
+        Assert.AreEqual(1, wire.Initializations);
+        wire.Paused = false;
+        wire.GateVersion = 7;
+        output.GetStringBuilder().Clear();
+        Assert.AreEqual(0, await RecoveryGateBootstrap.RunAsync(services, output, default));
+        StringAssert.Contains(output.ToString(), "\"createConfirmed\":false");
+        StringAssert.Contains(output.ToString(), "\"paused\":false");
+        StringAssert.Contains(output.ToString(), "\"version\":7");
+        Assert.AreEqual(1, wire.Initializations);
+        Assert.AreEqual(0, wire.Batches);
+    }
+
+    [TestMethod]
+    public async Task BootstrapLostCreateReceiptReadbackAndUnconfirmedWriteAreNotRetried()
+    {
+        foreach (bool committed in new[] { true, false })
+        {
+            using Wire wire = new() { MissingGate = true, LoseInitialization = true, InitializeCommits = committed };
+            using var services = new ServiceCollection().AddSingleton(Scope)
+                .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+            using StringWriter output = new();
+            Assert.AreEqual(committed ? 0 : 3, await RecoveryGateBootstrap.RunAsync(services, output, default));
+            if (committed)
+            {
+                StringAssert.Contains(output.ToString(), "\"createConfirmed\":false");
+                StringAssert.Contains(output.ToString(), "\"paused\":true");
+            }
+            else StringAssert.Contains(output.ToString(), "unconfirmed");
+            Assert.AreEqual(1, wire.Initializations);
+            Assert.AreEqual(0, wire.Batches);
+        }
+    }
+
+    [TestMethod]
+    public async Task BootstrapWrongScopeOrUnavailableStoragePerformsNoCreate()
+    {
+        using Wire wire = new() { GateReadFailure = true };
+        using var services = new ServiceCollection().AddSingleton(Scope)
+            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+        using StringWriter output = new();
+        Assert.AreEqual(3, await RecoveryGateBootstrap.RunAsync(services, output, default));
+        Assert.AreEqual(0, wire.Initializations);
+        using var wrong = new ServiceCollection().AddSingleton(Scope with { Environment = "PROD" })
+            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+        Assert.AreEqual(2, await RecoveryGateBootstrap.RunAsync(wrong, output, default));
+        Assert.AreEqual(0, wire.Initializations);
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationManager();
+        configuration["Intelliman:Storage:ApplicationState"] = "https://intellimanstdprod.table.core.windows.net";
+        Assert.IsFalse(RecoveryGateBootstrap.ExpectedStorage(configuration));
+        configuration["Intelliman:Storage:ApplicationState"] = "https://intellimanstdtest.table.core.windows.net/";
+        Assert.IsTrue(RecoveryGateBootstrap.ExpectedStorage(configuration));
+    }
+
     private sealed class ReplayFixture:IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore,
         IReplayExecutionStore,IReplayAuditStore
     {
@@ -301,6 +364,10 @@ public sealed class RecoveryGateStorageTests
     {
         internal bool Paused;
         internal bool Conflict;
+        internal bool MissingGate, LoseInitialization, GateReadFailure;
+        internal bool InitializeCommits = true;
+        internal long GateVersion = 1;
+        internal int Initializations;
         internal int Batches;
         internal string? LastBatch;
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
@@ -319,19 +386,40 @@ public sealed class RecoveryGateStorageTests
             Assert.AreEqual("control.fixture.invalid", request.RequestUri!.Host);
             if (request.Method == HttpMethod.Get)
             {
+                if (GateReadFailure) throw new HttpRequestException("fictional read failure");
+                if (MissingGate) return new(HttpStatusCode.NotFound)
+                {
+                    Content = JsonContent.Create(new { error = new { code = "ResourceNotFound", message = "fixture" } })
+                };
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = JsonContent.Create(new Dictionary<string, object>
                     {
                         ["PartitionKey"] = Partition, ["RowKey"] = "gate", ["SchemaVersion"] = 1,
                         ["odata.etag"] = "W/\"gate-1\"", ["StateJson"] = JsonSerializer.Serialize(
-                            new RecoveryGate("TEST", "sender", 1, Paused), JsonSerializerOptions.Web)
+                            new RecoveryGate("TEST", "sender", GateVersion, Paused), JsonSerializerOptions.Web)
                     })
                 };
                 response.Headers.ETag = new EntityTagHeaderValue("\"gate-1\"", true);
                 return response;
             }
             Assert.AreEqual(HttpMethod.Post, request.Method);
+            if (request.RequestUri.AbsolutePath.EndsWith("/" + TableRecoveryControlStore.Table, StringComparison.Ordinal))
+            {
+                Initializations++;
+                using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                Assert.AreEqual(Partition, json.RootElement.GetProperty("PartitionKey").GetString());
+                Assert.AreEqual("gate", json.RootElement.GetProperty("RowKey").GetString());
+                var created = JsonSerializer.Deserialize<RecoveryGate>(json.RootElement.GetProperty("StateJson").GetString()!, JsonSerializerOptions.Web)!;
+                Assert.AreEqual("TEST", created.Environment);
+                Assert.AreEqual("sender", created.AccountAlias);
+                Assert.AreEqual(0L, created.Version);
+                Assert.IsTrue(created.Paused);
+                Assert.IsNull(created.StoreETag);
+                if (InitializeCommits) { MissingGate = false; Paused = true; GateVersion = 0; }
+                if (LoseInitialization) throw new HttpRequestException("fictional committed response lost");
+                return new(HttpStatusCode.NoContent) { Headers = { ETag = new EntityTagHeaderValue("\"gate-1\"", true) } };
+            }
             Assert.IsTrue(request.RequestUri.AbsolutePath.EndsWith("/$batch", StringComparison.Ordinal));
             LastBatch = await request.Content!.ReadAsStringAsync(cancellationToken);
             Batches++;

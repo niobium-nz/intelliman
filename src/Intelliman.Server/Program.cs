@@ -62,7 +62,18 @@ if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or Onboarding
     return;
 }
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(historyRequested ? [] : args);
+// One deliberate deployment-time bootstrap on the already-configured TEST
+// worker. A malformed command or wrong profile cannot start a normal host.
+bool initializeGate = args.Any(arg => arg.StartsWith(RecoveryGateBootstrap.Command, StringComparison.OrdinalIgnoreCase));
+if (initializeGate && (args.Length != 1 || args[0] != RecoveryGateBootstrap.Command
+    || !DashboardConsoleBridge.ValidProfile(Environment.GetEnvironmentVariable)))
+{
+    await Console.Out.WriteLineAsync("Recovery gate initialization rejected: expected the owning TEST recovery Dispatcher.");
+    Environment.ExitCode = 2;
+    return;
+}
+
+WebApplicationBuilder builder = WebApplication.CreateBuilder(historyRequested || initializeGate ? [] : args);
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.
 builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
@@ -140,6 +151,20 @@ if (historyRequested)
     Environment.ExitCode = await historyCommand!.RunAsync(commandApp.Services, Console.Out,
         Path.Combine(Path.GetTempPath(), "intelliman-page-history.lock"), CancellationToken.None);
     return; // Never start hosted/background services or bind a web listener.
+}
+
+if (initializeGate)
+{
+    if (!direct || !RecoveryGateBootstrap.ExpectedStorage(builder.Configuration)
+        || !builder.Services.Any(s => s.ServiceType == typeof(Intelliman.Core.Recovery.RecoveryScope)))
+    {
+        await Console.Out.WriteLineAsync("Recovery gate initialization rejected: expected the exact TEST storage and recovery scope.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    await using WebApplication commandApp = builder.Build();
+    Environment.ExitCode = await RecoveryGateBootstrap.RunAsync(commandApp.Services, Console.Out, CancellationToken.None);
+    return; // No listener, scheduler or hosted worker is started by this command.
 }
 
 WebApplication app = builder.Build();
