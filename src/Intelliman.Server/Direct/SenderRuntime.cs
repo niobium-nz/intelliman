@@ -3,6 +3,7 @@ using Azure.Identity;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Server.Onboarding;
+using Intelliman.Server.Recovery;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -56,7 +57,14 @@ internal static class SenderRuntime
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton(new DispatchSubscription(root));
             if (durable)
+            {
                 services.AddDurableDispatchRuntime(root, fingerprint!);
+                RecoveryAdmissionEndpoint.Register(services, root, op);
+                SessionNoticeRegistration.Register(builder,root,Intelliman.Core.Recovery.RecoveryRole.Sender,
+                    root["WhatsApp:AccountAlias"] ?? "",
+                    Enum.GetValues<SourceKind>().SelectMany(kind=>root.GetSection($"Routes:{kind}").GetChildren()
+                        .Select(route=>$"{(int)kind}-{SourceIdentity.RequireAlias(route["SourceId"] ?? "")}")).Distinct().ToArray());
+            }
             else
             {
                 services.AddScoped<DispatchFlow>();

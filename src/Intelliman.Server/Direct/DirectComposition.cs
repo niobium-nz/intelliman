@@ -24,6 +24,12 @@ internal static class DirectComposition
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
         if (DurableDispatchRegistration.Enabled(root) && !recovery)
             throw new InvalidOperationException("Durable dispatch requires cloud recovery.");
+        if (root.GetValue<bool>("Relay:RecoveryControl:Enabled") && !DurableDispatchRegistration.Enabled(root))
+            throw new InvalidOperationException("Recovery admission control requires durable dispatch.");
+        if (root.GetValue<bool>("Relay:SessionNotices:Enabled") &&
+            (profile.Role == HostRole.Dispatcher && !DurableDispatchRegistration.Enabled(root)
+                || profile.Role == HostRole.Edge && !profile.WhatsAppWatcherConfigured))
+            throw new InvalidOperationException("Session notifications require the owning configured WhatsApp runtime.");
         if (recovery && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
             || !RelaySettings.Enabled(root) || !root.GetValue<bool>("Dispatch:Enabled")
             || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))

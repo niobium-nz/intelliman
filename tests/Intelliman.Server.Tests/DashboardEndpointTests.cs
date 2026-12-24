@@ -1,0 +1,295 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Azure.Core.Pipeline;
+using Azure.Data.Tables;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Dashboard;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
+using Intelliman.Core.Recovery;
+using Intelliman.Server.Dashboard;
+using Intelliman.Server.Direct;
+using Intelliman.Server.Recovery;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Niobium;
+using Niobium.Database.StorageTable;
+
+namespace Intelliman.Server.Tests;
+
+[TestClass]
+public sealed class DashboardEndpointTests
+{
+    private static readonly DateTimeOffset Now=new(2026,12,25,0,0,0,TimeSpan.Zero);
+    private static readonly RecoveryActor Actor=new(Guid.NewGuid(),Guid.NewGuid());
+    private static readonly string Key=new('a',64);
+    private static readonly SourceIdentity Source=new(SourceKind.WhatsApp,"source");
+    private static readonly SourceIdentity Page=new(SourceKind.FacebookPage,"page");
+    private static readonly RecoveryScope Sender=new("TEST",RecoveryRole.Sender,"sender",[Actor],["1-source","2-page"]);
+    private static readonly RecoveryScope Reader=new("TEST",RecoveryRole.Reader,"reader",[Actor],["1-source"]);
+    private static readonly DestinationReference[] Destinations=[new("one","sender"),new("two","sender")];
+    private static readonly DirectRoute[] Routes=[DirectRoute.ForReferences(Source,"route",Destinations),DirectRoute.ForReferences(Page,"page-route",Destinations)];
+    private static readonly SenderDestinations SenderGroups=new("sender",[KeyValuePair.Create("one","123@g.us"),KeyValuePair.Create("two","456@g.us")]);
+    private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow()=>Now; }
+
+    private sealed class Fixture : IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore
+    {
+        internal readonly Dictionary<(string,string),StoredPublicationIntent> Publications=[];
+        internal readonly Dictionary<string,byte[]> Blobs=[];
+        internal readonly Dictionary<string,FrozenDispatchPlan> Plans=[];
+        internal readonly Dictionary<(string,string),TargetDeliveryState> States=[];
+        internal readonly Dictionary<string,DispatchPostCommand> Commands=[];
+        internal int PayloadReads;
+        public Fixture()
+        {
+            Add("pending",Source,"route",null);
+            Add("publication-blocked",Source,"route",null);
+            Add("exhausted",Source,"route",TargetState.Ready);
+            Add("uncertain",Source,"route",TargetState.Uncertain);
+            Add("accepted",Source,"route",TargetState.Complete);
+            Add("missing",Source,"route",TargetState.Claimed);
+            Add("other-route",Source,"other",TargetState.Complete);
+            Add("page",Page,"page-route",null);
+        }
+        private void Add(string id,SourceIdentity source,string route,TargetState? status)
+        {
+            var command=DispatchPostCommand.Create(route,"rev",new(source,id,Now.AddMinutes(-5),Now.AddMinutes(-4),"private fixture body",[]),Destinations);
+            byte[] payload=JsonSerializer.SerializeToUtf8Bytes(command,JsonSerializerOptions.Web);
+            var publication=PublicationIntentTransitions.Create(command,payload,Now.AddMinutes(-3));
+            if(id=="publication-blocked") publication=PublicationIntentTransitions.RequireAction(
+                PublicationIntentTransitions.Claim(publication,Now.AddMinutes(-2),TimeSpan.FromMinutes(1))!,Now,PublicationIntent.RouteChanged);
+            Publications[(publication.Source,publication.Post)]=new(publication,"fixture-publication-etag");
+            Blobs[publication.PayloadSha256]=payload;Commands[id]=command;
+            if(status==null)return;
+            var plan=TargetDeliveryLedger.FreezePlan(command,"sender",[new string('b',64),new string('c',64)]);
+            Plans[command.JobId]=plan;
+            foreach(var target in plan.Targets)
+            {
+                var state=TargetDeliveryLedger.Initial(target) with {StoreETag="initial"};
+                if(status==TargetState.Claimed && target.GroupAlias=="two") continue; // missing actual row
+                if(status==TargetState.Ready)
+                    for(int i=0;i<3;i++)
+                    {
+                        var claim=TargetDeliveryLedger.Admit(state,Now,"claim-"+i).State;
+                        state=TargetDeliveryLedger.RefuseBeforeSubmit(claim,claim.Version,claim.ClaimId!,Now);
+                    }
+                if(status==TargetState.Uncertain)
+                {
+                    var claim=TargetDeliveryLedger.Admit(state,Now,"claim").State;
+                    state=TargetDeliveryLedger.MarkUncertain(claim,claim.Version,"claim",Now);
+                }
+                if(status==TargetState.Complete)
+                {
+                    var claim=TargetDeliveryLedger.Admit(state,Now,"claim").State;
+                    state=TargetDeliveryLedger.Acknowledge(claim,claim.Version,"claim",Now,new string('e',64));
+                }
+                States[(command.JobId,target.TargetKey)]=state with {StoreETag="fixture-target-etag"};
+            }
+        }
+        public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)=>Task.FromResult(Publications.GetValueOrDefault((source,post)));
+        public Task<bool> TryCreateAsync(PublicationIntent value,CancellationToken token)=>throw new AssertFailedException("Read only");
+        public Task<bool> TryReplaceAsync(string etag,PublicationIntent value,CancellationToken token)=>throw new AssertFailedException("Read only");
+        public Task PutAsync(string sha,ReadOnlyMemory<byte> bytes,CancellationToken token)=>throw new AssertFailedException("Read only");
+        public Task<byte[]> ReadAsync(string sha,int size,CancellationToken token){PayloadReads++;return Task.FromResult(Blobs[sha]);}
+        public Task<FrozenDispatchPlan?> ReadPlanAsync(string job,CancellationToken token)=>Task.FromResult(Plans.GetValueOrDefault(job));
+        public Task<bool> TryCreatePlanAsync(FrozenDispatchPlan plan,CancellationToken token)=>throw new AssertFailedException("Read only");
+        Task<TargetDeliveryState?> ITargetDeliveryStore.ReadAsync(string job,string key,CancellationToken token)=>Task.FromResult(States.GetValueOrDefault((job,key)));
+        public Task<bool> TryCreateAsync(TargetDeliveryState value,CancellationToken token)=>throw new AssertFailedException("Read only");
+        public Task<bool> TryReplaceAsync(TargetDeliveryState old,TargetDeliveryState value,CancellationToken token)=>throw new AssertFailedException("Read only");
+    }
+
+    private sealed class Wire(Fixture fixture) : HttpMessageHandler,IAzureTableClientFactory
+    {
+        internal bool PartialSource,ForeignPublication,PartialPublication;
+        internal int Reads,SourcePages,PublicationPages;
+        internal List<string> Filters=[];
+        internal List<string> MonitorPartitions=[];
+        public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? partition=null,CancellationToken cancellationToken=default)
+        {
+            Assert.IsTrue(permissions.SequenceEqual([DatabasePermissions.Query]));
+            return Task.FromResult(new TableServiceClient(new Uri("https://dashboard.fixture.invalid"),new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),
+                new TableClientOptions{Transport=new HttpClientTransport(new HttpClient(this,false)),Retry={MaxRetries=0}}));
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            Reads++;
+            Assert.AreEqual(HttpMethod.Get,request.Method);
+            Assert.AreEqual("dashboard.fixture.invalid",request.RequestUri!.Host);
+            string path=Uri.UnescapeDataString(request.RequestUri.AbsolutePath),query=Uri.UnescapeDataString(request.RequestUri.Query);
+            string partition=query.Contains("PartitionKey eq '2-page'",StringComparison.Ordinal)?"2-page":"1-source";
+            if(path.StartsWith("/"+SourceObservation.Table,StringComparison.Ordinal))
+            {
+                SourcePages++;Filters.Add(query);
+                Assert.IsTrue(query.Contains("PartitionKey eq '"+partition+"'",StringComparison.Ordinal),query);
+                Assert.IsTrue(query.Contains("$top=25",StringComparison.Ordinal),query);
+                var rows=new JsonArray(Row(partition,new string('a',64),Now.AddMinutes(-10),false),
+                    Row(partition,new string(SourcePages%2==0?'c':'b',64),Now.AddMinutes(-3),true));
+                if(PartialSource)
+                {
+                    // Each page is unique; continuation remains after second page.
+                    rows=new JsonArray(Row(partition,new string(SourcePages%2==0?'d':'c',64),Now.AddMinutes(-3),true));
+                    var response=List(rows);response.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey",partition);
+                    response.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey","continuation-"+SourcePages);
+                    return Task.FromResult(response);
+                }
+                return Task.FromResult(List(rows));
+            }
+            if(path.StartsWith("/"+PublicationIntent.Table,StringComparison.Ordinal))
+            {
+                PublicationPages++;Filters.Add(query);
+                Assert.IsTrue(query.Contains("PartitionKey eq '"+partition+"'",StringComparison.Ordinal),query);
+                var rows=new JsonArray();
+                foreach(var pair in fixture.Publications.Where(x=>x.Key.Item1==partition))
+                {
+                    if(query.Contains("JobId eq '",StringComparison.Ordinal)&&!query.Contains(pair.Value.Intent.JobId,StringComparison.Ordinal))continue;
+                    rows.Add(new JsonObject{["PartitionKey"]=ForeignPublication?"foreign":partition,["RowKey"]=pair.Key.Item2});
+                }
+                if(PartialPublication)
+                {
+                    var subset=new JsonArray(rows[(PublicationPages-1)%rows.Count]!.DeepClone());
+                    var response=List(subset);response.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey",partition);
+                    response.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey","publication-continuation-"+PublicationPages);
+                    return Task.FromResult(response);
+                }
+                return Task.FromResult(List(rows));
+            }
+            if(path.StartsWith("/"+FacebookPollProgress.Table,StringComparison.Ordinal))
+            {
+                Assert.IsTrue(path.Contains("PartitionKey='2-page',RowKey='latest'",StringComparison.Ordinal),path);
+                return Task.FromResult(Entity(new JsonObject{["PartitionKey"]="2-page",["RowKey"]="latest",
+                    ["CompletedAt"]=Now.AddMinutes(-2).ToString("o"),["CompletedAt@odata.type"]="Edm.DateTime"}));
+            }
+            if(path.StartsWith("/"+TableSessionNoticeStore.Table,StringComparison.Ordinal))
+            {
+                bool reader=path.Contains("TEST-reader-reader",StringComparison.Ordinal);
+                string expected=reader?"TEST-reader-reader":"TEST-sender-sender";
+                Assert.IsTrue(path.Contains("PartitionKey='"+expected+"',RowKey='monitor'",StringComparison.Ordinal),path);
+                MonitorPartitions.Add(expected);
+                var monitor=new SessionMonitor("TEST",reader?RecoveryRole.Reader:RecoveryRole.Sender,reader?"reader":"sender",1,0,false,
+                    reader?RecoveryObservedSession.AuthenticationNeeded:RecoveryObservedSession.Working,reader?Now.AddMinutes(-2):Now.AddSeconds(-10));
+                return Task.FromResult(Entity(new JsonObject{["PartitionKey"]=expected,["RowKey"]="monitor",["SchemaVersion"]=1,
+                    ["StateJson"]=JsonSerializer.Serialize(monitor,JsonSerializerOptions.Web)}));
+            }
+            throw new AssertFailedException("Unexpected table path "+path);
+        }
+        private static JsonObject Row(string partition,string id,DateTimeOffset at,bool skipped)=>new()
+        {["PartitionKey"]=partition,["RowKey"]=id,["ObservedAt"]=at.ToString("o"),["ObservedAt@odata.type"]="Edm.DateTime",["SkippedUnsupported"]=skipped};
+        private static HttpResponseMessage List(JsonArray rows)=>new(HttpStatusCode.OK)
+        {Content=new StringContent(new JsonObject{["value"]=rows}.ToJsonString(),null,"application/json")};
+        private static HttpResponseMessage Entity(JsonObject row)
+        {
+            const string etag="W/\"datetime'2026-12-25T00%3A00%3A00.0000000Z'\"";
+            row["odata.etag"]=etag;row["Timestamp"]=Now.ToString("o");row["Timestamp@odata.type"]="Edm.DateTime";
+            var response=new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(row.ToJsonString(),null,"application/json")};
+            response.Headers.TryAddWithoutValidation("ETag",etag);return response;
+        }
+    }
+
+    private static TableDashboardEvidenceReader Evidence(Fixture f,Wire wire)
+        => new(wire,f,f,f,new CloudTableRepository<FacebookPollProgress>(wire,NullLogger<CloudTableRepository<FacebookPollProgress>>.Instance)
+        {TableName=FacebookPollProgress.Table},new DashboardRouteCatalog([..Routes],SenderGroups),
+        new StoredDashboardStatusReader(new TableSessionNoticeStore(wire)),new Clock());
+
+    [TestMethod]
+    public async Task ActualBoundedTableQueriesAndStoredMonitorsProjectDistinctOutcomes()
+    {
+        var f=new Fixture();using var wire=new Wire(f);
+        var dashboard=new OperatorDashboard(Evidence(f,wire));
+        var view=await dashboard.ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route"),Now,default);
+        Assert.IsTrue(view.SourceObservationListingComplete);
+        Assert.AreEqual(Now.AddMinutes(-3),view.Source.LastObservedAt);
+        Assert.AreEqual(RecoveryObservedSession.Working,view.Sender);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,view.Reader); // stale independent reader
+        Assert.AreEqual(DashboardHostState.Unavailable,view.CloudDispatcher);
+        Assert.AreEqual(DashboardHostState.Unavailable,view.EdgeRoleSource);
+        Assert.IsTrue(view.JobListingComplete);
+        var states=view.Jobs.ToDictionary(j=>j.JobId,j=>j.Status.State);
+        Assert.AreEqual(RecoveryJobState.Pending,states[f.Commands["pending"].JobId]);
+        Assert.AreEqual(RecoveryJobState.ActionRequired,states[f.Commands["publication-blocked"].JobId]);
+        Assert.AreEqual(RecoveryJobState.ActionRequired,states[f.Commands["exhausted"].JobId]);
+        Assert.AreEqual(RecoveryJobState.Uncertain,states[f.Commands["uncertain"].JobId]);
+        Assert.AreEqual(RecoveryJobState.ProviderAccepted,states[f.Commands["accepted"].JobId]);
+        Assert.AreEqual(RecoveryJobState.Unavailable,states[f.Commands["missing"].JobId]);
+        Assert.IsFalse(states.ContainsKey(f.Commands["other-route"].JobId));
+        CollectionAssert.AreEquivalent(new[]{"TEST-sender-sender","TEST-reader-reader"},wire.MonitorPartitions);
+        string wireResult=JsonSerializer.Serialize(view);
+        Assert.IsFalse(wireResult.Contains("private fixture body",StringComparison.Ordinal));
+        Assert.IsFalse(wireResult.Contains("123@g.us",StringComparison.Ordinal));
+        Assert.IsFalse(wireResult.Contains("fixture-publication-etag",StringComparison.Ordinal));
+        var job=f.Commands["accepted"].JobId;var target=f.Plans[job].Targets[0].TargetKey;
+        var selected=await dashboard.ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route",job,target),Now,default);
+        Assert.AreEqual(target,selected.Jobs.Single().Targets.Single().TargetKey);
+        Assert.IsTrue(wire.Filters.Any(x=>x.Contains("JobId eq '"+job+"'",StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task PartialSourceScanCannotClaimLatestAndFacebookKeepsExactCheckpointWithoutWahaReader()
+    {
+        var f=new Fixture();using var wire=new Wire(f){PartialSource=true};
+        var view=await new OperatorDashboard(Evidence(f,wire)).ReadAsync(Actor,[new(Sender,null,Page,"page-route")],new("TEST","2-page","page-route"),Now,default);
+        Assert.IsFalse(view.SourceObservationListingComplete);
+        Assert.IsNull(view.Source.LastObservedAt);
+        Assert.AreEqual(Now.AddMinutes(-2),view.Source.LastPagePollCompletedAt);
+        Assert.IsNull(view.Reader);
+        Assert.AreEqual(2,wire.SourcePages);
+        CollectionAssert.AreEqual(new[]{"TEST-sender-sender"},wire.MonitorPartitions);
+        using var foreign=new Wire(f){ForeignPublication=true};
+        var rejected=await new OperatorDashboard(Evidence(f,foreign)).ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route"),Now,default);
+        Assert.IsEmpty(rejected.Jobs);Assert.IsFalse(rejected.JobListingComplete);
+        using var partial=new Wire(f){PartialPublication=true};
+        var limited=await new OperatorDashboard(Evidence(f,partial)).ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route"),Now,default);
+        Assert.IsFalse(limited.JobListingComplete);Assert.AreEqual(2,partial.PublicationPages);Assert.HasCount(2,limited.Jobs);
+    }
+
+    [TestMethod]
+    public async Task RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersReadOnlyShell()
+    {
+        var f=new Fixture();using var wire=new Wire(f);
+        var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key,
+            ["Intelliman:Routes:WhatsApp:route:SourceId"]="source",["Intelliman:Routes:WhatsApp:route:NextHop:Kind"]="Destination",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:GroupAlias"]="one",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:AccountAlias"]="sender",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:1:GroupAlias"]="two",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:1:AccountAlias"]="sender",
+            ["Intelliman:Watchers:WhatsApp:Sources:source:AccountAlias"]="reader"
+        });
+        builder.Services.AddSingleton(Sender);builder.Services.AddSingleton(SenderGroups);
+        builder.Services.AddSingleton<TimeProvider>(new Clock());
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
+        builder.Services.AddSingleton<IDashboardEvidenceReader>(Evidence(f,wire));
+        await using var app=builder.Build();
+        app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});
+        app.Services.GetRequiredService<DashboardEndpoint>().Map(app);
+        await app.StartAsync();using var client=app.GetTestClient();client.BaseAddress=new Uri("http://localhost");
+        var shell=await client.GetAsync(DashboardEndpoint.Path);
+        Assert.AreEqual(HttpStatusCode.OK,shell.StatusCode);Assert.IsTrue(shell.Headers.CacheControl!.NoStore);
+        Assert.IsTrue((await shell.Content.ReadAsStringAsync()).Contains("Read-only",StringComparison.Ordinal));
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Key);
+        client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dashboard");
+        Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
+        Assert.AreEqual(0,wire.Reads);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery("PROD","1-source","route"))).StatusCode);
+        Assert.AreEqual(0,wire.Reads);
+        var valid=await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery("TEST","1-source","route"));
+        Assert.AreEqual(HttpStatusCode.OK,valid.StatusCode);
+        string status=await valid.Content.ReadAsStringAsync();
+        Assert.IsTrue(status.Contains("ActionRequired",StringComparison.Ordinal));
+        Assert.IsFalse(status.Contains("private fixture body",StringComparison.Ordinal));
+        Assert.IsTrue(wire.Reads>0);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/replay",new {job="fixture"})).StatusCode);
+    }
+}

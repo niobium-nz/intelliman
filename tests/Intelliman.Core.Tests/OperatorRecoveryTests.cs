@@ -51,6 +51,22 @@ public sealed class OperatorRecoveryTests
     }
 
     [TestMethod]
+    public void ExhaustedWorkAndUnmaterializedPublicationAreNotSuccessful()
+    {
+        var observed = Observation();
+        Assert.AreEqual(RecoveryJobState.Pending, OperatorRecovery.InspectJob(Scope, Actor,
+            observed with { Plan = null, Targets = [] }, Now).State);
+        var exhausted = observed.Targets[0];
+        for (int i = 0; i < DurableDispatchCoordinator.MaximumAttemptsPerOperation; i++)
+        {
+            var claim = TargetDeliveryLedger.Admit(exhausted, Now, Guid.NewGuid().ToString("N")).State;
+            exhausted = TargetDeliveryLedger.RefuseBeforeSubmit(claim, claim.Version, claim.ClaimId!, Now);
+        }
+        Assert.AreEqual(RecoveryJobState.ActionRequired, OperatorRecovery.InspectJob(Scope, Actor,
+            observed with { Targets = [exhausted, observed.Targets[1]] }, Now).State);
+    }
+
+    [TestMethod]
     public void PauseLinearizesNewAdmissionButExistingClaimCanComplete()
     {
         var job = Observation();

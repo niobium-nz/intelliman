@@ -125,6 +125,63 @@ public sealed class SessionNotificationsTests
         }
     }
 
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset Value = Now;
+        public override DateTimeOffset GetUtcNow() => Value;
+    }
+
+    private sealed class Handoff(Func<Task<string?>> send) : ISessionNoticeHandoff
+    {
+        public int Calls;
+        public Task<string?> HandoffAsync(SessionNotice notice, CancellationToken token)
+        {
+            Calls++;
+            return send();
+        }
+    }
+
+    [TestMethod]
+    public async Task DeliveryUsesTheSameDurableNoticeAcrossRestartAndUnknownHandoffIsNeverRepeated()
+    {
+        var observation = Observe(RecoveryObservedSession.AuthenticationNeeded, Now);
+        var intent = SessionNotifications.Observe(Scope, Initial(), observation, null, Now).Intents.Single();
+        foreach (bool acknowledged in new[] { true, false })
+        {
+            var store = new Store();
+            var clock = new TestClock();
+            _ = await new SessionNoticeCoordinator(store).ObserveAsync(Scope, observation, null, Now, default);
+            var handoff = new Handoff(() => acknowledged ? Task.FromResult<string?>(Receipt)
+                : throw new IOException("fictional response lost"));
+            var actual = await new SessionNoticeDelivery(store, handoff, clock).RunAsync(Scope, intent.NoticeId, default);
+            Assert.AreEqual(acknowledged ? SessionNoticeState.HandedOff : SessionNoticeState.Uncertain, actual!.State);
+            clock.Value += TimeSpan.FromMinutes(10);
+            var repeated = await new SessionNoticeDelivery(store, handoff, clock).RunAsync(Scope, intent.NoticeId, default);
+            Assert.IsTrue(actual == repeated);
+            Assert.AreEqual(1, handoff.Calls);
+        }
+    }
+
+    [TestMethod]
+    public async Task OnlyKnownBeforeHandoffRefusalEnablesOneBoundedRetry()
+    {
+        var observation = Observe(RecoveryObservedSession.AuthenticationNeeded, Now);
+        var intent = SessionNotifications.Observe(Scope, Initial(), observation, null, Now).Intents.Single();
+        var store = new Store();
+        var clock = new TestClock();
+        _ = await new SessionNoticeCoordinator(store).ObserveAsync(Scope, observation, null, Now, default);
+        var refusal = new Handoff(() => throw new NoticeNotSubmittedException());
+        var pending = await new SessionNoticeDelivery(store, refusal, clock).RunAsync(Scope, intent.NoticeId, default);
+        Assert.AreEqual(SessionNoticeState.Ready, pending!.State);
+        var recovered = new Handoff(() => Task.FromResult<string?>(Receipt));
+        _ = await new SessionNoticeDelivery(store, recovered, clock).RunAsync(Scope, intent.NoticeId, default);
+        Assert.AreEqual(0, recovered.Calls);
+        clock.Value = pending.NextAttemptAt;
+        Assert.AreEqual(SessionNoticeState.HandedOff, (await new SessionNoticeDelivery(store, recovered, clock)
+            .RunAsync(Scope, intent.NoticeId, default))!.State);
+        Assert.AreEqual(1, recovered.Calls);
+    }
+
     [TestMethod]
     public async Task DurableIntentCommitAndLostClaimReadbackNeverCreateFreshNotification()
     {

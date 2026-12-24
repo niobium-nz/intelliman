@@ -3,6 +3,8 @@ using Intelliman.Core.Hosting;
 using Intelliman.Server.Direct;
 using Intelliman.Server.Poc;
 using Intelliman.Server.Onboarding;
+using Intelliman.Server.Recovery;
+using Intelliman.Server.Dashboard;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -42,6 +44,7 @@ builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options
     options.FilterHttpRequestMessage = request =>
         !request.Headers.Contains("X-Api-Key")
         && request.RequestUri?.IdnHost != "api.scrapecreators.com"
+        && request.RequestUri?.IdnHost != "api.resend.com"
         && request.RequestUri?.IdnHost.EndsWith(".fbcdn.net", StringComparison.Ordinal) != true
         && (previous?.Invoke(request) ?? true);
 });
@@ -77,9 +80,12 @@ static HostProfile ReadProfile(IConfiguration configuration)
 
 HostProfile profile = ReadProfile(builder.Configuration);
 builder.Services.AddSingleton(profile);
-bool onboarding = OnboardingEndpoint.Register(builder, profile);
-bool direct = !onboarding && builder.AddDirect(profile);
-if (!direct && !onboarding)
+bool deadLetterOperator = DeadLetterOperatorEndpoint.Register(builder, profile);
+bool onboarding = !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
+bool direct = !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool repairExecution = DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
+bool dashboard = DashboardEndpoint.Register(builder, profile, direct);
+if (!direct && !onboarding && !deadLetterOperator)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -89,6 +95,13 @@ if (!direct && !onboarding)
 WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
+
+if (deadLetterOperator)
+{
+    app.Services.GetRequiredService<DeadLetterOperatorEndpoint>().Map(app);
+    app.Run();
+    return;
+}
 
 if (onboarding)
 {
@@ -115,6 +128,9 @@ if (!direct)
 
 SessionOperator? control = app.Services.GetService<SessionOperator>();
 control?.Map(app);
+app.Services.GetService<RecoveryAdmissionEndpoint>()?.Map(app);
+if (repairExecution) app.Services.GetRequiredService<DeadLetterRepairExecutionEndpoint>().Map(app);
+if (dashboard) app.Services.GetRequiredService<DashboardEndpoint>().Map(app);
 DispatchSubscription? subscription = app.Services.GetService<DispatchSubscription>();
 subscription?.Map(app);
 List<string> integrations = [];

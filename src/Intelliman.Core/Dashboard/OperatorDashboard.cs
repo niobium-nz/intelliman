@@ -19,7 +19,7 @@ public sealed record DashboardJobEvidence(RecoveryJobObservation Job, string? Pu
 public sealed record DashboardEvidence(RecoverySourceObservation? Source,
     DashboardHostObservation? CloudHost, DashboardHostObservation? EdgeHost,
     RecoverySessionObservation? SenderSession, RecoverySessionObservation? ReaderSession,
-    ImmutableArray<DashboardJobEvidence> Jobs, bool JobListingComplete);
+    ImmutableArray<DashboardJobEvidence> Jobs, bool JobListingComplete, bool SourceObservationListingComplete = false);
 
 // A bounded read of existing source/publication/target stores, and role-specific verified
 // observations. Implementations must limit reads to this exact grant/query, not scan PROD
@@ -31,11 +31,11 @@ public interface IDashboardEvidenceReader
 
 public sealed record DashboardTargetView(string TargetKey, string GroupAlias, RecoveryJobState State,
     int? AcceptedOperations, int OperationCount);
-public sealed record DashboardJobView(string JobId, RecoveryJobStatus Status, ImmutableArray<DashboardTargetView> Targets);
+public sealed record DashboardJobView(string JobId, RecoveryJobStatus Status, ImmutableArray<DashboardTargetView> Targets, DateTimeOffset? CapturedAt = null);
 public sealed record DashboardView(string Environment, string SourceKey, SourceKind SourceKind, string RouteId,
     RecoverySourceStatus Source, DashboardHostState CloudDispatcher, DashboardHostState EdgeRoleSource,
     RecoveryObservedSession Sender, RecoveryObservedSession? Reader,
-    ImmutableArray<DashboardJobView> Jobs, bool JobListingComplete);
+    ImmutableArray<DashboardJobView> Jobs, bool JobListingComplete, bool SourceObservationListingComplete = false);
 
 public sealed class OperatorDashboard(IDashboardEvidenceReader evidence)
 {
@@ -108,7 +108,7 @@ public sealed class OperatorDashboard(IDashboardEvidenceReader evidence)
                 complete = false;
                 continue;
             }
-            views.Add(new(command.JobId, status, targets));
+            views.Add(new(command.JobId, status, targets, publication.CapturedAt));
         }
         if (query.JobId != null && views.Count == 0)
             complete = false;
@@ -124,13 +124,14 @@ public sealed class OperatorDashboard(IDashboardEvidenceReader evidence)
             Host(read.EdgeHost, query.Environment, query.SourceKey, HostRole.Edge, now),
             OperatorRecovery.InspectSession(grant.Sender, actor, read.SenderSession, now),
             whatsapp ? edge == null ? RecoveryObservedSession.Unavailable : OperatorRecovery.InspectSession(edge, actor, read.ReaderSession, now) : null,
-            views.ToImmutable(), complete);
+            [..views.OrderByDescending(v=>v.CapturedAt).ThenBy(v=>v.JobId,StringComparer.Ordinal)], complete, read.SourceObservationListingComplete);
     }
 
     private static DashboardTargetView ProjectTarget(FrozenTarget target, TargetDeliveryState? state, DateTimeOffset now)
     {
         var result = state?.State switch
         {
+            _ when state is not null && OperatorRecovery.TargetRequiresAction(state, now) => RecoveryJobState.ActionRequired,
             TargetState.Ready => RecoveryJobState.Pending,
             TargetState.Claimed when now >= state.ClaimExpiresAt => RecoveryJobState.Uncertain,
             TargetState.Claimed => RecoveryJobState.InFlight,

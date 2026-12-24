@@ -8,7 +8,7 @@ namespace Intelliman.Core.Recovery;
 
 public enum RecoveryRole { Reader, Sender }
 public enum RecoveryObservedSession { Unavailable, Stopped, Starting, Working, AuthenticationNeeded }
-public enum RecoveryJobState { Unavailable, Pending, InFlight, Uncertain, ProviderAccepted }
+public enum RecoveryJobState { Unavailable, Pending, InFlight, Uncertain, ProviderAccepted, ActionRequired }
 public enum RecoveryActionKind { PauseAdmission, ResumeAdmission, ResumeJob, RequestReplay }
 
 public sealed record RecoveryActor(Guid TenantId, Guid SubjectId)
@@ -46,7 +46,7 @@ public sealed record RecoveryPermit(string Environment, string AccountAlias, Gui
 { public override string ToString() => "RecoveryPermit"; }
 
 public sealed record RecoveryAction(Guid ActionId, string Environment, string AccountAlias, RecoveryActor Actor,
-    RecoveryActionKind Kind, string Reason, string? JobId = null, string? TargetKey = null)
+    RecoveryActionKind Kind, string Reason, string? JobId = null, string? TargetKey = null, string? ReplayEvidenceSha256 = null)
 { public override string ToString() => "RecoveryAction"; }
 public sealed record RecoveryActionAudit(RecoveryAction Action, string Fingerprint, long GateVersion,
     DateTimeOffset RecordedAt, string? OriginalJobId, string? FrozenPlanDigest, Guid? NewReplayRequestId)
@@ -114,14 +114,15 @@ public static class OperatorRecovery
         if (!scope.SourceKeys.Contains(observation.Publication.Source, StringComparer.Ordinal))
             throw new InvalidOperationException("Job outside recovery scope.");
         if (observation.Plan == null)
-            return new(RecoveryJobState.Unavailable, 0, 0, 0, 0, 0, observation.ObservedAt);
+            return new(observation.Publication.State == PublicationIntent.ActionRequired
+                ? RecoveryJobState.ActionRequired : RecoveryJobState.Pending, 0, 0, 0, 0, 0, observation.ObservedAt);
         FrozenDispatchPlan plan = observation.Plan;
         TargetDeliveryLedger.ValidatePlan(plan);
         if (plan.JobId != observation.Publication.JobId || plan.PayloadSha256 != observation.Publication.PayloadSha256
             || plan.PayloadLength != observation.Publication.PayloadLength || plan.Targets.Any(t => t.AccountAlias != scope.AccountAlias)
             || observation.Targets.IsDefault || observation.Targets.Select(t => t.Target.TargetKey).Distinct().Count() != observation.Targets.Length)
             throw new InvalidOperationException("Job manifest is not verified in this scope.");
-        int complete = 0, active = 0, uncertain = 0;
+        int complete = 0, active = 0, uncertain = 0, requiresAction = 0;
         foreach (TargetDeliveryState state in observation.Targets)
         {
             TargetDeliveryLedger.ValidateState(state);
@@ -131,15 +132,21 @@ public static class OperatorRecovery
             if (state.StoreETag == null || state.StoreETag == "*")
                 throw new InvalidOperationException("Target state is not authoritative.");
             if (state.State == TargetState.Complete) complete++;
+            else if (TargetRequiresAction(state, now)) requiresAction++;
             else if (state.State == TargetState.Uncertain || (state.State == TargetState.Claimed && now >= state.ClaimExpiresAt)) uncertain++;
             else if (state.State == TargetState.Claimed) active++;
         }
         int unknown = plan.Targets.Length - observation.Targets.Length;
         RecoveryJobState result = unknown > 0 ? RecoveryJobState.Unavailable
             : complete == plan.Targets.Length ? RecoveryJobState.ProviderAccepted
+            : observation.Publication.State == PublicationIntent.ActionRequired || requiresAction > 0 ? RecoveryJobState.ActionRequired
             : uncertain > 0 ? RecoveryJobState.Uncertain : active > 0 ? RecoveryJobState.InFlight : RecoveryJobState.Pending;
         return new(result, plan.Targets.Length, complete, active, uncertain, unknown, observation.ObservedAt);
     }
+
+    public static bool TargetRequiresAction(TargetDeliveryState target, DateTimeOffset now)
+        => target.State != TargetState.Complete && target.Attempts >= DurableDispatchCoordinator.MaximumAttemptsPerOperation
+            && (target.State == TargetState.Ready || target.State is TargetState.Uncertain or TargetState.Claimed && now >= target.ReconcileUntil);
 
     public static (RecoveryGate Gate, RecoveryActionAudit Audit) Apply(RecoveryScope scope, RecoveryActor actor,
         RecoveryGate gate, RecoveryAction action, RecoveryJobObservation? observation, DateTimeOffset now)
@@ -148,7 +155,9 @@ public static class OperatorRecovery
         ValidateGate(scope, gate);
         if (actor != action.Actor || action.Environment != scope.Environment || action.AccountAlias != scope.AccountAlias
             || action.ActionId == Guid.Empty || !Enum.IsDefined(action.Kind) || string.IsNullOrWhiteSpace(action.Reason)
-            || action.Reason.Length > 512 || action.Reason.Any(char.IsControl) || now.Offset != TimeSpan.Zero)
+            || action.Reason.Length > 512 || action.Reason.Any(char.IsControl) || now.Offset != TimeSpan.Zero
+            || action.ReplayEvidenceSha256 is { } replayEvidence && (action.Kind != RecoveryActionKind.RequestReplay
+                || replayEvidence.Length != 64 || !replayEvidence.All(char.IsAsciiHexDigitLower)))
             throw new InvalidOperationException("Recovery action denied.");
         string? original = null, manifest = null;
         Guid? replay = null;

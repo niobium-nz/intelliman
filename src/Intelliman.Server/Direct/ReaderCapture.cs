@@ -41,6 +41,9 @@ internal sealed class ReaderCapture
         builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
         builder.Services.AddWahaReader(apiKey, watcher.GetValue("Waha:Port", 3000));
+        Intelliman.Server.Recovery.SessionNoticeRegistration.Register(builder,
+            builder.Configuration.GetSection("Intelliman"), Intelliman.Core.Recovery.RecoveryRole.Reader,
+            selection.AccountAlias, selection.Groups.Values.Select(s=>$"{(int)s.Provider}-{s.SourceId}").Distinct().ToArray());
     }
 
     public void Map(WebApplication app)

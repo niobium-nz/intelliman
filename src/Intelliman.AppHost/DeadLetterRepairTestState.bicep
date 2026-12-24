@@ -40,7 +40,7 @@ resource dispatcher 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30
 }
 resource operator 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: 'intelliman-recovery-operator-test-identity'
-  location: storage.location
+  location: 'westus2'
 }
 var tableReader = subscriptionResourceId('Microsoft.Authorization/roleDefinitions','76199698-9eea-4c19-bc75-cec21354c6b6')
 var tableWriter = subscriptionResourceId('Microsoft.Authorization/roleDefinitions','0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
