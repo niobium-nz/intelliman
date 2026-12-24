@@ -72,30 +72,56 @@ def check_plan(result,scope,change):
         kind=row['changeType']
         if kind=='Ignore' and path.startswith(scope.lower()): continue
         actual.append((path,kind))
-    require(actual==[((scope+APP_PATH).lower(),change)],'TEST smoke would change something other than the one intended application.')
+    allowed=(change,) if isinstance(change,str) else tuple(change)
+    require((not actual and 'NoChange' in allowed) or
+            (len(actual)==1 and actual[0][0]==(scope+APP_PATH).lower() and actual[0][1] in allowed),
+            'TEST smoke would change something other than the one intended application.')
+
+
+def verify_profile(item,scope,image,kind):
+    props=item['properties']; template=props['template']; config=props['configuration']
+    expected=({'operator':image,'onboarding-waha':shared.VENDOR} if kind=='catalog' else {'dispatcher':image,'supervisor':shared.VENDOR})
+    require(props['environmentId'].lower()==(scope+'Microsoft.App/managedEnvironments/intelliman-aca-test').lower()
+        and props['workloadProfileName']=='Consumption' and not config.get('ingress') and not config.get('dapr')
+        and {key.lower() for key in item['identity']['userAssignedIdentities']} == {(scope+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity').lower()}
+        and template['scale']['minReplicas']==1 and template['scale']['maxReplicas']==1 and not template['scale'].get('rules')
+        and {c['name']:c['image'] for c in template['containers']}==expected
+        and len(template['volumes'])==1 and template['volumes'][0]['storageName']==MOUNT,
+        'Unexpected TEST smoke profile.')
+    for container in template['containers']:
+        if container['name'] in ('dispatcher','operator'):
+            values={v['name']:v.get('value') for v in container['env']}
+            require(values.get('Intelliman__Environment')=='TEST','Unexpected TEST role environment.')
+            if container['name']=='dispatcher':
+                require(values.get('Intelliman__Dispatch__Enabled','').lower()=='false','Unexpected TEST dispatcher mode.')
+    return props
+
+
+def verified_reuse(scope,image):
+    # Reuse only our previously created, independently stopped exact-image TEST smoke app.
+    shared.zero(scope,APP_PATH)
+    item=host.read_resource(scope+APP_PATH,host.APP_VERSION)
+    containers={c['name'] for c in item['properties']['template']['containers']}
+    kind='catalog' if containers=={'operator','onboarding-waha'} else 'sender'
+    verify_profile(item,scope,image,kind)
+    print('PASS - existing exact-image TEST smoke app is stopped at zero and may be reused.',flush=True)
 
 
 def ready(scope,image,kind):
     path=scope+APP_PATH
+    requested=False
     for _ in range(48):
         item=host.read_resource(path,host.APP_VERSION)
-        props=item['properties']; template=props['template']; config=props['configuration']
-        expected=({'operator':image,'onboarding-waha':shared.VENDOR} if kind=='catalog' else {'dispatcher':image,'supervisor':shared.VENDOR})
-        require(props['environmentId'].lower()==(scope+'Microsoft.App/managedEnvironments/intelliman-aca-test').lower()
-            and props['workloadProfileName']=='Consumption' and not config.get('ingress') and not config.get('dapr')
-            and {key.lower() for key in item['identity']['userAssignedIdentities']} == {(scope+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity').lower()}
-            and template['scale']['minReplicas']==1 and template['scale']['maxReplicas']==1 and not template['scale'].get('rules')
-            and {c['name']:c['image'] for c in template['containers']}==expected
-            and len(template['volumes'])==1 and template['volumes'][0]['storageName']==MOUNT,
-            'Unexpected TEST smoke profile.')
-        for container in template['containers']:
-            if container['name']=='dispatcher':
-                values={v['name']:v.get('value') for v in container['env']}
-                require(values.get('Intelliman__Environment')=='TEST' and values.get('Intelliman__Dispatch__Enabled','').lower()=='false','Unexpected TEST dispatcher mode.')
+        props=verify_profile(item,scope,image,kind)
         name=props.get('latestReadyRevisionName')
+        if props.get('provisioningState')=='Succeeded' and props.get('runningStatus')=='Stopped' and not requested:
+            # A new revision of a power-stopped app can remain stopped. Start only the checked no-send profile.
+            require(write_once('POST',path+'/start',host.APP_VERSION,None,item.get('etag')) in (200,202),'TEST smoke start unconfirmed.')
+            requested=True
         if props.get('provisioningState')=='Succeeded' and props.get('runningStatus')=='Running' and name==props.get('latestRevisionName'):
             active=[r for r in host.get_list(path+'/revisions') if r['properties']['active']]
             if len(active)==1 and active[0]['name']==name and active[0]['properties']['replicas']==1 and len(host.get_list(active[0]['id']+'/replicas'))==1:
+                print(f'PASS - exact published TEST {kind} profile has one ready private replica; no queue.',flush=True)
                 return
         time.sleep(5)
     raise RuntimeError('TEST smoke application not ready.')
@@ -117,18 +143,63 @@ def stop(scope):
     raise RuntimeError('TEST smoke zero replicas not confirmed.')
 
 
+JSON_TYPES=('application/json; charset=utf-8','application/json')
+LINK_STATES={'Linked','Starting','Stopped','ScanQrCode','Failed','Missing','AccountChanged'}
+
+
 def selected_binding(subscription,key,account,alias):
     console=proxy.Console(environment='TEST',subscription=subscription,catalog_smoke=True)
+    prefix=proxy.BASE+'/api/accounts/'+account
+    def call(method,path,body=None):
+        return console.request({'method':method,'path':prefix+path,'authorization':'Bearer '+key,
+            'body':None if body is None else json.dumps(body)})
+    def decode(media,body):
+        require(media in JSON_TYPES,'Expected private catalog JSON response.')
+        return json.loads(body)
+    def start_code(media,body):
+        if media not in JSON_TYPES: return 'none'
+        try: value=json.loads(body)
+        except (ValueError,TypeError): return 'none'
+        return 'account-starting' if value=={'code':'account-starting'} else 'none'
+    def read_status():
+        status,media,body=call('POST','/status',{})
+        if status==503:
+            print('TEST selected status HTTP 503 (provider unavailable during bounded poll).',flush=True)
+            return 'Unavailable'
+        require(status==200,f'TEST selected status HTTP {status}; no re-pair.')
+        value=decode(media,body)
+        require(isinstance(value,dict) and value.get('alias')==account and value.get('status') in LINK_STATES,
+            'Unexpected selected TEST account status.')
+        print(f'TEST selected status: {value["status"]}.',flush=True)
+        return value['status']
     try:
         console.wait_ready()
-        path=proxy.BASE+'/api/accounts/'+account+'/groups/export'
-        status,media,body=console.request({'method':'POST','path':path,'authorization':'Bearer '+key,
-            'body':json.dumps({'aliases':alias})})
-        require(status==200 and media in ('application/json; charset=utf-8','application/json'),'Saved TEST catalog export not confirmed; do not re-pair.')
-        value=json.loads(body)
-        selected,aliases=inputs.binding(value,'TEST')
-        require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
-        return selected
+        status,media,body=call('GET','/groups')
+        require(status==200,f'Saved TEST group list HTTP {status}; no provider start or re-pair.')
+        groups=decode(media,body)
+        require(isinstance(groups,list) and sum(isinstance(group,dict) and group.get('alias')==alias for group in groups)==1,
+                'Saved TEST destination alias does not exist uniquely.')
+        print('PASS - exact saved linked account and logical group alias exist in TEST catalog.',flush=True)
+        for attempt in range(2):
+            status,media,body=call('POST','/groups/export',{'aliases':alias})
+            if status==200:
+                value=decode(media,body)
+                selected,aliases=inputs.binding(value,'TEST')
+                require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
+                return selected
+            code=start_code(media,body)
+            print(f'TEST selected metadata export HTTP {status}, code {code}.',flush=True)
+            require(status==503 and attempt==0,'Saved TEST catalog export not confirmed; no re-pair.')
+            # The first call may have resumed the selected existing session but hit its 14s provider deadline.
+            # Poll only the same account; retry the metadata export once after its exact linked state is confirmed.
+            for _ in range(12):
+                state=read_status()
+                if state=='Linked': break
+                require(state in ('Starting','Unavailable'),'Saved TEST session did not remain linked/starting; no QR requested.')
+                time.sleep(5)
+            else:
+                raise RuntimeError('Selected TEST account did not become Linked within the bounded poll; no QR requested.')
+        raise RuntimeError('Saved TEST binding not confirmed; no re-pair.')
     finally:
         console.close()
 
@@ -168,8 +239,9 @@ def run(root,subscription,account,alias):
     os.environ['EXPECTED_SUBSCRIPTION']=subscription
     scope=scope_for(subscription)
     before=snapshot(scope)
-    require(APP not in own_apps(subscription),'Existing smoke app: inspect its state before another trial.')
+    existing=APP in own_apps(subscription)
     image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    if existing: verified_reuse(scope,image)
     digest=image.rsplit(':',1)[1]
     operator=secrets.token_hex(32)
     runtime=secrets.token_hex(32)
@@ -177,7 +249,7 @@ def run(root,subscription,account,alias):
     model=root/'CatalogSmokeOperatorTest.json'; next_model=root/'CatalogSmokeSenderTest.json'
     run_id=secrets.token_hex(6); attempted=False
     try:
-        plan(scope,subscription,model,values,'Create')
+        plan(scope,subscription,model,values,('Modify','NoChange') if existing else 'Create')
         require(snapshot(scope)==before,'Original TEST apps changed.')
         attempted=True
         shared.submit(scope,'intelliman-test-catalog-'+run_id,model,values)

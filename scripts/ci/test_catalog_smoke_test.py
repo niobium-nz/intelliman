@@ -20,15 +20,63 @@ class CatalogSmokeTest(unittest.TestCase):
     def test_private_export_only_selected_alias_and_no_other_operation(self):
         with patch.object(smoke.proxy,'Console') as constructor:
             connection=constructor.return_value
-            connection.request.return_value=(200,'application/json',json.dumps(BINDING).encode())
+            connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group","selectable":false}]'),
+                (200,'application/json',json.dumps(BINDING).encode())]
             result=smoke.selected_binding(SUB,'fictional','test-account','test-group')
             self.assertEqual(BINDING,result)
-            self.assertEqual(connection.request.call_count,1)
-            frame=connection.request.call_args.args[0]
-            self.assertEqual(frame['method'],'POST')
-            self.assertEqual(frame['path'],smoke.proxy.BASE+'/api/accounts/test-account/groups/export')
-            self.assertEqual(json.loads(frame['body']),{'aliases':'test-group'})
+            self.assertEqual(connection.request.call_count,2)
+            frames=[c.args[0] for c in connection.request.call_args_list]
+            self.assertEqual(frames[0]['method'],'GET')
+            self.assertTrue(frames[0]['path'].endswith('/groups'))
+            self.assertEqual(frames[1]['method'],'POST')
+            self.assertEqual(frames[1]['path'],smoke.proxy.BASE+'/api/accounts/test-account/groups/export')
+            self.assertEqual(json.loads(frames[1]['body']),{'aliases':'test-group'})
             connection.close.assert_called_once()
+
+    def test_starting_is_polled_and_export_retried_only_after_linked(self):
+        with patch.object(smoke.proxy,'Console') as constructor,patch.object(smoke.time,'sleep'):
+            connection=constructor.return_value
+            connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (503,'application/json',b'{"code":"account-starting"}'),
+                (200,'application/json',b'{"alias":"test-account","status":"Starting"}'),
+                (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                (200,'application/json',json.dumps(BINDING).encode())]
+            self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
+            self.assertEqual([c.args[0]['path'].split('/')[-1] for c in connection.request.call_args_list],
+                             ['groups','export','status','status','export'])
+            connection.close.assert_called_once()
+
+    def test_export_http_error_and_unlinked_state_not_retried_or_repaired(self):
+        for first,later in [((401,None,b'private'),[]),((503,None,b''),[
+                (200,'application/json',b'{"alias":"test-account","status":"ScanQrCode"}')])]:
+            with self.subTest(first=first[0]),patch.object(smoke.proxy,'Console') as constructor:
+                connection=constructor.return_value
+                connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),first,*later]
+                with self.assertRaises(RuntimeError): smoke.selected_binding(SUB,'fictional','test-account','test-group')
+                self.assertEqual(connection.request.call_count,2+len(later))
+                self.assertFalse(any('/qr' in c.args[0]['path'] or '/refresh' in c.args[0]['path'] for c in connection.request.call_args_list))
+                connection.close.assert_called_once()
+
+    def test_reuse_and_power_resume_only_exact_zero_smoke_profile(self):
+        item={'identity':{'userAssignedIdentities':{SCOPE+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity':{}}},
+            'properties':{'environmentId':SCOPE+'Microsoft.App/managedEnvironments/intelliman-aca-test','workloadProfileName':'Consumption',
+            'configuration':{},'provisioningState':'Succeeded','runningStatus':'Stopped','latestRevisionName':'one','latestReadyRevisionName':'one',
+            'template':{'scale':{'minReplicas':1,'maxReplicas':1,'rules':[]},'volumes':[{'storageName':smoke.MOUNT}],
+                'containers':[{'name':'operator','image':IMAGE,'env':[{'name':'Intelliman__Environment','value':'TEST'}]},
+                              {'name':'onboarding-waha','image':smoke.shared.VENDOR}]}}}
+        with patch.object(smoke.shared,'zero') as zero,patch.object(smoke.host,'read_resource',return_value=item):
+            smoke.verified_reuse(SCOPE,IMAGE)
+            zero.assert_called_once_with(SCOPE,smoke.APP_PATH)
+        running=json.loads(json.dumps(item));running['properties']['runningStatus']='Running'
+        revision={'id':SCOPE+smoke.APP_PATH+'/revisions/one','name':'one','properties':{'active':True,'replicas':1}}
+        with patch.object(smoke.host,'read_resource',side_effect=[item,running]),patch.object(smoke.host,'get_list',side_effect=[[revision],[{'name':'replica'}]]),patch.object(smoke,'write_once',return_value=202) as start,patch.object(smoke.time,'sleep'):
+            smoke.ready(SCOPE,IMAGE,'catalog')
+            start.assert_called_once_with('POST',SCOPE+smoke.APP_PATH+'/start',smoke.host.APP_VERSION,None,None)
+        changed=json.loads(json.dumps(item));changed['properties']['configuration']['dapr']={'enabled':True}
+        with patch.object(smoke.shared,'zero'),patch.object(smoke.host,'read_resource',return_value=changed),patch.object(smoke,'write_once') as start:
+            with self.assertRaises(RuntimeError): smoke.verified_reuse(SCOPE,IMAGE)
+            start.assert_not_called()
+
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),
             patch.object(smoke,'own_apps',side_effect=[{}, {smoke.APP:{}}]),patch.object(Path,'read_bytes',return_value=b'fictional'),
