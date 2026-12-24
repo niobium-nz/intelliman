@@ -10,6 +10,7 @@ import catalog_smoke_test as smoke
 SCOPE='/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-intelliman-test/providers/'
 SUB='00000000-0000-0000-0000-000000000001'
 IMAGE='docker.io/niobiumnz/intelliman@sha256:'+'a'*64
+PAUSED=(200,'application/json',b'{"alias":"test-account","status":"Stopped"}')
 BINDING={'environment':'TEST','accountAlias':'test-account','slot':'im-'+'b'*32,'accountFingerprint':'c'*64,'destinationGroups':{'test-group':'123@g.us'}}
 
 class CatalogSmokeTest(unittest.TestCase):
@@ -31,10 +32,10 @@ class CatalogSmokeTest(unittest.TestCase):
             connection=constructor.return_value
             connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group","selectable":false}]'),
                 (200,'application/json',b'{"alias":"test-account","status":"Stopped"}'),
-                (200,'application/json',json.dumps(BINDING).encode())]
+                (200,'application/json',json.dumps(BINDING).encode()),PAUSED]
             result=smoke.selected_binding(SUB,'fictional','test-account','test-group')
             self.assertEqual(BINDING,result)
-            self.assertEqual(connection.request.call_count,3)
+            self.assertEqual(connection.request.call_count,4)
             frames=[c.args[0] for c in connection.request.call_args_list]
             self.assertEqual(frames[0]['method'],'GET')
             self.assertTrue(frames[0]['path'].endswith('/groups'))
@@ -42,6 +43,7 @@ class CatalogSmokeTest(unittest.TestCase):
             self.assertEqual(frames[2]['method'],'POST')
             self.assertEqual(frames[2]['path'],smoke.proxy.BASE+'/api/accounts/test-account/groups/export')
             self.assertEqual(json.loads(frames[2]['body']),{'aliases':'test-group'})
+            self.assertEqual(frames[3]['path'],smoke.proxy.BASE+'/api/accounts/test-account/pause')
             connection.close.assert_called_once()
 
     def test_starting_is_polled_and_export_retried_only_after_linked(self):
@@ -52,10 +54,10 @@ class CatalogSmokeTest(unittest.TestCase):
                 (503,'application/json',b'{"code":"account-starting"}'),
                 (200,'application/json',b'{"alias":"test-account","status":"Starting"}'),
                 (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
-                (200,'application/json',json.dumps(BINDING).encode())]
+                (200,'application/json',json.dumps(BINDING).encode()),PAUSED]
             self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
             self.assertEqual([c.args[0]['path'].split('/')[-1] for c in connection.request.call_args_list],
-                             ['groups','status','export','status','status','export'])
+                             ['groups','status','export','status','status','export','pause'])
             connection.close.assert_called_once()
 
     def test_export_http_error_and_unlinked_state_not_retried_or_repaired(self):
@@ -75,10 +77,10 @@ class CatalogSmokeTest(unittest.TestCase):
         with patch.object(smoke.proxy,'Console') as constructor,patch.object(smoke.time,'sleep'):
             connection=constructor.return_value
             connection.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
-                (503,None,b''),stopped,(503,None,b''),stopped,(200,'application/json',json.dumps(BINDING).encode())]
+                (503,None,b''),stopped,(503,None,b''),stopped,(200,'application/json',json.dumps(BINDING).encode()),PAUSED]
             self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
             self.assertEqual([c.args[0]['path'].split('/')[-1] for c in connection.request.call_args_list],
-                             ['groups','status','status','export','status','export'])
+                             ['groups','status','status','export','status','export','pause'])
 
     def test_reuse_and_power_resume_only_exact_zero_smoke_profile(self):
         item={'identity':{'userAssignedIdentities':{SCOPE+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity':{}}},
@@ -155,6 +157,31 @@ class CatalogSmokeTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'scoped startup fault'):smoke.selected_working(SUB,diagnostic=True)
             probe.assert_called_once_with(SUB)
             guard.assert_not_called()
+
+    def test_export_waits_until_the_same_account_is_paused(self):
+        with patch.object(smoke.proxy,'Console') as ctor,patch.object(smoke.time,'sleep'):
+            c=ctor.return_value
+            c.request.side_effect=[(200,'application/json',b'[{"alias":"test-group"}]'),
+                (200,'application/json',b'{"alias":"test-account","status":"Linked"}'),
+                (200,'application/json',json.dumps(BINDING).encode()),
+                (200,'application/json',b'{"alias":"test-account","status":"Pausing"}'),PAUSED]
+            self.assertEqual(smoke.selected_binding(SUB,'fictional','test-account','test-group'),BINDING)
+            self.assertEqual([x.args[0]['path'].split('/')[-1] for x in c.request.call_args_list],
+                ['groups','status','export','pause','pause'])
+
+    def test_recovery_template_only_known_bundle_and_inert_supervisor(self):
+        old='fictional diagnostic code'
+        template={'scale':{'minReplicas':1,'maxReplicas':1,'rules':[]},
+            'containers':[{'name':'dispatcher','env':[{'name':'alias','secretRef':'dest'}]},
+                          {'name':'supervisor','command':['/usr/local/bin/node'],'args':['--eval',old],
+                           'env':[{'name':'slot','secretRef':'catalog-slot'}]}]}
+        with patch.object(smoke,'FAILED_DIAGNOSTIC_BUNDLE',hashlib.sha256(old.encode()).hexdigest()):
+            t=smoke.recovery_template(template)
+            self.assertEqual(t['containers'][1]['args'],['--eval',smoke.INERT])
+            self.assertEqual(t['containers'][0],template['containers'][0])
+            self.assertEqual(t['containers'][1]['env'],template['containers'][1]['env'])
+            template['containers'][1]['args'][1]='unrecognized'
+            with self.assertRaises(RuntimeError):smoke.recovery_template(template)
 
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),

@@ -35,6 +35,8 @@ APP_PATH='Microsoft.App/containerApps/'+APP
 ORIGINALS=('Microsoft.App/containerApps/intelliman-onboarding-test','Microsoft.App/containerApps/intelliman-sender-test')
 MOUNT='onboarding-sender-test'
 PRE_DIAGNOSTIC_BUNDLE='51c3ff4347f43964fefa518193a57576438205be2dfb922a9768411a6b12dd9b'
+FAILED_DIAGNOSTIC_BUNDLE='00cb542e572cfbc6ca4e7d263f1ba8e7e9876fe897281ac7143e36c05e924b88'
+INERT='setInterval(()=>{},1000);'
 # Azure ResourceIdOnly reports Deploy for an existing exact resource even with changed properties.
 # https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-deploy-what-if#change-types
 EXISTING_PREVIEW=('Deploy','Modify','NoChange')
@@ -206,7 +208,19 @@ def selected_binding(subscription,key,account,alias):
                 value=decode(media,body)
                 selected,aliases=inputs.binding(value,'TEST')
                 require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
-                return selected
+                # Export may have resumed the selected linked session. Pause it through
+                # the existing identity-checked endpoint before stopping the host.
+                for _ in range(24):
+                    pause,media,body=call('POST','/pause',{})
+                    require(pause==200,f'Selected saved TEST pause HTTP {pause}; do not re-pair.')
+                    value=decode(media,body)
+                    require(isinstance(value,dict) and value.get('alias')==account and value.get('status') in ('Pausing','Stopped'),
+                        'Selected saved TEST pause not confirmed.')
+                    if value['status']=='Stopped':
+                        print('PASS - same selected saved TEST catalog account paused before host shutdown.',flush=True)
+                        return selected
+                    time.sleep(5)
+                raise RuntimeError('Selected saved TEST account did not pause in the bounded window.')
             code=start_code(media,body)
             print(f'TEST selected metadata export HTTP {status}, code {code}.',flush=True)
             require(status==503 and attempt==0,'Saved TEST catalog export not confirmed; no re-pair.')
@@ -437,13 +451,96 @@ def resume_selected(scope,subscription,image,account,alias,expected_revision,bef
         print('PASS - original TEST operator and sender remain unchanged and stopped.',flush=True)
 
 
-def run(root,subscription,account,alias,resume_revision=None,diagnostic=False):
+
+def recovery_template(template):
+    # Incident-specific old code hash; no PROD or other revision is eligible.
+    new=copy.deepcopy(template)
+    supervisor,=[c for c in new['containers'] if c['name']=='supervisor']
+    require(supervisor['command']==['/usr/local/bin/node'] and len(supervisor['args'])==2
+        and supervisor['args'][0]=='--eval'
+        and hashlib.sha256(supervisor['args'][1].encode()).hexdigest()==FAILED_DIAGNOSTIC_BUNDLE,
+        'Expected exact failed TEST diagnostic supervisor bundle.')
+    supervisor['args'][1]=INERT
+    for container in new['containers']:container.pop('imageType',None)
+    return {k:v for k,v in new.items() if v is not None}
+
+
+def verify_recovery_users(scope,subscription):
+    apps=own_apps(subscription)
+    users={name for name,item in apps.items() if any(v.get('storageName')==MOUNT for v in item['properties']['template'].get('volumes') or [])}
+    require(users=={APP,'intelliman-onboarding-test'},'Unexpected user of the dedicated TEST auth mount.')
+    return snapshot(scope)
+
+
+def claim_command(subscription,mode,proof='none'):
+    script=(Path(__file__).resolve().parents[1]/'direct'/'test-only-catalog-claim-recovery.cjs').read_text()
+    encoded=base64.b64encode((script+'\nmodule.exports.cli(process.argv[2],process.argv[3]);\n').encode()).decode()
+    require(mode in ('inspect','release') and (proof=='none' if mode=='inspect' else re.fullmatch('[a-f0-9]{64}',proof)),
+        'Unexpected exact ownership repair phase.')
+    def parse(data):
+        if b'IM-CATALOG-CLAIM refused' in data:return 'refused'
+        if b'IM-CATALOG-CLAIM removed' in data:return 'removed'
+        match=re.search(rb'IM-CATALOG-CLAIM inspected ([a-f0-9]{64})(?:\r?\n)',data)
+        return match[1].decode() if match else None
+    command=f"/usr/local/bin/node -e eval(Buffer.from(process.argv[1],String.fromCharCode(98,97,115,101,54,52)).toString()) {encoded} {mode} {proof}"
+    return exec_capture(subscription,'supervisor',command,parse,seconds=40)
+
+
+def recover_stale_claim(scope,subscription,image,account,alias,revision,before):
+    # One known incident only. Original TEST applications and all other mount users
+    # are stopped at zero; never run a provider during repair. No account or session files are opened.
+    require(revision=='intelliman-catalog-smoke-test--0000002','Unexpected incident recovery revision.')
+    shared.zero(scope,APP_PATH)
+    require(verify_recovery_users(scope,subscription)==before,'Original TEST app state changed.')
+    item=host.read_resource(scope+APP_PATH,host.APP_VERSION)
+    props=verify_profile(item,scope,image,'sender')
+    require(props['latestRevisionName']==revision,'Expected stopped failed diagnostic revision.')
+    containers=props['template']['containers']
+    dispatcher=next(c for c in containers if c['name']=='dispatcher')
+    values={v['name']:v for v in dispatcher['env']}
+    require(values.get('Intelliman__WhatsApp__AccountAlias',{}).get('value')==account and
+        {v for v in values if v.startswith('Intelliman__Destinations__')}=={f'Intelliman__Destinations__{alias}__GroupId'},
+        'Unexpected incident account or logical destination.')
+    template=recovery_template(props['template'])
+    try:
+        require(write_once('PATCH',scope+APP_PATH,host.APP_VERSION,{'template':template},item.get('etag')) in (200,202),
+            'Unconfirmed inert TEST ownership inspection.')
+        for _ in range(48):
+            actual=verify_profile(host.read_resource(scope+APP_PATH,host.APP_VERSION),scope,image,'sender')
+            if actual['latestRevisionName']!=revision and actual['provisioningState']=='Succeeded':break
+            time.sleep(5)
+        else:raise RuntimeError('Inert TEST inspection revision did not settle.')
+        ready(scope,image,'sender')
+        actual=verify_profile(host.read_resource(scope+APP_PATH,host.APP_VERSION),scope,image,'sender')
+        guard=next(c for c in actual['template']['containers'] if c['name']=='supervisor')
+        require(guard['args']==['--eval',INERT] and actual['latestRevisionName']!=revision
+            and next(c for c in actual['template']['containers'] if c['name']=='dispatcher')==dispatcher
+            and guard['env']==next(c for c in containers if c['name']=='supervisor')['env'],
+            'Expected inert provider-free inspection revision.')
+        require(verify_recovery_users(scope,subscription)==before,'Unexpected TEST mount user or original app change.')
+        proof=claim_command(subscription,'inspect')
+        require(proof and re.fullmatch('[a-f0-9]{64}',proof),'No single stable stale ownership witness; no removal.')
+        print('PASS - inert TEST inspection verified a single orphan-shaped ownership marker; no saved session read.',flush=True)
+        require(verify_recovery_users(scope,subscription)==before,'TEST mount user state changed; no removal.')
+        require(claim_command(subscription,'release',proof)=='removed','Exact TEST ownership-marker removal unconfirmed; do not retry.')
+        print('PASS - removed only the checked stale TEST ownership witness and empty owner directory; auth files unchanged.',flush=True)
+    finally:
+        stop(scope)
+        require(snapshot(scope)==before,'Original TEST apps changed during recovery.')
+        print('PASS - inert recovery app stopped at zero replicas.',flush=True)
+
+
+def run(root,subscription,account,alias,resume_revision=None,diagnostic=False,recover=False):
     require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',account) and re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',alias),'Expected explicit TEST aliases.')
     os.environ['EXPECTED_SUBSCRIPTION']=subscription
     scope=scope_for(subscription)
     before=snapshot(scope)
     existing=APP in own_apps(subscription)
     image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    if recover:
+        require(existing and not diagnostic and resume_revision is not None,'Recovery requires existing exact stopped TEST diagnostic.')
+        recover_stale_claim(scope,subscription,image,account,alias,resume_revision,before)
+        resume_revision=None
     if resume_revision is not None:
         require(existing and re.fullmatch(r'intelliman-catalog-smoke-test--[a-z0-9-]+',resume_revision),'Expected known selected TEST revision.')
         bundle=(root/'catalog-worker-bundle.cjs').read_text() if diagnostic else None
@@ -489,9 +586,10 @@ if __name__=='__main__':
     parser.add_argument('destination_alias')
     parser.add_argument('--resume-revision',help='Previously verified selected-sender revision; prior export receipt verified by the TEST workflow')
     parser.add_argument('--diagnostic',action='store_true',help='Replace only the previously checked TEST supervisor bundle with current sanitized fault diagnostics')
+    parser.add_argument('--recover-claim',action='store_true',help='One verified TEST orphan-marker incident; never change account/session data')
     args=parser.parse_args()
     try:
-        run(args.models,args.subscription,args.account_alias,args.destination_alias,args.resume_revision,args.diagnostic)
+        run(args.models,args.subscription,args.account_alias,args.destination_alias,args.resume_revision,args.diagnostic,args.recover_claim)
     except (RuntimeError,ValueError,KeyError,TypeError,OSError,TimeoutError) as error:
         print('STOP - TEST smoke unconfirmed. Inspect the exact app and stopped state; do not generate a QR or retry a send.',file=sys.stderr)
         if isinstance(error,RuntimeError): print(str(error),file=sys.stderr)

@@ -1,0 +1,25 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const os=require('node:os');
+const {randomUUID}=require('node:crypto');
+const {inspect,release}=require('./test-only-catalog-claim-recovery.cjs');
+test('remove only exact stable orphan marker, not named session files', async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-recovery-fixture-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const owner=root+'/owner';const marker=owner+'/'+randomUUID();
+    await fs.mkdir(owner); await fs.writeFile(marker,randomUUID());
+    await fs.mkdir(root+'/noweb');await fs.writeFile(root+'/noweb/fictional','fixture');
+    const proof=(await inspect(root)).proof;
+    await assert.rejects(release(root,'0'.repeat(64)));
+    assert.ok((await fs.lstat(marker)).isFile());
+    await fs.writeFile(owner+'/extra','unknown');
+    await assert.rejects(release(root,proof));await fs.unlink(owner+'/extra');
+    await fs.writeFile(marker,randomUUID());
+    await assert.rejects(release(root,proof));
+    await release(root,(await inspect(root)).proof);
+    assert.equal(await fs.readFile(root+'/noweb/fictional','utf8'),'fixture');
+    await assert.rejects(fs.lstat(owner),{code:'ENOENT'});
+});

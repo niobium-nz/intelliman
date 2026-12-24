@@ -30,6 +30,11 @@ on:
         required: false
         type: boolean
         default: false
+      recover_claim:
+        description: One incident-specific TEST stale ownership marker repair, then verify full paused handoff
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -62,6 +67,7 @@ jobs:
       RESUME_FROM: ${{ inputs.resume_from }}
       RESUME_REVISION: ${{ inputs.resume_revision }}
       DIAGNOSTIC: ${{ inputs.diagnostic }}
+      RECOVER_CLAIM: ${{ inputs.recover_claim }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -98,6 +104,21 @@ jobs:
             trap - EXIT
             echo "Verified prior same-image catalog-export and stopped selected-revision receipt. Resume only named session status." >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [[ "$RECOVER_CLAIM" == true ]]; then
+            [[ "$DIAGNOSTIC" == false && "$RESUME_FROM" == 51477706752 && "$RESUME_REVISION" == intelliman-catalog-smoke-test--0000002 ]]
+            gh api repos/niobium-nz/intelliman/actions/runs/51482129242 | jq -e '
+              .head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/test-catalog-smoke.yml"
+              and .head_sha=="f0f2828dc9dc04653273dd4cd1162d4bc9d4468a" and .conclusion=="failure"' >/dev/null
+            receipt=$(mktemp)
+            trap 'rm -f -- "$receipt"' EXIT
+            gh run view 51482129242 --repo niobium-nz/intelliman --job 159097032688 --log > "$receipt"
+            grep -Fq 'Selected guard read-only status: {"http":503,"state":"none","claim":true,"slotConfig":true,"slotCredentials":true}' "$receipt"
+            grep -Fq 'PASS - isolated TEST smoke app stopped at zero replicas.' "$receipt"
+            grep -Fq 'PASS - original TEST operator and sender remain unchanged and stopped.' "$receipt"
+            rm -f -- "$receipt"
+            trap - EXIT
+            echo "PASS - verified exact TEST orphan-marker incident receipt; no other environment or auth data." >> "$GITHUB_STEP_SUMMARY"
+          fi
           root="$RUNNER_TEMP/catalog-smoke"
           python3 -B scripts/ci/catalog_test_models.py "$root"
           curl --fail --silent --show-error --location --retry 3 \
@@ -122,4 +143,5 @@ jobs:
           args=("$RUNNER_TEMP/catalog-smoke" "$EXPECTED_SUBSCRIPTION" "$ACCOUNT_ALIAS" "$DESTINATION_ALIAS")
           if [[ -n "$RESUME_FROM" ]]; then args+=(--resume-revision "$RESUME_REVISION"); fi
           if [[ "$DIAGNOSTIC" == true ]]; then args+=(--diagnostic); fi
+          if [[ "$RECOVER_CLAIM" == true ]]; then args+=(--recover-claim); fi
           python3 -B -E -s scripts/ci/catalog_smoke_test.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

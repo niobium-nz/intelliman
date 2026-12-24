@@ -113,7 +113,11 @@ with one exclusive whole-share owner and a named slot. Each operator operation
 is private, and the selected worker checks the same account fingerprint before
 sending. The legacy default-session model remains unchanged.
 
-Close the operator page and stop only `intelliman-onboarding-prod`. After it
+Before closing the private operator page, **Pause** the selected saved account
+and wait until its displayed status is **Stopped**. Export or group lookup can
+resume the selected account; pause is not logout and preserves its saved link.
+This lets the provider close cleanly before the host releases the exclusive
+mount. Close the operator page and stop only `intelliman-onboarding-prod`. After it
 is stopped, return its desired minimum to zero (`az containerapp update` with
 `--min-replicas 0`) and verify actual power; if that creates a new running
 revision, stop the same app again. Verify the
@@ -122,8 +126,15 @@ existing Dispatcher stopped at zero. Keep the publisher stopped and reconcile
 any previous outstanding queue jobs. The runtime's exclusive claim prevents a
 second owner from opening the same share; it must never be removed to work
 around an unknown active process. If Azure reports an interrupted shutdown,
-inspect both hosts privately before another operation. The previous ordinary
-TEST session-stop workaround is not the catalog ownership mechanism.
+inspect both hosts privately before another operation. The session pause above is a normal handoff step; it is not a substitute for
+exclusive ownership. A stopped app alone does not prove an interrupted
+supervisor released its ownership marker. Diagnose that fault using the
+sanitized startup stage and error classification; never replace a saved slot
+or unlink a phone because the ownership directory already exists. The
+incident-specific TEST recovery verifies the stopped mount users, starts an
+inert provider-free inspection of the existing mount, and removes only a
+single positively identified stale witness. This is not an automated PROD
+recovery and does not remove any session file.
 
 Create an independent private JSON file containing `guardKey` (64 lowercase
 hex) and `operatorKey` (random printable 32–128-character secret). You can
