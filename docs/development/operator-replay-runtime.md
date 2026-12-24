@@ -53,3 +53,7 @@ Dashboard links should show methods above, not bypass confirmation or
 execute automatically. Shared candidate package release, actual replay
 gate adapter, provision scoped replay Table grants, and controlled TEST
 receipt still needed. Source branch records reconstructed WIP; no PROD.
+
+## Fresh verification after recovery
+
+Recovered source was verified again with .NET 10.0.405: warning-free Core build, 13/13 targeted replay and OperatorRecovery tests passed. A fresh clone of recovered commit bc89429a75ef051dcffc16496274874008b799cc was built in a disposable Server proof checkout with exact rebuilt private 91c778f Waha/Dapr/ServiceBus adapter assemblies and public Niobium.Platform.Notification.Email.Resend 5.0.94 and Azure.Messaging.ServiceBus 7.20.2. Warning-free Server Release build and 1/1 private HTTP/Niobium Table SDK replay test passed. Product package references/locks remain unchanged. Actual parent-owned replay permit transaction integration and separately controlled TEST acceptance remain outstanding; no real provider/queue operation occurred.
