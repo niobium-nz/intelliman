@@ -32,9 +32,9 @@ the prior TEST apps remain stopped, exports only the selected saved alias,
 then verifies the named saved session through the published image,
 and returns the isolated app to zero actual replicas.
 
-The protected [stopped PROD operator workflow](../../.github/workflows/prod-catalog.yml) provisions
-only the sender catalog table and its scoped role, one share and mount, and
-the new private operator app. It generates the two private operator keys inside
+The protected [stopped PROD operator workflow](../../.github/workflows/prod-catalog.yml) verifies
+the once-prepared sender catalog table and its exact scoped role, then provisions
+only one share and mount and the new private operator app. It generates the two private operator keys inside
 the protected run, verifies the actual stopped state and zero replicas, and
 checks the existing stopped Dispatcher and empty queue. No account or route
 is provided. Once this installation is verified, skip the manual catalog and
@@ -57,7 +57,14 @@ First preview the catalog with `workload=sender`: only `WhatsAppSenderOnboarding
 under `intellimanstdprod` and its exact Table Data Contributor grant to
 `intelliman-dispatcher-prod-identity`. An administrator must own the scope for
 that grant. Do not change existing unrelated role assignments. Execute it only
-after verifying that preview. Reader catalog provisioning is separate and only
+after verifying that preview; the ordinary GitHub PROD Contributor deliberately
+does not have RBAC-write rights. The initial approved administrator pre-stage
+`intelliman-prod-sender-catalog` created and verified exactly this table and
+direct role. The protected stopped-operator workflow now independently reads
+the existing table and exact grant rather than creating them. It rejects
+missing, excess or mismatched direct permission and leaves inherited human
+administrator grants unchanged. This is a one-time bootstrap, not an owner
+maintenance task. Reader catalog provisioning is separate and only
 needed if a WhatsApp source is selected.
 
 For the private operator host, privately prepare an ARM parameter file with

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       test_run:
-        description: Successful same-image TEST catalog handoff run on this exact main SHA
+        description: Successful TEST catalog handoff run; the image and runtime/templates must be unchanged
         required: true
         type: string
 
@@ -52,9 +52,20 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           bash scripts/ci/check_release.sh catalog
           [[ "$TEST_RUN" =~ ^[1-9][0-9]{0,17}$ ]]
-          gh api "repos/niobium-nz/intelliman/actions/runs/$TEST_RUN" | jq -e --arg source "$GITHUB_SHA" '
-            .head_sha == $source and .head_branch == "main" and .event == "workflow_dispatch"
-            and .path == ".github/workflows/test-catalog-smoke.yml" and .conclusion == "success"' >/dev/null
+          TEST_SHA=$(gh api "repos/niobium-nz/intelliman/actions/runs/$TEST_RUN" | jq -er '
+            select(.head_branch == "main" and .event == "workflow_dispatch"
+            and .path == ".github/workflows/test-catalog-smoke.yml" and .conclusion == "success") | .head_sha')
+          [[ "$TEST_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TEST_SHA" "$GITHUB_SHA"
+          # Only the native PROD bootstrap wrapper, its tests and its manual
+          # guide may differ. Reuse the successful no-send TEST receipt only
+          # when all actual tested code, runtime bundles, models and TEST checks are identical.
+          git diff --exit-code --quiet "$TEST_SHA" "$GITHUB_SHA" -- . \
+            ':(exclude).github/workflows/prod-catalog.yml' \
+            ':(exclude)scripts/ci/prod_catalog_install_prepared.py' \
+            ':(exclude)scripts/ci/test_prod_catalog_install_prepared.py' \
+            ':(exclude)docs/development/prod-self-service.md'
+          echo 'PASS - previously verified TEST runtime/model/source is identical; only authorized PROD bootstrap wrapper/guide may differ.' >> "$GITHUB_STEP_SUMMARY"
           gh api "repos/niobium-nz/intelliman/actions/runs/$TEST_RUN/jobs" | jq -e '
             [.jobs[] | select(.name == "Check one saved TEST account with the published operator and selected sender"
                 and .conclusion == "success") | .steps[] | select(.name == "Verify the saved selected account and return to stopped TEST standby"
@@ -62,14 +73,12 @@ jobs:
           python3 -B -c 'import sys;sys.path.insert(0,"scripts/ci");import prod_preview;prod_preview.policy(install=True)'
           root="$RUNNER_TEMP/catalog"
           python3 -B scripts/ci/bundle_catalog_runtime.py "$root"
-          cp src/Intelliman.AppHost/{OnboardingCatalogProd,OnboardingHostProd}.bicep "$root/"
+          cp src/Intelliman.AppHost/OnboardingHostProd.bicep "$root/"
           curl --fail --silent --show-error --location --retry 3 \
             https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 --output "$RUNNER_TEMP/bicep"
           echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bicep" | sha256sum --check
           chmod +x "$RUNNER_TEMP/bicep"
-          for model in OnboardingCatalogProd OnboardingHostProd; do
-            "$RUNNER_TEMP/bicep" build "$root/$model.bicep" --no-restore
-          done
+          "$RUNNER_TEMP/bicep" build "$root/OnboardingHostProd.bicep" --no-restore
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -82,4 +91,4 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/prod_catalog_setup.py "$RUNNER_TEMP/catalog" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -B -E -s scripts/ci/prod_catalog_install_prepared.py "$RUNNER_TEMP/catalog" | tee -a "$GITHUB_STEP_SUMMARY"
