@@ -38,6 +38,8 @@ jobs:
         run: node --test scripts/direct/edge/test-reader-trial-gate.cjs scripts/poc/test-whatsapp-reader.cjs
       - name: Check the Direct sender supervisor without a live account
         run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-pause-status-readback.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
+      - name: Exercise private dashboard recovery controls with fictional responses
+        run: node --test scripts/ci/test-dashboard-recovery.cjs
       - name: Check the isolated legacy catalog-only TEST guard
         run: bash scripts/ci/verify_legacy_catalog_guard.sh
       - name: Exercise private onboarding UI in Chrome with a loopback fixture
@@ -112,6 +114,11 @@ jobs:
             jq -e '([.resources[].type] == ["Microsoft.App/containerApps"])' "$smoke/$model.json" >/dev/null
           done
           jq -e '.variables.consuming == false and .parameters.mode.allowedValues == ["standby","operator"]' "$smoke/CatalogSmokeSenderTest.json" >/dev/null
+          reliability="$root/catalog-reliability-test"
+          python3 -B scripts/ci/reliability_test_models.py materialize "$reliability"
+          node --check "$reliability/catalog-worker-bundle.cjs"
+          "$root/bicep" build "$reliability/CatalogReliabilityTest.bicep" --stdout --no-restore > "$reliability/compiled.json"
+          python3 -B scripts/ci/reliability_test_models.py check-compiled "$reliability/compiled.json"
           node --check "$catalog/catalog-operator-bundle.cjs"
           node --check "$catalog/catalog-worker-bundle.cjs"
           cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd}.bicep "$catalog/"
