@@ -6,6 +6,7 @@ manifest="${1:?manifest missing}"
 inventory="${2:?inventory missing}"
 app="${3:?app revision missing}"
 framework="${4:?framework revision missing}"
+restore_build="${5:?restore/build helper missing}"
 test "$app" = '8f3812fa323491b0b1101065893eec291c643ea9'
 test "$framework" = '91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4'
 test "$(uname -m)" = x86_64
@@ -30,30 +31,31 @@ fetch 'https://github.com/niobium-nz/intelliman.git' "$app" "$work/app"
 fetch 'https://github.com/niobium-nz/Niobium.git' "$framework" "$work/framework"
 # Preserve the same fixture compilation boundary as the offline build, outside the solution.
 cp "$work/app/scripts/direct/basic-fixture/"{BasicFixture.csproj,Program.cs} "$work/fixture/"
-printf '%s\n' "$inventory" > "$work/package-inventory"
+printf '%s' "$inventory" > "$work/package-inventory"
+: > "$work/flat-inventory"
 test "$(grep -c . "$work/package-inventory")" = 69
 # Pre-download immutable public packages and check their actual raw nupkg hashes
 # before restore can import any package targets. No fallback feed.
 while read -r sha path; do
   test -n "$sha" || continue
   [[ "$sha" =~ ^[0-9a-f]{64}$ && "$path" =~ ^\./[a-z0-9._-]+/[a-z0-9._-]+/[a-z0-9._-]+\.nupkg$ ]]
-  mkdir -p "$work/feed/$(dirname "$path")"
+  file="${path##*/}"
+  test ! -e "$work/feed/$file"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 \
-    "https://api.nuget.org/v3-flatcontainer/${path#./}" -o "$work/feed/$path"
-  (cd "$work/feed"; printf '%s  %s\n' "$sha" "$path" | sha256sum --check --status)
+    "https://api.nuget.org/v3-flatcontainer/${path#./}" -o "$work/feed/$file"
+  (cd "$work/feed"; printf '%s  %s\n' "$sha" "$file" | sha256sum --check --strict --status)
+  printf '%s  %s\n' "$sha" "$file" >> "$work/flat-inventory"
 done < "$work/package-inventory"
-(cd "$work/feed"; sha256sum --check --status "$work/package-inventory")
+(cd "$work/feed"; sha256sum --check --strict --status "$work/flat-inventory")
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 90 \
   https://github.com/dapr/dapr/releases/download/v1.19.3/daprd_linux_amd64-stablecomponents.tar.gz -o "$work/daprd.tar.gz"
 echo "9ed36fcfae7af236d8a1a2903f53008cf88f50781669d72877882478e1feceb6  $work/daprd.tar.gz" | sha256sum --check --status
 tar -xzf "$work/daprd.tar.gz" -C "$work/bin" daprd
 echo "a568d820d42c80964759af9857a40549e2f573aaab4db53a71c9a25b12f05a35  $work/bin/daprd" | sha256sum --check --status
 chmod 700 "$work/bin/daprd"
+printf '%s' "$restore_build" > "$work/restore-build.sh"
+bash "$work/restore-build.sh" "$work"
 cd "$work/fixture"
-common=(-p:IntellimanSource="$work/app" -p:NiobiumSource="$work/framework" -p:GeneratePackageOnBuild=false -p:RestoreLockedMode=false -p:NuGetAudit=false -m:1 -nr:false)
-dotnet restore BasicFixture.csproj --source "$work/feed" "${common[@]}" --verbosity quiet
-dotnet build BasicFixture.csproj --no-restore -c Release "${common[@]}" --verbosity quiet
-dotnet bin/Release/net10.0/BasicFixture.dll --self-test
 # Never echo the manifest or identity endpoint/header. The harness verifies both MI token tenant/principal.
 printf '%s' "$manifest" > "$work/manifest.json"
 # Leave the three-minute fixture budget and ten seconds for bounded cleanup.

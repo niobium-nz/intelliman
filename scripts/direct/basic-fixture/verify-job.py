@@ -39,6 +39,7 @@ def model(x):
     job=next(r for r in rs if r["type"]=="Microsoft.App/jobs")
     check_job(job["properties"], "[variables('sdkImage')]")
     require(x["variables"]["sdkImage"]==IMAGE and x["variables"]["sourceRevision"]==SOURCE and x["variables"]["frameworkRevision"]==FRAMEWORK)
+    require(job["properties"]["template"]["containers"][0]["args"][-1]=="[variables('restoreBuild')]" and "local.NuGet.Config" in x["variables"]["restoreBuild"])
     require("intelliman-aca-test" in job["properties"]["environmentId"])
     roles=[r for r in rs if r["type"].endswith("/roleAssignments")]
     require(all("intelliman-sb-test" in r["scope"] and "variables('fixture')" in r["scope"] for r in roles))
@@ -63,7 +64,7 @@ def receipt(x,nonce,stage,compiled):
     p=x["job"]["properties"]; check_job(p); require(p["environmentId"].lower()==env)
     args=p["template"]["containers"][0]["args"]
     vars=compiled["variables"]
-    require(args[0]==vars["startup"] and args[1]=="im116-fixture" and args[3]==vars["inventory"] and args[4:]==[SOURCE,FRAMEWORK])
+    require(args[0]==vars["startup"] and args[1]=="im116-fixture" and args[3]==vars["inventory"] and args[4:]==[SOURCE,FRAMEWORK,vars["restoreBuild"]])
     manifest=json.loads(args[2])
     require(manifest["tenantId"].lower()==x["tenantId"].lower() and manifest["subscriptionId"].lower()==sub and manifest["queue"]==q and manifest["queueResourceId"].lower()==qid)
     for key in ("publisher","receiver"):

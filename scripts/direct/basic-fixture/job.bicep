@@ -14,6 +14,7 @@ var frameworkRevision = '91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4'
 var sdkImage = 'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17'
 var startup = loadTextContent('job-start.sh')
 var inventory = loadTextContent('packages.sha256')
+var restoreBuild = loadTextContent('job-restore.sh')
 
 resource environment 'Microsoft.App/managedEnvironments@2025-07-01' existing = {
   name: 'intelliman-aca-test'
@@ -119,6 +120,7 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
             inventory
             sourceRevision
             frameworkRevision
+            restoreBuild
           ]
           resources: { cpu: json('1.0'), memory: '2Gi' }
         }
