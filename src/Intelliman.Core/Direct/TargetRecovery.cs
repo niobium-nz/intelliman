@@ -1,0 +1,131 @@
+using Intelliman.Contracts.Direct;
+
+namespace Intelliman.Core.Direct;
+
+// Derive only query metadata, never authorization. The validated stored state is authoritative.
+public sealed record TargetRecoveryIndex(bool Eligible, DateTimeOffset NotBefore, DateTimeOffset Until)
+{
+    private static readonly DateTimeOffset Unbounded = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    public static TargetRecoveryIndex From(TargetDeliveryState state)
+    {
+        TargetDeliveryLedger.ValidateState(state);
+        bool remaining = state.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation;
+        bool uncertain = state.State is TargetState.Claimed or TargetState.Uncertain;
+        bool historyPending = state.LastHistory is null;
+        // A completed bounded history read is not useful to repeat while the
+        // reconciliation deadline remains in the future. After attempt cap it
+        // is operator evidence, not another automatic dispatch opportunity.
+        return new(state.State != TargetState.Complete && (remaining || uncertain && historyPending),
+            state.State == TargetState.Claimed ? state.ClaimExpiresAt!.Value
+                : state.State == TargetState.Uncertain && !historyPending ? state.ReconcileUntil!.Value
+                : DateTimeOffset.UnixEpoch,
+            !remaining && uncertain ? state.ReconcileUntil!.Value : Unbounded);
+    }
+
+    public bool Due(DateTimeOffset now) => Eligible && NotBefore <= now && now < Until;
+}
+
+public sealed record TargetRecoveryKey
+{
+    public TargetRecoveryKey(string jobId, string targetKey)
+    {
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+        if (!Digest(jobId) || !Digest(targetKey)) throw new InvalidDataException("Invalid recovery target key.");
+        JobId = jobId; TargetKey = targetKey;
+    }
+    public string JobId { get; }
+    public string TargetKey { get; }
+}
+
+public sealed record TargetRecoveryPage(IReadOnlyList<TargetRecoveryKey> Keys, string? Continuation);
+public interface ITargetRecoveryScan
+{
+    Task<TargetRecoveryCursor?> ReadCursorAsync(CancellationToken token);
+    Task<TargetRecoveryPage> ReadPageAsync(DateTimeOffset cutoff, string? continuation, int limit, CancellationToken token);
+    Task<bool> TryAdvanceAsync(TargetRecoveryCursor? expected, DateTimeOffset cutoff, string? continuation, CancellationToken token);
+}
+public sealed record TargetRecoveryReceipt(int Pages, int Examined, int Jobs, int Complete, int Unresolved,
+    bool CursorConflict, bool ReachedEnd);
+
+public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStore targets,
+    IPublicationIntentStore publications, IPublicationPayloadStore payloads,
+    DurableDispatchCoordinator coordinator, TimeProvider clock)
+{
+    public async Task<TargetRecoveryReceipt> SweepAsync(int maxPages, int pageSize, CancellationToken token)
+    {
+        if (maxPages is < 1 or > 16 || pageSize is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(maxPages));
+        int pages = 0, examined = 0, jobs = 0, complete = 0, unresolved = 0;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        var cursor = await scan.ReadCursorAsync(token);
+        Validate(cursor);
+        // A resumed query keeps its fixed cutoff; due work that became eligible is picked up next pass.
+        DateTimeOffset cutoff = cursor?.Cutoff ?? clock.GetUtcNow().ToUniversalTime();
+        for (; pages < maxPages;)
+        {
+            token.ThrowIfCancellationRequested();
+            string? previous = cursor?.Continuation;
+            var page = await scan.ReadPageAsync(cutoff, previous, pageSize, token);
+            PublicationRecovery.ValidateContinuation(page.Continuation);
+            if (page.Keys.Count > pageSize || page.Keys.Distinct().Count() != page.Keys.Count ||
+                (page.Continuation != null && page.Continuation == previous))
+                throw new InvalidDataException("Unbounded target scan page.");
+            pages++;
+            foreach (var key in page.Keys)
+            {
+                token.ThrowIfCancellationRequested();
+                examined++;
+                try
+                {
+                    var row = await targets.ReadAsync(key.JobId, key.TargetKey, token);
+                    if (row is null || row.Target.JobId != key.JobId || row.Target.TargetKey != key.TargetKey
+                        || !TargetRecoveryIndex.From(row).Due(clock.GetUtcNow()) || !seen.Add(key.JobId))
+                        continue;
+                    var plan = await targets.ReadPlanAsync(key.JobId, token)
+                        ?? throw new InvalidDataException("Missing target recovery manifest.");
+                    if (plan.JobId != key.JobId || !plan.Targets.Any(t => t.TargetKey == key.TargetKey))
+                        throw new InvalidDataException("Target does not match recovery manifest.");
+                    var payload = await payloads.ReadAsync(plan.PayloadSha256, plan.PayloadLength, token);
+                    var command = TargetDeliveryLedger.ValidatePayload(plan, payload);
+                    var identity = SourceObservation.Identity(command.Post.Source, command.Post.ProviderPostId);
+                    var publication = await publications.ReadAsync(identity.Source, identity.Post, token)
+                        ?? throw new InvalidDataException("Missing acknowledged publication.");
+                    if (publication.Intent.State != PublicationIntent.Acknowledged ||
+                        publication.Intent.JobId != key.JobId || publication.Intent.PayloadSha256 != plan.PayloadSha256 ||
+                        publication.Intent.PayloadLength != plan.PayloadLength)
+                        throw new InvalidDataException("Target recovery publication is not acknowledged.");
+                    _ = PublicationIntentTransitions.Decode(publication.Intent, payload);
+                    jobs++;
+                    // Coordinator independently rereads authoritative publication, plan, binding and target claims;
+                    // completed targets are skipped and unknown operations remain durable.
+                    var result = await coordinator.RunAsync(command, token);
+                    if (result.AllProviderAccepted) complete++;
+                    else unresolved++;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception) { unresolved++; }
+            }
+            if (!await scan.TryAdvanceAsync(cursor, cutoff, page.Continuation, token))
+                return new(pages, examined, jobs, complete, unresolved, true, false);
+            if (page.Continuation is null) return new(pages, examined, jobs, complete, unresolved, false, true);
+            var next = await scan.ReadCursorAsync(token);
+            Validate(next);
+            if (next is null || next.Version != checked((cursor?.Version ?? 0) + 1) ||
+                next.Continuation != page.Continuation || next.Cutoff != cutoff)
+                return new(pages, examined, jobs, complete, unresolved, true, false);
+            cursor = next;
+        }
+        return new(pages, examined, jobs, complete, unresolved, false, false);
+    }
+
+    public static void Validate(TargetRecoveryCursor? cursor)
+    {
+        if (cursor is null) return;
+        PublicationRecovery.ValidateContinuation(cursor.Continuation);
+        if (cursor.SchemaVersion != 1 || cursor.PartitionKey != TargetRecoveryCursor.Partition ||
+            cursor.RowKey != TargetRecoveryCursor.Row || cursor.Version < 1 || string.IsNullOrWhiteSpace(cursor.ETag) ||
+            cursor.ETag == "*" || (cursor.Continuation is null) != (cursor.Cutoff is null) ||
+            (cursor.Cutoff is { } cutoff && cutoff.Offset != TimeSpan.Zero))
+            throw new InvalidDataException("Invalid target recovery checkpoint.");
+    }
+}

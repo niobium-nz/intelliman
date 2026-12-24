@@ -9,7 +9,7 @@ const {createServer} = require('node:http');
 const {setTimeout: sleep} = require('node:timers/promises');
 const {configure, handler} = require('./guard.cjs');
 const {catalogClaim} = require('./catalog-claim.cjs');
-const {selectedVendor} = require('./catalog-worker.cjs');
+const {selectedVendor, withCatalogProof} = require('./catalog-worker.cjs');
 const senderWebVersion = require('../poc/sender-version.cjs');
 
 // Never include provider responses, filesystem names, identifiers, or exception text.
@@ -113,7 +113,8 @@ function main() {
     }
     process.on('SIGTERM', () => stop(false));
     process.on('SIGINT', () => stop(false));
-    const handle = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
+    const guard = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
+    const handle = mode === 'worker' ? withCatalogProof(guard, fingerprint) : guard;
     createServer((req, res) => handle(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
         res.end();

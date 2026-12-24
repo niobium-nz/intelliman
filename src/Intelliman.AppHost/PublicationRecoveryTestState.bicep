@@ -1,4 +1,4 @@
-// #23 TEST candidate only: one state table and three resource-scoped grants.
+// #23 TEST candidate only: two state tables and four resource-scoped grants.
 // Existing resources and grants are not replaced; no application or rule activation.
 resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
   name: 'intellimanstdtest'
@@ -10,6 +10,11 @@ resource tables 'Microsoft.Storage/storageAccounts/tableServices@2024-01-01' exi
 resource publications 'Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01' = {
   parent: tables
   name: 'PublicationIntents'
+  properties: {}
+}
+resource targets 'Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01' = {
+  parent: tables
+  name: 'TargetDeliveries'
   properties: {}
 }
 resource edge 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
@@ -39,6 +44,15 @@ resource edgeGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 resource dispatcherGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(publications.id, dispatcher.id, tableWriter)
   scope: publications
+  properties: {
+    roleDefinitionId: tableWriter
+    principalId: dispatcher.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+resource dispatcherTargets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(targets.id, dispatcher.id, tableWriter)
+  scope: targets
   properties: {
     roleDefinitionId: tableWriter
     principalId: dispatcher.properties.principalId

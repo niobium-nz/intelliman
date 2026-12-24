@@ -1,0 +1,251 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
+using Intelliman.Server.Direct;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.File;
+using Niobium.Messaging.Dapr;
+using Niobium.WhatsApp.Waha;
+
+namespace Intelliman.Server.Tests;
+
+[TestClass]
+public sealed class DurableDispatchRuntimeTests
+{
+    private static string Fingerprint => new('f', 64);
+    private static HostProfile Profile => HostProfile.Create(new IntellimanOptions
+        { Environment = DeploymentEnvironment.Test, Role = HostRole.Dispatcher });
+
+    private static WebApplicationBuilder Builder(bool durable = true, bool recover = true, string revision = "rev1")
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Intelliman:Relay:Enabled"] = "true",
+            ["Intelliman:Relay:PublicationRecovery:Enabled"] = recover.ToString(),
+            ["Intelliman:Relay:DurableDispatch:Enabled"] = durable.ToString(),
+            ["Intelliman:Environment"] = "TEST",
+            ["Intelliman:Dispatch:Enabled"] = "true",
+            ["Intelliman:WhatsApp:Runtime:Enabled"] = "true",
+            ["Intelliman:WhatsApp:AccountAlias"] = "sender",
+            ["Intelliman:WhatsApp:CatalogAccountFingerprint"] = Fingerprint,
+            ["Intelliman:RoutingRevision"] = revision,
+            ["Intelliman:Storage:Media"] = "https://fixturemedia.blob.core.windows.net",
+            ["Intelliman:Storage:ApplicationState"] = "https://fixturestate.table.core.windows.net",
+            ["Intelliman:Destinations:north:GroupId"] = "111@g.us",
+            ["Intelliman:Destinations:south:GroupId"] = "222@g.us",
+            ["Intelliman:Routes:WhatsApp:route:SourceId"] = "source",
+            ["Intelliman:Routes:WhatsApp:route:Destinations:0"] = "north",
+            ["Intelliman:Routes:WhatsApp:route:Destinations:1"] = "south",
+            ["Intelliman:Dapr:PubSubName"] = "intelliman-sender-test-bus",
+            ["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test",
+            ["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues",
+            ["Intelliman:Dapr:RecoveryPublisherAppId"] = "intelliman-sender-test",
+            ["WHATSAPP_SENDER_GUARD_KEY"] = new string('a', 64),
+            ["WHATSAPP_SENDER_OPERATOR_KEY"] = new string('b', 48)
+        });
+        return builder;
+    }
+
+    [TestMethod]
+    public async Task ActualReceiptClientResumesUnfinishedAlbumWithoutResendingCompletedGroup()
+    {
+        SourceOutboxFixture source = new();
+        MemoryFiles files = new();
+        MediaReference first = await new ImageWriter(files).StoreAsync("image/jpeg", [255, 216, 255, 1], default);
+        MediaReference second = await new ImageWriter(files).StoreAsync("image/jpeg", [255, 216, 255, 2], default);
+        var command = await CaptureAsync(source, [first, second]);
+        TargetStore targets = new();
+        Vendor vendor = new() { RejectGroup = "222@g.us" };
+
+        // The real shared SDK uses the actual guard/account handlers with a
+        // fictional HTTP transport. No production or network client is reached.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HandleAsync(source, files, targets, vendor, command));
+        Assert.AreEqual(3, vendor.Sends.Count);
+        Assert.AreEqual(2, targets.States.Values.Single(x => x.Target.GroupAlias == "north").Receipts.Length);
+        Assert.AreEqual(TargetState.Uncertain, targets.States.Values.Single(x => x.Target.GroupAlias == "south").State);
+
+        source.Clock.Now += TimeSpan.FromMinutes(6);
+        vendor.RejectGroup = null;
+        await HandleAsync(source, files, targets, vendor, command);
+        Assert.AreEqual(5, vendor.Sends.Count); // prior accepted north is never repeated
+        Assert.AreEqual(2, vendor.Sends.Count(x => x.Group == "111@g.us"));
+        Assert.AreEqual(3, vendor.Sends.Count(x => x.Group == "222@g.us"));
+        Assert.IsTrue(targets.States.Values.All(x => x.State == TargetState.Complete
+            && x.Receipts.Length == 2 && x.Receipts.All(r => r.ProviderIdentitySha256.Length == 64)));
+        Assert.AreEqual("original caption", vendor.Sends[0].Caption);
+        Assert.AreEqual("", vendor.Sends[1].Caption);
+        Assert.AreEqual("original caption", vendor.Sends[3].Caption);
+        Assert.AreEqual("", vendor.Sends[4].Caption);
+        CollectionAssert.AreEqual(new byte[] {255, 216, 255, 1}, vendor.Sends[3].Bytes!);
+        CollectionAssert.AreEqual(new byte[] {255, 216, 255, 2}, vendor.Sends[4].Bytes!);
+        await HandleAsync(source, files, targets, vendor, command);
+        Assert.AreEqual(5, vendor.Sends.Count);
+    }
+
+    [TestMethod]
+    public async Task WrongSupervisorOrRouteCannotSubmitAndWrongReceiptIsNotSuccess()
+    {
+        SourceOutboxFixture source = new();
+        var command = await CaptureAsync(source, []);
+        MemoryFiles files = new();
+        TargetStore targets = new();
+        Vendor vendor = new() { Account = new string('e', 64) };
+        await Assert.ThrowsAsync<WahaException>(() => HandleAsync(source, files, targets, vendor, command));
+        Assert.IsEmpty(vendor.Sends);
+        Assert.IsEmpty(targets.States);
+        vendor.Account = Fingerprint;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HandleAsync(source, files, targets, vendor, command, "rev2"));
+        Assert.IsEmpty(vendor.Sends);
+        vendor.WrongReceipt = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HandleAsync(source, files, targets, vendor, command));
+        Assert.AreEqual(2, vendor.Sends.Count);
+        Assert.IsTrue(targets.States.Values.All(x => x.State == TargetState.Uncertain && x.Receipts.IsEmpty));
+    }
+
+    [TestMethod]
+    public void DisabledLegacyPathAndInvalidOptIns()
+    {
+        var ordinary = Builder(durable: false, recover: false);
+        Assert.IsTrue(ordinary.AddDirect(Profile));
+        Assert.IsFalse(ordinary.Services.Any(d => d.ServiceType == typeof(ITargetDeliveryStore)));
+        Assert.IsTrue(ordinary.Services.Any(d => d.ImplementationType == typeof(DirectDispatch)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Builder(recover: false).AddDirect(Profile));
+        var invalid = Builder();
+        invalid.Configuration["Intelliman:WhatsApp:CatalogAccountFingerprint"] = "";
+        Assert.ThrowsExactly<InvalidOperationException>(() => invalid.AddDirect(Profile));
+        var active = Builder();
+        Assert.IsTrue(active.AddDirect(Profile));
+        Assert.IsTrue(active.Services.Any(d => d.ImplementationType == typeof(DurableTargetRecoveryHostedService)));
+        Assert.IsTrue(active.Services.Any(d => d.ServiceType == typeof(IAcknowledgedPublicationScan)));
+        Assert.IsTrue(active.Services.Any(d => d.ServiceType == typeof(ITargetRecoveryScan)));
+    }
+
+    [TestMethod]
+    public async Task AwakeLanesAlternateAfterErrorAndNeverOverlap()
+    {
+        using CancellationTokenSource done = new();
+        List<int> lanes = [], failures = [];
+        int active = 0;
+        await DurableTargetRecoveryHostedService.RunAsync(async (lane, token) =>
+        {
+            Assert.AreEqual(1, Interlocked.Increment(ref active));
+            try
+            {
+                lanes.Add(lane);
+                await Task.Yield();
+                token.ThrowIfCancellationRequested();
+                if (lanes.Count == 1) throw new IOException("synthetic first lane failure");
+            }
+            finally { Interlocked.Decrement(ref active); }
+        }, failures.Add, (delay, token) =>
+        {
+            Assert.AreEqual(TimeSpan.FromSeconds(30), delay);
+            Assert.AreEqual(0, active);
+            if (lanes.Count == 4) done.Cancel();
+            return Task.CompletedTask;
+        }, TimeProvider.System, done.Token);
+        CollectionAssert.AreEqual(new[] { 0, 1, 0, 1 }, lanes);
+        CollectionAssert.AreEqual(new[] { 0 }, failures);
+    }
+
+    private static async Task<DispatchPostCommand> CaptureAsync(SourceOutboxFixture source, IReadOnlyList<MediaReference> media)
+    {
+        RelayPost original = new(new(SourceKind.WhatsApp, "source"), "post-id", source.Clock.Now,
+            source.Clock.Now, "original caption", media);
+        var command = DispatchPostCommand.Create("route", "rev1", original, [new("north"), new("south")]);
+        var prior = new PublicationOutbox(source, source, (_, _) => Task.CompletedTask, (_, _) => Task.CompletedTask, source.Clock);
+        var row = await prior.CaptureAsync(command, default);
+        Assert.IsTrue(await prior.TryPublishAsync(row.Source, row.Post, TimeSpan.FromMinutes(2), default));
+        return command;
+    }
+
+    private static async Task HandleAsync(SourceOutboxFixture source, MemoryFiles files, TargetStore targets,
+        Vendor vendor, DispatchPostCommand command, string revision = "rev1")
+    {
+        var builder = Builder(revision: revision);
+        Assert.IsTrue(builder.AddDirect(Profile));
+        source.Register(builder.Services);
+        builder.Services.AddSingleton<IFileService>(files);
+        builder.Services.AddSingleton<ITargetDeliveryStore>(targets);
+        builder.Services.AddHttpClient(typeof(IWahaSender).FullName!)
+            .AddHttpMessageHandler(() => new VendorTransport(vendor));
+        await using var services = builder.Services.BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var handler = scope.ServiceProvider.GetRequiredService<IDaprQueueHandler<DispatchPostCommand>>();
+        Assert.IsInstanceOfType<DurableQueueDispatch>(handler);
+        await handler.HandleAsync(command, default);
+    }
+
+    private sealed class TargetStore : ITargetDeliveryStore
+    {
+        private readonly Dictionary<string, FrozenDispatchPlan> plans = [];
+        internal readonly Dictionary<(string, string), TargetDeliveryState> States = [];
+        private int version;
+        public Task<FrozenDispatchPlan?> ReadPlanAsync(string jobId, CancellationToken token)
+            => Task.FromResult(plans.GetValueOrDefault(jobId));
+        public Task<bool> TryCreatePlanAsync(FrozenDispatchPlan plan, CancellationToken token)
+            => Task.FromResult(plans.TryAdd(plan.JobId, plan));
+        public Task<TargetDeliveryState?> ReadAsync(string jobId, string targetKey, CancellationToken token)
+            => Task.FromResult(States.GetValueOrDefault((jobId, targetKey)));
+        public Task<bool> TryCreateAsync(TargetDeliveryState initial, CancellationToken token)
+            => Task.FromResult(States.TryAdd((initial.Target.JobId, initial.Target.TargetKey), initial with { StoreETag = (++version).ToString() }));
+        public Task<bool> TryReplaceAsync(TargetDeliveryState expected, TargetDeliveryState replacement, CancellationToken token)
+        {
+            var key = (expected.Target.JobId, expected.Target.TargetKey);
+            if (States.GetValueOrDefault(key)?.StoreETag != expected.StoreETag)
+                return Task.FromResult(false);
+            _ = TargetDeliveryLedger.RequireTransition(expected, replacement);
+            States[key] = replacement with { StoreETag = (++version).ToString() };
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed record Sent(string Group, string Caption, byte[]? Bytes);
+    private sealed class Vendor
+    {
+        internal string Account { get; set; } = Fingerprint;
+        internal string? RejectGroup { get; set; }
+        internal bool WrongReceipt { get; set; }
+        internal List<Sent> Sends { get; } = [];
+    }
+    private sealed class VendorTransport(Vendor vendor) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            HttpResponseMessage result;
+            if (path == "/api/sessions/default")
+                result = new(HttpStatusCode.OK) { Content = JsonContent.Create(new { name = "default", status = "WORKING" }) };
+            else if (path == "/api/server/version")
+                result = new(HttpStatusCode.OK) { Content = JsonContent.Create(new { engine = "NOWEB", version = "2026.11.1" }) };
+            else
+            {
+                Assert.IsTrue(path is "/api/sendText" or "/api/sendImage");
+                using JsonDocument json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                JsonElement body = json.RootElement;
+                string group = body.GetProperty("chatId").GetString()!;
+                string text = body.GetProperty(path == "/api/sendText" ? "text" : "caption").GetString()!;
+                byte[]? bytes = path == "/api/sendText" ? null : body.GetProperty("file").GetProperty("data").GetBytesFromBase64();
+                vendor.Sends.Add(new(group, text, bytes));
+                if (vendor.RejectGroup == group)
+                    return new(HttpStatusCode.ServiceUnavailable);
+                result = new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    key = new { remoteJid = vendor.WrongReceipt ? "999@g.us" : group, fromMe = true, id = "fixture-" + vendor.Sends.Count }
+                }) };
+            }
+            result.Headers.Add("X-Intelliman-Guard", "owned-v1");
+            result.Headers.Add("X-Intelliman-Catalog-Account", vendor.Account);
+            return result;
+        }
+    }
+}

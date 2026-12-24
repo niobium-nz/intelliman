@@ -35,7 +35,15 @@ internal static class SenderRuntime
 
         IServiceCollection services = builder.Services;
         services.AddSingleton(new SessionOperator(root["WhatsApp:AccountAlias"] ?? "", op));
-        services.AddWahaSender(key);
+        bool durable = DurableDispatchRegistration.Enabled(root);
+        string? fingerprint = durable ? CatalogAccountProof.RequireFingerprint(root["WhatsApp:CatalogAccountFingerprint"]) : null;
+        if (durable)
+        {
+            services.AddWahaReceiptSender(key);
+            services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new CatalogAccountProof(fingerprint!));
+        }
+        else
+            services.AddWahaSender(key);
         services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new GuardProof());
         services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaSender>());
         if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
@@ -47,8 +55,13 @@ internal static class SenderRuntime
         {
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton(new DispatchSubscription(root));
-            services.AddScoped<DispatchFlow>();
-            services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DirectDispatch>();
+            if (durable)
+                services.AddDurableDispatchRuntime(root, fingerprint!);
+            else
+            {
+                services.AddScoped<DispatchFlow>();
+                services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DirectDispatch>();
+            }
         }
     }
 

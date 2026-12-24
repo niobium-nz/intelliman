@@ -21,6 +21,14 @@ internal static class DirectComposition
     public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
+        bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
+        if (DurableDispatchRegistration.Enabled(root) && !recovery)
+            throw new InvalidOperationException("Durable dispatch requires cloud recovery.");
+        if (recovery && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+            || !RelaySettings.Enabled(root) || !root.GetValue<bool>("Dispatch:Enabled")
+            || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))
+            throw new InvalidOperationException("Publication recovery requires an explicitly consuming TEST Dispatcher.");
+
         if (!RelaySettings.Enabled(root))
         {
             return false;
@@ -61,6 +69,29 @@ internal static class DirectComposition
             }
 
             services.AddTransient<ImageReader>();
+            if (recovery)
+            {
+                KeyValuePair<string, string>[] frozenDestinations = destinations;
+                List<DirectRoute> current = Enum.GetValues<SourceKind>()
+                    .SelectMany(kind => root.GetSection($"Routes:{kind}").GetChildren()
+                        .Select(route => RelaySettings.ReadRoute(route, kind))).ToList();
+                string account = SourceIdentity.RequireAlias(root["WhatsApp:AccountAlias"] ?? "");
+                if (current.Count == 0 || current.Any(route => route.Destinations.Any(d =>
+                    (d.AccountAlias is not null && d.AccountAlias != account)
+                    || !frozenDestinations.Any(item => item.Key == d.DestinationId))))
+                    throw new InvalidOperationException("Recovery requires a current route snapshot for this sender.");
+
+                EdgeRoutes routesSnapshot = new(RelaySettings.RoutingRevision(root), current);
+                services.AddSingleton(routesSnapshot);
+                RegisterTable(services, root);
+                RegisterPublisher(builder, root);
+                RegisterOutbox(services, root);
+                services.AddRepository<PublicationScanCursor>(PublicationIntent.Table);
+                services.AddTransient<IPublicationScanStore, TablePublicationScanStore>();
+                services.AddScoped(sp => new PublicationRecovery(sp.GetRequiredService<IPublicationScanStore>(),
+                    sp.GetRequiredService<PublicationOutbox>(), routesSnapshot.Admits));
+                services.AddHostedService<PublicationRecoveryHostedService>();
+            }
             builder.AddSenderRuntime(root);
             return true;
         }
@@ -83,13 +114,7 @@ internal static class DirectComposition
 
         services.AddSingleton(new EdgeRoutes(RelaySettings.RoutingRevision(root), routes));
         services.AddTransient<ImageWriter>();
-        string table = Endpoint(root, "ApplicationState", "table");
-        foreach (ServiceDescriptor item in Table.Value)
-        {
-            services.Add(item);
-        }
-
-        services.Configure<StorageTableOptions>(o => o.FullyQualifiedDomainName = table);
+        RegisterTable(services, root);
         services.AddRepository<SourceObservation>(SourceObservation.Table);
         services.AddDomain<ObservationDomain, SourceObservation>();
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
@@ -106,31 +131,12 @@ internal static class DirectComposition
             throw new InvalidOperationException("Page history recovery requires the enabled durable Page source.");
         if (capture || poll)
         {
-            services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
-                builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
-            services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
-                sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
-            services.AddSingleton(TimeProvider.System);
+            RegisterPublisher(builder, root);
         }
 
         if (outbox)
         {
-            var settings = root.GetSection("Relay:PublicationOutbox");
-            var retry = new PublicationRetryPolicy(settings.GetValue("AttemptLimit", 5),
-                TimeSpan.FromSeconds(settings.GetValue("InitialBackoffSeconds", 30)),
-                TimeSpan.FromSeconds(settings.GetValue("MaximumBackoffSeconds", 600)));
-            services.AddSingleton(retry);
-            services.AddRepository<PublicationIntent>(PublicationIntent.Table);
-            services.AddTransient<IPublicationIntentStore, TablePublicationIntentStore>();
-            services.AddTransient<IPublicationPayloadStore, BlobPublicationPayloadStore>();
-            services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
-            services.AddTransient<ImageReader>();
-            services.AddTransient(sp => new PublicationOutbox(
-                sp.GetRequiredService<IPublicationIntentStore>(),
-                sp.GetRequiredService<IPublicationPayloadStore>(),
-                async (media, token) => { _ = await sp.GetRequiredService<ImageReader>().ReadAsync(media, token); },
-                sp.GetRequiredService<Func<DispatchPostCommand, CancellationToken, Task>>(),
-                sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PublicationRetryPolicy>()));
+            RegisterOutbox(services, root);
             if (history)
             {
                 services.AddRepository<SourceHistoryWatermark>(SourceHistoryWatermark.Table);
@@ -152,6 +158,44 @@ internal static class DirectComposition
         }
 
         return true;
+    }
+
+    private static void RegisterTable(IServiceCollection services, IConfiguration root)
+    {
+        string table = Endpoint(root, "ApplicationState", "table");
+        foreach (ServiceDescriptor item in Table.Value)
+            services.Add(item);
+        services.Configure<StorageTableOptions>(o => o.FullyQualifiedDomainName = table);
+    }
+
+    private static void RegisterPublisher(WebApplicationBuilder builder, IConfiguration root)
+    {
+        IServiceCollection services = builder.Services;
+        services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
+            builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
+        services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
+            sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
+        services.AddSingleton(TimeProvider.System);
+    }
+
+    private static void RegisterOutbox(IServiceCollection services, IConfiguration root)
+    {
+        var settings = root.GetSection("Relay:PublicationOutbox");
+        var retry = new PublicationRetryPolicy(settings.GetValue("AttemptLimit", 5),
+            TimeSpan.FromSeconds(settings.GetValue("InitialBackoffSeconds", 30)),
+            TimeSpan.FromSeconds(settings.GetValue("MaximumBackoffSeconds", 600)));
+        services.AddSingleton(retry);
+        services.AddRepository<PublicationIntent>(PublicationIntent.Table);
+        services.AddTransient<IPublicationIntentStore, TablePublicationIntentStore>();
+        services.AddTransient<IPublicationPayloadStore, BlobPublicationPayloadStore>();
+        services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
+        services.AddTransient<ImageReader>();
+        services.AddTransient(sp => new PublicationOutbox(
+            sp.GetRequiredService<IPublicationIntentStore>(),
+            sp.GetRequiredService<IPublicationPayloadStore>(),
+            async (media, token) => { _ = await sp.GetRequiredService<ImageReader>().ReadAsync(media, token); },
+            sp.GetRequiredService<Func<DispatchPostCommand, CancellationToken, Task>>(),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PublicationRetryPolicy>()));
     }
 
     private static List<DirectRoute> ReadRoutes(IConfiguration root, SourceKind kind)

@@ -98,6 +98,12 @@ internal sealed class TableTargetDeliveryStore(IRepository<DispatchTargetManifes
             || state.StoreETag != null)
             throw new InvalidDataException("Invalid target delivery row.");
         TargetDeliveryLedger.ValidateState(state);
+        TargetRecoveryIndex expected = TargetRecoveryIndex.From(state);
+        // Legacy rows without an index remain readable, but require explicit backfill before scan rollout.
+        if ((row.RecoveryEligible.HasValue || row.RecoveryNotBefore.HasValue || row.RecoveryUntil.HasValue)
+            && (row.RecoveryEligible != expected.Eligible || row.RecoveryNotBefore != expected.NotBefore
+                || row.RecoveryUntil != expected.Until))
+            throw new InvalidDataException("Target recovery projection differs from validated state.");
         await RequireManifestAsync(state, token);
         return state with { StoreETag = Tag(row.ETag) };
     }
@@ -139,12 +145,17 @@ internal sealed class TableTargetDeliveryStore(IRepository<DispatchTargetManifes
         TargetDeliveryLedger.RequireSameSnapshot(state, target);
     }
 
-    private static TargetDeliveryRecord Row(TargetDeliveryState state, string? tag) => new()
+    private static TargetDeliveryRecord Row(TargetDeliveryState state, string? tag)
     {
-        JobId = state.Target.JobId, TargetKey = state.Target.TargetKey, ETag = tag,
-        SchemaVersion = TargetDeliveryRecord.CurrentSchema, SnapshotSha256 = state.Target.SnapshotSha256,
-        StateJson = Encode(state with { StoreETag = null })
-    };
+        TargetRecoveryIndex index = TargetRecoveryIndex.From(state);
+        return new()
+        {
+            JobId = state.Target.JobId, TargetKey = state.Target.TargetKey, ETag = tag,
+            SchemaVersion = TargetDeliveryRecord.CurrentSchema, SnapshotSha256 = state.Target.SnapshotSha256,
+            StateJson = Encode(state with { StoreETag = null }),
+            RecoveryEligible = index.Eligible, RecoveryNotBefore = index.NotBefore, RecoveryUntil = index.Until
+        };
+    }
 
     private static async Task<bool> CreateAsync<T>(IRepository<T> repository, T row, CancellationToken token) where T : class
     {

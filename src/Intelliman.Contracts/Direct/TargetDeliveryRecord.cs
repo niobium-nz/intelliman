@@ -17,6 +17,10 @@ public sealed record TargetDeliveryRecord
     public string SnapshotSha256 { get; init; } = null!;
     // Frozen operation descriptors and bounded evidence encoded by the eventual adapter.
     public string StateJson { get; init; } = null!;
+    // Query-only projection derived from the validated conditional state.
+    public bool? RecoveryEligible { get; init; }
+    public DateTimeOffset? RecoveryNotBefore { get; init; }
+    public DateTimeOffset? RecoveryUntil { get; init; }
 }
 
 // Immutable job-level admission manifest. Protect against re-keying targets under

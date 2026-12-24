@@ -29,9 +29,10 @@ package is pinned and verified. The list matches routing metadata, not
 identity authentication; retain native queue grants and Dapr scopes.
 
 PublicationRecoveryTestState.bicep uses existing TEST storage, queue and
-identities, declares only PublicationIntents and exact table-scoped Storage
-Table Data Contributor grants to Edge storage and Dispatcher plus queue-scoped
-Azure Service Bus Data Sender for Dispatcher. It does not alter preexisting
+identities, declares PublicationIntents and TargetDeliveries and exact
+table-scoped Storage Table Data Contributor grants to Edge storage and
+Dispatcher on PublicationIntents, plus Dispatcher only on TargetDeliveries,
+and queue-scoped Azure Service Bus Data Sender for Dispatcher. It does not alter preexisting
 resource-wide grants, issuer, storage account, other tables, or apps. Existing
 media read authority is required for recovery of immutable payloads. Inspect
 native access/what-if before a separate TEST deployment.

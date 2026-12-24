@@ -62,4 +62,25 @@ function selectedVendor(vendor, slot, fingerprint) {
         throw Error('Operation not supported by the selected catalog sender.');
     };
 }
-module.exports = {selectedVendor, normalizeIdentity, slotPattern, fingerprintPattern};
+// Named worker only. The underlying guard has already verified ownership,
+// allowed path and provider result before emitting owned-v1; selectedVendor
+// checks the actual linked identity on Working status and immediately
+// before a send. The private response binds the server's configuration to
+// precisely the supervisor's selected account rather than to an alias alone.
+function withCatalogProof(handle, fingerprint) {
+    assert.match(fingerprint || '', fingerprintPattern);
+    return async function (req, res) {
+        const writeHead = res.writeHead;
+        res.writeHead = function (code, headers) {
+            if (code === 200 && headers?.['X-Intelliman-Guard'] === 'owned-v1')
+                headers = {...headers, 'X-Intelliman-Catalog-Account': fingerprint};
+            return writeHead.call(this, code, headers);
+        };
+        try {
+            await handle(req, res);
+        } finally {
+            res.writeHead = writeHead;
+        }
+    };
+}
+module.exports = {selectedVendor, normalizeIdentity, slotPattern, fingerprintPattern, withCatalogProof};

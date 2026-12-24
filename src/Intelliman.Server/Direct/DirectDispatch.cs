@@ -10,6 +10,7 @@ internal sealed class DispatchSubscription
     private readonly DaprQueue<DispatchPostCommand> queue;
     private readonly string publisher;
     private readonly string component;
+    private readonly DaprPublisherSource? recoveryPublisher;
     public string RoutingRevision { get; }
 
     public DispatchSubscription(IConfiguration root)
@@ -18,6 +19,16 @@ internal sealed class DispatchSubscription
         queue = new(root["Dapr:PubSubName"] ?? "");
         publisher = SourceIdentity.RequireAlias(root["Dapr:PublisherAppId"] ?? "");
         component = root["Dapr:PublisherComponent"] ?? "";
+        if (root.GetValue<bool>("Relay:PublicationRecovery:Enabled"))
+        {
+            // TEST deployment's own Dapr AppId/component are fixed and independent of Edge.
+            string appId = root["Dapr:RecoveryPublisherAppId"] ?? "";
+            string ownComponent = root["Dapr:PubSubName"] ?? "";
+            if (appId != "intelliman-sender-test" || ownComponent != "intelliman-sender-test-bus"
+                || publisher == appId || component == ownComponent)
+                throw new InvalidOperationException("Configure the exact independent TEST recovery publisher.");
+            recoveryPublisher = new(appId, ownComponent);
+        }
     }
 
     public void Map(WebApplication app)
@@ -34,7 +45,10 @@ internal sealed class DispatchSubscription
 
             return next(context);
         });
-        local.MapDaprQueue(queue, publisher, component);
+        if (recoveryPublisher is null)
+            local.MapDaprQueue(queue, publisher, component);
+        else
+            local.MapDaprQueue(queue, [new(publisher, component), recoveryPublisher]);
     }
 }
 

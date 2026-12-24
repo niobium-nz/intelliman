@@ -55,6 +55,39 @@ test('changed account or another running slot prevents activation/send; no pairi
     assert.throws(() => normalizeIdentity({id: '123@g.us'}));
 });
 
+test('named worker proof accompanies only verified successful guard replies', async () => {
+    const {Readable} = require('node:stream');
+    const {EventEmitter} = require('node:events');
+    const {handler} = require('./guard.cjs');
+    const {withCatalogProof} = require('./catalog-worker.cjs');
+    const f = fixture();
+    const secret = 'a'.repeat(64);
+    await configure({configured: true, verify: async () => {}}, f.selected, () => true);
+    const ordinary = handler({secret, worker: true, start: () => {}, ready: () => true, verify: async () => {}, vendor: f.selected});
+    const named = withCatalogProof(ordinary, fingerprint);
+    async function call(handle, data, key = secret) {
+        const req = Readable.from(data ? [JSON.stringify(data)] : []);
+        Object.assign(req, {url: data ? '/api/sendText' : '/api/sessions/default',
+            method: data ? 'POST' : 'GET', headers: {'x-api-key': key, 'content-type': 'application/json'}});
+        const res = new EventEmitter();
+        res.writeHead = (code, headers) => Object.assign(res, {code, headers});
+        res.end = body => {res.body = body;};
+        await handle(req, res);
+        return res;
+    }
+    assert.equal((await call(ordinary)).headers['X-Intelliman-Catalog-Account'], undefined);
+    assert.equal((await call(named)).headers['X-Intelliman-Catalog-Account'], fingerprint);
+    const receipt = await call(named, text);
+    assert.equal(receipt.headers['X-Intelliman-Catalog-Account'], fingerprint);
+    assert.ok(!String(receipt.body).includes(fingerprint));
+    const refused = await call(named, null, 'b'.repeat(64));
+    assert.equal(refused.code, 403);
+    assert.equal(refused.headers['X-Intelliman-Catalog-Account'], undefined);
+    f.setIdentity({id: '999@c.us'});
+    await assert.rejects(call(named, text));
+    assert.equal(f.calls.filter(c => c.path === '/api/sendText').length, 1);
+});
+
 test('operator and named worker share a whole-volume exclusive claim; only selected slot needs credentials', async t => {
     const fs = require('node:fs/promises');
     const {tmpdir} = require('node:os');
