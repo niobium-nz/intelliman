@@ -33,6 +33,29 @@ public interface IPublicationPayloadStore
     Task<byte[]> ReadAsync(string sha256, int maximumBytes, CancellationToken token);
 }
 
+public sealed record PublicationRetryPolicy
+{
+    public static PublicationRetryPolicy Default { get; } = new(5, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(10));
+    public PublicationRetryPolicy(int attemptLimit, TimeSpan initialBackoff, TimeSpan maximumBackoff)
+    {
+        if (attemptLimit is < 1 or > 20 || initialBackoff < TimeSpan.FromSeconds(1)
+            || maximumBackoff < initialBackoff || maximumBackoff > TimeSpan.FromHours(1))
+            throw new ArgumentOutOfRangeException(nameof(attemptLimit));
+        AttemptLimit = attemptLimit;
+        InitialBackoff = initialBackoff;
+        MaximumBackoff = maximumBackoff;
+    }
+    public int AttemptLimit { get; }
+    public TimeSpan InitialBackoff { get; }
+    public TimeSpan MaximumBackoff { get; }
+    public TimeSpan Delay(int attempt)
+    {
+        if (attempt < 1) throw new ArgumentOutOfRangeException(nameof(attempt));
+        return TimeSpan.FromTicks((long)Math.Min(MaximumBackoff.Ticks,
+            InitialBackoff.Ticks * Math.Pow(2, Math.Min(attempt - 1, 20))));
+    }
+}
+
 public static class PublicationIntentTransitions
 {
     public const int MaximumPayloadBytes = 1024 * 1024;
@@ -61,16 +84,20 @@ public static class PublicationIntentTransitions
         bool hasClaim = intent.ClaimId is not null && Guid.TryParseExact(intent.ClaimId, "N", out _)
             && intent.ClaimExpiresAt is { } expiry && utc(expiry) && expiry > intent.CapturedAt;
         bool noClaim = intent.ClaimId is null && intent.ClaimExpiresAt is null;
+        bool noProblem = intent.Problem is null && intent.ActionRequiredAt is null;
         if (intent.SchemaVersion != PublicationIntent.CurrentSchema || string.IsNullOrWhiteSpace(intent.Source)
             || !digest(intent.Post) || !digest(intent.JobId) || !digest(intent.PayloadSha256)
             || intent.PayloadLength is < 1 or > MaximumPayloadBytes || intent.Version < 1 || intent.Attempts < 0
             || !utc(intent.CapturedAt) || !utc(intent.NextAttemptAt) || intent.NextAttemptAt < intent.CapturedAt
             || !(intent.State switch
             {
-                PublicationIntent.Ready => noClaim && intent.AcknowledgedAt is null,
-                PublicationIntent.Publishing => hasClaim && intent.Attempts > 0 && intent.AcknowledgedAt is null,
+                PublicationIntent.Ready => noClaim && noProblem && intent.AcknowledgedAt is null,
+                PublicationIntent.Publishing => hasClaim && noProblem && intent.Attempts > 0 && intent.AcknowledgedAt is null,
                 PublicationIntent.Acknowledged => noClaim && intent.Attempts > 0
-                    && intent.AcknowledgedAt is { } ack && utc(ack) && ack >= intent.CapturedAt,
+                    && noProblem && intent.AcknowledgedAt is { } ack && utc(ack) && ack >= intent.CapturedAt,
+                PublicationIntent.ActionRequired => noClaim && intent.Attempts > 0 && intent.AcknowledgedAt is null
+                    && intent.Problem is PublicationIntent.RouteChanged or PublicationIntent.InvalidPayload or PublicationIntent.AttemptsExhausted
+                    && intent.ActionRequiredAt is { } blocked && utc(blocked) && blocked >= intent.CapturedAt,
                 _ => false
             }))
             throw new InvalidDataException("Invalid publication intent state.");
@@ -90,19 +117,40 @@ public static class PublicationIntentTransitions
         return command;
     }
 
-    public static PublicationIntent? Claim(PublicationIntent current, DateTimeOffset now, TimeSpan lease)
+    public static bool IsDue(PublicationIntent current, DateTimeOffset now)
+        => current.State is PublicationIntent.Ready or PublicationIntent.Publishing
+            && current.NextAttemptAt <= now
+            && (current.State != PublicationIntent.Publishing || current.ClaimExpiresAt <= now);
+
+    public static PublicationIntent? Claim(PublicationIntent current, DateTimeOffset now, TimeSpan lease,
+        PublicationRetryPolicy? policy = null)
     {
         Validate(current);
         if (now.Offset != TimeSpan.Zero || now < current.CapturedAt || lease <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(now));
-        if (current.State == PublicationIntent.Acknowledged || current.NextAttemptAt > now
-            || (current.State == PublicationIntent.Publishing && current.ClaimExpiresAt > now))
+        policy ??= PublicationRetryPolicy.Default;
+        if (!IsDue(current, now) || current.Attempts >= policy.AttemptLimit)
             return null;
         PublicationIntent next = current with
         {
             State = PublicationIntent.Publishing, Version = checked(current.Version + 1),
             Attempts = checked(current.Attempts + 1), ClaimId = Guid.NewGuid().ToString("N"),
-            ClaimExpiresAt = now + lease
+            ClaimExpiresAt = now + lease,
+            NextAttemptAt = now + TimeSpan.FromTicks(Math.Max(lease.Ticks, policy.Delay(current.Attempts + 1).Ticks))
+        };
+        Validate(next);
+        return next;
+    }
+
+    public static PublicationIntent RequireAction(PublicationIntent claim, DateTimeOffset now, int problem)
+    {
+        Validate(claim);
+        if (claim.State != PublicationIntent.Publishing || now.Offset != TimeSpan.Zero || now < claim.CapturedAt)
+            throw new InvalidOperationException("Expected a persisted publication claim.");
+        PublicationIntent next = claim with
+        {
+            State = PublicationIntent.ActionRequired, Version = checked(claim.Version + 1),
+            ClaimId = null, ClaimExpiresAt = null, Problem = problem, ActionRequiredAt = now
         };
         Validate(next);
         return next;
@@ -129,8 +177,10 @@ public sealed class PublicationOutbox(
     IPublicationIntentStore intents, IPublicationPayloadStore payloads,
     Func<MediaReference, CancellationToken, Task> verifyMedia,
     Func<DispatchPostCommand, CancellationToken, Task> publish,
-    TimeProvider clock)
+    TimeProvider clock,
+    PublicationRetryPolicy? retry = null)
 {
+    private readonly PublicationRetryPolicy retryPolicy = retry ?? PublicationRetryPolicy.Default;
     public async Task<PublicationIntent> CaptureAsync(DispatchPostCommand command, CancellationToken token)
     {
         var key = SourceObservation.Identity(command.Post.Source, command.Post.ProviderPostId);
@@ -156,18 +206,39 @@ public sealed class PublicationOutbox(
         if (row is null)
             return false;
         var current = CheckIdentity(row.Intent, (source, post));
-        var claim = PublicationIntentTransitions.Claim(current, clock.GetUtcNow(), lease);
+        DateTimeOffset now = clock.GetUtcNow();
+        if (PublicationIntentTransitions.IsDue(current, now) && current.Attempts >= retryPolicy.AttemptLimit)
+        {
+            await intents.TryReplaceAsync(row.ETag,
+                PublicationIntentTransitions.RequireAction(current, now, PublicationIntent.AttemptsExhausted), token);
+            return false;
+        }
+        var claim = PublicationIntentTransitions.Claim(current, now, lease, retryPolicy);
         if (claim is null || !await intents.TryReplaceAsync(row.ETag, claim, token))
             return false;
         var claimed = await intents.ReadAsync(source, post, token);
         if (claimed?.Intent != claim)
             return false;
-        byte[] bytes = await payloads.ReadAsync(claim.PayloadSha256, claim.PayloadLength, token);
-        DispatchPostCommand command = PublicationIntentTransitions.Decode(claim, bytes);
+        DispatchPostCommand command;
+        try
+        {
+            byte[] bytes = await payloads.ReadAsync(claim.PayloadSha256, claim.PayloadLength, token);
+            command = PublicationIntentTransitions.Decode(claim, bytes);
+            foreach (MediaReference media in command.Post.Media)
+                await verifyMedia(media, token);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or ArgumentException)
+        {
+            await intents.TryReplaceAsync(claimed.ETag,
+                PublicationIntentTransitions.RequireAction(claim, clock.GetUtcNow(), PublicationIntent.InvalidPayload), token);
+            throw;
+        }
         if (permits is not null && !permits(command))
+        {
+            await intents.TryReplaceAsync(claimed.ETag,
+                PublicationIntentTransitions.RequireAction(claim, clock.GetUtcNow(), PublicationIntent.RouteChanged), token);
             throw new InvalidDataException("Frozen publication route is not admitted by the current routing revision.");
-        foreach (MediaReference media in command.Post.Media)
-            await verifyMedia(media, token);
+        }
         // An expired claim must not deliberately start a new send. If the call
         // itself outlives the lease, the successor may publish the same job.
         if (clock.GetUtcNow() >= claim.ClaimExpiresAt)

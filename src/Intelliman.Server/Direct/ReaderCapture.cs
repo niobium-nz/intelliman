@@ -78,7 +78,7 @@ internal sealed class ReaderCapture
         {
             await flow.CaptureAsync(envelope, sources, token);
             if (flow.PublicationPending)
-                logger.LogWarning("Reader durably captured a post with publication pending recovery.");
+                logger.LogWarning("Reader durably captured a post with unresolved publication.");
             return Results.NoContent();
         }
         catch (Exception)

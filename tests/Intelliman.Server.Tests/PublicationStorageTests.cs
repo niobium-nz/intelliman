@@ -39,6 +39,112 @@ public sealed class PublicationStorageTests
     }
 
     [TestMethod]
+    public async Task CursorCreateAndReplaceUseActualConditionalTableStorage()
+    {
+        using TableWire wire = new();
+        var cursors = new CloudTableRepository<PublicationScanCursor>(wire,
+            NullLogger<CloudTableRepository<PublicationScanCursor>>.Instance) { TableName = PublicationIntent.Table };
+        var scan = new TablePublicationScanStore(wire, cursors);
+        Assert.IsNull(await scan.ReadCursorAsync(Token));
+        Assert.IsTrue(await scan.TryAdvanceAsync(null, "fixture-next", Token));
+        Assert.IsFalse(await scan.TryAdvanceAsync(null, "other-writer", Token));
+        var saved = await scan.ReadCursorAsync(Token);
+        Assert.AreEqual("fixture-next", saved!.Continuation);
+        Assert.AreEqual(wire.ETag, saved.ETag);
+        Assert.IsTrue(await scan.TryAdvanceAsync(saved, null, Token));
+        Assert.IsFalse(await scan.TryAdvanceAsync(saved, "stale", Token));
+        var final = await scan.ReadCursorAsync(Token);
+        Assert.AreEqual(2L, final!.Version);
+        Assert.IsNull(final.Continuation);
+    }
+
+    [TestMethod]
+    public async Task ActualTableQueryPreservesContinuationFromEmptyPage()
+    {
+        using ScanWire wire = new();
+        var cursors = new CloudTableRepository<PublicationScanCursor>(wire,
+            NullLogger<CloudTableRepository<PublicationScanCursor>>.Instance) { TableName = PublicationIntent.Table };
+        var scan = new TablePublicationScanStore(wire, cursors);
+        PublicationScanPage first = await scan.ReadPageAsync(null, 2, Token);
+        Assert.IsEmpty(first.Keys);
+        Assert.IsNotNull(first.Continuation);
+        var next = await scan.ReadPageAsync(first.Continuation, 2, Token);
+        Assert.HasCount(1, next.Keys);
+        Assert.AreEqual(new PublicationKey("1-fictional", new string('a',64)), next.Keys[0]);
+        Assert.IsNull(next.Continuation);
+        Assert.AreEqual(2, wire.Reads);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ActualHistoryStoragePersistsAttemptBeforeOnlyVerifiedCoverageAdvances(bool gap)
+    {
+        using TableWire markWire = new(SourceHistoryWatermark.Table);
+        using TableWire evidenceWire = new(SourceHistoryCoverage.Table) { LoseCreateResponse = true };
+        var marks = new CloudTableRepository<SourceHistoryWatermark>(markWire,
+            NullLogger<CloudTableRepository<SourceHistoryWatermark>>.Instance) { TableName = SourceHistoryWatermark.Table };
+        var attempts = new CloudTableRepository<SourceHistoryCoverage>(evidenceWire,
+            NullLogger<CloudTableRepository<SourceHistoryCoverage>>.Instance) { TableName = SourceHistoryCoverage.Table };
+        var persistence = new HistoryCoveragePersistence(new TableHistoryCoverageStore(marks,attempts));
+        var source = new SourceIdentity(SourceKind.FacebookPage,"fictional");
+        var start = SourceHistoryWatermark.Start(source, Now);
+        SourceHistoryCoverage evidence = new() { Source = start.Source, Attempt = Guid.NewGuid().ToString("N"),
+            SchemaVersion = SourceHistoryCoverage.CurrentSchema, WindowStartUtc = Now,
+            WindowEndUtc = Now.AddMinutes(1), CompletedAtUtc = Now.AddMinutes(2), Inspected=1,
+            Captured=gap?0:1, UnresolvedItems=gap?1:0, Pages=1, VerifiedRetainedWindow=true,
+            GapFlags=gap?(int)HistoryGap.MissingMedia:0 };
+        HistoryCoverageReceipt receipt = await persistence.PersistAsync(source,Now,evidence,Token);
+        Assert.AreEqual(gap?Now:evidence.WindowEndUtc,receipt.CoveredThroughUtc);
+        Assert.AreEqual(!gap,receipt.WatermarkAdvanced);
+        Assert.AreEqual(1,evidenceWire.Creates);
+        Assert.AreEqual(gap?0:1,markWire.Mutations);
+        HistoryCoverageReceipt repeated = await persistence.PersistAsync(source,Now,evidence,Token);
+        Assert.IsFalse(repeated.WatermarkAdvanced);
+        Assert.AreEqual(1,evidenceWire.Creates);
+        await Assert.ThrowsAsync<InvalidDataException>(()=>persistence.PersistAsync(source,Now,
+            evidence with { CompletedAtUtc = evidence.CompletedAtUtc.AddMinutes(1) },Token));
+    }
+
+    private sealed class ScanWire : HttpMessageHandler, IAzureTableClientFactory
+    {
+        internal int Reads;
+        public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
+            string? partition = null, CancellationToken cancellationToken = default)
+        {
+            Assert.AreEqual(PublicationIntent.Table,table);
+            CollectionAssert.AreEqual(new[]{DatabasePermissions.Query},permissions.ToArray());
+            return Task.FromResult(new TableServiceClient(new Uri("https://scan-fixture.table.invalid"),
+                new TableSharedKeyCredential("fixture", Convert.ToBase64String(new byte[32])),
+                new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)),
+                    Retry = { MaxRetries = 0 } }));
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Get,request.Method);
+            Assert.AreEqual("scan-fixture.table.invalid",request.RequestUri!.Host);
+            string query=Uri.UnescapeDataString(request.RequestUri.Query);
+            StringAssert.Contains(query,"State eq 1 or State eq 2");
+            StringAssert.Contains(query,"PartitionKey,RowKey");
+            bool first=Reads++==0;
+            var response=new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                first ? "{\"value\":[]}" : "{\"value\":[{\"PartitionKey\":\"1-fictional\",\"RowKey\":\""+new string('a',64)+"\"}]}",
+                null,"application/json") };
+            if (first)
+            {
+                response.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey","fixture-p");
+                response.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey","fixture-r");
+            }
+            else
+            {
+                StringAssert.Contains(query,"NextPartitionKey=fixture-p");
+                StringAssert.Contains(query,"NextRowKey=fixture-r");
+            }
+            return Task.FromResult(response);
+        }
+    }
+
+    [TestMethod]
     public async Task RealNiobiumTableCreateAndConditionalReplaceThroughTransport()
     {
         using TableWire wire = new();
@@ -141,7 +247,7 @@ public sealed class PublicationStorageTests
         }
     }
 
-    private sealed class TableWire : HttpMessageHandler, IAzureTableClientFactory
+    private sealed class TableWire(string tableName = PublicationIntent.Table) : HttpMessageHandler, IAzureTableClientFactory
     {
         private JsonObject? row;
         private int sequence;
@@ -153,7 +259,7 @@ public sealed class PublicationStorageTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition = null, CancellationToken cancellationToken = default)
         {
-            Assert.AreEqual(PublicationIntent.Table, table);
+            Assert.AreEqual(tableName, table);
             return Task.FromResult(new TableServiceClient(new Uri("https://fixture.table.invalid"),
                 new TableSharedKeyCredential("fixture", Convert.ToBase64String(new byte[32])),
                 new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)),
@@ -166,7 +272,7 @@ public sealed class PublicationStorageTests
             string path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
             if (request.Method == HttpMethod.Post)
             {
-                Assert.AreEqual("/" + PublicationIntent.Table, path);
+                Assert.AreEqual("/" + tableName, path);
                 if (row is not null) return Error(HttpStatusCode.Conflict, "EntityAlreadyExists");
                 row = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();
                 Creates++;
@@ -178,7 +284,7 @@ public sealed class PublicationStorageTests
                 }
                 return Success();
             }
-            Assert.IsTrue(path.StartsWith("/" + PublicationIntent.Table + "(PartitionKey=", StringComparison.Ordinal));
+            Assert.IsTrue(path.StartsWith("/" + tableName + "(PartitionKey=", StringComparison.Ordinal));
             if (request.Method == HttpMethod.Get)
             {
                 if (row is null) return Error(HttpStatusCode.NotFound, "ResourceNotFound");

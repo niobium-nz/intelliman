@@ -99,8 +99,11 @@ internal static class DirectComposition
         bool capture = profile.WhatsAppWatcherConfigured && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled");
         bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
         bool outbox = root.GetValue<bool>("Relay:PublicationOutbox:Enabled");
+        bool history = root.GetValue<bool>("Relay:HistoryRecovery:Enabled");
         if (outbox && !(capture || poll))
             throw new InvalidOperationException("Publication outbox requires a running source.");
+        if (history && (!poll || !outbox))
+            throw new InvalidOperationException("Page history recovery requires the enabled durable Page source.");
         if (capture || poll)
         {
             services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
@@ -112,6 +115,11 @@ internal static class DirectComposition
 
         if (outbox)
         {
+            var settings = root.GetSection("Relay:PublicationOutbox");
+            var retry = new PublicationRetryPolicy(settings.GetValue("AttemptLimit", 5),
+                TimeSpan.FromSeconds(settings.GetValue("InitialBackoffSeconds", 30)),
+                TimeSpan.FromSeconds(settings.GetValue("MaximumBackoffSeconds", 600)));
+            services.AddSingleton(retry);
             services.AddRepository<PublicationIntent>(PublicationIntent.Table);
             services.AddTransient<IPublicationIntentStore, TablePublicationIntentStore>();
             services.AddTransient<IPublicationPayloadStore, BlobPublicationPayloadStore>();
@@ -122,7 +130,15 @@ internal static class DirectComposition
                 sp.GetRequiredService<IPublicationPayloadStore>(),
                 async (media, token) => { _ = await sp.GetRequiredService<ImageReader>().ReadAsync(media, token); },
                 sp.GetRequiredService<Func<DispatchPostCommand, CancellationToken, Task>>(),
-                sp.GetRequiredService<TimeProvider>()));
+                sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<PublicationRetryPolicy>()));
+            if (history)
+            {
+                services.AddRepository<SourceHistoryWatermark>(SourceHistoryWatermark.Table);
+                services.AddRepository<SourceHistoryCoverage>(SourceHistoryCoverage.Table);
+                services.AddTransient<IHistoryCoverageStore, TableHistoryCoverageStore>();
+                services.AddTransient<HistoryCoveragePersistence>();
+                services.AddTransient<PageHistoryRecovery>(); // No timer, endpoint or extra paid polling.
+            }
         }
 
         if (capture)

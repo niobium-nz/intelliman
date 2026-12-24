@@ -11,6 +11,10 @@ public sealed record PublicationIntent
     public const int Ready = 1;
     public const int Publishing = 2;
     public const int Acknowledged = 3;
+    public const int ActionRequired = 4;
+    public const int RouteChanged = 1;
+    public const int InvalidPayload = 2;
+    public const int AttemptsExhausted = 3;
 
     [EntityKey(EntityKeyKind.PartitionKey)]
     public string Source { get; init; } = null!;
@@ -30,4 +34,6 @@ public sealed record PublicationIntent
     public string? ClaimId { get; init; }
     public DateTimeOffset? ClaimExpiresAt { get; init; }
     public DateTimeOffset? AcknowledgedAt { get; init; }
+    public DateTimeOffset? ActionRequiredAt { get; init; }
+    public int? Problem { get; init; }
 }

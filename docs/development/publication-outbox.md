@@ -155,6 +155,35 @@ recreated application, read-only knownness, and recovery of the same job.
 Do not enable this setting for actual source traffic before the cloud-owned
 recovery and per-target evidence are available, or switch an already enabled
 source back to its legacy capture while unresolved intents exist. Stop source
-capture for rollback while retaining the stored intents. Remaining: bounded
-retry/exhaustion state, cloud recovery independent of Edge, exact environment
-Table and role provisioning, controlled hosted TEST and #18 release dependency.
+capture for rollback while retaining the stored intents.
+
+## Bounded retries and durable recovery scan (#22 / #23)
+
+The staged publication policy now has configurable attempt limit (default 5),
+initial backoff (30 seconds) and maximum backoff (600 seconds). An ambiguous
+queue outcome remains a claimed intent until both lease and due time permit
+the next exact frozen command. Exhaustion writes ActionRequired with stable
+evidence, not Acknowledged. Corrupt payload evidence or an incompatible current
+route writes a distinct ActionRequired reason; no request is deliberately
+made. An ordinary storage/transport failure retains its conditional claim.
+The state is evaluated by actual point-read ETag; a stale claimant cannot
+overwrite terminal evidence.
+
+The recovery scan uses one fixed active-state query and reads only source/post
+keys, then checks each row's current due time/claim and exact route before
+publication. It persists a conditional cursor row in the same Table, independent of
+Edge lifecycle. A provider page with zero rows and a continuation is not
+exhaustion; the generic repository currently loses that continuation so this
+narrow query uses the existing authorized Table client factory. All point
+updates use the repository and actual ETag. A lost cursor write or restart may
+rescan a page but cannot reset acknowledged evidence. Each wake is bounded and
+a persistent failing row does not prevent processing other keys.
+
+Synthetic tests exercise capped ambiguity retries, corrupt and route-changed
+state, restart from an empty-page continuation, cursor conflicts and resumed
+publication with matching persisted identity, and actual pinned Azure SDK
+conditional create/replace and empty continuation through a fake transport.
+No actual Azure operations. Wiring cloud startup/periodic execution and its
+cron rule, exact Dapr admitted publisher pairs, TEST Table/role provisioning,
+per-target delivery and independent hosted acceptance remain before activation.
+#18 is still the live release dependency.

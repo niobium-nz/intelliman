@@ -138,3 +138,25 @@ history API adapter (if the selected engine can support it within the agreed
 storage model), and controlled TEST gaps checked against known private posts
 without introducing new recipients. No automatic source edits/deletions,
 unlimited history, or offline capture guarantee is provided.
+
+## Staged durable coverage and explicit Page recovery
+
+The coverage attempt and watermark now have a narrow conditional Niobium Table
+adapter. A first-write ambiguity requires exact immutable attempt readback
+before any watermark can advance. Wrong source/watch start, conflicting
+attempt payload, noncontiguous coverage, unverified provider window and
+missing media cannot advance the watermark. A competing watermark write is
+read back and re-evaluated with a bounded retry; never regress or replace an
+existing watermark with a different watch start.
+
+The explicit bounded Page recovery service reuses the selected provider-neutral
+reader, normal SourceTracking keys and exact routing, and durably captures the
+original to the same publication outbox. It registers only behind
+`Intelliman:Relay:HistoryRecovery:Enabled` with the opt-in durable Page source,
+and does not register a timer or public route. This introduces no automatic
+paid history calls. Future private operator/scheduling work must deliberately
+choose the interval and request budgets rather than replay the entire Page.
+Two real pinned SDK synthetic tests cover accepted-but-lost evidence write,
+repeat evidence, conflicting receipt and verified-vs-gap watermark behavior.
+Still required: actual scoped Table provisioning, controlled source outage and
+history capability validation, and hosted TEST on the integrated release.

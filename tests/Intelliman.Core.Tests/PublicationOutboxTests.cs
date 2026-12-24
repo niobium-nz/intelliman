@@ -85,10 +85,15 @@ public sealed class PublicationOutboxTests
         fixture.Blobs[captured.PayloadSha256][0] ^= 1;
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Outbox().TryPublishAsync(captured.Source, captured.Post, Lease, default));
         Assert.IsEmpty(fixture.Published);
+        Assert.AreEqual(PublicationIntent.ActionRequired, fixture.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.InvalidPayload, fixture.Row.Intent.Problem);
         fixture.Clock.Advance(Lease);
-        fixture.Blobs.Clear();
-        await Assert.ThrowsAsync<IOException>(() => fixture.Outbox().TryPublishAsync(captured.Source, captured.Post, Lease, default));
-        Assert.IsEmpty(fixture.Published);
+        Assert.IsFalse(await fixture.Outbox().TryPublishAsync(captured.Source, captured.Post, Lease, default));
+        Fixture missing = new();
+        PublicationIntent absent = await missing.Outbox().CaptureAsync(Command(), default);
+        missing.Blobs.Clear();
+        await Assert.ThrowsAsync<IOException>(() => missing.Outbox().TryPublishAsync(absent.Source, absent.Post, Lease, default));
+        Assert.IsEmpty(missing.Published);
     }
 
     [TestMethod]
@@ -101,14 +106,43 @@ public sealed class PublicationOutboxTests
         EdgeRoutes repointed = new("r1", [new DirectRoute(command.Post.Source, "route", ["another"])]);
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Outbox().TryPublishAsync(captured.Source,
             captured.Post, Lease, default, changed.Admits));
-        fixture.Clock.Advance(Lease);
-        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Outbox().TryPublishAsync(captured.Source,
-            captured.Post, Lease, default, repointed.Admits));
+        Assert.AreEqual(PublicationIntent.ActionRequired, fixture.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.RouteChanged, fixture.Row.Intent.Problem);
+        Fixture other = new();
+        var second = await other.Outbox().CaptureAsync(command, default);
+        await Assert.ThrowsAsync<InvalidDataException>(() => other.Outbox().TryPublishAsync(second.Source,
+            second.Post, Lease, default, repointed.Admits));
         Assert.IsEmpty(fixture.Published);
-        fixture.Clock.Advance(Lease);
+        Assert.IsEmpty(other.Published);
+        Fixture permitted = new();
+        var third = await permitted.Outbox().CaptureAsync(command, default);
         EdgeRoutes exact = new("r1", [DirectRoute.ForReferences(command.Post.Source, "route", command.Destinations)]);
-        Assert.IsTrue(await fixture.Outbox().TryPublishAsync(captured.Source, captured.Post, Lease, default, exact.Admits));
-        Assert.AreEqual(command.JobId, fixture.Published.Single().JobId);
+        Assert.IsTrue(await permitted.Outbox().TryPublishAsync(third.Source, third.Post, Lease, default, exact.Admits));
+        Assert.AreEqual(command.JobId, permitted.Published.Single().JobId);
+    }
+
+    [TestMethod]
+    public async Task AmbiguousPublicationRetriesAreBoundedAndRetainActionRequired()
+    {
+        Fixture fixture = new() { FailPublish = true };
+        var retry = new PublicationRetryPolicy(2, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(40));
+        var captured = await fixture.Outbox(retry).CaptureAsync(Command(), default);
+        TimeSpan lease = TimeSpan.FromSeconds(1);
+        await Assert.ThrowsAsync<IOException>(() => fixture.Outbox(retry).TryPublishAsync(captured.Source, captured.Post, lease, default));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(9));
+        Assert.IsFalse(await fixture.Outbox(retry).TryPublishAsync(captured.Source, captured.Post, lease, default));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<IOException>(() => fixture.Outbox(retry).TryPublishAsync(captured.Source, captured.Post, lease, default));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(20));
+        Assert.IsFalse(await fixture.Outbox(retry).TryPublishAsync(captured.Source, captured.Post, lease, default));
+        Assert.HasCount(2, fixture.Published);
+        Assert.AreEqual(PublicationIntent.ActionRequired, fixture.Row!.Intent.State);
+        Assert.AreEqual(PublicationIntent.AttemptsExhausted, fixture.Row.Intent.Problem);
+        Assert.IsNull(fixture.Row.Intent.AcknowledgedAt);
+        Assert.AreEqual(captured.JobId, fixture.Row.Intent.JobId);
+        fixture.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.IsFalse(await fixture.Outbox(retry).TryPublishAsync(captured.Source, captured.Post, lease, default));
+        Assert.HasCount(2, fixture.Published);
     }
 
     private sealed class Fixture : IPublicationIntentStore, IPublicationPayloadStore
@@ -120,7 +154,7 @@ public sealed class PublicationOutboxTests
         internal bool FailMedia, FailBlob, FailCreate, FailPublish, FailAck, LoseClaim;
         private int sequence;
 
-        internal PublicationOutbox Outbox() => new(this, this, (_, _) =>
+        internal PublicationOutbox Outbox(PublicationRetryPolicy? policy = null) => new(this, this, (_, _) =>
         {
             if (FailMedia) throw new IOException("synthetic media failure");
             return Task.CompletedTask;
@@ -129,7 +163,7 @@ public sealed class PublicationOutboxTests
             Published.Add(command); // Simulates acceptance followed by a lost response.
             if (FailPublish) throw new IOException("synthetic ambiguous response");
             return Task.CompletedTask;
-        }, Clock);
+        }, Clock, policy);
 
         public Task<StoredPublicationIntent?> ReadAsync(string source, string post, CancellationToken token)
             => Task.FromResult(Row);
