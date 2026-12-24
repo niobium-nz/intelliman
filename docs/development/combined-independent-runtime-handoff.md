@@ -93,3 +93,20 @@ Package-only compilation rehearsal: exact unified application implementation tre
 Rehearsal used `-p:NiobiumWahaAdminPackageVersion=5.0.122 -p:NiobiumWahaHistory=true -p:NiobiumWahaInvitation=true -p:NiobiumAIPackageVersion=1.0.0-preview.1` with local explicit selected version values and no Niobium source roots. `Directory.Build.props` now recognizes the explicit package override for optional invitation as it does for history; defaults unchanged. No provisional dependency pin or regenerated lock is committed here, and no package, credentials or artifact bytes are published. Package-only compilation is not a full package-only coverage or signed public acceptance claim. Exact approved published versions must be independently restored/audited/locked in the regular pipeline.
 
 Source-only integration is preserved separately on a draft ref (no pointless automatic verification against unpublished dependencies). The independent issue audit found no open issue meets all formal acceptance criteria. #17 and #18 depend on actual owner-selected isolated production configuration and bounded verified pilot respectively; advanced M2–M5 are not prerequisites to #18. Continue independent TEST/software work without selecting real PROD recipients.
+
+
+## Exact integrated draft static and package-only verification
+
+A fresh unauthenticated clone of `d01adc594a6453888c0cbf37f9a873026e52deb8` matched the exact tree `88cc6f895f1da2d273ef9924d8c33a3336af11eb`, three parents and all repository source text (62 paths have pre-existing CRLF blob vs Git configured checkout line-ending differences, no semantic modification). Main stayed `d63bc91d7be40004d9172a1435fd2f5ddf8965c3`. Actual offline checks: **721/721 Python** and **58/58 Node** tests passed. Bicep 0.49.2 pinned compiler compiled all eight model outputs, exact model assertions and six worker-bundle syntax checks passed; no credentials or Azure writes. Compiled SHA256:
+- Direct `486fa6d1a97ad1a75292ca96437c15f25a4ccb4cbf853ac372ef24b2a07103d0`
+- Mixed Dispatcher `c83947a485a029288b12d7b9a44f45fd8df8cd65f385f339ff95f0b68d7c6e25`
+- Preprocessor `fcaa14250b2e2c249e6f802f591bd29c19750521a06839faa145277491def194`
+- Gated Direct `bb7c4f5c807836bb504c96ac3d1a76b28b29135a7badbb7b41d5270eb808cf0f`
+- Gated mixed `720ae1e4032219e8c7eaee3b048f6d1314ad6b6c7c856c5af03e746939f06913`
+- Notice Direct `6c0c917cd2e021020880c6aac06375f6159661871d5551643b2f8f1db8e072b9`
+- Notice mixed `32b4fd1402ff5bdf63c7b5386ea3aedd449d5b0918fc5ff219b086ef441655d7`
+- Invitation disabled projection (zero resources) `a8e7ba63137e18f0700c0e085dfa6b3417488c1c60d0f56a7c9f23b5c2b46e37`.
+
+The exact prior package-only compile above additionally passed 5 Core +52 Server **57/57** scoped fictional history, invitation, session notice, group admin and reader tests, no skipped tests. This is still local unsigned/provisional dependencies, not coverage against signed public artifacts. No default locked pins changed.
+
+Real #24 actual isolated TEST session notice Table trial also **passed**: [exact receipt](https://github.com/niobium-nz/intelliman/blob/e266272253b4888b0ad8599cabd770377e1e8573/scripts/direct/notice-fixture/actual-test-receipt.md). One successful 73-second execution, physical SDK nine exact rows, one competing claim winner and the original previously handed-off A→B→A maintenance record/Etag preserved while auth recovery committed; two fictional handoffs, two uncertain/no blind retry, one exhausted, one ready. All four fixture resources and exact grant independently absent. Existing five original TEST apps stopped and queues empty; 22 original resources and grants unchanged. No real email/recipient, WAHA, account or provider. Issue records [#19](https://github.com/niobium-nz/intelliman/issues/19#issuecomment-8042098886), [#22](https://github.com/niobium-nz/intelliman/issues/22#issuecomment-8042092808), [#24](https://github.com/niobium-nz/intelliman/issues/24#issuecomment-8042126918) updated with actual evidence. See [acceptance map](independent-work-acceptance-map.md) for dependency boundaries and next independent work.
