@@ -67,6 +67,14 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
         return new(command.JobId,results.ToImmutable());
     }
 
+    public async Task<DurableDispatchTargetResult> RunSelectedAsync(DispatchPostCommand received,string targetKey,CancellationToken token)
+    {
+        var (publication,command,plan)=await PrepareAsync(received,false,token);
+        var target=plan.Targets.SingleOrDefault(t=>t.TargetKey==targetKey)
+            ??throw new InvalidOperationException("Selected target is not part of the existing frozen job.");
+        return await RunTargetAsync(publication,command,plan,target,token);
+    }
+
     private async Task<(StoredPublicationIntent Publication,DispatchPostCommand Command,FrozenDispatchPlan Plan)> PrepareAsync(
         DispatchPostCommand received,bool allowCreate,CancellationToken token)
     {
