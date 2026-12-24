@@ -1,12 +1,18 @@
 # Owner-operated PROD pilot configuration (#17, #18)
 
-This is the **manual owner setup**, not a claim of live deployment. The existing
-PROD foundation, two application tables, hosting and unlinked stopped Dispatcher
-were independently verified. The self-service models below need their own exact
-checked Server image and an approved isolated deployment. Do not use the old
-standby-only package to start a session or copy TEST bindings into PROD. PROD
-stays in the Consumption profile and the private operator stays at zero when
-not being used. No account, source, recipient or provider selection is implied.
+This is the **deployment operator's platform runbook**, not the owner's
+installation checklist. The owner makes just the account/source/destination/route
+choices using the [short owner quickstart](prod-owner-quickstart.md).
+Intelli owns provisioning, identity setup, the local Edge host and the
+deployment handoff. Do not use the old standby-only package to start a session
+or copy TEST bindings into PROD. PROD stays in the Consumption profile and the
+private operator stays at zero when not being used. No account, source,
+recipient, provider selection or live activation is implied.
+
+The purpose of the following low-level commands is to reproduce and maintain
+the platform and to apply the owner's separately chosen route. They are not
+extra tasks that the owner must perform. Owner configuration inputs and the
+generated revision are private and remain on the authorized operator host.
 
 ## 1. Prepare immutable release and operator model
 
