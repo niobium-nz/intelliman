@@ -1,6 +1,6 @@
 # Private status dashboard runtime (IM-125 / #31)
 
-The DashboardEndpoint is an actual read-only operator surface for the
+The DashboardEndpoint is an actual read-only status surface and thin client for existing scoped recovery actions on the
 existing gated durable TEST Dispatcher, enabled alongside
 Relay:RecoveryControl:Enabled. It reuses the configured RecoveryScope and
 single actor, and existing WHATSAPP_SENDER_OPERATOR_KEY. There are no new
@@ -29,9 +29,7 @@ incomplete listings and unavailable evidence; accepted means provider
 acceptance, not recipient-side delivery. The recovery section reads actual
 GET /operator/recovery/admission using the same bearer and lists the exact
 existing pause/resume, DLQ inspection/admission/status and conditional repair
-execution endpoints with their HTTP methods. The dashboard has no mutate,
-pause, resume, replay or execute API; those separate endpoints keep their
-existing actor/reason/conditional authorization. DLQ inspection may reside on
+execution endpoints with their HTTP methods. The dashboard adds no backend mutation, pause, resume, replay or execute API. Its recovery controls invoke those existing separate endpoints directly with their existing actor/reason/conditional authorization. DLQ inspection may reside on
 its dedicated operator profile rather than the current Dispatcher.
 
 ## Actual evidence reads and bounds
@@ -146,3 +144,12 @@ omission. Compiled in a disposable isolated checkout with the rebuilt exact
 combined framework candidate (91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4) and public
 package pins; source package pins/lockfiles unchanged. No Azure/provider call,
 paid inference, actual queue, delivery, account or deployment occurred.
+
+
+## Explicit existing recovery actions in the same private view
+
+The current status results populate the selectable immutable job/target keys; unavailable targets and preprocessing-only input have no send selection. The operator enters the reason, reads the current gate, and explicitly confirms pause/resume or same-job resume. A new action UUID is displayed with its recorded response or unconfirmed outcome. Same-job resume uses the existing ordinary coordinator and does not reset attempts. A deliberate replay requires a user-created/recovered replay UUID, server preview for the selected source/job/target, and separately confirmed admission using the exact returned evidence digest. Admission is not execution. Explicitly read existing replay status; only an exact selected target, Ready custody and non-ambiguous result enables another separately confirmed bounded execution step. A changed target, reason, key or filter invalidates the preview and execution readiness. No automatic mutation or retry occurs, including after a missing response. The UI reports provider acceptance rather than handset delivery; uncertain outcomes stay uncertain. It sends no raw post, group address, provider credential or new recipient. Existing server-side gate, route/actor verification, CAS, attempt limits and audit are authoritative; browser enablement is not authorization.
+
+The no-send session maintenance interface belongs to the respective Reader or Sender operator profile and remains separate as documented. This dashboard neither calls session lifecycle nor exposes a general provider route; DLQ inspection and explicit repair also retain their own profiles and authorization. Actual private loopback access on a deployed TEST worker, using an exact dashboard-only console route rather than a general tunnel, remains a separate source/deployment acceptance step. No live driver, replay, send or account operation was executed here.
+
+Four deterministic Node VM fixtures execute the actual shipped JavaScript against a fictional DOM, fake fetch and synthetic receipts: read-only status, cancelled vs confirmed gate action, same-job exact request/response, separate replay stages and lost responses, and invalidation when selection or reason changes. The direct MTP DashboardEndpointTests suite also passed 5/5 using its existing in-process HTTP and scoped synthetic Table handler. The Server and test assemblies compiled in the staged ordinary no-AI source checkout with no errors or warnings. These checks do not establish actual browser/Cloud operator access or live recovery acceptance.

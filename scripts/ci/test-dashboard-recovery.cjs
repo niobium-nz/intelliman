@@ -1,0 +1,98 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {readFileSync} = require('node:fs');
+const {resolve} = require('node:path');
+const {runInNewContext} = require('node:vm');
+const source=readFileSync(resolve(__dirname,'../../src/Intelliman.Server/Dashboard/DashboardAssets.cs'),'utf8').replaceAll('\r\n','\n');
+const html=source.split('internal const string Html = """\n')[1].split('\n""";')[0];
+const js=source.split('internal const string Js = """\n')[1].split('\n""";')[0];
+const job='a'.repeat(64),target='b'.repeat(64),job2='c'.repeat(64),target2='d'.repeat(64),receipt='10000000-0000-4000-8000-000000000001';
+const base='/operator/dashboard/api/',recovery='/operator/recovery/',replay=recovery+'replay/';
+class Element {
+  constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.events={};}
+  addEventListener(k,fn){this.events[k]=fn;}
+  append(v){if(!this.children.length&&v.value!=='')this.value=String(v.value);this.children.push(v);}
+  replaceChildren(){this.children=[];this.value='';}
+  async fire(k='click'){if(!this.disabled||k!=='click')await this.events[k]?.();}
+}
+function fixture(){
+  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Element()]));
+  const $=id=>{assert.ok(elements.has(id),id);return elements.get(id);};
+  const requests=[],responses=[],confirms=[],failures=[];
+  const future=(path,body,purpose,response={},status=200)=>responses.push({path,body,purpose,response,status});
+  const fetch=async(path,r)=>{try {
+    requests.push({path,...r});
+    const expected=responses.shift();assert.ok(expected,'Unexpected request '+path);
+    assert.equal(path,expected.path);
+    assert.equal(r.method,expected.body===undefined?'GET':'POST');
+    assert.equal(r.headers.Authorization,'Bearer synthetic-test-key');
+    assert.equal(r.headers['X-Intelliman-Operation'],expected.purpose);
+    assert.equal(r.credentials,'omit');assert.equal(r.redirect,'error');assert.equal(r.mode,'same-origin');
+    assert.deepEqual(r.body===undefined?undefined:JSON.parse(r.body),expected.body);
+    return {ok:expected.status<300,status:expected.status,json:async()=>expected.response};
+    } catch (error) { failures.push(error.message); throw error; }
+  };
+  let n=0;
+  runInNewContext(js,{document:{getElementById:$,createElement:()=>new Element()},fetch,
+    crypto:{randomUUID:()=>receipt.replace(/.$/,String(++n))},
+    confirm:prompt=>{assert.ok(prompt);assert.ok(confirms.length,'Unplanned confirmation');return confirms.shift();}});
+  const change=async(k,v,event='input')=>{$(k).value=v;await $(k).fire(event);};
+  const click=k=>$(k).fire();
+  const jobView=(jid,tid,stage='Dispatch',state='ActionRequired')=>({jobId:jid,stage,capturedAt:'2026-12-01',status:{state,completedTargets:0,totalTargets:1},targets:[{targetKey:tid,groupAlias:'group',state,operationCount:1,acceptedOperations:0}]});
+  async function load(){
+    await change('key','synthetic-test-key');
+    future(base+'catalog',undefined,'dashboard',[{environment:'TEST',sourceKey:'1-source',routeId:'route'},{environment:'PROD',sourceKey:'1-no',routeId:'no'}]);
+    await click('connect');
+    assert.equal($('route').children.length,1);
+    future(base+'status',{environment:'TEST',sourceKey:'1-source',routeId:'route',jobId:null,targetKey:null},'dashboard',
+      {source:{available:true},sourceObservationListingComplete:true,jobListingComplete:true,sourceKind:'WhatsApp',
+       jobs:[jobView(job,target),jobView(job2,target2),jobView('e'.repeat(64),'f'.repeat(64),'Preprocess'),jobView('1'.repeat(64),'2'.repeat(64),'Dispatch','Unavailable')]});
+    await click('refresh');
+    assert.equal($('action-target').children.length,2);
+    await change('reason','fixture recovery');
+  }
+  const selection={reason:'fixture recovery',sourceKey:'1-source',jobId:job,targetKey:target};
+  const status=(state=0,ambiguous=false)=>({replayId:receipt,originalJobId:job,targetKey:target,state,acceptedOperations:0,totalOperations:1,ambiguous,custodyRecorded:true});
+  return {$,requests,responses,confirms,failures,future,change,click,load,selection,status};
+}
+test('reads only, scopes action target, requires explicit gate confirmation, and preserves missing response',async()=>{
+  const f=fixture();await f.load();
+  assert.equal(f.requests.length,2);assert.ok(f.$('pause').disabled);
+  f.future(recovery+'admission',undefined,'dashboard',{paused:false,version:3});
+  await f.click('admission');assert.equal(f.$('pause').disabled,false);assert.ok(f.$('resume').disabled);
+  f.confirms.push(false);await f.click('pause');assert.equal(f.requests.length,3);
+  f.confirms.push(true);f.future(recovery+'admission/pause',{actionId:receipt,reason:'fixture recovery'},'pause',{},503);
+  await f.click('pause');assert.match(f.$('action-result').textContent,/Outcome unconfirmed.*10000000/);
+  assert.ok(f.$('pause').disabled);assert.ok(f.$('resume').disabled);
+  await f.click('pause');assert.equal(f.requests.length,4);assert.equal(f.responses.length,0);assert.deepEqual(f.failures,[]);assert.deepEqual(f.confirms,[]);
+});
+test('same-job resume sends exact selected immutable keys, not raw content, and clears stale choices',async()=>{
+  const f=fixture();await f.load();f.confirms.push(true);
+  f.future(recovery+'resume-job',{...f.selection,actionId:receipt,confirm:true},'recovery',{targetKey:target,outcome:0,acceptedOperations:1});
+  await f.click('resume-job');assert.match(f.$('action-result').textContent,/Provider accepted \(not phone delivery\)/);
+  assert.ok(f.$('resume-job').disabled);await f.click('resume-job');assert.equal(f.requests.length,3);assert.equal(f.responses.length,0);assert.deepEqual(f.failures,[]);assert.deepEqual(f.confirms,[]);
+});
+test('deliberate replay uses exact preview, explicit separately confirmed intent, status before execution, no repeat on unknown',async()=>{
+  const f=fixture();await f.load();await f.click('new-replay');
+  assert.equal(f.$('replay-id').value,receipt);assert.equal(f.requests.length,2);
+  f.future(replay+'preview',{...f.selection,replayId:receipt},'recovery',{replayId:receipt,originalJobId:job,targetKey:target,evidenceSha256:'e'.repeat(64),operationCount:1});
+  await f.click('replay-preview');assert.equal(f.$('replay-admit').disabled,false);assert.ok(f.$('replay-execute').disabled);
+  f.confirms.push(true);f.future(replay+'admit',{...f.selection,replayId:receipt,expectedEvidenceSha256:'e'.repeat(64),confirm:true},'recovery',f.status(),201);
+  await f.click('replay-admit');assert.match(f.$('replay-result').textContent,/Ready/);assert.ok(f.$('replay-execute').disabled);
+  f.future(replay+'status',{replayId:receipt},'recovery',f.status());await f.click('replay-status');assert.equal(f.$('replay-execute').disabled,false);
+  f.confirms.push(true);f.future(replay+'execute',{replayId:receipt,confirm:true},'recovery',{},503);await f.click('replay-execute');
+  assert.match(f.$('replay-result').textContent,/Outcome unconfirmed/);assert.ok(f.$('replay-execute').disabled);await f.click('replay-execute');assert.equal(f.requests.length,6);
+  f.future(replay+'status',{replayId:receipt},'recovery',f.status(3,true));await f.click('replay-status');assert.match(f.$('replay-result').textContent,/Uncertain/);assert.ok(f.$('replay-execute').disabled);
+  assert.equal(f.responses.length,0);assert.deepEqual(f.failures,[]);assert.deepEqual(f.confirms,[]);
+});
+test('changed selection or reason invalidates preview; mismatched or ambiguous replay receipt cannot execute',async()=>{
+  const f=fixture();await f.load();await f.click('new-replay');
+  f.future(replay+'preview',{...f.selection,replayId:receipt},'recovery',{replayId:receipt,originalJobId:job,targetKey:target,evidenceSha256:'e'.repeat(64),operationCount:1});
+  await f.click('replay-preview');await f.change('reason','changed');assert.ok(f.$('replay-admit').disabled);
+  f.future(replay+'status',{replayId:receipt},'recovery',f.status());await f.click('replay-status');assert.equal(f.$('replay-execute').disabled,false);
+  await f.change('action-target','1','change');assert.ok(f.$('replay-execute').disabled);
+  f.future(replay+'status',{replayId:receipt},'recovery',f.status());await f.click('replay-status');assert.ok(f.$('replay-execute').disabled);
+  await f.change('key','');assert.ok(f.$('replay-status').disabled);assert.ok(f.$('resume-job').disabled);
+  assert.equal(f.responses.length,0);assert.deepEqual(f.failures,[]);assert.deepEqual(f.confirms,[]);
+});
