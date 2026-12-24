@@ -200,6 +200,42 @@ class DirectAccessTests(DirectAccessFixture):
         other["properties"]["scope"] = self.scope + host.BUS + "/queues/preprocesspostcommand"
         self.assertTrue(all(self.assignments().values()))
 
+    def test_prepared_state_grants_are_accepted_but_not_required_for_direct(self):
+        baseline = self.assignments()
+        self.assertTrue(all(baseline.values()))
+        grants = access.prepared_state_grants(self.scope)
+        self.assertEqual(12, len(grants))
+        owners = {"storage": 0, "publisher": 1, "dispatcher": 2}
+        optional = [self.role(owners[g.purpose], g.path, g.role) for g in grants]
+        self.roles.extend(optional)
+        self.assertEqual(baseline, self.assignments())
+        # No new maintenance flag or mandatory grants for the old Direct path.
+        self.roles.pop()
+        self.assertEqual(baseline, self.assignments())
+        original = self.roles.pop(0)
+        self.assertFalse(self.assignments()["Edge publish on dispatch queue"])
+        self.roles.insert(0, original)
+        self.assertEqual(baseline, self.assignments())
+
+    def test_prepared_state_near_matches_and_duplicates_remain_unexpected(self):
+        optional = self.role(2, self.scope + host.STORAGE + "/tableServices/default/tables/TargetDeliveries",
+                             access.TABLE_WRITER)
+        self.roles.append(optional)
+        self.assertTrue(self.assignments()[access.RESTRICTED])
+        for change in ({"principalId": self.principals[0]},
+                       {"scope": self.scope + host.STORAGE},
+                       {"scope": self.scope.replace("rg-intelliman-test", "rg-intelliman-prod") + host.STORAGE
+                                 + "/tableServices/default/tables/TargetDeliveries"},
+                       {"roleDefinitionId": optional["properties"]["roleDefinitionId"].rsplit("/", 1)[0]
+                                            + "/" + access.TABLE_READER},
+                       {"principalType": "User"}, {"condition": "conditional"}):
+            with self.subTest(field=list(change)), patch.dict(optional["properties"], change):
+                self.assertFalse(self.assignments()[access.RESTRICTED])
+        self.roles.append(optional)
+        self.assertFalse(self.assignments()[access.RESTRICTED])
+        self.roles.pop()
+        self.assertTrue(self.assignments()[access.RESTRICTED])
+
     def test_other_bus_data_roles_observed_at_parent_scopes_but_not_reader(self):
         other = self.role(1, self.scope + host.BUS, access.BUS_OWNER)
         other["properties"]["principalId"] = str(uuid4())

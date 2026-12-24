@@ -17,6 +17,7 @@ from azure_test import QUEUE_ADMIN_SETTING, require
 from check_worker_parameters import AUDIENCE, PURPOSES, expected_trust, unique
 
 TABLE_WRITER = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
+TABLE_READER = "76199698-9eea-4c19-bc75-cec21354c6b6"
 BLOB_WRITER = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
 BUS_OWNER = "090c5cfd-751d-490a-894a-3ce6f1109419"
 BUS_DATA = {activation.SENDER, activation.RECEIVER, BUS_OWNER}
@@ -46,6 +47,38 @@ def grants(scope):
         "edgeObservations": Grant("storage", tables + observations, TABLE_WRITER, f"Edge access on {observations}"),
         "edgeProgress": Grant("storage", tables + progress, TABLE_WRITER, f"Edge access on {progress}"),
     }
+
+
+def prepared_state_grants(scope):
+    """Exact independently prepared TEST recovery grants, optional to the older Direct check.
+
+    These are not the six required bootstrap grants and not grant-deployment
+    switches.  Staging later state must not block a working Direct release.
+    """
+    expected = f"/subscriptions/{os.environ['EXPECTED_SUBSCRIPTION']}/resourceGroups/{host.GROUP}/providers/"
+    if scope.lower() != expected.lower():
+        return ()
+    tables = scope + host.STORAGE + "/tableServices/default/tables/"
+    queue = scope + preview.QUEUE
+    # PublicationRecoveryTestState, RecoveryControlTestState, ReplayTestState,
+    # SessionNoticeTestState, DashboardTestAccess, HistoryRecoveryTestState.
+    # Each tuple fixes the already-owned identity, physical scope and exact role.
+    table_grants = (
+        ("storage", "PublicationIntents", TABLE_WRITER),
+        ("dispatcher", "PublicationIntents", TABLE_WRITER),
+        ("dispatcher", "TargetDeliveries", TABLE_WRITER),
+        ("dispatcher", "RecoveryControl", TABLE_WRITER),
+        ("dispatcher", "OperatorReplayExecutions", TABLE_WRITER),
+        ("storage", "SessionRecoveryNotices", TABLE_WRITER),
+        ("dispatcher", "SessionRecoveryNotices", TABLE_WRITER),
+        ("dispatcher", "SourceObservations", TABLE_READER),
+        ("dispatcher", "FacebookPollProgress", TABLE_READER),
+        ("storage", "SourceHistoryCoverage", TABLE_WRITER),
+        ("storage", "SourceHistoryWatermarks", TABLE_WRITER),
+    )
+    return tuple(Grant(owner, tables + name, role, name) for owner, name, role in table_grants) + (
+        Grant("dispatcher", queue, activation.SENDER, "Dispatcher recovery publication"),
+    )
 
 
 def identity_paths(scope):
@@ -154,6 +187,8 @@ def assignments(scope, owners, *, overlap=None):
         return True
 
     required = {(owners[g.purpose], g.path.lower(), g.role): g.label for g in grants(scope).values()}
+    optional = {(owners[g.purpose], g.path.lower(), g.role) for g in prepared_state_grants(scope)}
+    allowed = set(required) | optional
 
     inherited = host.az("role", "assignment", "list", "--scope", group, "--include-inherited",
                         "--fill-principal-name", "false", "--fill-role-definition-name", "false")
@@ -183,7 +218,7 @@ def assignments(scope, owners, *, overlap=None):
             continue
         role = props["roleDefinitionId"].lower()
         key = (identity, path, role.removeprefix(prefix))
-        if (not role.startswith(prefix) or key not in required or key in seen
+        if (not role.startswith(prefix) or key not in allowed or key in seen
                 or props.get("condition") or props.get("principalType") != "ServicePrincipal"):
             restricted = False
             continue
