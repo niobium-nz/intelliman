@@ -1,0 +1,129 @@
+# Optional TEST invitation consent point-reader (#172)
+
+This is an optional transport for the existing
+`IInvitationConsentReader`. It is **not a consent issuer** and does not
+enable invitations. Use it only if the independently verified existing
+consent/opt-out workflow can populate this exact private projection.
+A trusted issuer's own suitable API/custom reader remains supported
+instead. No issuer or real recipient, group, account, producer, identity,
+credential, or activation is selected here.
+
+When the existing independent private TEST invitation worker is
+explicitly configured, set `Intelliman:Invitation:ConsentStore=AzureTable`
+if the issuer uses this projection. No selection means exactly one
+explicit custom `IInvitationConsentReader` must already have been
+registered. Missing, unknown, nested, duplicate or competing selection
+fails startup; the ordinary/default disabled role registers no consent
+reader. The worker uses its existing validated producer, exact current
+configured group binding digests, `CommitmentKeyVersion`, and
+`AZURE_CLIENT_ID`; no separate operator-maintained lists, access key,
+new provider, or default dummy consent.
+
+## Exact Table contract
+
+One point-read in the existing TEST storage endpoint
+`https://intellimanstdtest.table.core.windows.net`, separate table
+`InvitationConsents`. The current grant identity is:
+
+- PartitionKey = `TEST|<CommitmentKeyVersion>|<Producer>`.
+- RowKey = `<RecipientCommitment>-<BindingDigest>` (both exactly 64
+  lowercase hex characters). Existing logical alias syntax prevents
+  delimiter ambiguity; these identifiers are case-sensitive.
+
+Property schema (actual native Azure Table types, not untyped strings):
+
+- Schema (Int32) = 1; KeyVersion, Environment, Producer,
+  RecipientCommitment, BindingDigest (String), exactly equal to the
+  requested tuple/current worker configuration.
+- ConsentReference (String, 64 lowercase hex): opaque stable reference
+  to the independently verified existing grant; not a raw phone or link.
+- VerifiedAt and ExpiresAt (DateTimeOffset/Edm.DateTime, UTC, expiry
+  strictly later than verification): recorded by the actual issuer,
+  not fabricated at read time. A valid expired or future-dated row is
+  returned unchanged; the existing admission/wire rejects it for new
+  authority.
+- AuthorizedToInvite, ExplicitConsent, OptedOut (Boolean): current
+  independently verified flags, not values extracted from the queue.
+- Native response ETag must be present and non-wildcard; no worker write.
+
+The issuer must use the same existing
+`InvitationAdmission.RecipientCommitment` algorithm (protected
+environment-specific key/version and canonical E.164 normalization) and
+the exact existing binding digest for the owning account/group. Do not
+grant an untrusted queue producer authority to generate consent or put
+a raw phone, invite link, group address, evidence payload or credential
+in this table. The issuer's evidence stays with the issuer.
+
+For the same grant, refresh or revoke the row as the issuer's domain
+requires without inventing a new ConsentReference. Revocation must be
+visible on the current point-read (explicit opt-out or removal of the
+grant). Re-granting is a new reference; a previously frozen command
+cannot silently adopt it. The existing admission/wire checks the
+reference and current authorization at each existing boundary; an
+external revocation racing the very last read and provider submission
+cannot be made atomic across the systems. No extra consent policy,
+time window or approval loop is introduced.
+
+The read adapter rejects cross-environment, cross-producer, unknown
+binding and malformed commitments before HTTP. It requests only the
+listed fields via one exact Azure SDK point-read, validating every
+returned tuple, schema, ETag and timestamp/flag type. 404 means absent.
+403, throttling, transport errors and malformed data propagate as
+unavailable/fail-closed. No list, query scan, write, positive/negative
+cache, raw body logging or distributed request trace. Authorization
+remains in the existing invitation admission and proven owning runtime.
+
+## Exact future resource projection (not deployed)
+
+When an actual consent issuer and this Table contract are authorized,
+the deployment operator may prepare the following **separate** two
+items in TEST, not in the ordinary relay/default bootstrap:
+
+1. Table resource: existing storage `intellimanstdtest`, existing
+   `tableServices/default`, child `tables/InvitationConsents`
+   (Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01).
+2. Exactly one scoped role assignment on that **table resource only**:
+   Storage Table Data Reader, role definition
+   `76199698-9eea-4c19-bc75-cec21354c6b6`, with principal ID obtained
+   from the existing verified invitation worker managed identity whose
+   client ID equals that worker's `AZURE_CLIENT_ID`. Deterministic
+   role assignment name `guid(table.id, workerIdentity.id, readerRoleId)`
+   per the existing [DashboardTestAccess.bicep](../../src/Intelliman.AppHost/DashboardTestAccess.bicep)
+   pattern. Consent Table reader is separate from InvitationAudits
+   writer/quota access; never give the worker write on InvitationConsents.
+
+This projection deliberately creates no issuer/writer grant. A genuine
+upstream owner-approved issuer with its own independently verified
+writer authority is a separate prerequisite; queue send permission
+alone is not issuer authorization. Actual table/role/identity selection,
+grant/deployment and issuer configuration are not performed or implied
+by this source. If the issuer exposes another trustworthy lookup, use
+the custom reader with no duplicate Table.
+
+## Offline verification receipt
+
+Exact source baseline [96a874c4](https://github.com/niobium-nz/intelliman/commit/96a874c400b8fa73bfa48b38a3edc82a1ec9564b)
+(tree 115fdbd66bc400127e0bf7037bd12ed825badf94) and reviewed shared
+[97a5384e](https://github.com/niobium-nz/Niobium/commit/97a5384e5ebee254d0b79418cc7a8bad0aa54234)
+private-source assembly set (same exact shared custody as earlier
+combined receipts). .NET SDK 10.0.405; optional Release and independent
+default-off Release Server/test builds both zero warnings/errors.
+
+Seven new tests passed against the actual Azure.Data.Tables SDK with a
+fictional terminal HTTP transport (not a live Azure Table test). The
+SDK performs exclusively the exact GET point path with selected fields
+and its wire-format query, no operation can leave the fixture transport.
+Re-read current, opted-out, expired, absent and re-granted rows; no
+caching; reject fifteen malformed/wrong-identity/version/schema/ETag/
+timestamp/flag rows; reject cross-scope before HTTP; preserve existing
+future/negative-consent policy; propagate 403, 429, 503 and lost response.
+Actual registration accepts explicit Table or one existing custom
+reader without network; rejects missing/unknown/conflicting/nested or
+cross-role selections; disabled mode registers no new reader.
+
+Optional invitation suite 19/19 (7 new, 12 existing) passed; compiled
+default-off Invitation/DirectHost regression suite 24/24 passed (no
+failures or skips). No source changes to InvitationExecution, admission,
+existing invitation tests, package locks/pins, public release or
+deployed runtime. Actual verified source/issuer contract, table-reader
+scope and controlled real TEST acceptance remain separate.
