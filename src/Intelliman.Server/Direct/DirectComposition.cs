@@ -134,6 +134,12 @@ internal static class DirectComposition
         bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
         bool outbox = root.GetValue<bool>("Relay:PublicationOutbox:Enabled");
         bool history = root.GetValue<bool>("Relay:HistoryRecovery:Enabled");
+        bool whatsAppHistory = root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled");
+#if !INTELLIMAN_WAHA_HISTORY
+        if (whatsAppHistory) throw new InvalidOperationException("WhatsApp history requires the reviewed retained-reader build.");
+#endif
+        if (whatsAppHistory && (!capture || !outbox || profile.Environment != DeploymentEnvironment.Test))
+            throw new InvalidOperationException("WhatsApp history recovery requires the isolated durable TEST reader.");
         if(preprocessSource && (!outbox || !(capture || poll)))
             throw new InvalidOperationException("Preprocess next hop requires enabled durable source capture.");
         if (outbox && !(capture || poll))
@@ -149,13 +155,13 @@ internal static class DirectComposition
         {
             RegisterOutbox(services, root);
             if(preprocessSource) PreprocessRegistration.RegisterSource(builder,root,routeSelection);
-            if (history)
+            if (history || whatsAppHistory)
             {
                 services.AddRepository<SourceHistoryWatermark>(SourceHistoryWatermark.Table);
                 services.AddRepository<SourceHistoryCoverage>(SourceHistoryCoverage.Table);
                 services.AddTransient<IHistoryCoverageStore, TableHistoryCoverageStore>();
                 services.AddTransient<HistoryCoveragePersistence>();
-                services.AddTransient<PageHistoryRecovery>(); // No timer, endpoint or extra paid polling.
+                if (history) services.AddTransient<PageHistoryRecovery>(); // No timer, endpoint or extra paid polling.
             }
         }
 

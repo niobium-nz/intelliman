@@ -35,7 +35,8 @@ public enum HistoryRecovery
     Captured,
     SkippedUnsupported,
     MissingMedia,
-    PersistenceUnconfirmed
+    PersistenceUnconfirmed,
+    Unverified
 }
 
 public sealed record HistoryEntry(string ProviderPostId, DateTimeOffset? PublishedAt,
@@ -150,6 +151,8 @@ public sealed class HistoryReconciler(TimeProvider clock,
                         case HistoryRecovery.SkippedUnsupported: skipped++; break;
                         case HistoryRecovery.MissingMedia:
                             gaps |= HistoryGap.MissingMedia; unresolved++; break;
+                        case HistoryRecovery.Unverified:
+                            gaps |= HistoryGap.ConflictingEvidence; unresolved++; break;
                         default:
                             gaps |= HistoryGap.PersistenceUnconfirmed; unresolved++; stop = true; break;
                     }

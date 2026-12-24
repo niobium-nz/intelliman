@@ -41,6 +41,10 @@ internal sealed class ReaderCapture
         builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
         builder.Services.AddWahaReader(apiKey, watcher.GetValue("Waha:Port", 3000));
+#if INTELLIMAN_WAHA_HISTORY
+        if (builder.Configuration.GetValue<bool>("Intelliman:Relay:HistoryRecovery:WhatsAppEnabled"))
+            WhatsAppHistoryRegistration.Register(builder,watcher,selection,apiKey);
+#endif
         Intelliman.Server.Recovery.SessionNoticeRegistration.Register(builder,
             builder.Configuration.GetSection("Intelliman"), Intelliman.Core.Recovery.RecoveryRole.Reader,
             selection.AccountAlias, selection.Groups.Values.Select(s=>$"{(int)s.Provider}-{s.SourceId}").Distinct().ToArray());
