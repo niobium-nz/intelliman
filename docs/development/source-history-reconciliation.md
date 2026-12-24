@@ -1,0 +1,140 @@
+# IM-115 / #21: bounded source history reconciliation foundation
+
+Status: isolated Contracts/Core foundation and synthetic fixtures, not wired
+into the live source flows, not provisioned or deployed. The functional live
+pilot and durable publication work (#18/#19) remain release dependencies.
+The baseline Direct watchers retain their existing behavior. No provider
+history was requested; no actual account, source group, recipient or post was
+read or sent for this work.
+
+## Verified capability audit (not live evidence)
+
+**Public Facebook Page.** The actually installed
+Niobium.SNS.Facebook 5.0.115 nuspec pins
+[ae839114](https://github.com/niobium-nz/Niobium/blob/ae839114fbda52f938664608589fcafb6d101d24/Niobium.SNS.Facebook/IFacebookPageReader.cs).
+Its provider-neutral contract exposes `ReadByIdAsync` for the existing pinned
+numeric Page ID, `FacebookPostBatch` containing posts, `HasMore` and
+`UnverifiedTimes`, and the existing photo-download function. Each fresh
+enumeration starts without a provider cursor. This does not expose a durable
+cursor, a guaranteed retention horizon or historical completeness. Use the
+same configured backend, normalized outer publication ID, and source alias as
+the live path; don't assume ID equality across provider changes. A terminal
+batch can mean the end of the available provider feed, not that deleted,
+unavailable, unverified or filtered posts never existed. Unknown times remain
+unknown rather than being assigned the polling time.
+
+The current [Page poller](../../src/Intelliman.Core/Direct/PagePoller.cs) advances
+its normal completion checkpoint when a batch ends or crosses its existing
+known-content boundary. That timestamp is not evidence of historical coverage
+and must not seed a proven reconciliation watermark. The new
+`PageHistoryReader` reuses the published reader and `ImageWriter`, freezes
+eligible normalized content through a durable capture delegate, and never
+marks provider-retained coverage verified solely from HasMore=false.
+It does no Page identity lookup, does not request another page after the
+application budget is reached, and downloads media only for an eligible
+previously unknown post. The API may still fetch more results internally than
+the application processes. No provider calls take place unless the new reader
+is explicitly invoked by a later scoped workflow.
+
+**WhatsApp NOWEB.** The checked vendor source at
+[985aa2de](https://github.com/devlikeapro/waha/tree/985aa2de9cadd2eb9320418b669da98ed69fba30)
+for NOWEB 2026.11.1 exposes
+[GET chat messages](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/api/chats.controller.ts)
+with the session and exact chat path, inclusive epoch-second timestamp filters,
+from-me filter, offset/limit, sort and media-download options. The similarly
+named POST messages/read operation changes read state and is not a history
+scan. The NOWEB conversion
+[uses the serialized message ID and live message shape](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts)
+in its GET result. History and live identity equality still needs exact TEST
+evidence, including alternate group addressing, filtering rules and media
+visibility. The vendor result is filtered after conversion, so a short response
+is not inherently an exhausted stable listing.
+
+Current store-disabled runtime selects
+[NowebInMemoryStore](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/store/NowebInMemoryStore.ts):
+it can list messages actually retained in memory with filters/pagination but
+individual lookup is unsupported there. It loads all stored messages for the
+chat internally before filter/pagination, so an API response limit is not a
+server memory bound. Its memory store processes live append/notify and some
+history-sync events, ignores ON_DEMAND sync, can clear data on a latest sync,
+and is not durable across process restart. Full history sync defaults off;
+turning on the persistent/full-sync Store would alter the accepted auth-only
+local storage boundary. Do not silently enable it or copy unrelated messages
+into local durable storage. Offset pagination can shift even inside a fixed
+time window as late messages arrive. Neither an empty response nor a short
+page proves coverage. This implementation must use only a deliberately
+selected source chat and actual reader role, no account activation or broad
+history listing by default.
+
+The installed Niobium.WhatsApp.Waha 5.0.104 nuspec pins
+[93e03eac](https://github.com/niobium-nz/Niobium/blob/93e03eac1fe916a8d92d3b5787780ddb4f5eb9f1/Niobium.WhatsApp.Waha/WahaReader.cs).
+Its WahaReader validates an authenticated live envelope's event, default
+session, expected group, inbound flag and timestamp, and binds valid photo
+metadata/downloads to that reader. It has no supported GET history method or
+explicit result normalization API. No fake live webhook, invented provider
+history API, alternate media download or new package is implemented here.
+The generic reconciler exercises synthetic history from the WhatsApp source
+identity only. A real history adapter requires a later reviewed shared-package
+extension or demonstrated existing capability; recover only supported
+ordinary messages, not view-once/group-status/outbound content, and verify
+the same opaque IDs and original image bytes. If image metadata remains but
+bytes are absent, retain unresolved evidence. Do not downgrade the post to a
+caption-only forwarding to manufacture a successful recovery.
+
+## Window, identity and persistence semantics
+
+- Require a deliberate configured WatchStartUtc and a fixed half-open UTC
+  interval [FromUtc, ThroughUtc). Never forward older available history, and
+  never include the endpoint of one interval twice. Reject future intervals.
+  WhatsApp inclusive provider filters can be wider than the application
+  interval; apply exact local membership before attempting capture.
+- Bound provider page requests, processed entries, and scan elapsed time;
+  an oversized page is not permission to exceed the item budget. Count all
+  inspected items including known and out-of-window ones. The published Page
+  reader owns ephemeral cursors and detects provider pagination errors; the
+  generic scanner can also detect repeated cursors when explicitly provided.
+  Never persist credentials, raw cursors or provider content in coverage rows.
+- Knownness must point-read the existing source observation or durable outbox
+  intent using exactly SourceObservation.Identity(source, providerPostId).
+  An existing durable live post is not recovered again. Each scan suppresses
+  same-ID repeats; conflicting timestamps are unresolved. Do not use matching
+  caption/image or a provider URL as post identity. The persistence delegate
+  must acknowledge durable state, not just a queue send or volatile object.
+- The new [coverage/watermark models](../../src/Intelliman.Contracts/Direct/SourceHistoryCoverage.cs)
+  use source partition and attempt row, versioned primitive counters/flags,
+  requested UTC bounds and completion timestamp. Missing media, unknown time,
+  failed/uncertain persistence, budget exhaustion, source mismatch, repeated
+  or incomplete pagination and absent provider coverage evidence remain visible
+  over the conservative requested interval. An attempt may recover eligible
+  known-visible posts even when its whole interval remains unresolved.
+- The separate watermark denotes **verified retained-window coverage only**
+  (not delivery, provider completeness for deleted posts, or account activity).
+  It starts at the explicit configured start; only contiguous or overlapping
+  evidence with a verified retained window and zero unresolved flags/items
+  advances it. Normal available-list termination never grants that proof.
+  Future adapters must establish a verified capability before setting that flag;
+  the current Page projection never sets it. A scheduler may plan later bounded
+  intervals from recorded attempt rows, but must preserve unresolved older
+  intervals and must not label those attempted intervals as verified coverage.
+  No automatic broad backfill or infinite repeat of the first unknown window.
+- Persist the attempt to its own Table before any conditional watermark
+  update using actual ETag. Failures to persist attempt evidence must be
+  reported, not logged as a durable recovery claim. Use environment-specific
+  Table provisioning and resource-scoped access; no Azure/Blob/provider changes
+  are included here.
+
+## Offline evidence and remaining work
+
+The [Core fixtures](../../tests/Intelliman.Core.Tests/HistoryReconciliationTests.cs)
+exercise the same source/post identity for live and replay, bounded pagination,
+duplicates, end-exclusive cutoffs, unseen interval and corrupt/missing media
+classification, and a synthetic provider-neutral Page source. They do not read
+source history or prove retained results from a real account. The contracts and
+Core build passed alongside the preexisting Direct tests using SDK 10.0.405 and
+locked existing package cache. The actual scope still requires persistence and
+conditional watermark mapping tests, disabled-by-default source-specific
+selection/activation and deliberate retry scheduling, a reviewed WhatsApp
+history API adapter (if the selected engine can support it within the agreed
+storage model), and controlled TEST gaps checked against known private posts
+without introducing new recipients. No automatic source edits/deletions,
+unlimited history, or offline capture guarantee is provided.
