@@ -13,6 +13,37 @@ APP = 'intelliman-sender-test'
 BUS = 'intelliman-sender-test-bus'
 MODEL = 'CatalogReliabilityTest.bicep'
 SCALE = 'PublicationRecoveryTestScale.bicep'
+# Common operator inputs for the opt-in Dispatcher, matching TargetRetryPolicy.
+TARGET_RETRY = (
+    ('targetMaximumAttemptsPerOperation', 'MaximumAttemptsPerOperation', 'target-max-attempts', 3, 10),
+    ('targetInitialRetryBackoffSeconds', 'InitialRetryBackoffSeconds', 'target-initial-backoff-seconds', 30, 300),
+    ('targetMaximumRetryBackoffSeconds', 'MaximumRetryBackoffSeconds', 'target-max-backoff-seconds', 300, 300),
+)
+
+
+def add_retry_arguments(parser):
+    for _, _, flag, default, limit in TARGET_RETRY:
+        parser.add_argument('--' + flag, type=int, metavar='N',
+                            help=f'Durable Dispatcher only (1–{limit}, default {default})')
+
+
+def retry_arguments(args):
+    return tuple(getattr(args, flag.replace('-', '_')) for _, _, flag, _, _ in TARGET_RETRY)
+
+
+def retry_parameters(values, consuming):
+    # No extra output parameters for the ordinary standby or default worker.
+    if values is None or values == (None, None, None):
+        return {}
+    check = catalog.checks.require
+    check(consuming and isinstance(values, tuple) and len(values) == len(TARGET_RETRY),
+          'target retry policy belongs to consuming TEST Dispatcher only')
+    effective = tuple(default if value is None else value
+                      for value, (_, _, _, default, _) in zip(values, TARGET_RETRY))
+    check(all(type(value) is int and 1 <= value <= limit
+              for value, (_, _, _, _, limit) in zip(effective, TARGET_RETRY))
+          and effective[2] >= effective[1], 'bounded target retry policy')
+    return {name: {'value': value} for (name, _, _, _, _), value in zip(TARGET_RETRY, effective)}
 
 
 def model(source):
@@ -28,7 +59,10 @@ def model(source):
     source = replace(source, "name: 'onboarding-sender-prod'", "name: 'onboarding-sender-test'")
     source = replace(source, "name: '${senderName}-bus'", f"name: '{BUS}'")
     # Even a crossed raw binding passed directly to ARM cannot wake the supervisor.
-    source = replace(source, "var consuming = mode == 'worker'", "var consuming = mode == 'worker' && binding.environment == stage")
+    source = replace(source, "var consuming = mode == 'worker'", "var consuming = mode == 'worker' && binding.environment == stage && targetMaximumRetryBackoffSeconds >= targetInitialRetryBackoffSeconds")
+    retry_params = ''.join(f'\n@minValue(1)\n@maxValue({limit})\nparam {name} int = {default}'
+                           for name, _, _, default, limit in TARGET_RETRY)
+    source = replace(source, 'param routeProjection object', 'param routeProjection object' + retry_params)
     # Construct only route configuration paths: input cannot supply arbitrary environment-variable names.
     source = replace(source, "var destinations = [for (alias, index) in destinationAliases: {", """module recoveryScale 'PublicationRecoveryTestScale.bicep' = {
   name: '${senderName}-recovery-scale'
@@ -67,6 +101,10 @@ var routeEnv = flatten(map(routeProjection.routes, route => concat([
 ])))))
 
 var destinations = [for (alias, index) in destinationAliases: {""")
+    retry_env = 'var targetRetryEnv = consuming ? [\n' + ''.join(
+        f"  {{ name: 'Intelliman__Relay__DurableDispatch__{field}', value: string({name}) }}\n"
+        for name, field, _, _, _ in TARGET_RETRY) + '] : []\n\n'
+    source = replace(source, 'var routeEnv =', retry_env + 'var routeEnv =')
     scale_start = source.index('      scale: {')
     scale_end = source.index('      volumes: [', scale_start)
     source = source[:scale_start] + '      scale: recoveryScale.outputs.scale\n' + source[scale_end:]
@@ -83,7 +121,7 @@ var destinations = [for (alias, index) in destinationAliases: {""")
     source = replace(source, "            { name: 'Intelliman__Dapr__PubSubName', value: component.name }",
                      """            { name: 'Intelliman__Dapr__PubSubName', value: component.name }
             { name: 'Intelliman__Dapr__RecoveryPublisherAppId', value: senderName }""")
-    source = replace(source, "            ...destinations", "            ...routeEnv\n            ...destinations")
+    source = replace(source, "            ...destinations", "            ...targetRetryEnv\n            ...routeEnv\n            ...destinations")
     source = replace(source, "{ name: 'INTELLIMAN_SENDER_MODE', value: mode }",
                      "{ name: 'INTELLIMAN_SENDER_MODE', value: consuming ? 'worker' : 'standby' }")
     # Scale wiring now owns these two literals; no duplicate rule definition here.
@@ -112,8 +150,8 @@ def check_compiled(path):
           'private route and binding')
     variables = compiled['variables']
     check(variables['stage'] == 'TEST' and variables['senderName'] == APP, 'existing TEST app')
-    check(variables['consuming'] == "[and(equals(parameters('mode'), 'worker'), "
-          "equals(parameters('binding').environment, variables('stage')))]", 'TEST consumption guard')
+    check(variables['consuming'] == "[and(and(equals(parameters('mode'), 'worker'), "
+          "equals(parameters('binding').environment, variables('stage'))), greaterOrEquals(parameters('targetMaximumRetryBackoffSeconds'), parameters('targetInitialRetryBackoffSeconds')))]", 'TEST consumption guard')
     app, scale = compiled['resources']
     check(app['type'] == 'Microsoft.App/containerApps' and
           scale['type'] == 'Microsoft.Resources/deployments', 'only existing app and output-only scale module')
@@ -151,6 +189,7 @@ def check_compiled(path):
     server, supervisor = template['containers']
     check(server['name'] == 'dispatcher' and supervisor['name'] == 'supervisor', 'catalog worker composition')
     env = server['env']
+    check_retry_compiled(compiled, env)
     for flag in ('Relay__Enabled', 'Relay__PublicationRecovery__Enabled', 'Relay__DurableDispatch__Enabled',
                  'WhatsApp__Runtime__Enabled', 'Dispatch__Enabled'):
         check(f"createObject('name', 'Intelliman__{flag}', 'value', string(variables('consuming')))" in env,
@@ -177,6 +216,20 @@ def check_compiled(path):
           '__SourceId', '__NextHop__Kind', '__NextHop__Destinations__{2}__AccountAlias',
           '__NextHop__Destinations__{2}__GroupAlias', "lambdaVariables('route').targets",
           "lambdaVariables('route').explicit", "lambdaVariables('route').scoped")), 'ordered typed route names')
+
+
+def check_retry_compiled(compiled, env):
+    check = catalog.checks.require
+    for name, _, _, default, limit in TARGET_RETRY:
+        check(compiled['parameters'][name] == {'type': 'int', 'defaultValue': default,
+                                              'minValue': 1, 'maxValue': limit}, 'bounded typed retry input')
+    expected = "[if(variables('consuming'), createArray(" + ', '.join(
+        f"createObject('name', 'Intelliman__Relay__DurableDispatch__{field}', 'value', string(parameters('{name}')))"
+        for name, field, _, _, _ in TARGET_RETRY) + "), createArray())]"
+    check(compiled['variables']['targetRetryEnv'] == expected and env.count("variables('targetRetryEnv')") == 1,
+          'retry policy emitted only by consuming durable Dispatcher')
+    check("greaterOrEquals(parameters('targetMaximumRetryBackoffSeconds'), parameters('targetInitialRetryBackoffSeconds'))"
+          in compiled['variables']['consuming'], 'invalid raw retry pair cannot activate Dispatcher')
 
 
 def folded(value):
@@ -264,7 +317,7 @@ def route_projection(edge_config, selected):
     return revision, {'routes': result}
 
 
-def parameters(binding, edge_config, digest, keys, mode='standby'):
+def parameters(binding, edge_config, digest, keys, mode='standby', target_retry=None):
     selected, _ = catalog.binding(binding, 'TEST')
     catalog.checks.require(mode in ('standby', 'worker'), 'TEST reliability mode')
     revision, projection = route_projection(edge_config, selected)
@@ -274,6 +327,7 @@ def parameters(binding, edge_config, digest, keys, mode='standby'):
     output = catalog.parameters(selected, revision, digest, 'standby', keys, 'TEST')
     output['parameters']['mode']['value'] = mode
     output['parameters']['routeProjection'] = {'value': projection}
+    output['parameters'].update(retry_parameters(target_retry, mode == 'worker'))
     return output
 
 
@@ -290,6 +344,7 @@ def main():
     params.add_argument('--digest', required=True)
     params.add_argument('--keys', type=Path, required=True)
     params.add_argument('--mode', choices=('standby', 'worker'), default='standby')
+    add_retry_arguments(params)
     params.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -301,7 +356,7 @@ def main():
             return 0
         else:
             output = parameters(catalog.read(args.binding), catalog.read(args.edge_settings),
-                                args.digest, catalog.read(args.keys), args.mode)
+                                args.digest, catalog.read(args.keys), args.mode, retry_arguments(args))
             catalog.create(args.output, output)
         print('Private TEST reliability model/parameters prepared offline. No deployment requested.')
         return 0

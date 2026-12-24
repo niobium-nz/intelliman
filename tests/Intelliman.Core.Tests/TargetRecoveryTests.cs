@@ -133,6 +133,11 @@ public sealed class TargetRecoveryTests
         f.Submit = null;
         var scan = new Scan(f);
         var recovery = new TargetRecovery(scan, f, f, f, f.Coordinator(), f.Clock);
+        Assert.AreEqual(0,(await recovery.SweepAsync(2,2,default)).Jobs);
+        Assert.HasCount(2,f.Calls);
+        f.Clock.Now=Start.AddSeconds(29);
+        Assert.AreEqual(0,(await recovery.SweepAsync(2,2,default)).Jobs);
+        f.Clock.Now=Start.AddSeconds(30);
         var result = await recovery.SweepAsync(2, 2, default);
         Assert.AreEqual(1, result.Complete);
         Assert.AreEqual(1, result.Jobs);
@@ -178,6 +183,7 @@ public sealed class TargetRecoveryTests
         var one = f.Rows.Values.Single(state => state.Target.GroupAlias == "one");
         while (one.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation)
         {
+            if (one.RetryNotBefore is { } due) f.Clock.Now=due;
             var claim = TargetDeliveryLedger.Admit(one, f.Clock.Now, Guid.NewGuid().ToString("N")).State;
             one = TargetDeliveryLedger.RefuseBeforeSubmit(claim, claim.Version, claim.ClaimId!, f.Clock.Now)
                 with { StoreETag = Guid.NewGuid().ToString("N") };

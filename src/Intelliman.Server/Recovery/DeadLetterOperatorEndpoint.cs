@@ -138,8 +138,8 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
             throw new InvalidOperationException("Configure the exact separate TEST preprocessing publisher for inspection.");
         var configuredRoutes = Enum.GetValues<SourceKind>().SelectMany(kind => config.GetSection($"Routes:{kind}").GetChildren()
                 .Select(route => PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToArray();
-        if (configuredRoutes.Length == 0 || config.GetValue("MaximumAttempts", 3) != 3)
-            throw new InvalidOperationException("Provide the owning route projection and current durable attempt cap.");
+        if (configuredRoutes.Length == 0)
+            throw new InvalidOperationException("Provide the owning route projection.");
         var routes = new EdgeRoutes(RelaySettings.RoutingRevision(config),configuredRoutes);
         var destinations = new SenderDestinations(config["AccountAlias"] ?? "",
             config.GetSection("Destinations").GetChildren().Select(d => KeyValuePair.Create(d.Key,d["GroupId"] ?? "")));
@@ -179,8 +179,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         services.AddScoped<IDeadLetterRecoveryState>(sp => new DurableDeadLetterRecoveryState(Scope,
             sp.GetRequiredService<DaprDispatchDeadLetterDecoder>(), sp.GetRequiredService<IPublicationIntentStore>(),
             sp.GetRequiredService<IPublicationPayloadStore>(), sp.GetRequiredService<ITargetDeliveryStore>(),
-            sp.GetRequiredService<DeadLetterConfiguredRoute>().Owns, sp.GetRequiredService<TimeProvider>(),
-            config.GetValue("MaximumAttempts", 3)));
+            sp.GetRequiredService<DeadLetterConfiguredRoute>().Owns, sp.GetRequiredService<TimeProvider>()));
         services.AddScoped<DeadLetterInspection>(sp => new(Scope, sp.GetRequiredService<IDeadLetterPeekTransport>(),
             sp.GetRequiredService<DaprDispatchDeadLetterDecoder>(), sp.GetRequiredService<IDeadLetterRecoveryState>(),
             sp.GetRequiredService<IDeadLetterReceiptVerifier>()));

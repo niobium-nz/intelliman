@@ -43,13 +43,15 @@ change opens a real provider connection or changes the existing dispatch path.
    may reconcile the operation. Weak evidence, absent history or content/time
    matches cannot suppress delivery. Current WAHA history remains unavailable.
 8. Ordinary relay favors eventual delivery over duplicate-free certainty.
-   Resume a Ready operation after a proven pre-submit failure, or an unresolved
-   operation only after its persisted reconciliation deadline. Reverify the
+   Resume a Ready operation only at/after its persisted retry due time after
+   a proven pre-submit failure, or an unresolved operation only after its
+   persisted reconciliation deadline. Reverify the
    entire current route and binding on the new invocation, then admit a
    distinct conditional claim, accepting the possibility of a duplicate.
    Each new claim clears the previous attempt's history reservation. At most
-   three claims per operation; an already confirmed operation is never
-   replayed. The coordinator returns ActionRequired for exhausted Ready
+   the target's frozen configured attempt cap per operation (default three);
+   an already confirmed operation is never replayed. See
+   [target retry policy](target-retry-policy.md). The coordinator returns ActionRequired for exhausted Ready
    attempts or an exhausted ambiguous attempt after its deadline. This outcome
    is deterministically derived from persisted counters/deadline, not a new
    persisted target-state enum. #24/#31 do not yet project the exhaustion flag;

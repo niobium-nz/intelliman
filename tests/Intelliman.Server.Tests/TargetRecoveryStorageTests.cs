@@ -65,6 +65,40 @@ public sealed class TargetRecoveryStorageTests
         Assert.AreEqual(2, wire.Queries);
     }
 
+    [TestMethod]
+    public async Task ActualSdkPersistsFrozenRetryPolicyAndQueriesExactDueAcrossRestart()
+    {
+        using Wire wire=new();
+        var store=Store(wire);
+        var plan=Plan(Command(1));
+        Assert.IsTrue(await store.TryCreatePlanAsync(plan,Token));
+        var policy=new TargetRetryPolicy(2,5,10);
+        var target=plan.Targets.Single();
+        Assert.IsTrue(await store.TryCreateAsync(TargetDeliveryLedger.Initial(target,policy),Token));
+        var initial=(await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        var claim=TargetDeliveryLedger.Admit(initial,Now,"first").State;
+        Assert.IsTrue(await store.TryReplaceAsync(initial,claim,Token));
+        var owned=(await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        var refused=TargetDeliveryLedger.RefuseBeforeSubmit(owned,owned.Version,owned.ClaimId!,Now.AddSeconds(2));
+        Assert.IsTrue(await store.TryReplaceAsync(owned,refused,Token));
+        var restored=(await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        Assert.AreEqual(policy,restored.RetryPolicy);
+        Assert.AreEqual(Now.AddSeconds(7),restored.RetryNotBefore);
+        Assert.AreEqual(TargetAdmission.RetryDeferred,TargetDeliveryLedger.Admit(restored,Now.AddSeconds(6),"early").Admission);
+        var scan=new TableTargetRecoveryScan(wire,new CloudTableRepository<TargetRecoveryCursor>(wire,
+            NullLogger<CloudTableRepository<TargetRecoveryCursor>>.Instance){TableName=TargetDeliveryRecord.Table});
+        Assert.HasCount(0,(await scan.ReadPageAsync(Now.AddSeconds(6),null,10,Token)).Keys);
+        Assert.HasCount(1,(await scan.ReadPageAsync(Now.AddSeconds(7),null,10,Token)).Keys);
+        var second=TargetDeliveryLedger.Admit(restored,Now.AddSeconds(7),"second",new TargetRetryPolicy(5,1,2)).State;
+        Assert.AreEqual(policy,second.RetryPolicy);
+        Assert.IsTrue(await store.TryReplaceAsync(restored,second,Token));
+        var newest=(await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        var exhausted=TargetDeliveryLedger.RefuseBeforeSubmit(newest,newest.Version,newest.ClaimId!,Now.AddSeconds(7));
+        Assert.IsTrue(await store.TryReplaceAsync(newest,exhausted,Token));
+        Assert.HasCount(0,(await scan.ReadPageAsync(Now.AddMinutes(10),null,10,Token)).Keys);
+        Assert.IsTrue(TargetDeliveryLedger.IsExhausted((await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!));
+    }
+
     private sealed class Wire : HttpMessageHandler, IAzureTableClientFactory
     {
         private readonly Dictionary<(string, string), (JsonObject Row, string Tag)> rows = [];
@@ -143,7 +177,13 @@ public sealed class TargetRecoveryStorageTests
                     Assert.IsFalse(query.Contains("StateJson", StringComparison.Ordinal));
                     Queries++;
                     var value = new JsonArray();
-                    foreach (var item in rows.Where(r => r.Value.Row["RecoveryEligible"]?.GetValue<bool>() == true))
+                    var cutoffMatches=System.Text.RegularExpressions.Regex.Matches(query,@"datetime'([^']+)'");
+                    Assert.HasCount(2,cutoffMatches);
+                    DateTimeOffset cutoff=DateTimeOffset.Parse(cutoffMatches[0].Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.AreEqual(cutoff,DateTimeOffset.Parse(cutoffMatches[1].Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture));
+                    foreach (var item in rows.Where(r => r.Value.Row["RecoveryEligible"]?.GetValue<bool>() == true
+                        && DateTimeOffset.Parse(r.Value.Row["RecoveryNotBefore"]!.GetValue<string>(),System.Globalization.CultureInfo.InvariantCulture)<=cutoff
+                        && DateTimeOffset.Parse(r.Value.Row["RecoveryUntil"]!.GetValue<string>(),System.Globalization.CultureInfo.InvariantCulture)>cutoff))
                         value.Add(new JsonObject { ["PartitionKey"] = item.Key.Item1, ["RowKey"] = item.Key.Item2 });
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent(new JsonObject { ["value"] = value }.ToJsonString(), null, "application/json") };

@@ -11,13 +11,12 @@ namespace Intelliman.Core.Recovery;
 // server configuration; an envelope is not authority. No provider I/O.
 public sealed class DurableDeadLetterRecoveryState(DeadLetterScope scope, DaprDispatchDeadLetterDecoder decoder,
     IPublicationIntentStore publications, IPublicationPayloadStore payloads, ITargetDeliveryStore targets,
-    Func<DispatchPostCommand, FrozenDispatchPlan, bool> ownsCurrentRoute, TimeProvider clock,
-    int maximumAttempts = 3) : IDeadLetterRecoveryState
+    Func<DispatchPostCommand, FrozenDispatchPlan, bool> ownsCurrentRoute, TimeProvider clock) : IDeadLetterRecoveryState
 {
     public async Task<FrozenRecoveryState?> ReadAsync(DeadLetterEvidence evidence, ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        if (scope != evidence.Scope || maximumAttempts is < 1 or > 10
+        if (scope != evidence.Scope
             || body.Length != evidence.BodyLength || body.Length > DeadLetterInspection.MaximumBody
             || Convert.ToHexStringLower(SHA256.HashData(body.Span)) != evidence.BodySha256)
             return null;
@@ -48,14 +47,14 @@ public sealed class DurableDeadLetterRecoveryState(DeadLetterScope scope, DaprDi
             TargetDeliveryLedger.ValidateState(row);
             TargetDeliveryLedger.RequireSameSnapshot(row, target);
             rows.Add(row);
-            if (row.State == TargetState.Ready && row.Attempts >= maximumAttempts)
+            if (row.State == TargetState.Ready && TargetDeliveryLedger.IsExhausted(row))
                 eligible.Add(new(intent.Source,intent.Post,saved.ETag,plan.PlanSha256,
                     new(target.TargetKey,row.Index,row.Version,row.Attempts),row.StoreETag));
             version = Math.Max(version, row.Version);
             allComplete &= row.State == TargetState.Complete;
             active |= row.State == TargetState.Claimed && clock.GetUtcNow() < row.ClaimExpiresAt;
             uncertain |= row.State == TargetState.Uncertain || (row.State == TargetState.Claimed && clock.GetUtcNow() >= row.ClaimExpiresAt);
-            exhausted |= row.State == TargetState.Ready && row.Attempts >= maximumAttempts;
+            exhausted |= row.State == TargetState.Ready && TargetDeliveryLedger.IsExhausted(row);
         }
         string digest = DeadLetterOwnership.Compute(scope,saved,plan,rows);
         RecoveryDisposition disposition = allComplete ? RecoveryDisposition.Complete

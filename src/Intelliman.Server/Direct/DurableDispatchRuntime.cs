@@ -181,6 +181,12 @@ internal static class DurableDispatchRegistration
             || root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
             throw new InvalidOperationException("Durable dispatch requires the isolated TEST cloud recovery and named sender.");
         fingerprint = CatalogAccountProof.RequireFingerprint(fingerprint);
+        // New targets freeze this bounded configuration; existing target
+        // snapshots remain authoritative across configuration changes.
+        services.AddSingleton(new TargetRetryPolicy(
+            root.GetValue<int>("Relay:DurableDispatch:MaximumAttemptsPerOperation", TargetRetryPolicy.Default.AttemptLimit),
+            root.GetValue<int>("Relay:DurableDispatch:InitialRetryBackoffSeconds", TargetRetryPolicy.Default.InitialBackoffSeconds),
+            root.GetValue<int>("Relay:DurableDispatch:MaximumRetryBackoffSeconds", TargetRetryPolicy.Default.MaximumBackoffSeconds)));
         services.AddRepository<DispatchTargetManifest>(TargetDeliveryRecord.Table);
         services.AddRepository<TargetDeliveryRecord>(TargetDeliveryRecord.Table);
         services.AddRepository<TargetRecoveryCursor>(TargetDeliveryRecord.Table);

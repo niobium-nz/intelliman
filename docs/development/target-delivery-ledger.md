@@ -28,7 +28,9 @@ the caption on the first only. Scope includes 32 targets and 16 operations per t
 as conservative admission limits for this slice; not real throughput targets.
 Only one claim for the next operation may win CAS. Persist it before provider submission;
 claim token and version must still match at acknowledgement. A proven pre-submit refusal
-is eligible immediately. An expired claim or ambiguous send becomes uncertain, with a fixed
+persists a bounded absolute retry due time using the target's frozen ordinary retry policy
+(default 3 attempts and exponential 30–300 seconds; see [target retry policy](target-retry-policy.md)).
+An expired claim or ambiguous send becomes uncertain, with a fixed
 deadline (one-minute claim and five-minute reconciliation window in this fixture). A
 restart does not move that deadline. Once expired, a new claimed attempt is eligible;
 a late acknowledgement on an old claim cannot suppress it. A timeout or interrupted

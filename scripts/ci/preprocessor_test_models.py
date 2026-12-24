@@ -250,7 +250,7 @@ def materialize(output):
     (path / 'catalog-worker-bundle.cjs').write_text(reliability.bundler.bundle('./catalog-worker-runtime.cjs'))
 
 
-def parameters(binding, edge_config, private_config, digest, keys, enable_worker=False, provider_key=None):
+def parameters(binding, edge_config, private_config, digest, keys, enable_worker=False, provider_key=None, target_retry=None):
     CHECK(type(enable_worker) is bool, 'explicit worker selection')
     selected, _ = catalog.binding(binding, 'TEST')
     revision, route_projection = mixed_routes(edge_config, selected)
@@ -270,6 +270,7 @@ def parameters(binding, edge_config, private_config, digest, keys, enable_worker
     CHECK(provider_key is None or provider_key not in keys.values(), 'independent provider credential')
     sender['parameters']['mode']['value'] = 'worker' if enable_worker else 'standby'
     sender['parameters']['routeProjection'] = {'value': route_projection}
+    sender['parameters'].update(reliability.retry_parameters(target_retry, enable_worker))
     preprocessor = {'$schema': sender['$schema'], 'contentVersion': '1.0.0.0',
                     'parameters': {key: {'value': value} for key, value in {
         'serverImage': 'docker.io/niobiumnz/intelliman@sha256:' + digest,
@@ -319,6 +320,9 @@ def check_compiled(sender_path, preprocessor_path):
     component = next(r for r in pre['resources'] if r['type'] == 'Microsoft.App/managedEnvironments/daprComponents')
     sender_env = sender_app['properties']['template']['containers'][0]['env']
     pre_env = pre_app['properties']['template']['containers'][0]['env']
+    reliability.check_retry_compiled(sender, sender_env)
+    CHECK(not any(name in pp for name, _, _, _, _ in reliability.TARGET_RETRY)
+          and 'targetRetryEnv' not in pre_env, 'retry config belongs to Dispatcher only')
     CHECK("variables('routeEnv')" in sender_env and "variables('preprocessEnv')" in sender_env
           and '__RecoveryPublisherAppId' in sender_env and 'intelliman-edge-queues' in sender_env
           and 'OPENAI_API_KEY' not in sender_env and 'profileProjection' not in sender_env,
@@ -364,6 +368,7 @@ def main():
     params.add_argument('--keys', type=Path, required=True)
     params.add_argument('--provider-key-file', type=Path)
     params.add_argument('--enable-worker', action='store_true')
+    reliability.add_retry_arguments(params)
     params.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -381,7 +386,7 @@ def main():
                 provider_key = data['providerKey']
             sender, preprocessor = parameters(catalog.read(args.binding), catalog.read(args.edge_settings),
                                            catalog.read(args.private_profiles), args.digest, catalog.read(args.keys),
-                                           args.enable_worker, provider_key)
+                                           args.enable_worker, provider_key, reliability.retry_arguments(args))
             args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
             catalog.create(args.output / 'dispatcher.parameters.json', sender)
             catalog.create(args.output / 'preprocessor.parameters.json', preprocessor)
