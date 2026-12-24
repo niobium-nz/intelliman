@@ -43,6 +43,15 @@ class PrivateProxyTests(unittest.TestCase):
         self.assertEqual(argv[-2:], ["--command", "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"])
         self.assertNotIn("bash", argv[-1])
 
+    def test_catalog_smoke_console_is_same_image_test_only(self):
+        fixture="01234567-89ab-cdef-0123-456789abcdef"
+        for values in ({}, {"environment":"PROD","subscription":fixture}, {"legacy":True,"subscription":fixture}):
+            with self.assertRaises(ValueError): local.console_args(catalog_smoke=True,**values)
+        args=local.console_args(subscription=fixture,catalog_smoke=True)
+        self.assertEqual(args[args.index("--name")+1],"intelliman-catalog-smoke-test")
+        self.assertEqual(args[args.index("--resource-group")+1],"rg-intelliman-test")
+        self.assertEqual(args[-1],"dotnet /app/Intelliman.Server.dll --onboarding-console-bridge")
+
     def test_prod_requires_explicit_subscription_and_excludes_test_or_legacy_target(self):
         fixture = "01234567-89ab-cdef-0123-456789abcdef"
         with self.assertRaises(ValueError):

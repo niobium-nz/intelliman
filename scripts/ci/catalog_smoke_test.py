@@ -1,0 +1,217 @@
+"""One private TEST selected-catalog handoff on the published image; no sends, no QR."""
+import argparse
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import secrets
+import select
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import tty
+from uuid import UUID
+
+import azure_test as host
+from azure_test import require
+from azure_direct_standby import write_once
+import catalog_worker_inputs as inputs
+import prod_catalog_setup as shared
+import standby_candidate as standby
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'direct'))
+import onboarding_test_proxy as proxy
+
+GROUP='rg-intelliman-test'
+APP='intelliman-catalog-smoke-test'
+APP_PATH='Microsoft.App/containerApps/'+APP
+ORIGINALS=('Microsoft.App/containerApps/intelliman-onboarding-test','Microsoft.App/containerApps/intelliman-sender-test')
+MOUNT='onboarding-sender-test'
+
+
+def scope_for(subscription):
+    require(str(UUID(subscription))==subscription,'Expected explicit TEST subscription UUID.')
+    account=host.az('account','show','--subscription',subscription)
+    require(account['id']==subscription and account['environmentName']=='AzureCloud' and account['state']=='Enabled','Wrong Azure account.')
+    group=host.az('group','show','--name',GROUP,'--subscription',subscription)
+    scope='/subscriptions/'+subscription+'/resourceGroups/'+GROUP
+    require(group['id'].lower()==scope.lower() and group['location']=='westus2' and group['properties']['provisioningState']=='Succeeded','Unexpected TEST group.')
+    return scope+'/providers/'
+
+
+def own_apps(subscription):
+    return {a['name']:a for a in host.az('containerapp','list','--subscription',subscription,'-g',GROUP)}
+
+
+def snapshot(scope):
+    return tuple(shared.zero(scope,name) for name in ORIGINALS)
+
+
+def plan(scope, subscription, model, parameters, change):
+    with TemporaryDirectory() as root:
+        file=Path(root)/'parameters.json'
+        file.write_text(json.dumps({'$schema':'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#','contentVersion':'1.0.0.0','parameters':parameters}))
+        file.chmod(0o600)
+        result=host.az('deployment','group','what-if','--subscription',subscription,'--resource-group',GROUP,
+           '--template-file',str(model),'--parameters','@'+str(file),'--mode','Incremental','--validation-level','Provider',
+           '--no-pretty-print','--no-prompt','--result-format','ResourceIdOnly')
+    check_plan(result,scope,change)
+
+
+def check_plan(result,scope,change):
+    require(result.get('status')=='Succeeded' and not any(result.get(k) for k in ('error','diagnostics','potentialChanges')),'Incomplete TEST smoke preview.')
+    actual=[]
+    for row in result['changes']:
+        require(not row.get('unsupportedReason'),'Incomplete TEST smoke resource preview.')
+        path=row['resourceId'].lower()
+        kind=row['changeType']
+        if kind=='Ignore' and path.startswith(scope.lower()): continue
+        actual.append((path,kind))
+    require(actual==[((scope+APP_PATH).lower(),change)],'TEST smoke would change something other than the one intended application.')
+
+
+def ready(scope,image,kind):
+    path=scope+APP_PATH
+    for _ in range(48):
+        item=host.read_resource(path,host.APP_VERSION)
+        props=item['properties']; template=props['template']; config=props['configuration']
+        expected=({'operator':image,'onboarding-waha':shared.VENDOR} if kind=='catalog' else {'dispatcher':image,'supervisor':shared.VENDOR})
+        require(props['environmentId'].lower()==(scope+'Microsoft.App/managedEnvironments/intelliman-aca-test').lower()
+            and props['workloadProfileName']=='Consumption' and not config.get('ingress') and not config.get('dapr')
+            and {key.lower() for key in item['identity']['userAssignedIdentities']} == {(scope+'Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-test-identity').lower()}
+            and template['scale']['minReplicas']==1 and template['scale']['maxReplicas']==1 and not template['scale'].get('rules')
+            and {c['name']:c['image'] for c in template['containers']}==expected
+            and len(template['volumes'])==1 and template['volumes'][0]['storageName']==MOUNT,
+            'Unexpected TEST smoke profile.')
+        for container in template['containers']:
+            if container['name']=='dispatcher':
+                values={v['name']:v.get('value') for v in container['env']}
+                require(values.get('Intelliman__Environment')=='TEST' and values.get('Intelliman__Dispatch__Enabled','').lower()=='false','Unexpected TEST dispatcher mode.')
+        name=props.get('latestReadyRevisionName')
+        if props.get('provisioningState')=='Succeeded' and props.get('runningStatus')=='Running' and name==props.get('latestRevisionName'):
+            active=[r for r in host.get_list(path+'/revisions') if r['properties']['active']]
+            if len(active)==1 and active[0]['name']==name and active[0]['properties']['replicas']==1 and len(host.get_list(active[0]['id']+'/replicas'))==1:
+                return
+        time.sleep(5)
+    raise RuntimeError('TEST smoke application not ready.')
+
+
+def stop(scope):
+    path=scope+APP_PATH
+    requested=False
+    for _ in range(36):
+        old=host.read_resource(path,host.APP_VERSION)
+        if old['properties']['runningStatus']=='Running' and not requested:
+            require(write_once('POST',path+'/stop',host.APP_VERSION,None,old.get('etag')) in (200,202),'TEST smoke stop unconfirmed.')
+            requested=True
+        try:
+            shared.zero(scope,APP_PATH)
+            return
+        except RuntimeError:
+            time.sleep(5)
+    raise RuntimeError('TEST smoke zero replicas not confirmed.')
+
+
+def selected_binding(subscription,key,account,alias):
+    console=proxy.Console(environment='TEST',subscription=subscription,catalog_smoke=True)
+    try:
+        console.wait_ready()
+        path=proxy.BASE+'/api/accounts/'+account+'/groups/export'
+        status,media,body=console.request({'method':'POST','path':path,'authorization':'Bearer '+key,
+            'body':json.dumps({'aliases':alias})})
+        require(status==200 and media in ('application/json; charset=utf-8','application/json'),'Saved TEST catalog export not confirmed; do not re-pair.')
+        value=json.loads(body)
+        selected,aliases=inputs.binding(value,'TEST')
+        require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
+        return selected
+    finally:
+        console.close()
+
+
+def probe(subscription):
+    argv=['az','containerapp','exec','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','dispatcher','--only-show-errors',
+          '--command','dotnet /app/Intelliman.Server.dll --sender-session TEST status']
+    fd,slave=pty.openpty(); tty.setraw(slave)
+    child=None; buffer=bytearray()
+    try:
+        child=subprocess.Popen(argv,stdin=slave,stdout=slave,stderr=slave)
+    finally:
+        os.close(slave)
+    try:
+        deadline=time.monotonic()+44
+        while time.monotonic()<deadline and len(buffer)<256*1024:
+            readers,_,_=select.select([fd],[],[],max(0,deadline-time.monotonic()))
+            if not readers: break
+            try: chunk=os.read(fd,8192)
+            except OSError: break
+            if not chunk: break
+            buffer.extend(chunk)
+            if b'Sender status Working.' in buffer: return 'working'
+            if any(x in buffer for x in (b'Sender status ScanQrCode.',b'Sender status Failed.',b'Sender command rejected.')):
+                return 'blocked'
+        return 'pending'
+    finally:
+        os.close(fd)
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try: child.wait(timeout=5)
+            except subprocess.TimeoutExpired: child.kill(); child.wait()
+
+
+def run(root,subscription,account,alias):
+    require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',account) and re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',alias),'Expected explicit TEST aliases.')
+    os.environ['EXPECTED_SUBSCRIPTION']=subscription
+    scope=scope_for(subscription)
+    before=snapshot(scope)
+    require(APP not in own_apps(subscription),'Existing smoke app: inspect its state before another trial.')
+    image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    digest=image.rsplit(':',1)[1]
+    operator=secrets.token_hex(32)
+    runtime=secrets.token_hex(32)
+    values={k:{'value':v} for k,v in {'operatorKey':operator,'runtimeKey':runtime,'serverDigest':digest,'openOperator':True}.items()}
+    model=root/'CatalogSmokeOperatorTest.json'; next_model=root/'CatalogSmokeSenderTest.json'
+    run_id=secrets.token_hex(6); attempted=False
+    try:
+        plan(scope,subscription,model,values,'Create')
+        require(snapshot(scope)==before,'Original TEST apps changed.')
+        attempted=True
+        shared.submit(scope,'intelliman-test-catalog-'+run_id,model,values)
+        ready(scope,image,'catalog')
+        binding=selected_binding(subscription,operator,account,alias)
+        print('PASS - Published TEST operator exported the same selected saved TEST binding, with no QR or send.',flush=True)
+        stop(scope)
+        require(snapshot(scope)==before,'Original TEST apps changed.')
+        keys={'guardKey':secrets.token_hex(32),'operatorKey':secrets.token_hex(32)}
+        params=inputs.parameters(binding,'catalog-smoke-'+run_id,digest,'operator',keys,'TEST')['parameters']
+        plan(scope,subscription,next_model,params,'Modify')
+        shared.submit(scope,'intelliman-test-selected-'+run_id,next_model,params)
+        ready(scope,image,'sender')
+        # Read-only selected-account status, not a new pairing or a message. Bounded polling of startup.
+        status='pending'
+        for _ in range(4):
+            status=probe(subscription)
+            if status!='pending': break
+        require(status=='working','Named saved TEST sender did not reach Working; no QR requested.')
+        print('PASS - same published image and named account reached Working through selected-sender runtime; queue disabled. No post.',flush=True)
+    finally:
+        if attempted and APP in own_apps(subscription):
+            stop(scope)
+            print('PASS - isolated TEST smoke app stopped at zero replicas.',flush=True)
+        require(snapshot(scope)==before,'Original TEST app state changed; inspect before continuing.')
+    print('PASS - original TEST operator and sender remain unchanged and stopped.')
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('models',type=Path)
+    parser.add_argument('subscription')
+    parser.add_argument('account_alias')
+    parser.add_argument('destination_alias')
+    args=parser.parse_args()
+    try:
+        run(args.models,args.subscription,args.account_alias,args.destination_alias)
+    except (RuntimeError,ValueError,KeyError,TypeError,OSError,TimeoutError) as error:
+        print('STOP - TEST smoke unconfirmed. Inspect the exact app and stopped state; do not generate a QR or retry a send.',file=sys.stderr)
+        if isinstance(error,RuntimeError): print(str(error),file=sys.stderr)
+        sys.exit(2)

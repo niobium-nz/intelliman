@@ -27,6 +27,13 @@ class CatalogWorkerTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), params)
             with self.assertRaises(FileExistsError): catalog.create(path, {})
 
+    def test_test_binding_is_explicit_and_never_queue_worker(self):
+        fixture={**self.value,'environment':'TEST'}
+        params=catalog.parameters(fixture,'r1','e'*64,'operator',self.keys,'TEST')
+        self.assertEqual(params['parameters']['binding']['value']['environment'],'TEST')
+        with self.assertRaises(ValueError): catalog.parameters(fixture,'r1','e'*64,'worker',self.keys,'TEST')
+        with self.assertRaises(ValueError): catalog.parameters(self.value,'r1','e'*64,'operator',self.keys,'TEST')
+
     def test_reject_other_scope_duplicate_address_invalid_alias_or_missing_key(self):
         for change in ({'environment':'TEST'}, {'slot':'default'}, {'accountFingerprint':'raw'},
                        {'destinationGroups':{'a':'123@g.us','b':'123@g.us'}}, {'destinationGroups':{'a__b':'123@g.us'}}, {'destinationGroups':{}}):

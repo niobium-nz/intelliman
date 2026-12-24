@@ -541,6 +541,8 @@ class EdgeStagingTests(unittest.TestCase):
         other = "docker.io/niobiumnz/intelliman@sha256:" + "9" * 64
         edge.PROD_RELEASE.write_text(json.dumps({**json.loads(edge.RELEASE.read_text()), "image": other}))
         self.assertEqual(edge.release("PROD"), (other, SERVER_ID))
+        self.assertEqual(edge.select_release("TEST", other), (other, SERVER_ID))
+        self.assertEqual(edge.select_release("TEST", IMAGE), (IMAGE, SERVER_ID))
         with self.assertRaisesRegex(ValueError, "release digest"):
             edge.stage("PROD", "pages", IMAGE, self.binary)
         with self.assertRaises(ValueError):

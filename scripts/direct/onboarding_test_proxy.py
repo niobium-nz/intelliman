@@ -29,23 +29,25 @@ TYPES = {"text/html; charset=utf-8", "text/css; charset=utf-8", "text/javascript
          "application/problem+json; charset=utf-8"}
 
 
-def console_args(legacy=False, environment="TEST", subscription=None):
+def console_args(legacy=False, environment="TEST", subscription=None, catalog_smoke=False):
     if environment not in ("TEST", "PROD") or legacy and environment != "TEST":
         raise ValueError("Invalid private operator scope")
     if subscription is not None and not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", subscription):
         raise ValueError("Invalid subscription ID")
+    if catalog_smoke and (environment != "TEST" or legacy or subscription is None):
+        raise ValueError("The catalog smoke target requires an explicit TEST subscription")
     if environment == "PROD" and subscription is None:
         raise ValueError("PROD requires the explicit target subscription")
     stage = environment.lower()
     result = ["az", "containerapp", "exec", "--resource-group", f"rg-intelliman-{stage}",
-              "--name", "intelliman-sender-test" if legacy else f"intelliman-onboarding-{stage}",
+              "--name", ("intelliman-sender-test" if legacy else "intelliman-catalog-smoke-test" if catalog_smoke else f"intelliman-onboarding-{stage}"),
               "--container", "dispatcher" if legacy else "operator", "--only-show-errors"]
     if subscription is not None:
         result += ["--subscription", subscription]
     # Azure exec splits argv; do not wrap the fixed command in shell quotes.
     if legacy:
         command = "dotnet /app/Intelliman.Server.dll --onboarding-legacy-console-bridge"
-    elif environment == "TEST":
+    elif environment == "TEST" and not catalog_smoke:
         command = "dotnet /tmp/intelliman-onboarding-release/Intelliman.Server.dll --onboarding-console-bridge"
     else:
         command = "dotnet /app/Intelliman.Server.dll --onboarding-console-bridge"
@@ -53,7 +55,7 @@ def console_args(legacy=False, environment="TEST", subscription=None):
 
 
 class Console:
-    def __init__(self, legacy=False, environment="TEST", subscription=None):
+    def __init__(self, legacy=False, environment="TEST", subscription=None, catalog_smoke=False):
         self.lock = threading.Lock()
         self.buffer = bytearray()
         self.fd, slave = pty.openpty()
@@ -61,7 +63,7 @@ class Console:
         self.process = None
         try:
             # This executable and all remote identifiers are fixed. Console data never becomes shell arguments.
-            self.process = subprocess.Popen(console_args(legacy, environment, subscription), stdin=slave, stdout=slave, stderr=slave)
+            self.process = subprocess.Popen(console_args(legacy, environment, subscription, catalog_smoke), stdin=slave, stdout=slave, stderr=slave)
         except BaseException:
             os.close(self.fd)
             raise

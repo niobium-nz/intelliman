@@ -28,11 +28,11 @@ bindings = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bindings)
 
 
-def release(environment="TEST"):
+def release(environment="TEST", *, catalog=False):
     """Select the immutable release for this environment. Never fall back to legacy TEST."""
     if environment not in ("TEST", "PROD"):
         raise ValueError("Invalid release environment.")
-    path = PROD_RELEASE if environment == "PROD" else RELEASE
+    path = PROD_RELEASE if environment == "PROD" or catalog else RELEASE
     def unique(items):
         values = dict(items)
         if len(values) != len(items):
@@ -50,6 +50,16 @@ def release(environment="TEST"):
             or not re.fullmatch("sha256:[0-9a-f]{64}", record["image_id"])):
         raise ValueError("Invalid Direct release record.")
     return record["image"], record["image_id"].removeprefix("sha256:")
+
+
+def select_release(environment, image):
+    approved, image_id = release(environment)
+    if environment == "TEST" and image != approved and (PROD_RELEASE.exists() or PROD_RELEASE.is_symlink()):
+        # The new immutable release can be verified on TEST before PROD; the old installed/test baseline remains intact.
+        approved, image_id = release("TEST", catalog=True)
+    if image != approved:
+        raise ValueError("Use the reviewed Server release digest.")
+    return approved, image_id
 
 
 def podman(*args):
@@ -315,9 +325,7 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Offline rehearsals and trial profiles require TEST.")
     if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "reader-trial", "both"):
         raise ValueError("Choose one environment and watcher profile.")
-    approved, server_id = release(environment)
-    if image != approved:
-        raise ValueError("Use the reviewed Server release digest.")
+    approved, server_id = select_release(environment, image)
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
     binary = checked_binary(daprd)

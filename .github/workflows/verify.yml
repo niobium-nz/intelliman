@@ -105,6 +105,13 @@ jobs:
             and (tostring | contains("intellimanstdprod") and (contains("intellimanstdtest") | not))' "$root/onboarding-prod-catalog.json" >/dev/null
           catalog="$root/catalog-model"
           python3 -B scripts/ci/bundle_catalog_runtime.py "$catalog"
+          smoke="$root/catalog-test-smoke"
+          python3 -B scripts/ci/catalog_test_models.py "$smoke"
+          for model in CatalogSmokeOperatorTest CatalogSmokeSenderTest; do
+            "$root/bicep" build "$smoke/$model.bicep" --stdout --no-restore > "$smoke/$model.json"
+            jq -e '([.resources[].type] == ["Microsoft.App/containerApps"])' "$smoke/$model.json" >/dev/null
+          done
+          jq -e '.variables.consuming == false and .parameters.mode.allowedValues == ["standby","operator"]' "$smoke/CatalogSmokeSenderTest.json" >/dev/null
           node --check "$catalog/catalog-operator-bundle.cjs"
           node --check "$catalog/catalog-worker-bundle.cjs"
           cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd}.bicep "$catalog/"
