@@ -1,4 +1,5 @@
 using Intelliman.Contracts.Direct;
+using Intelliman.Core.Preprocessing;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Core.Direct;
@@ -17,7 +18,7 @@ public enum CaptureStage
 // One flow per request. Keep the message and download on the same client instance.
 public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWriter images,
     SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
-    PublicationOutbox? durable = null)
+    PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {
     public CaptureStage Stage { get; private set; }
     public bool PublicationPending { get; private set; }
@@ -55,7 +56,7 @@ public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWrite
             RelayPost post = new(source, message.MessageId, message.Timestamp, clock.GetUtcNow(), message.Text, media);
             DispatchPostCommand command = routes.Route(post);
             Stage = CaptureStage.Publication;
-            if (durable is null)
+            if (durable is null && selection?.IsSelected(command) != true)
             {
                 await publish(command, token);
                 Stage = CaptureStage.Observation;
@@ -64,7 +65,7 @@ public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWrite
             else
             {
                 PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes,
-                    durable, publish, token) == SourcePublicationOutcome.PersistedPending;
+                    durable, publish, token, selection, preprocess) == SourcePublicationOutcome.PersistedPending;
             }
             return;
         }

@@ -1,4 +1,5 @@
 using Intelliman.Contracts.Direct;
+using Intelliman.Core.Preprocessing;
 using Niobium.SNS.Facebook;
 
 namespace Intelliman.Core.Direct;
@@ -35,7 +36,7 @@ public sealed record PagePollResult(int Batches, int Published, int Known, int U
 
 public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, ImageWriter images,
     SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
-    PublicationOutbox? durable = null)
+    PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {
     public async Task<PagePollResult> PollAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
@@ -182,6 +183,6 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         RelayPost post = new(page.Source, entry.Id, entry.PublishedAt, clock.GetUtcNow(),
             entry.Text, media, entry.Permalink);
         DispatchPostCommand command = routes.Route(post);
-        return await SourcePublication.ForwardAsync(command, tracking, routes, durable, publish, token);
+        return await SourcePublication.ForwardAsync(command, tracking, routes, durable, publish, token, selection, preprocess);
     }
 }

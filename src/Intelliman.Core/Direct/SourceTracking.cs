@@ -1,4 +1,5 @@
 using Intelliman.Contracts.Direct;
+using Intelliman.Core.Preprocessing;
 using Niobium;
 
 namespace Intelliman.Core.Direct;
@@ -7,7 +8,7 @@ namespace Intelliman.Core.Direct;
 public sealed class SourceTracking(
     IDomainRepository<ObservationDomain, SourceObservation> observations,
     IDomainRepository<PollDomain, FacebookPollProgress> polls,
-    IPublicationIntentStore? intents = null)
+    IPublicationIntentStore? intents = null, IPreprocessInputStore? preprocess = null)
 {
     public Task<bool> WasObservedAsync(RelayPost post, CancellationToken token)
         => WasObservedAsync(post.Source, post.ProviderPostId, token);
@@ -18,9 +19,16 @@ public sealed class SourceTracking(
         ObservationDomain domain = await observations.GetAsync(key.Source, key.Post, cancellationToken: token);
         if (await domain.TryGetEntityAsync(token) is not null)
             return true; // Historical legacy observations and unsupported skips.
-        if (intents is null)
-            return false;
-        var stored = await intents.ReadAsync(key.Source, key.Post, token);
+        var stored = intents is null ? null : await intents.ReadAsync(key.Source, key.Post, token);
+        var input = preprocess is null ? null : await preprocess.ReadAsync(key.Source, key.Post, token);
+        if (input is not null)
+        {
+            PublicationIntentTransitions.Validate(input.Intent);
+            if (input.Intent.Source != key.Source || input.Intent.Post != key.Post)
+                throw new InvalidDataException("Unexpected durable preprocess input.");
+            // A saved transformed dispatch can coexist with its captured input.
+            return true;
+        }
         if (stored is null)
             return false;
         PublicationIntentTransitions.Validate(stored.Intent);

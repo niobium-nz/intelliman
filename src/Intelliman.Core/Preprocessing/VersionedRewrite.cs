@@ -121,6 +121,19 @@ public sealed class VersionedRewrite(IStructuredPostRewriter rewriter, IRewriteR
             transformed, command.Original.Destinations);
     }
 
+    // Dispatcher owns no provider or rewrite instructions. It verifies that this
+    // exact output matches the immutable stored result and unchanged original fields.
+    public static void VerifyDispatch(SavedRewrite saved, PreprocessPostCommand original,
+        DispatchPostCommand incoming)
+    {
+        if (saved.SchemaVersion != ResultVersion || saved.RequestDigest != Digest(original)
+            || saved.ProfileDigest is not { Length: 64 } || !saved.ProfileDigest.All(char.IsAsciiHexDigitLower)
+            || saved.ProfileId != original.ProfileId || saved.ProfileVersion != original.ProfileVersion
+            || saved.Dispatch is null || Digest(saved.Dispatch) != Digest(incoming)
+            || Digest(saved.Dispatch) != Digest(Transform(original, saved.Dispatch.Post.Text)))
+            throw new InvalidDataException("Dispatch does not prove the persisted rewritten output.");
+    }
+
     private static string Digest<T>(T model) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(model))));
 }

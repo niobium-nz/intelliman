@@ -1,4 +1,5 @@
 using Intelliman.Contracts.Direct;
+using Intelliman.Core.Preprocessing;
 
 namespace Intelliman.Core.Direct;
 
@@ -17,8 +18,15 @@ internal static class SourcePublication
 
     internal static async Task<SourcePublicationOutcome> ForwardAsync(DispatchPostCommand command,
         SourceTracking tracking, EdgeRoutes routes, PublicationOutbox? durable,
-        Func<DispatchPostCommand, CancellationToken, Task> publish, CancellationToken token)
+        Func<DispatchPostCommand, CancellationToken, Task> publish, CancellationToken token,
+        PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
     {
+        if (selection?.Select(command) is { } preprocessCommand)
+        {
+            if (preprocess is null) throw new InvalidOperationException("Preprocess input custody is not configured.");
+            return await preprocess.SignalAsync(preprocessCommand, token)
+                ? SourcePublicationOutcome.Published : SourcePublicationOutcome.PersistedPending;
+        }
         if (durable is null)
         {
             await publish(command, token);

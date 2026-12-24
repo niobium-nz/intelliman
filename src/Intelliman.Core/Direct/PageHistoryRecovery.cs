@@ -1,4 +1,5 @@
 using Intelliman.Contracts.Direct;
+using Intelliman.Core.Preprocessing;
 using Niobium.SNS.Facebook;
 
 namespace Intelliman.Core.Direct;
@@ -7,7 +8,8 @@ namespace Intelliman.Core.Direct;
 // direct provider submission. Captured originals use the same publication
 // outbox and source key as the live reader, and cloud recovery owns handoff.
 public sealed class PageHistoryRecovery(IFacebookPageReader reader, ImageWriter images, SourceTracking tracking,
-    EdgeRoutes routes, PublicationOutbox outbox, HistoryCoveragePersistence coverage, TimeProvider clock)
+    EdgeRoutes routes, PublicationOutbox outbox, HistoryCoveragePersistence coverage, TimeProvider clock,
+    PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {
     public async Task<HistoryCoverageReceipt> RecoverAsync(PageSelection page, HistoryWindow window,
         CancellationToken token)
@@ -17,7 +19,13 @@ public sealed class PageHistoryRecovery(IFacebookPageReader reader, ImageWriter 
         _ = await coverage.LoadAsync(page.Source, page.WatchStartUtc, token);
         var history = new PageHistoryReader(reader, images, async (post, cancellation) =>
         {
-            _ = await outbox.CaptureAsync(routes.Route(post), cancellation);
+            DispatchPostCommand command = routes.Route(post);
+            if (selection?.Select(command) is { } preprocessCommand)
+            {
+                if (preprocess is null) throw new InvalidOperationException("Preprocess input custody is not configured.");
+                _ = await preprocess.CaptureAsync(preprocessCommand, cancellation);
+            }
+            else _ = await outbox.CaptureAsync(command, cancellation);
         }, tracking.SkipUnsupportedAsync, clock);
         var reconciler = new HistoryReconciler(clock, tracking.WasObservedAsync);
         SourceHistoryCoverage result = await reconciler.ReconcileAsync(page.Source, window,
