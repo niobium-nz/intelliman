@@ -37,7 +37,7 @@ jobs:
       - name: Check the guarded TEST WhatsApp capture without an account
         run: node --test scripts/direct/edge/test-reader-trial-gate.cjs scripts/poc/test-whatsapp-reader.cjs
       - name: Check the Direct sender supervisor without a live account
-        run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-pause-status-readback.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
+        run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-pause-status-readback.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-catalog-target-history.cjs scripts/direct/test-target-history-claim-fixture.cjs scripts/direct/test-catalog-invitation.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs
       - name: Exercise private dashboard recovery controls with fictional responses
         run: node --test scripts/ci/test-dashboard-recovery.cjs
       - name: Check the isolated legacy catalog-only TEST guard
@@ -119,6 +119,15 @@ jobs:
           node --check "$reliability/catalog-worker-bundle.cjs"
           "$root/bicep" build "$reliability/CatalogReliabilityTest.bicep" --stdout --no-restore > "$reliability/compiled.json"
           python3 -B scripts/ci/reliability_test_models.py check-compiled "$reliability/compiled.json"
+          "$root/bicep" build src/Intelliman.AppHost/InvitationWorkerTestProjection.bicep --stdout --no-restore > "$root/invitation-projection.json"
+          jq -e '(.resources == [])
+            and (.outputs.worker.value.environment == "TEST")
+            and (.outputs.worker.value.invitationEnabled == false)
+            and (.outputs.worker.value.ordinaryRelayEnabled == false)
+            and (.outputs.worker.value.ordinaryDispatchEnabled == false)
+            and (.outputs.worker.value.supervisorMode == "standby")
+            and (.outputs.worker.value.supervisorInvitationEnabled == false)
+            and (.outputs.worker.value.scale == {"minReplicas":0,"maxReplicas":1,"rules":[]})' "$root/invitation-projection.json" >/dev/null
           node --check "$catalog/catalog-operator-bundle.cjs"
           node --check "$catalog/catalog-worker-bundle.cjs"
           cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd}.bicep "$catalog/"

@@ -10,7 +10,9 @@ const {setTimeout: sleep} = require('node:timers/promises');
 const {configure, handler} = require('./guard.cjs');
 const {catalogClaim} = require('./catalog-claim.cjs');
 const {selectedVendor, withCatalogProof} = require('./catalog-worker.cjs');
+const {catalogTargetHistory} = require('./catalog-target-history.cjs');
 const {createGroupAdminCatalog, administrationHandler} = require('./group-admin-catalog.cjs');
+const {catalogInvitation,checkedBindings} = require('./catalog-invitation.cjs');
 const senderWebVersion = require('../poc/sender-version.cjs');
 
 // Never include provider responses, filesystem names, identifiers, or exception text.
@@ -30,9 +32,15 @@ function main() {
         return;
     }
     const secret = process.env.WHATSAPP_SENDER_GUARD_KEY;
-    if (!['worker', 'operator', 'administration'].includes(mode) || !/^[0-9a-f]{64}$/.test(secret || '')) process.exit(1);
+    if (!['worker', 'operator', 'administration', 'invitation'].includes(mode) || !/^[0-9a-f]{64}$/.test(secret || '')) process.exit(1);
     const slot = process.env.INTELLIMAN_CATALOG_SLOT;
     const fingerprint = process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT;
+    let invitationBindings;
+    if(mode==='invitation'){
+        if(process.env.INTELLIMAN_INVITATION_ENABLED!=='true'||process.env.INTELLIMAN_INVITATION_STAGE!=='TEST')process.exit(1);
+        invitationBindings=JSON.parse(process.env.INTELLIMAN_INVITATION_BINDINGS||'[]');
+        checkedBindings(invitationBindings);
+    }
     const claim = catalogClaim('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), slot);
     const key = randomBytes(32).toString('hex');
     let phase = 'idle', stage = 'claim-acquire', child, exited, startup, monitor, shutdown;
@@ -44,7 +52,7 @@ function main() {
                 : path.endsWith('/start') ? 'vendor-start' : path.endsWith('/me') ? 'vendor-identity' : 'vendor-selected';
         }
         const response = await fetch('http://127.0.0.1:3001' + path, {method, signal, redirect: 'error',
-            headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: 'application/json'},
+            headers: {'X-Api-Key': key, 'Content-Type': 'application/json', Accept: mode==='invitation'?'application/json, text/plain, text/html':'application/json'},
             body: data ? JSON.stringify(data) : undefined});
         if (!administration) assert.ok(response.status === 200 || (method === 'POST' && response.status === 201));
         return response;
@@ -115,11 +123,15 @@ function main() {
     process.on('SIGTERM', () => stop(false));
     process.on('SIGINT', () => stop(false));
     const guard = handler({secret, worker: mode === 'worker', start, ready, verify, vendor});
-    const handle = mode === 'administration' ? administrationHandler({secret,start,ready,
+    const handle = mode === 'invitation' ? catalogInvitation({secret,slot,fingerprint,bindings:invitationBindings,
+        start,ready,verify,vendor:(path,method,body,signal)=>rawVendor(path,method,body,signal,true)})
+        : mode === 'administration' ? administrationHandler({secret,start,ready,
         adapter:createGroupAdminCatalog({vendor:(path,method,body,signal)=>rawVendor(path,method,body,signal,true),
             verifyOwned:async()=>{await verify();return ready();},slot,fingerprint,groups:JSON.parse(process.env.INTELLIMAN_ADMIN_GROUPS||'[]'),key:secret})})
         : mode === 'worker' ? withCatalogProof(guard, fingerprint) : guard;
-    createServer((req, res) => handle(req, res).catch(() => {
+    const historyEnabled=mode==='worker' && process.env.INTELLIMAN_TARGET_HISTORY_ENABLED==='true';
+    const history=mode==='worker' ? catalogTargetHistory({enabled:historyEnabled,secret,ready,verify,vendor:rawVendor,slot,fingerprint}) : null;
+    createServer((req, res) => (history ? history(req,res,handle) : handle(req,res)).catch(() => {
         if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
         res.end();
     })).listen(3000, '127.0.0.1');

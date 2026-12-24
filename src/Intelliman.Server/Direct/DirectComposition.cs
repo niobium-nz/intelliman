@@ -26,6 +26,21 @@ internal static class DirectComposition
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
         bool preprocessSource=root.GetValue<bool>("Relay:PreprocessSource:Enabled");
         bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
+        bool whatsAppHistory = root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled");
+        bool targetHistory = root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled");
+        if (whatsAppHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Edge
+            || !profile.WhatsAppWatcherConfigured || !RelaySettings.Enabled(root)
+            || !root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled")
+            || !root.GetValue<bool>("Relay:PublicationOutbox:Enabled")))
+            throw new InvalidOperationException("WhatsApp history recovery requires the isolated durable TEST reader.");
+        if (targetHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+            || !RelaySettings.Enabled(root) || !DurableDispatchRegistration.Enabled(root) || !recovery
+            || !root.GetValue<bool>("Dispatch:Enabled") || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))
+            throw new InvalidOperationException("Target history requires the isolated durable TEST sender.");
+#if !INTELLIMAN_WAHA_HISTORY
+        if (whatsAppHistory || targetHistory)
+            throw new InvalidOperationException("Retained history requires the reviewed optional build.");
+#endif
         if (preprocessSource && (profile.Role!=HostRole.Edge || preprocessDispatch)
             || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)))
             throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration.");
@@ -149,13 +164,13 @@ internal static class DirectComposition
         {
             RegisterOutbox(services, root);
             if(preprocessSource) PreprocessRegistration.RegisterSource(builder,root,routeSelection);
-            if (history)
+            if (history || whatsAppHistory)
             {
                 services.AddRepository<SourceHistoryWatermark>(SourceHistoryWatermark.Table);
                 services.AddRepository<SourceHistoryCoverage>(SourceHistoryCoverage.Table);
                 services.AddTransient<IHistoryCoverageStore, TableHistoryCoverageStore>();
                 services.AddTransient<HistoryCoveragePersistence>();
-                services.AddTransient<PageHistoryRecovery>(); // No timer, endpoint or extra paid polling.
+                if (history) services.AddTransient<PageHistoryRecovery>(); // No timer, endpoint or extra paid polling.
             }
         }
 

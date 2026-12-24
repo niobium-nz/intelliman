@@ -7,6 +7,7 @@ using Intelliman.Server.Recovery;
 using Intelliman.Server.Dashboard;
 using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Administration;
+using Intelliman.Server.Invitations;
 using Niobium.Platform;
 using OpenTelemetry.Instrumentation.Http;
 
@@ -25,6 +26,30 @@ if (historyRequested)
         return;
     }
 }
+
+// Separate one-shot WhatsApp history; an unsupported or malformed command
+// must never fall through to any ordinary worker or other private command.
+bool whatsappHistoryRequested = args.Any(arg => arg.StartsWith("--recover-whatsapp-history", StringComparison.OrdinalIgnoreCase));
+#if INTELLIMAN_WAHA_HISTORY
+WhatsAppHistoryCommand? whatsappHistoryCommand = null;
+if (whatsappHistoryRequested)
+{
+    whatsappHistoryCommand = WhatsAppHistoryCommand.Parse(args);
+    if (whatsappHistoryCommand is null)
+    {
+        await Console.Out.WriteLineAsync(WhatsAppHistoryCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+}
+#else
+if (whatsappHistoryRequested)
+{
+    await Console.Out.WriteLineAsync("WhatsApp history is unavailable in this build.");
+    Environment.ExitCode = 2;
+    return;
+}
+#endif
 
 // Private commands run inside existing containers without starting another host or workers.
 if (args.Any(arg => arg.StartsWith("--edge-identity", StringComparison.OrdinalIgnoreCase)))
@@ -73,7 +98,7 @@ if (initializeGate && (args.Length != 1 || args[0] != RecoveryGateBootstrap.Comm
     return;
 }
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(historyRequested || initializeGate ? [] : args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(historyRequested || whatsappHistoryRequested || initializeGate ? [] : args);
 builder.AddContainerServiceDefaults();
 // Keep WAHA message identifiers, provider credentials, cursors and signed CDN paths out of HTTP traces.
 builder.Services.PostConfigureAll<HttpClientTraceInstrumentationOptions>(options =>
@@ -123,16 +148,25 @@ if (historyRequested && !PageHistoryCommand.IsAdmissible(profile, builder.Config
     Environment.ExitCode = 2;
     return;
 }
+#if INTELLIMAN_WAHA_HISTORY
+if (whatsappHistoryRequested && !WhatsAppHistoryCommand.IsAdmissible(profile, builder.Configuration))
+{
+    await Console.Out.WriteLineAsync("WhatsApp history recovery requires the opted-in TEST Edge reader.");
+    Environment.ExitCode = 2;
+    return;
+}
+#endif
 builder.Services.AddSingleton(profile);
-bool admin = GroupAdminEndpoint.Register(builder,profile);
-bool preprocessor = !admin && PreprocessorHost.Register(builder,profile);
-bool deadLetterOperator = !admin && !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
-bool onboarding = !admin && !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
-bool direct = !admin && !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
-bool repairExecution = !admin && !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
-bool replay = !admin && !preprocessor && RecoveryReplayEndpoint.Register(builder,profile,direct);
-bool dashboard = !admin && !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
-if (!admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
+bool invitation = InvitationWorkerRegistration.Register(builder,profile);
+bool admin = !invitation && GroupAdminEndpoint.Register(builder,profile);
+bool preprocessor = !invitation && !admin && PreprocessorHost.Register(builder,profile);
+bool deadLetterOperator = !invitation && !admin && !preprocessor && DeadLetterOperatorEndpoint.Register(builder, profile);
+bool onboarding = !invitation && !admin && !preprocessor && !deadLetterOperator && OnboardingEndpoint.Register(builder, profile);
+bool direct = !invitation && !admin && !preprocessor && !deadLetterOperator && !onboarding && builder.AddDirect(profile);
+bool repairExecution = !invitation && !admin && !preprocessor && DeadLetterRepairExecutionEndpoint.Register(builder, profile, direct);
+bool replay = !invitation && !admin && !preprocessor && RecoveryReplayEndpoint.Register(builder,profile,direct);
+bool dashboard = !invitation && !admin && !preprocessor && DashboardEndpoint.Register(builder, profile, direct);
+if (!invitation && !admin && !preprocessor && !direct && !onboarding && !deadLetterOperator)
 {
     builder.Services.AddProbeClient();
     builder.Services.AddOperatorClient();
@@ -153,6 +187,22 @@ if (historyRequested)
     return; // Never start hosted/background services or bind a web listener.
 }
 
+#if INTELLIMAN_WAHA_HISTORY
+if (whatsappHistoryRequested)
+{
+    if (!direct)
+    {
+        await Console.Out.WriteLineAsync("WhatsApp history recovery rejected: expected the existing Direct Edge composition.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    await using WebApplication commandApp = builder.Build();
+    Environment.ExitCode = await whatsappHistoryCommand!.RunAsync(commandApp.Services, Console.Out,
+        Path.Combine(Path.GetTempPath(), "intelliman-whatsapp-history.lock"), CancellationToken.None);
+    return; // Never start hosted/background services or bind a web listener.
+}
+#endif
+
 if (initializeGate)
 {
     if (!direct || !RecoveryGateBootstrap.ExpectedStorage(builder.Configuration)
@@ -170,6 +220,12 @@ if (initializeGate)
 WebApplication app = builder.Build();
 
 app.MapContainerHealthEndpoints();
+if(invitation)
+{
+    InvitationWorkerRegistration.Map(app);
+    app.Run();
+    return;
+}
 
 if(admin)
 {

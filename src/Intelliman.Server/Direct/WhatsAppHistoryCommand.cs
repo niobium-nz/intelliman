@@ -1,0 +1,103 @@
+#if INTELLIMAN_WAHA_HISTORY
+using System.Globalization;
+using System.Text.Json;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
+using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
+
+namespace Intelliman.Server.Direct;
+
+// The authority is access to the existing private Edge container exec.
+// Read the existing routed source configuration; no provider/account/route,
+// key, post ID, or arbitrary destination is accepted through command input.
+internal sealed record WhatsAppHistoryCommand(string SourceAlias, DateTimeOffset FromUtc,
+    DateTimeOffset ThroughUtc, int Pages, int Items, int Seconds)
+{
+    internal const string Command = "--recover-whatsapp-history";
+    internal const string Usage =
+        "Usage: --recover-whatsapp-history TEST <source-alias> <from-UTC> <through-UTC> <max-pages:1-8> <max-items:1-200> <seconds:1-120>. UTC format yyyy-MM-ddTHH:mm:ssZ.";
+
+    internal static WhatsAppHistoryCommand? Parse(string[] args)
+    {
+        if (args is not [Command, "TEST", string alias, string from, string through,
+            string pages, string items, string seconds]) return null;
+        try { _ = SourceIdentity.RequireAlias(alias); }
+        catch (ArgumentException) { return null; }
+
+        const string format = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+        const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+        if (!DateTimeOffset.TryParseExact(from, format, CultureInfo.InvariantCulture, styles, out var start)
+            || !DateTimeOffset.TryParseExact(through, format, CultureInfo.InvariantCulture, styles, out var end)
+            || start == default || end <= start || end-start>TimeSpan.FromHours(24)
+            || !TryBound(pages, 8, out int p) || !TryBound(items, 200, out int i)
+            || !TryBound(seconds, 120, out int s)) return null;
+        return new(alias, start, end, p, i, s);
+    }
+
+    private static bool TryBound(string input, int maximum, out int value)
+        => int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out value)
+            && value >= 1 && value <= maximum;
+
+    internal static bool IsAdmissible(HostProfile profile, IConfiguration config)
+    {
+        var root = config.GetSection("Intelliman");
+        return profile.Environment == DeploymentEnvironment.Test && profile.Role == HostRole.Edge
+            && profile.WhatsAppWatcherConfigured && RelaySettings.Enabled(root)
+            && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled")
+            && root.GetValue<bool>("Relay:PublicationOutbox:Enabled")
+            && root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled");
+    }
+
+    // Return 0 only on a verified complete retained interval, 4 for a
+    // durable attempt with unresolved coverage, 2 for preflight rejection,
+    // 3 for unknown/incomplete persistence. The provider's retained memory
+    // currently never proves a retained interval completely.
+    internal async Task<int> RunAsync(IServiceProvider services, TextWriter output,
+        string leasePath, CancellationToken token)
+    {
+        bool started = false;
+        try
+        {
+            var profile = services.GetRequiredService<HostProfile>();
+            if (!IsAdmissible(profile, services.GetRequiredService<IConfiguration>()))
+                throw new ArgumentException("History recovery not enabled.");
+            var source = new SourceIdentity(SourceKind.WhatsApp, SourceAlias);
+            var selection = services.GetRequiredService<WhatsAppHistorySelections>().Require(source);
+            var clock = services.GetRequiredService<TimeProvider>();
+            if (ThroughUtc > clock.GetUtcNow())
+                throw new ArgumentException("Expected a configured WhatsApp source and past interval.");
+            var duration = TimeSpan.FromSeconds(Seconds);
+            var window = new HistoryWindow(selection.WatchStartUtc, FromUtc, ThroughUtc, Pages, Items, duration);
+
+            // An explicit command can run only once at a time in this container.
+            // Do not unlink the lock while other exec processes could hold it.
+            using FileStream lease = File.Open(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(window.MaxDuration + TimeSpan.FromSeconds(30));
+            await using var scope = services.CreateAsyncScope();
+            var recovery = scope.ServiceProvider.GetRequiredService<WhatsAppHistoryRecovery>();
+            started = true;
+            HistoryCoverageReceipt receipt = await recovery.RecoverAsync(source, window, deadline.Token);
+            SourceHistoryCoverage attempt = receipt.Attempt;
+            await output.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                attempt.Attempt, attempt.WindowStartUtc, attempt.WindowEndUtc, attempt.CompletedAtUtc,
+                attempt.Pages, attempt.Inspected, attempt.AlreadyKnown, attempt.Captured,
+                attempt.SkippedUnsupported, attempt.UnresolvedItems, attempt.UnverifiedTimes,
+                attempt.GapFlags, attempt.VerifiedRetainedWindow, receipt.CoveredThroughUtc, receipt.WatermarkAdvanced
+            }));
+            return attempt.VerifiedRetainedWindow && attempt.GapFlags == 0
+                && attempt.UnresolvedItems == 0 && attempt.UnverifiedTimes == 0 ? 0 : 4;
+        }
+        catch (Exception)
+        {
+            await output.WriteLineAsync(started
+                ? "WhatsApp history outcome incomplete or unconfirmed. Inspect durable attempt and publication state; do not blindly retry."
+                : "WhatsApp history recovery rejected. Check the configured source, watch start, UTC bounds and recovery limits. No scan started.");
+            return started ? 3 : 2;
+        }
+    }
+}
+
+#endif

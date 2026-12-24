@@ -10,6 +10,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Messaging.Dapr;
+#if INTELLIMAN_WAHA_INVITATION
+using Niobium.WhatsApp.Waha;
+using System.Net.Http.Json;
+using Intelliman.Server.Direct;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Core.Hosting;
+using Microsoft.Extensions.Configuration;
+#endif
 
 namespace Intelliman.Server.Tests;
 [TestClass]
@@ -55,14 +63,14 @@ public sealed class InvitationExecutionTests
         {
             Reads++;
             if(Unavailable)throw new IOException("fictional preflight unavailable");
-            var proof=new InvitationRuntimeProof("TEST","sender",Digest,Link,audit.RecipientCommitment,Now,true,true,
+            var proof=new InvitationRuntimeProof("TEST","sender",Digest,WrongLink?new string('b',64):Link,audit.RecipientCommitment,Now,true,true,
                 Member?InviteContactState.VerifiedMember:InviteContactState.VerifiedNonMember);
-            return Task.FromResult(new ExistingLinkObservation(proof,WrongLink?"AnotherFictionalCode":Code,Number[1..]+"@c.us"));
+            return Task.FromResult(new ExistingLinkObservation(proof));
         }
-        public Task<InvitationProviderResult> SendPrivateInviteOnceAsync(string address,string message,CancellationToken token)
+        public Task<InvitationProviderResult> SendPrivateInviteOnceAsync(InviteWhatsAppGroupMemberCommand command,InvitationAudit claimed,CancellationToken token)
         {
-            Sends++;Assert.AreEqual(Number[1..]+"@c.us",address);
-            Assert.AreEqual("You are invited to join this WhatsApp group if you wish: https://chat.whatsapp.com/"+Code,message);
+            Sends++;Assert.AreEqual(Number,command.MobileNumber);Assert.AreEqual(command.CommandId,claimed.CommandId);
+            Assert.AreEqual(InviteState.Submitting,claimed.State);Assert.AreEqual(Link,claimed.Binding!.ExistingLinkDigest);
             if(Lost)throw new IOException("fictional uncertain send");
             return Task.FromResult(new InvitationProviderResult(InviteProviderDecision.Accepted,new string('d',64)));
         }
@@ -143,4 +151,282 @@ public sealed class InvitationExecutionTests
         Assert.AreEqual("SUCCESS",await Invoke("producer-app","producer-invitations",InviteWhatsAppGroupMemberCommand.Queue));
         Assert.AreEqual(1,f.Wire.Sends);
     }
+
+#if INTELLIMAN_WAHA_INVITATION
+    private sealed class ProviderWire:DelegatingHandler
+    {
+        internal bool Lost,Member,Unmapped,WrongLink,NotAdmin;
+        internal int Reads,Posts,Contacts;
+        internal Action? DuringSecondContact;
+        internal const string Slot="im-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",Group="12345@g.us";
+        internal static readonly string Fingerprint=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("900@c.us")));
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
+        {
+            Assert.AreEqual("127.0.0.1",req.RequestUri!.Host);
+            Assert.AreEqual("fictional-key",req.Headers.GetValues("X-Api-Key").Single());
+            string path=Uri.UnescapeDataString(req.RequestUri.PathAndQuery);
+            if(req.Method==HttpMethod.Post)
+            {
+                Assert.AreEqual("/api/sendText",path);Posts++;
+                using var body=JsonDocument.Parse(await req.Content!.ReadAsByteArrayAsync(token));
+                Assert.AreEqual(Slot,body.RootElement.GetProperty("session").GetString());
+                Assert.AreEqual(Number[1..]+"@c.us",body.RootElement.GetProperty("chatId").GetString());
+                Assert.AreEqual("You are invited to join this WhatsApp group if you wish: https://chat.whatsapp.com/"+Code,body.RootElement.GetProperty("text").GetString());
+                Assert.IsFalse(body.RootElement.GetProperty("linkPreview").GetBoolean());
+                if(Lost)throw new IOException("fictional lost response");
+                return new(HttpStatusCode.Created){Content=JsonContent.Create(new{key=new{id="fictional-receipt",remoteJid=Number[1..]+"@s.whatsapp.net",fromMe=true}})};
+            }
+            Assert.AreEqual(HttpMethod.Get,req.Method);Reads++;
+            HttpContent result;
+            if(path=="/api/server/version")result=JsonContent.Create(new{version="2026.11.1",engine="NOWEB"});
+            else if(path=="/api/sessions/"+Slot)result=JsonContent.Create(new{name=Slot,status="WORKING",config=new{noweb=new{store=new{enabled=false}},webhooks=Array.Empty<string>()}});
+            else if(path=="/api/sessions/"+Slot+"/me")result=JsonContent.Create(new{id="900@c.us",lid="901@lid"});
+            else if(path=="/api/"+Slot+"/groups/"+Group+"/participants/v2")result=JsonContent.Create(new[]{
+                new{id="901@lid",pn=(string?)"900@c.us",role=NotAdmin?"participant":"admin"},
+                new{id="902@lid",pn=Unmapped?null:Member?Number[1..]+"@c.us":"903@c.us",role="participant"}});
+            else if(path=="/api/"+Slot+"/groups/"+Group+"/invite-code")result=JsonContent.Create(WrongLink?"OtherFictionalCode":Code);
+            else if(path=="/api/contacts/check-exists?phone="+Number[1..]+"&session="+Slot)
+            {
+                Contacts++;if(Contacts==2)DuringSecondContact?.Invoke();
+                result=JsonContent.Create(new{numberExists=true,chatId=Number[1..]+"@c.us"});
+            }
+            else throw new AssertFailedException("Unexpected test provider path");
+            return new(HttpStatusCode.OK){Content=result};
+        }
+    }
+    private sealed class ActualFixture : IAsyncDisposable
+    {
+        internal readonly Store Audit=new();
+        internal readonly ProviderWire Provider=new();
+        internal readonly Consents Consent;
+        internal readonly InvitationExecution Runner;
+        internal readonly ScopedExistingLinkWire Wire;
+        internal readonly InviteWhatsAppGroupMemberCommand Command;
+        internal readonly InvitationPolicy Policy;
+        internal readonly InvitationAdmission Admission=new(new byte[32],"fixture");
+        private readonly ServiceProvider host;
+        internal ActualFixture(bool wrongBinding=false)
+        {
+            Command=new(1,Guid.NewGuid(),Number,"group","sender",Now,Now.AddMinutes(10));
+            Consent=new(Admission,Command);
+            string binding=CatalogDispatchBindings.BindingDigest("sender","group",ProviderWire.Group,ProviderWire.Fingerprint);
+            Policy=new("TEST",[new("sender","group",wrongBinding?Digest:binding,Link,true,InviteMode.ExistingLink)],
+                [("producer","sender","group")],true);
+            var services=new ServiceCollection().AddWahaExistingLinkInvitation("fictional-key",ProviderWire.Slot);
+            services.AddHttpClient(typeof(IWahaExistingLinkInvitation).FullName!).AddHttpMessageHandler(()=>Provider);
+            host=services.BuildServiceProvider();
+            Wire=new(host.GetRequiredService<IWahaExistingLinkInvitation>(),Admission,Audit,Consent,Policy,"sender",ProviderWire.Fingerprint,
+                new Dictionary<string,string>{{"group",ProviderWire.Group}},new Clock());
+            var typed=new ExistingLinkInvitation(Wire,new Clock());
+            Runner=new(Admission,Audit,Consent,typed,typed,new Clock());
+        }
+        public async ValueTask DisposeAsync(){await host.DisposeAsync();Provider.Dispose();}
+    }
+    [TestMethod]
+    public async Task ActualTypedInvitationAdapterRechecksExactConsentAndDurableClaimBeforeSingleFixedProviderSend()
+    {
+        await using var f=new ActualFixture();
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+        var saved=(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!;
+        Assert.AreEqual(InviteState.Accepted,saved.State);Assert.AreEqual(1,f.Provider.Posts);Assert.AreEqual(2,f.Provider.Contacts);
+        Assert.AreEqual(1,f.Audit.Reservations);
+        Assert.AreEqual(InvitationExecutionResult.Terminal,await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+        Assert.AreEqual(1,f.Provider.Posts);
+        var audit=JsonSerializer.Serialize(saved);
+        Assert.DoesNotContain(Number,audit);Assert.DoesNotContain(Code,audit);Assert.DoesNotContain(ProviderWire.Group,audit);
+    }
+    [TestMethod]
+    public async Task ActualTypedInvitationNeverSendsOnConsentRevokedAfterClaimOrChangedLinkOrUnknownMembership()
+    {
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.DuringSecondContact=()=>f.Consent.Revoked=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Audit.Reservations);Assert.AreEqual(0,f.Provider.Posts);
+            Assert.AreEqual(InviteState.ProviderRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.DuringSecondContact=()=>{
+                var current=f.Audit.ReadAsync("TEST",f.Command.CommandId,default).GetAwaiter().GetResult()!;
+                Assert.IsTrue(f.Audit.TryReplaceAsync(current,current with{Version=current.Version+1,State=InviteState.Unknown},default).GetAwaiter().GetResult());
+            };
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Audit.Reservations);Assert.AreEqual(0,f.Provider.Posts);
+            Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.WrongLink=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.PolicyRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.NotAdmin=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.PolicyRefused,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Member=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.AlreadyMember,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Unmapped=true;
+            for(int i=0;i<3;i++)await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture(wrongBinding:true))
+        {
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Reads);Assert.AreEqual(0,f.Provider.Posts);
+        }
+    }
+    [TestMethod]
+    public async Task ActualAdapterLostProviderResponseAndLostClaimRemainNoReplay()
+    {
+        await using(var f=new ActualFixture())
+        {
+            f.Provider.Lost=true;
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(1,f.Provider.Posts);Assert.AreEqual(InviteState.Unknown,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+        await using(var f=new ActualFixture())
+        {
+            f.Audit.LoseClaim=true;
+            await Assert.ThrowsExactlyAsync<IOException>(()=>f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default));
+            await f.Runner.ExecuteAsync(f.Policy,"producer",f.Command,default);
+            Assert.AreEqual(0,f.Provider.Posts);Assert.AreEqual(InviteState.Submitting,(await f.Audit.ReadAsync("TEST",f.Command.CommandId,default))!.State);
+        }
+    }
+
+    private sealed class PrivateGuardWire:DelegatingHandler
+    {
+        internal int Observe,Prepare,Commit;
+        internal bool WrongProof,Lose;
+        internal Action? OnPrepare;
+        private static readonly string Ticket=new('e',64);
+        internal static readonly string Key=new('a',64);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
+        {
+            Assert.AreEqual(HttpMethod.Post,req.Method);Assert.AreEqual("127.0.0.1",req.RequestUri!.Host);Assert.AreEqual(3000,req.RequestUri.Port);
+            Assert.AreEqual(Key,req.Headers.GetValues("X-Api-Key").Single());Assert.IsFalse(req.Headers.ExpectContinue??false);
+            using var json=JsonDocument.Parse(await req.Content!.ReadAsByteArrayAsync(token));var body=json.RootElement;
+            string path=req.RequestUri.AbsolutePath;
+            var proof=new {eligibility="Eligible",owningIdentityVerified=true,linkVerified=true};
+            object response;
+            if(path=="/api/intelliman/invitation/commit")
+            {
+                Commit++;Assert.AreEqual(1,body.EnumerateObject().Count());Assert.AreEqual(Ticket,body.GetProperty("ticket").GetString());
+                if(Lose)throw new IOException("fictional ambiguous response");
+                response=new{outcome="Accepted",receiptDigest=new string('f',64)};
+            }
+            else
+            {
+                Assert.AreEqual(4,body.EnumerateObject().Count());Assert.AreEqual(ProviderWire.Group,body.GetProperty("group").GetString());
+                Assert.AreEqual(ProviderWire.Fingerprint,body.GetProperty("accountFingerprint").GetString());
+                Assert.AreEqual(Link,body.GetProperty("existingLinkDigest").GetString());Assert.AreEqual(Number,body.GetProperty("mobileNumber").GetString());
+                if(path=="/api/intelliman/invitation/observe"){Observe++;response=proof;}
+                else {Assert.AreEqual("/api/intelliman/invitation/prepare",path);Prepare++;OnPrepare?.Invoke();response=new{observation=proof,ticket=Ticket};}
+            }
+            var r=new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(response)};
+            r.Headers.Add("X-Intelliman-Guard",WrongProof?"owned-v1":"invitation-v1");r.Headers.Add("X-Intelliman-Catalog-Account",ProviderWire.Fingerprint);return r;
+        }
+    }
+    private static Dictionary<string,string?> WorkerConfig()=>new()
+    {
+        ["Intelliman:Invitation:Enabled"]="true",["Intelliman:Invitation:Producer"]="producer",
+        ["Intelliman:Invitation:PublisherApp"]="producer-app",["Intelliman:Invitation:PublisherComponent"]="producer-invitations",
+        ["Intelliman:Invitation:Component"]="invitation-bus",["Intelliman:Invitation:CommitmentKeyVersion"]="fixture",
+        ["Intelliman:Invitation:Groups:group:Enabled"]="true",["Intelliman:Invitation:Groups:group:ExistingLinkDigest"]=Link,
+        ["Intelliman:WhatsApp:AccountAlias"]="sender",["Intelliman:WhatsApp:CatalogAccountFingerprint"]=ProviderWire.Fingerprint,
+        ["Intelliman:Destinations:group:GroupId"]=ProviderWire.Group,
+        ["WHATSAPP_SENDER_GUARD_KEY"]=PrivateGuardWire.Key,
+        ["INTELLIMAN_INVITATION_COMMITMENT_KEY"]=Convert.ToBase64String(new byte[32]),
+        ["AZURE_CLIENT_ID"]="10000000-0000-0000-0000-000000000001"
+    };
+    private static HostProfile InvitationProfile(DeploymentEnvironment stage=DeploymentEnvironment.Test)
+        =>HostProfile.Create(new IntellimanOptions{Environment=stage,Role=HostRole.Dispatcher});
+
+    [TestMethod]
+    public void InvitationWorkerDefaultOffAndCannotEnableWithoutActualConsentReaderOrSeparateRole()
+    {
+        Assert.IsFalse(InvitationWorkerRegistration.Register(WebApplication.CreateSlimBuilder(),InvitationProfile()));
+        var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(WorkerConfig());
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(b,InvitationProfile()));
+        var command=new InviteWhatsAppGroupMemberCommand(1,Guid.NewGuid(),Number,"group","sender",Now,Now.AddMinutes(10));
+        b.Services.AddSingleton<IInvitationConsentReader>(new Consents(new InvitationAdmission(new byte[32],"fixture"),command));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(b,InvitationProfile(DeploymentEnvironment.Prod)));
+        b.Configuration["Intelliman:Dispatch:Enabled"]="true";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(b,InvitationProfile()));
+        b.Configuration["Intelliman:Dispatch:Enabled"]="false";
+        foreach(string key in new[]{"Relay:PublicationRecovery:Enabled","Relay:DurableDispatch:Enabled",
+            "Relay:HistoryRecovery:TargetEnabled","Relay:HistoryRecovery:WhatsAppEnabled"})
+        {
+            b.Configuration["Intelliman:"+key]="true";
+            Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(b,InvitationProfile()));
+            b.Configuration["Intelliman:"+key]="false";
+        }
+        b.Configuration["Intelliman:Invitation:Groups:group:Enabled"]="false";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(b,InvitationProfile()));
+    }
+
+    [TestMethod]
+    public async Task InvitationOnlyCompositionMapsTypedDaprQueueAndCommitsOnceAfterIndependentConsentCheck()
+    {
+        async Task Exercise(bool revoke,bool lose)
+        {
+            var command=new InviteWhatsAppGroupMemberCommand(1,Guid.NewGuid(),Number,"group","sender",Now,Now.AddMinutes(10));
+            var consent=new Consents(new InvitationAdmission(new byte[32],"fixture"),command);
+            var store=new Store();using var guard=new PrivateGuardWire{Lose=lose};
+            if(revoke)guard.OnPrepare=()=>consent.Revoked=true;
+            var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(WorkerConfig());
+            b.Services.AddSingleton<IInvitationConsentReader>(consent);
+            Assert.IsTrue(InvitationWorkerRegistration.Register(b,InvitationProfile()));
+            b.Services.AddSingleton<IInvitationAuditStore>(store);b.Services.AddSingleton<TimeProvider>(new Clock());
+            b.Services.AddHttpClient(nameof(CatalogInvitationClient)).AddHttpMessageHandler(()=>guard);
+            await using var app=b.Build();InvitationWorkerRegistration.Map(app);
+            Assert.IsNull(app.Services.GetService<IWahaSender>());Assert.IsNull(app.Services.GetService<IWahaReader>());
+            var endpoint=((IEndpointRouteBuilder)app).DataSources.SelectMany(d=>d.Endpoints).OfType<RouteEndpoint>()
+                .Single(e=>e.RoutePattern.RawText=="/dapr/receive");
+            async Task<string> Invoke(string source,string topic)
+            {
+                await using var scope=app.Services.CreateAsyncScope();var ctx=new DefaultHttpContext{RequestServices=scope.ServiceProvider};
+                ctx.Connection.RemoteIpAddress=IPAddress.Loopback;ctx.Request.ContentType="application/cloudevents+json";
+                ctx.Request.Body=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new{specversion="1.0",type="com.dapr.event.sent",
+                    id="fiction",source,pubsubname="producer-invitations",topic,datacontenttype="application/json",data=command},JsonSerializerOptions.Web));
+                ctx.Response.Body=new MemoryStream();await endpoint.RequestDelegate!(ctx);
+                return JsonDocument.Parse(((MemoryStream)ctx.Response.Body).ToArray()).RootElement.GetProperty("status").GetString()!;
+            }
+            Assert.AreEqual("RETRY",await Invoke("wrong",InviteWhatsAppGroupMemberCommand.Queue));
+            Assert.AreEqual("RETRY",await Invoke("producer-app","dispatchpostcommand"));
+            Assert.AreEqual(0,guard.Observe);
+            Assert.AreEqual("SUCCESS",await Invoke("producer-app",InviteWhatsAppGroupMemberCommand.Queue));
+            Assert.AreEqual("SUCCESS",await Invoke("producer-app",InviteWhatsAppGroupMemberCommand.Queue));
+            Assert.AreEqual(1,guard.Observe);Assert.AreEqual(1,guard.Prepare);
+            Assert.AreEqual(revoke?0:1,guard.Commit);
+            Assert.AreEqual(revoke?InviteState.ProviderRefused:lose?InviteState.Unknown:InviteState.Accepted,
+                (await store.ReadAsync("TEST",command.CommandId,default))!.State);
+            Assert.AreEqual(1,store.Reservations);
+        }
+        await Exercise(false,false);await Exercise(true,false);await Exercise(false,true);
+    }
+    [TestMethod]
+    public async Task InvitationTypedGuardClientRejectsOrdinaryProofBeforeCommit()
+    {
+        using var wire=new PrivateGuardWire{WrongProof=true};
+        var services=new ServiceCollection();CatalogInvitationClient.Register(services,PrivateGuardWire.Key,ProviderWire.Fingerprint);
+        services.AddHttpClient(nameof(CatalogInvitationClient)).AddHttpMessageHandler(()=>wire);
+        await using var host=services.BuildServiceProvider();await using var scope=host.CreateAsyncScope();
+        var provider=scope.ServiceProvider.GetRequiredService<IWahaExistingLinkInvitation>();
+        var request=new WahaExistingLinkRequest(ProviderWire.Group,ProviderWire.Fingerprint,Link,Number);
+        Assert.AreEqual(WahaInvitationEligibility.Unavailable,(await provider.ObserveAsync(request)).Eligibility);
+        Assert.AreEqual(WahaInvitationOutcome.RefusedBeforeSubmit,(await provider.SubmitOnceAsync(request,_=>Task.FromResult(true))).Outcome);
+        Assert.AreEqual(0,wire.Commit);
+    }
+#endif
 }
