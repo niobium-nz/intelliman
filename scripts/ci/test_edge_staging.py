@@ -45,6 +45,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.report = None
         self.trial_label = "1"
         self.facebook_provider_label = "1"
+        self.durable_source_label = "1"
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -62,6 +63,8 @@ class EdgeStagingTests(unittest.TestCase):
                 output = self.trial_label
             elif 'Labels "nz.co.niobium.intelliman.page-provider-selection"' in command[5]:
                 output = self.facebook_provider_label
+            elif 'Labels "nz.co.niobium.intelliman.durable-source"' in command[5]:
+                output = self.durable_source_label
             else:
                 output = SERVER_ID + " linux amd64"
         if command[2:5] == ["secret", "inspect", "--format"]:
@@ -85,7 +88,8 @@ class EdgeStagingTests(unittest.TestCase):
                 self.assertEqual(command[4], "--format")
                 self.assertIn(command[5], ("{{.Id}} {{.Os}} {{.Architecture}}",
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}',
-                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}'))
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}',
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}'))
                 self.assertEqual(command[6:], [IMAGE])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
@@ -373,6 +377,92 @@ class EdgeStagingTests(unittest.TestCase):
         page.pop("Destinations")
         page["NextHop"] = {"Kind": "Queue", "Queue": "preprocesspostcommand"}
         self.refused_routes("pages")
+
+    def queue_route(self):
+        self.settings["Intelliman"]["Routes"]["FacebookPage"]["pages"] = {
+            "SourceId": "example", "NextHop": {"Kind": "Queue", "Queue": "preprocesspostcommand"},
+            "Preprocess": {"ProfileId": "caption", "ProfileVersion": "v1", "Destinations": ["north"]}}
+        self.settings["Intelliman"]["Relay"] = {
+            "Enabled": True, "PublicationOutbox": {"Enabled": True}, "PreprocessSource": {"Enabled": True}}
+
+    def test_durable_source_uses_canonical_route_and_exact_two_test_topics(self):
+        self.queue_route()
+        commands = self.stage(profile="both")
+        dapr = next(c for c in commands if " -dapr " in c or "-dapr " in c)
+        self.assertIn("queues-preprocess.yaml:/opt/components/queues.yaml:ro", dapr)
+        self.assertIn("-e Intelliman__Environment=TEST", next(c for c in commands if "-server " in c))
+        original = (EDGE / "test" / "queues.yaml").read_text()
+        selected = (EDGE / "test" / "queues-preprocess.yaml").read_text()
+        self.assertEqual(selected, original.replace("      value: dispatchpostcommand",
+                                                   '      value: "dispatchpostcommand,preprocesspostcommand"'))
+        self.assertNotIn("preprocesspostcommand", (EDGE / "prod" / "queues.yaml").read_text())
+
+    def test_queue_scope_uses_existing_generated_sender_reference(self):
+        self.queue_route()
+        root = self.settings["Intelliman"]
+        root.pop("ConfigurationVersion")
+        root["RoutingRevision"] = "r1"
+        route = root["Routes"]["FacebookPage"]["pages"]
+        targets = [{"AccountAlias": "sender-a", "GroupAlias": "north"}]
+        route["Preprocess"]["Destinations"] = targets
+        os.environ.pop("DIRECT_CONFIGURATION_VERSION")
+        os.environ.pop("DIRECT_DESTINATION_ALIASES")
+        os.environ["ROUTING_REFERENCES"] = '{"routingRevision":"r1","destinationAliases":["north"],"senderAccountAlias":"sender-a"}'
+        self.stage()
+        targets.append("north")
+        self.refused_routes("pages")
+        targets.pop()
+        targets[0]["AccountAlias"] = "different-sender"
+        self.refused_routes("pages")
+
+    def test_history_feature_requires_normal_durable_page_without_extra_topic(self):
+        self.settings["Intelliman"]["Relay"] = {"HistoryRecovery": {"Enabled": True}}
+        self.refused_routes("pages")
+        self.settings["Intelliman"]["Relay"]["PublicationOutbox"] = {"Enabled": True}
+        self.refused_routes("reader")
+        self.run.reset_mock()
+        commands = self.stage("TEST", "pages")
+        self.assertIn("test/queues.yaml:/opt/components/queues.yaml:ro", next(c for c in commands if "-dapr " in c))
+        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"TrialPostId": "fixture"}}
+        self.refused_routes("pages-trial")
+
+    def test_durable_outbox_only_retains_existing_direct_component(self):
+        self.settings["Intelliman"]["Relay"] = {"PublicationOutbox": {"Enabled": True}}
+        commands = self.stage()
+        dapr = next(c for c in commands if "-dapr " in c)
+        self.assertIn("test/queues.yaml:/opt/components/queues.yaml:ro", dapr)
+        self.assertNotIn("queues-preprocess", dapr)
+
+    def test_durable_source_refuses_old_release_production_and_invalid_switches_before_create(self):
+        self.queue_route()
+        self.durable_source_label = "0"
+        with self.assertRaisesRegex(ValueError, "does not implement"):
+            edge.stage("TEST", "pages", IMAGE, self.binary)
+        self.assertFalse(any(c.args[0][2] == "pod" for c in self.run.call_args_list))
+        self.durable_source_label = "1"
+        self.run.reset_mock()
+        with self.assertRaises(edge.RouteCheckError):
+            edge.stage("PROD", "pages", IMAGE, self.binary)
+        self.assertFalse(any(c.args[0][2] == "pod" for c in self.run.call_args_list))
+        for bad in (False, "true"):
+            self.queue_route()
+            self.settings["Intelliman"]["Relay"]["PublicationOutbox"]["Enabled"] = bad
+            self.refused_routes(profile="pages")
+        self.queue_route()
+        self.settings["Intelliman"]["Relay"]["Enabled"] = False
+        self.refused_routes(profile="pages")
+
+    def test_preprocess_queue_checks_exact_profile_and_destination(self):
+        for change in (
+            lambda r: r["NextHop"].update(Queue="dispatchpostcommand"),
+            lambda r: r["Preprocess"].update(ProfileVersion=""),
+            lambda r: r["Preprocess"].update(Destinations=["unapproved"]),
+            lambda r: r["Preprocess"].update(Destinations=[{"AccountAlias":"other","GroupAlias":"north"}]),
+            lambda r: r.update(Destinations=["north"]),
+        ):
+            self.queue_route()
+            change(self.settings["Intelliman"]["Routes"]["FacebookPage"]["pages"])
+            self.refused_routes(profile="pages")
 
     def test_pages_only_has_no_reader_dependency(self):
         sidecar, server = self.stage()

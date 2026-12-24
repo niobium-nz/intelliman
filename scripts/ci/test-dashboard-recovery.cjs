@@ -42,7 +42,7 @@ function fixture(){
   const jobView=(jid,tid,stage='Dispatch',state='ActionRequired')=>({jobId:jid,stage,capturedAt:'2026-12-01',status:{state,completedTargets:0,totalTargets:1},targets:[{targetKey:tid,groupAlias:'group',state,operationCount:1,acceptedOperations:0}]});
   async function load(){
     await change('key','synthetic-test-key');
-    future(base+'catalog',undefined,'dashboard',[{environment:'TEST',sourceKey:'1-source',routeId:'route'},{environment:'PROD',sourceKey:'1-no',routeId:'no'}]);
+    future(base+'catalog',undefined,undefined,[{environment:'TEST',sourceKey:'1-source',routeId:'route'},{environment:'PROD',sourceKey:'1-no',routeId:'no'}]);
     await click('connect');
     assert.equal($('route').children.length,1);
     future(base+'status',{environment:'TEST',sourceKey:'1-source',routeId:'route',jobId:null,targetKey:null},'dashboard',
@@ -59,7 +59,7 @@ function fixture(){
 test('reads only, scopes action target, requires explicit gate confirmation, and preserves missing response',async()=>{
   const f=fixture();await f.load();
   assert.equal(f.requests.length,2);assert.ok(f.$('pause').disabled);
-  f.future(recovery+'admission',undefined,'dashboard',{paused:false,version:3});
+  f.future(recovery+'admission',undefined,undefined,{paused:false,version:3});
   await f.click('admission');assert.equal(f.$('pause').disabled,false);assert.ok(f.$('resume').disabled);
   f.confirms.push(false);await f.click('pause');assert.equal(f.requests.length,3);
   f.confirms.push(true);f.future(recovery+'admission/pause',{actionId:receipt,reason:'fixture recovery'},'pause',{},503);

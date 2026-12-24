@@ -25,6 +25,7 @@
     <ContainerLabel Include="nz.co.niobium.intelliman.page-trial" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.edge-identity-check" Value="1" />
+    <ContainerLabel Include="nz.co.niobium.intelliman.durable-source" Value="1" />
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />

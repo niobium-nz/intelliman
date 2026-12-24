@@ -175,17 +175,33 @@ def configuration_object(items):
     return folded
 
 
-def route_destinations(route, sender_account=None):
+def route_destinations(route, sender_account=None, *, preprocessing=False):
     if "nexthop" not in route:
+        if "preprocess" in route:
+            raise ValueError("A Destination route cannot select a rewrite profile.")
         targets = route["destinations"]
     else:
         hop = route["nexthop"]
-        if ("destinations" in route or not isinstance(hop, dict)
-                or set(hop) != {"kind", "destinations"} or hop["kind"] != "Destination"):
+        if "destinations" in route or not isinstance(hop, dict):
+            raise ValueError("Expected one implemented next hop.")
+        if hop.get("kind") == "Queue":
+            rewrite = route.get("preprocess")
+            if (not preprocessing or set(hop) != {"kind", "queue"}
+                    or hop["queue"] != "preprocesspostcommand" or not isinstance(rewrite, dict)
+                    or set(rewrite) != {"profileid", "profileversion", "destinations"}
+                    or not all(bindings.matches(r"[0-9A-Za-z_.-]{1,128}", rewrite[key])
+                               for key in ("profileid", "profileversion"))):
+                raise ValueError("The Queue route requires the enabled TEST preprocessing contract.")
+            targets = rewrite["destinations"]
+        elif set(hop) == {"kind", "destinations"} and hop["kind"] == "Destination" and "preprocess" not in route:
+            targets = hop["destinations"]
+        else:
             raise ValueError("Expected an implemented destination next hop.")
-        targets = hop["destinations"]
     if not isinstance(targets, list):
         raise ValueError("Expected destination list.")
+    scoped = [isinstance(target, dict) for target in targets]
+    if any(scoped) and ("nexthop" not in route or not all(scoped)):
+        raise ValueError("Use one consistent destination reference shape.")
     result = []
     for target in targets:
         if isinstance(target, dict):
@@ -195,6 +211,28 @@ def route_destinations(route, sender_account=None):
         else:
             result.append(target)
     return result
+
+
+def source_features(root, pod, pages, trial):
+    """Read the same canonical Relay switches consumed by the Server, not another alias list."""
+    relay = root.get("relay", {})
+    if not isinstance(relay, dict):
+        raise ValueError("Expected Relay configuration.")
+    features = {}
+    for name in ("publicationoutbox", "preprocesssource", "historyrecovery"):
+        section = relay.get(name, {})
+        if not isinstance(section, dict) or type(section.get("enabled", False)) is not bool:
+            raise ValueError("Source feature Enabled must be a JSON boolean.")
+        features[name] = section.get("enabled", False)
+    if any(features.values()) and pod != "intelliman-edge-test":
+        raise ValueError("The durable source candidate is TEST only; the PROD release remains Direct.")
+    if any(features.values()) and relay.get("enabled", True) is not True:
+        raise ValueError("Durable source features require Relay:Enabled.")
+    if features["preprocesssource"] and not features["publicationoutbox"]:
+        raise ValueError("Preprocessing requires the durable publication outbox.")
+    if features["historyrecovery"] and (not features["publicationoutbox"] or not pages or trial):
+        raise ValueError("Explicit history recovery requires a normal durable Page source.")
+    return features
 
 
 def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
@@ -212,6 +250,8 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         configured = root.get("routingrevision", root.get("configurationversion"))
         if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
             raise ValueError("Incorrect route version.")
+        features = source_features(root, pod, pages, trial)
+        preprocessing = features["preprocesssource"]
         allowed = set(aliases)
         page_credential = None
         if pages:
@@ -222,7 +262,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 routes = root["routes"]["facebookpage"]
                 if (not isinstance(post_id, str) or not bindings.matches("[A-Za-z0-9_.:-]{1,256}", post_id)
                         or not isinstance(routes, dict) or len(routes) != 1
-                        or len(route_destinations(next(iter(routes.values())), sender_account)) != 1):
+                        or len(route_destinations(next(iter(routes.values())), sender_account, preprocessing=preprocessing)) != 1):
                     raise ValueError("Expected one bounded Page trial route.")
             elif "trialpostid" in settings:
                 raise ValueError("The trial post ID requires the Page trial profile.")
@@ -233,7 +273,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
             if not isinstance(routes, dict) or not routes:
                 raise ValueError("Missing enabled routes.")
             for route in routes.values():
-                targets = route_destinations(route, sender_account)
+                targets = route_destinations(route, sender_account, preprocessing=preprocessing)
                 bindings.check_aliases(targets)
                 if not allowed.issuperset(targets):
                     raise ValueError("Unknown destination.")
@@ -245,10 +285,10 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 raise ValueError("Expected one WhatsApp test source and route.")
             alias, group = next(iter(sources.items()))
             route = next(iter(routes.values()))
-            if route["sourceid"] != alias or len(route_destinations(route, sender_account)) != 1:
+            if route["sourceid"] != alias or len(route_destinations(route, sender_account, preprocessing=preprocessing)) != 1:
                 raise ValueError("The TEST WhatsApp scope must match its only route.")
-            return settings_id, page_credential, checked_reader_trial(pod, group["groupid"])
-        return settings_id, page_credential, None
+            return settings_id, page_credential, checked_reader_trial(pod, group["groupid"]), features
+        return settings_id, page_credential, None, features
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, subprocess.SubprocessError):
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
@@ -338,7 +378,13 @@ def stage(environment, profile, image, daprd, *, offline=False):
     volume = pod + "-reader-auth"
     check_identities(pod)
     names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
-    settings_id, page_credential, reader_trial_id = checked_settings(pod, pages, reader, trial, reader_trial)
+    settings_id, page_credential, reader_trial_id, features = checked_settings(pod, pages, reader, trial, reader_trial)
+    if any(features.values()):
+        if podman("image", "inspect", "--format",
+                  '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}', image) != "1":
+            raise ValueError("The reviewed image does not implement the durable source features.")
+        if features["preprocesssource"]:
+            component = checked_queue_component(Path(__file__).resolve().parent / "test" / "queues-preprocess.yaml")
     if page_credential == PAGE_CREDENTIALS["LurkApiPublic"]:
         check_page_provider_image(image)
     if page_credential:

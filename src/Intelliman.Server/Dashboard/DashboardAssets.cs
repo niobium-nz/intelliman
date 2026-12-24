@@ -54,8 +54,8 @@ function clearChoices(){choices=[];target.replaceChildren();invalidateReplay();}
 function clear(){ $('summary').replaceChildren();$('jobs').replaceChildren();$('listing').textContent='';clearChoices(); }
 function state(v){return v==null?'Not applicable':v;}
 async function call(path,body,purpose='dashboard'){
-  const headers={Authorization:'Bearer '+$('key').value,'X-Intelliman-Operation':purpose};
-  if(body!==undefined)headers['Content-Type']='application/json';
+  const headers={Authorization:'Bearer '+$('key').value};
+  if(body!==undefined){headers['Content-Type']='application/json';headers['X-Intelliman-Operation']=purpose;}
   const r=await fetch(path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),
     cache:'no-store',credentials:'omit',redirect:'error',mode:'same-origin'});
   if(!r.ok)throw Error('Unavailable ('+r.status+')');return r.json();

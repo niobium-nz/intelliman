@@ -45,6 +45,15 @@ if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalI
     return;
 }
 
+// The private dashboard command attaches only to an existing TEST worker. Reject malformed commands
+// instead of falling through to normal host startup.
+if (args.Any(arg => arg.StartsWith(DashboardConsoleBridge.Command, StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = args.Length == 1 && args[0] == DashboardConsoleBridge.Command
+        ? await DashboardConsoleBridge.RunAsync(Console.In, Console.Out, CancellationToken.None) : 2;
+    return;
+}
+
 // A private role-local terminal bridge for the isolated TEST console.
 if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or OnboardingConsoleBridge.LegacyCommand)
 {

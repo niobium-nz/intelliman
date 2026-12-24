@@ -46,10 +46,11 @@ class OwnerConfigTests(unittest.TestCase):
                    "SecretData": json.dumps(config)}]
         with patch.dict(os.environ, {"ROUTING_REFERENCES": json.dumps(refs)}, clear=True), patch.object(
                 owner.edge, "podman", return_value=json.dumps(secret)) as podman:
-            setting_id, provider, trial = owner.edge.checked_settings("intelliman-edge-prod", True, True)
+            setting_id, provider, trial, features = owner.edge.checked_settings("intelliman-edge-prod", True, True)
             self.assertEqual(setting_id, "a"*25)
             self.assertEqual(provider, owner.edge.PAGE_CREDENTIALS["LurkApiPublic"])
             self.assertIsNone(trial)
+            self.assertFalse(any(features.values()))
             podman.assert_called_once_with("secret", "inspect", "--showsecret", "intelliman-edge-prod-settings")
 
     def test_wrong_scope_route_source_binding_and_trial_rejected(self):
