@@ -1,0 +1,116 @@
+# Retention inventory review (IM-126 / #32)
+
+The existing [lifecycle and capacity runbook](lifecycle-capacity.md) has the
+retention policy: keep unresolved work, immutable references and replay
+evidence, never blanket-expire the media container or active source checkpoints,
+and preserve independent session custody. This is the corresponding **offline,
+non-destructive** review step. It does not add a scheduled cleanup service, set
+a storage lifetime, or decide that any object may be deleted.
+
+## Collect once when retention review is actually needed
+
+Use one reviewed, bounded private snapshot of the exact environment, current
+and retained release/routing revisions, relevant tables, queue/DLQ and object
+versions; record its time, limits, evidence provenance and unresolved reads
+privately. First stop producers and verify existing standby against the
+runbook, including in-flight, scheduled and dead-letter work. A queue peek or
+aggregate counter alone cannot reveal every reference. Do not pull messages,
+contact providers, inspect sessions or assume a missing report is an empty
+store merely to prepare this review. Use already authorized data/custody
+exports; if unavailable or partial, mark the family unavailable. There is no
+new cloud inventory collector.
+
+Normalize the existing authoritative records into the following reference
+families. Keep the actual evidence and raw mapping inside the private
+environment, not the issue or a public repository.
+
+| Family | Required review of existing records |
+| --- | --- |
+| broker | Each configured Basic queue including preprocess, dispatch and legacy where applicable. Active, in-flight, scheduled, DLQ, and any retained unsettled work/command references. Unknown custody is unresolved. |
+| source | SourceObservations and FacebookPollProgress; keep all active source identity/checkpoint history independently of the object review. Include any referenced evidence from the source receipt. |
+| publication | PublicationIntents, immutable payload digest/length and decoded command's media references. Ready, Publishing (including expired claims) and ActionRequired are unresolved. Acknowledged means broker custody, not proof of target delivery; correlate manifest and every expected target, including a missing/partial materialization. |
+| preprocess | PreprocessInputs (including serialized IntentJson), original payload/command and media, RewriteResults keyed by job with immutable result digest/length. Follow both original and rewritten output; correlated downstream work incomplete means unresolved. |
+| target | TargetDeliveries manifest PlanJson/PlanSha256 and all target StateJson/SnapshotSha256, operation and provider receipt custody. Ready, Claimed, Uncertain, incomplete/missing manifests or rows and exhausted unresolved operations stay unresolved even if the queue is empty. Complete still retains its evidence and references. |
+| repair | DeadLetterRepairIntents, original immutable publication/target and receipt/repair references. Never discard the original because a repair preview or audit row exists. |
+| replay | OperatorReplayExecutions and original publication/target referenced by request; original payload and media, evidence digest and immutable receipt archive. Ready, Claimed, Uncertain, ActionRequired or missing custody are unresolved; Complete still retains original evidence. |
+| history | SourceHistoryCoverage/SourceHistoryWatermarks and retained history/evidence references, including unresolved gaps. Do not clear a watermark to reclaim capacity. |
+| notice | SessionRecoveryNotices plus RecoveryControl session evidence. Ready, Claimed, Uncertain and Exhausted remain unresolved until disposition; HandedOff is provider acceptance, not recipient read confirmation. No email body/address or provider key in the review input. |
+| evidence | Any retained review, rollback, recipient or operational evidence references, including group administration and invitations if used. Leave independent onboarding catalog and session mounts untouched; never inventory them as disposable media. |
+| objects | All candidate-scope immutable Blob object versions and retained evidence objects from the snapshot, including /direct/v1/ media and /publication/v1/ payloads (also used by RewriteResults). Include each materialized version separately, exact retained bytes, and outgoing media/evidence edges discovered by validated payload/record reading. Only true leaf objects have an empty edge list. |
+
+Follow references across jobs; a content-addressed image can be shared by
+many jobs. Match the actual object/version, never only the basename, a
+caption, or an approximate timestamp. If there are several versions and the
+reference does not prove a single version, retain all matching possible
+versions or report unknown. Conditional Table ETags and actual retained Blob
+version/identity evidence matter; use the existing validated payload/ledger
+contracts and checksum verifications instead of guessing from JSON. Do not
+mark a feature as disabled because its current switch is off if historic
+references or retained rows may still exist. When scope crosses an inventory
+boundary, record the dependency or mark coverage unavailable. Keep the
+original object, evidence, receipt and reference proof together.
+
+## Offline summary
+
+The normalized input is a private JSON file with these fields:
+
+- `stopped`: true only when verified against the runbook; false or null otherwise.
+- `coverage`: all eleven family names above, each `complete`, `unavailable`
+  (including incomplete, unknown, inconsistent or unauthorized), or
+  `not_enabled` for optional state only when its absence from this retained
+  scope is verified.
+- `roots`: each retained custody/evidence row or command represented by
+  `{"family":"publication","state":"retained","refs":[...]}`. Use
+  `unresolved` for pending, active, unknown, exhausted or otherwise
+  unresolved work. For any incomplete reference resolution use `refs:null`.
+  An empty reference list means verified no object references, not absent data.
+- `objects`: each exact immutable object version as
+  `{"ref":"<opaque 64 lowercase hex characters>","kind":"media","bytes":42,"refs":[]}`;
+  kinds are media, payload and evidence. Use a locally consistent opaque
+  token for each exact reference/version, e.g. a privately keyed digest of
+  its canonical identity, preserving the reversible mapping separately if
+  needed. Do not include raw source/group/account/recipient names, addresses,
+  URLs, credentials, message bodies, or raw blob names. Include distinct
+  versions separately; use the same token for the same exact object wherever
+  referenced. Outgoing references from payloads/evidence must also be listed,
+  or null if unknown.
+
+Run from the repository root:
+
+```sh
+python3 -B scripts/ci/check_retention_inventory.py < private-inventory.json
+```
+
+This produces aggregate object counts and bytes, reported known referenced
+objects, unresolved root count, held conditions, and an optional
+**review-only** count/bytes of objects unreferenced in the supplied snapshot.
+A stored parent protects its children even if that parent itself has no known
+root. Missing referenced objects, incomplete scope, unknown edges, unresolved
+work or unverified standby suppress unreferenced review; nothing is considered
+deletable. The tool refuses malformed input without echoing values and output
+never contains object identities. It reads at most 8 MiB; if the reviewed
+snapshot cannot fit, mark the review incomplete rather than partitioning
+without proof that cross-partition references are included. No SDK, network,
+storage enumeration, deletion, automatic expiry or provider action is present.
+
+The tool validates the *shape and consistency* of supplied observations, not
+their real-world truth, authorization, completeness, or time immutability.
+Retain the private snapshot and independent completeness/readback evidence.
+Before a separately selected cleanup, the existing runbook still requires
+review of the exact retention horizon, archived custody/recovery and fresh
+reference proof while stopped. No horizon, deletion eligibility or cost claim
+is inferred; after any separately approved deletion a new independent
+inventory is required. No routine review needs to be run just to create work.
+
+## Source-only evidence
+
+Baseline aa5bedf85c04eeb285576c5fc532a91aa7f93e93 (tree
+d60c1fb5331c7fed4c254db93e2335b70b074fb4). Existing operational receipt
+validation is unchanged. The new unittest uses fictional references only:
+shared media, retained publication/rewrite payload, active/uncertain/exhausted
+work, terminal replay/repair/notice evidence, unknown scope, missing references,
+optional state, stopped state, malformed input, and aggregate-only CLI output.
+No live data, Azure, provider calls, or changes to cleanup/retention settings
+were made. This establishes a documented and fixture-verified dry-run
+procedure, not a completed real retention cleanup nor final #32 release
+acceptance; #18 and selected candidate upgrade/lifecycle proof remain separate.
