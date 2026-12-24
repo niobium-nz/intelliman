@@ -7,6 +7,7 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
+    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.121</NiobiumWahaAdminPackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- This repository uses SHA-256 Git object IDs. The SDK-bundled provider
