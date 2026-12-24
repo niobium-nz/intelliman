@@ -9,6 +9,7 @@ public sealed record TargetRecoveryIndex(bool Eligible, DateTimeOffset NotBefore
     public static TargetRecoveryIndex From(TargetDeliveryState state)
     {
         TargetDeliveryLedger.ValidateState(state);
+        if(state.PendingAcceptedReceipt)return new(true,DateTimeOffset.UnixEpoch,Unbounded);
         bool remaining = state.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation;
         bool uncertain = state.State is TargetState.Claimed or TargetState.Uncertain;
         bool historyPending = state.LastHistory is null;
@@ -96,6 +97,38 @@ public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStor
                         throw new InvalidDataException("Target recovery publication is not acknowledged.");
                     _ = PublicationIntentTransitions.Decode(publication.Intent, payload);
                     jobs++;
+                    if(row.PendingAcceptedReceipt)
+                    {
+                        // This verified receipt is already durable. Finalize its
+                        // historical provider evidence independently of a live
+                        // sender, current session availability, or send admission.
+                        var selected=plan.Targets.Single(t=>t.TargetKey==key.TargetKey);
+                        TargetDeliveryLedger.RequireSameSnapshot(row,selected);
+                        var completedReceipt=TargetDeliveryLedger.CompletePendingAcceptedReceipt(row);
+                        try{_=await targets.TryReplaceAsync(row,completedReceipt,token);}
+                        catch(Exception)when(!token.IsCancellationRequested){/* exact readback */}
+                        var restored=await targets.ReadAsync(key.JobId,key.TargetKey,token);
+                        if(restored is null){unresolved++;continue;}
+                        TargetDeliveryLedger.ValidateState(restored);
+                        TargetDeliveryLedger.RequireSameSnapshot(restored,selected);
+                        if(restored.Index<=row.Index||!restored.Receipts.Take(row.Index).SequenceEqual(row.Receipts)
+                            ||restored.Receipts[row.Index]!=completedReceipt.Receipts[row.Index])
+                        {unresolved++;continue;}
+                        bool allComplete=true;
+                        foreach(var item in plan.Targets)
+                        {
+                            var state=item.TargetKey==key.TargetKey?restored:
+                                await targets.ReadAsync(key.JobId,item.TargetKey,token);
+                            if(state is null){allComplete=false;break;}
+                            TargetDeliveryLedger.ValidateState(state);
+                            TargetDeliveryLedger.RequireSameSnapshot(state,item);
+                            if(state.State!=TargetState.Complete){allComplete=false;break;}
+                        }
+                        if(allComplete)complete++;else unresolved++;
+                        // Remaining ordinary operations use a later bounded
+                        // scan/queue invocation and its normal live binding.
+                        continue;
+                    }
                     // Coordinator independently rereads authoritative publication, plan, binding and target claims;
                     // completed targets are skipped and unknown operations remain durable.
                     var result = await coordinator.RunAsync(command, token);

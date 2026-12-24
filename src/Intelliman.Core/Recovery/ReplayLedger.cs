@@ -47,8 +47,8 @@ public static class ReplayLedger
     public static bool Digest(string? value)=>value is { Length:64 }&&value.All(char.IsAsciiHexDigitLower);
     public static bool Tag(string? value)=>!string.IsNullOrWhiteSpace(value)&&value!="*"&&value.Length<=512&&value.Trim()==value;
     public static bool Eligible(TargetDeliveryState target,DateTimeOffset now)
-        => target.State==TargetState.Complete || target.State==TargetState.Uncertain
-            && target.Attempts>=DurableDispatchCoordinator.MaximumAttemptsPerOperation && now>=target.ReconcileUntil;
+        => !target.PendingAcceptedReceipt && (target.State==TargetState.Complete || target.State==TargetState.Uncertain
+            && target.Attempts>=DurableDispatchCoordinator.MaximumAttemptsPerOperation && now>=target.ReconcileUntil);
 
     public static void ValidateRequest(ReplayRequest r)
     {

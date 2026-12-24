@@ -431,17 +431,38 @@ public sealed class DurableDispatchCoordinatorTests
     }
 
     [TestMethod]
-    public async Task AcknowledgementWriteFailureWaitsForDeadlineAndPreSubmitFailureStopsAtCap()
+    public async Task ExactAcceptedReceiptAfterClaimWindowIsPreservedWithoutAnotherProviderCall()
+    {
+        var f=new Fixture();
+        f.Submit=r=>
+        {
+            f.Clock.Now=f.Clock.Now.AddMinutes(2);
+            return new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt);
+        };
+        var first=await f.Coordinator().RunAsync(f.Command,default);
+        Assert.IsFalse(first.AllProviderAccepted);
+        Assert.HasCount(2,f.Calls);
+        Assert.IsTrue(f.Rows.Values.All(x=>x.PendingAcceptedReceipt));
+        f.Clock.Now=f.Clock.Now.AddMinutes(12);
+        f.Submit=null;
+        Assert.IsTrue((await f.Coordinator().RunAsync(f.Command,default)).AllProviderAccepted);
+        Assert.HasCount(2,f.Calls);
+        Assert.AreEqual(0,f.HistoryCalls);
+    }
+
+    [TestMethod]
+    public async Task VerifiedAcceptanceWriteFailureFinalizesWithoutResubmissionAndPreSubmitFailureStopsAtCap()
     {
         var f = new Fixture { RefuseAckWrite = true };
         _ = await f.Coordinator().RunAsync(f.Command, default);
         Assert.HasCount(2, f.Calls);
-        Assert.IsTrue(f.Rows.Values.All(t => t.State == TargetState.Uncertain && t.PendingProviderIdentity == Receipt));
+        Assert.IsTrue(f.Rows.Values.All(t => t.State == TargetState.Uncertain && t.PendingProviderIdentity == Receipt && t.PendingAcceptedReceipt));
         f.RefuseAckWrite = false;
-        _ = await f.Coordinator().RunAsync(f.Command, default);
         f.Clock.Now = Start.AddMinutes(7);
         Assert.IsTrue((await f.Coordinator().RunAsync(f.Command, default)).AllProviderAccepted);
-        Assert.HasCount(4, f.Calls); // only after reconciliation deadline
+        Assert.HasCount(2, f.Calls); // direct known receipt is completed, not delivered again
+        Assert.AreEqual(0,f.HistoryCalls);
+        Assert.IsTrue(f.Rows.Values.All(t=>t.Receipts.Length==1&&!t.Receipts[0].FromHistory&&!t.PendingAcceptedReceipt));
 
         var blocked = new Fixture { Submit = _ => new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure) };
         for (int i = 0; i < DurableDispatchCoordinator.MaximumAttemptsPerOperation; i++)

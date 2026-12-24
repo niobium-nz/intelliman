@@ -141,6 +141,16 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             var now = clock.GetUtcNow();
             if (state.State == TargetState.Complete)
                 return Result(state, DurableDispatchOutcome.ProviderAccepted);
+            if (state.PendingAcceptedReceipt)
+            {
+                // Finalize only the durable direct evidence. This is an
+                // ordinary conditional storage transition, not a provider call
+                // or history probe, and remains recoverable after the deadline.
+                var completed=await ReplaceReadAsync(state,TargetDeliveryLedger.CompletePendingAcceptedReceipt(state),token);
+                if(completed==null)return Result(state,DurableDispatchOutcome.Uncertain);
+                if(completed.State==TargetState.Complete)return Result(completed,DurableDispatchOutcome.ProviderAccepted);
+                continue;
+            }
             if (state.State == TargetState.Claimed && now < state.ClaimExpiresAt)
                 return Result(state, DurableDispatchOutcome.InFlight);
             if (state.State is TargetState.Claimed or TargetState.Uncertain && now < state.ReconcileUntil)
@@ -220,13 +230,30 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             // canceled. Bounded independent cleanup never issues a second send.
             using var cleanup = new CancellationTokenSource(PersistenceBudget, clock);
             now = clock.GetUtcNow();
-            if (now >= admitted.ClaimExpiresAt)
-                return (admitted,DurableDispatchOutcome.Uncertain);
             bool hasVerifiedIdentity = response.VerifiedBindingSha256 == target.BindingSha256
                 && Digest(response.VerifiedProviderIdentitySha256);
             bool accepted = response.Outcome == DispatchSubmissionOutcome.ProviderAccepted && hasVerifiedIdentity;
             bool refused = response.Outcome == DispatchSubmissionOutcome.ProvenBeforeSubmitFailure
                 && response.VerifiedProviderIdentitySha256 == null;
+            if(now>=admitted.ClaimExpiresAt)
+            {
+                if(accepted)
+                {
+                    // The response is known; if the exact old claim still
+                    // owns the row, CAS can preserve its receipt without
+                    // reopening a send. A newer claim/state always wins.
+                    var late=await ReadAsync(target,cleanup.Token);
+                    if(ExactReceipt(late,admitted,response.VerifiedProviderIdentitySha256!))
+                        return (late,late.State==TargetState.Complete?DurableDispatchOutcome.ProviderAccepted:DurableDispatchOutcome.Retryable);
+                    if(Exact(late,admitted)&&late.StoreETag==admitted.StoreETag)
+                    {
+                        var evidence=TargetDeliveryLedger.PreserveAcceptedReceipt(late,late.Version,claimId,response.VerifiedProviderIdentitySha256!);
+                        var preserved=await ReplaceReadAsync(late,evidence,cleanup.Token);
+                        return (preserved??admitted,DurableDispatchOutcome.Uncertain);
+                    }
+                }
+                return (admitted,DurableDispatchOutcome.Uncertain);
+            }
             TargetDeliveryState next = accepted
                 ? TargetDeliveryLedger.Acknowledge(admitted, admitted.Version, claimId, now, response.VerifiedProviderIdentitySha256!)
                 : refused
@@ -247,14 +274,15 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             }
             if (recorded == null && accepted)
             {
-                // A known receipt whose acknowledgement could not be written is
-                // useful evidence only while the identical claim still owns the row.
+                // A known accepted receipt whose acknowledgement could not be
+                // written remains proof of provider acceptance, distinct from
+                // an ambiguous provider identity. Preserve only on exact CAS.
                 var current = await ReadAsync(target, cleanup.Token);
                 now = clock.GetUtcNow();
-                if (Exact(current, admitted) && current.StoreETag == admitted.StoreETag && now < admitted.ClaimExpiresAt)
+                if (Exact(current, admitted) && current.StoreETag == admitted.StoreETag)
                 {
-                    var uncertain = TargetDeliveryLedger.MarkUncertain(current, current.Version, claimId, now,
-                        response.VerifiedProviderIdentitySha256);
+                    var uncertain = TargetDeliveryLedger.PreserveAcceptedReceipt(current, current.Version, claimId,
+                        response.VerifiedProviderIdentitySha256!);
                     var preserved = await ReplaceReadAsync(current, uncertain, cleanup.Token);
                     return (preserved ?? admitted,DurableDispatchOutcome.Uncertain);
                 }

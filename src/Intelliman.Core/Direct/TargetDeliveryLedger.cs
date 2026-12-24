@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Intelliman.Contracts.Direct;
 
 namespace Intelliman.Core.Direct;
@@ -28,6 +29,10 @@ public sealed record TargetDeliveryState(FrozenTarget Target, long Version, Targ
     // Populated by a real adapter on read; not a provider message identifier.
     public string? StoreETag { get; init; }
     public TargetRepairClaim? LastRepairClaim { get; init; }
+    // Distinguish an authenticated direct acceptance from an identifier that
+    // merely accompanied an ambiguous result. Omitted for existing legacy rows.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PendingAcceptedReceipt { get; init; }
 }
 
 // Implement atomic create-if-absent and atomic replacement conditioned on the version AND
@@ -208,6 +213,9 @@ public static class TargetDeliveryLedger
         }
         if (state.PendingProviderIdentity != null)
             RequireDigest(state.PendingProviderIdentity);
+        if (state.PendingAcceptedReceipt && (state.State != TargetState.Uncertain
+            || state.PendingProviderIdentity == null || state.LastHistory != null))
+            throw new InvalidDataException("Verified acceptance must be preserved as exact pending receipt evidence.");
         bool noClaim = state.ClaimId == null && state.ClaimExpiresAt == null;
         bool deadline = state.ReconcileUntil is { Offset: var offset } && offset == TimeSpan.Zero;
         bool valid = state.State switch
@@ -277,6 +285,9 @@ public static class TargetDeliveryLedger
         {
             return (TargetAdmission.Complete, current);
         }
+        // A directly verified acceptance is not a new send opportunity,
+        // even once the ordinary uncertainty deadline or attempt cap passes.
+        if (current.PendingAcceptedReceipt) return (TargetAdmission.NeedsHistory,current);
         if (current.State == TargetState.Claimed && now < current.ClaimExpiresAt)
         {
             return (TargetAdmission.Busy, current);
@@ -346,9 +357,32 @@ public static class TargetDeliveryLedger
             ClaimExpiresAt = null, PendingProviderIdentity = verifiedProviderIdentitySha256 };
     }
 
+    // Only the actual owning transport's verified ProviderAccepted receipt
+    // may be preserved this way. The same exact claimed ETag must win CAS,
+    // including if its time window elapsed but no new owner changed the row.
+    // This does not extend ownership or permit another provider call.
+    public static TargetDeliveryState PreserveAcceptedReceipt(TargetDeliveryState current,long claimVersion,
+        string claimId,string providerIdentitySha256)
+    {
+        ValidateState(current);
+        RequireDigest(providerIdentitySha256);
+        if(current.State!=TargetState.Claimed || current.Version!=claimVersion || current.ClaimId!=claimId)
+            throw new InvalidOperationException("Acceptance evidence does not match the original claim.");
+        return current with {Version=checked(current.Version+1),State=TargetState.Uncertain,
+            ClaimId=null,ClaimExpiresAt=null,PendingProviderIdentity=providerIdentitySha256,
+            PendingAcceptedReceipt=true,LastHistory=null};
+    }
+
+    public static TargetDeliveryState CompletePendingAcceptedReceipt(TargetDeliveryState state)
+    {
+        ValidateState(state);
+        if(!state.PendingAcceptedReceipt)throw new InvalidOperationException("No durable direct acceptance to complete.");
+        return CompleteOperation(state,state.PendingProviderIdentity!,false);
+    }
+
     public static TargetHistoryRequest HistoryRequest(TargetDeliveryState current, DateTimeOffset now)
     {
-        if (current.State != TargetState.Uncertain || current.ReconcileUntil is not { } deadline || now >= deadline)
+        if (current.PendingAcceptedReceipt || current.State != TargetState.Uncertain || current.ReconcileUntil is not { } deadline || now >= deadline)
         {
             throw new InvalidOperationException("History window unavailable.");
         }
@@ -399,8 +433,9 @@ public static class TargetDeliveryLedger
         {
             DateTimeOffset beforeExpiry = previousExpiry - ClaimWindow;
             if (replacement.State == TargetState.Uncertain)
-                candidate = MarkUncertain(expected, expected.Version, expected.ClaimId!, beforeExpiry,
-                    replacement.PendingProviderIdentity);
+                candidate = replacement.PendingAcceptedReceipt
+                    ? PreserveAcceptedReceipt(expected,expected.Version,expected.ClaimId!,replacement.PendingProviderIdentity!)
+                    : MarkUncertain(expected, expected.Version, expected.ClaimId!, beforeExpiry,replacement.PendingProviderIdentity);
             else if (replacement.Index == expected.Index + 1)
                 candidate = Acknowledge(expected, expected.Version, expected.ClaimId!, beforeExpiry,
                     replacement.Receipts[^1].ProviderIdentitySha256);
@@ -411,8 +446,9 @@ public static class TargetDeliveryLedger
         {
             DateTimeOffset beforeDeadline = deadline - ReconciliationWindow;
             if (replacement.Index == expected.Index + 1)
-                candidate = Reconcile(expected, expected.Version, beforeDeadline,
-                    new(HistoryStrength.ExactVerifiedIdentity, 1, replacement.Receipts[^1].ProviderIdentitySha256));
+                candidate = expected.PendingAcceptedReceipt ? CompletePendingAcceptedReceipt(expected)
+                    : Reconcile(expected, expected.Version, beforeDeadline,
+                        new(HistoryStrength.ExactVerifiedIdentity, 1, replacement.Receipts[^1].ProviderIdentitySha256));
             else if (replacement.State == TargetState.Uncertain && replacement.LastHistory is { } strength)
                 candidate = Reconcile(expected, expected.Version, beforeDeadline,
                     new(strength, 0, null));
@@ -441,6 +477,7 @@ public static class TargetDeliveryLedger
                 current.LastRepairClaim is { } repair && repair.OperationIndex == current.Index
                     && repair.GrantedAttempt == current.Attempts ? repair.RepairId : null)),
             Attempts = 0, ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null,
-            PendingProviderIdentity = null, LastHistory = history ? HistoryStrength.ExactVerifiedIdentity : null };
+            PendingProviderIdentity = null, PendingAcceptedReceipt=false,
+            LastHistory = history ? HistoryStrength.ExactVerifiedIdentity : null };
     }
 }

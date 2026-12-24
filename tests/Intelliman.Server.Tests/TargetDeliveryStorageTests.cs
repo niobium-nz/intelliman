@@ -114,6 +114,36 @@ public sealed class TargetDeliveryStorageTests
     }
 
     [TestMethod]
+    public async Task ActualTablePreservesKnownDirectAcceptanceAcrossRestartAndCompletesWithoutClaim()
+    {
+        using Wire wire=new();
+        var store=Store(wire);
+        var plan=Plan(Command(1));
+        var target=plan.Targets.Single();
+        Assert.IsTrue(await store.TryCreatePlanAsync(plan,Token));
+        Assert.IsTrue(await store.TryCreateAsync(TargetDeliveryLedger.Initial(target),Token));
+        var ready=(await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        var claim=TargetDeliveryLedger.Admit(ready,Now,"exact-known").State;
+        Assert.IsTrue(await store.TryReplaceAsync(ready,claim,Token));
+        var owned=(await store.ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        var evidence=TargetDeliveryLedger.PreserveAcceptedReceipt(owned,owned.Version,owned.ClaimId!,new string('f',64));
+        wire.LoseReplace=true;
+        await Assert.ThrowsAsync<IOException>(()=>store.TryReplaceAsync(owned,evidence,Token));
+        var recovered=(await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        Assert.IsTrue(recovered.PendingAcceptedReceipt);
+        Assert.IsTrue(TargetRecoveryIndex.From(recovered).Due(Now.AddDays(1)));
+        Assert.AreEqual(TargetAdmission.NeedsHistory,TargetDeliveryLedger.Admit(recovered,Now.AddDays(1),"never-send").Admission);
+        var complete=TargetDeliveryLedger.CompletePendingAcceptedReceipt(recovered);
+        Assert.IsTrue(await Store(wire).TryReplaceAsync(recovered,complete,Token));
+        Assert.IsFalse(await store.TryReplaceAsync(owned,evidence,Token));
+        var final=(await Store(wire).ReadAsync(plan.JobId,target.TargetKey,Token))!;
+        Assert.AreEqual(TargetState.Complete,final.State);
+        Assert.IsFalse(final.PendingAcceptedReceipt);
+        Assert.AreEqual(new string('f',64),final.Receipts.Single().ProviderIdentitySha256);
+        Assert.IsFalse(final.Receipts.Single().FromHistory);
+    }
+
+    [TestMethod]
     public async Task LostResponsesRequirePointReadAndStaleWriterCannotOverride()
     {
         using Wire wire = new() { LoseCreate = true };

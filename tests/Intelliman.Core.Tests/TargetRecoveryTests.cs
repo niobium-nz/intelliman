@@ -143,6 +143,26 @@ public sealed class TargetRecoveryTests
     }
 
     [TestMethod]
+    public async Task PersistedDirectReceiptsFinalizeWithoutAnyWorkingSenderOrNewProviderCall()
+    {
+        var f=new Fixture{RefuseAckWrite=true};
+        _=await f.Coordinator().RunAsync(f.Command,default);
+        Assert.IsTrue(f.Rows.Values.All(x=>x.PendingAcceptedReceipt));
+        Assert.HasCount(2,f.Calls);
+        f.Intent=PublicationIntentTransitions.Acknowledge(f.Intent,Start);
+        f.Clock.Now=Start.AddMinutes(7);
+        f.RefuseAckWrite=false;
+        f.Verified=false; // existing provider route resolver is unavailable
+        var recovery=new TargetRecovery(new Scan(f),f,f,f,f.Coordinator(),f.Clock);
+        Assert.AreEqual(1,(await recovery.SweepAsync(1,2,default)).Unresolved);
+        var done=await recovery.SweepAsync(1,2,default);
+        Assert.AreEqual(1,done.Complete);
+        Assert.IsTrue(f.Rows.Values.All(x=>x.State==TargetState.Complete));
+        Assert.HasCount(2,f.Calls);
+        Assert.AreEqual(0,f.HistoryCalls);
+    }
+
+    [TestMethod]
     public async Task ExhaustedOrUnacknowledgedDoesNotSubmitAndOtherTargetIsNotLost()
     {
         var f = new Fixture();

@@ -105,6 +105,8 @@ public sealed partial class PagePollingTests
             Assert.AreEqual(1,typedSink.Messages[0].Original.Post.Media.Count);
             Assert.AreEqual(PublicationIntent.Ready,typed.Rows.Rows.Values.Single().Intent.State);
         }
+        // The fixed fixture clock must advance before the next Page checkpoint.
+        directStore.Clock.Now+=TimeSpan.FromSeconds(1);
         using(var provider=new SwitchFixture(false))
         {
             await using ScaffoldServerFactory factory=new("Staging",settings);

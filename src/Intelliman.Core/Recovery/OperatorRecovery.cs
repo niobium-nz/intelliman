@@ -145,7 +145,7 @@ public static class OperatorRecovery
     }
 
     public static bool TargetRequiresAction(TargetDeliveryState target, DateTimeOffset now)
-        => target.State != TargetState.Complete && target.Attempts >= DurableDispatchCoordinator.MaximumAttemptsPerOperation
+        => !target.PendingAcceptedReceipt && target.State != TargetState.Complete && target.Attempts >= DurableDispatchCoordinator.MaximumAttemptsPerOperation
             && (target.State == TargetState.Ready || target.State is TargetState.Uncertain or TargetState.Claimed && now >= target.ReconcileUntil);
 
     public static (RecoveryGate Gate, RecoveryActionAudit Audit) Apply(RecoveryScope scope, RecoveryActor actor,
@@ -190,7 +190,7 @@ public static class OperatorRecovery
             }
             else
             {
-                if (target.State is not (TargetState.Complete or TargetState.Uncertain)
+                if (target.PendingAcceptedReceipt || target.State is not (TargetState.Complete or TargetState.Uncertain)
                     || (target.State == TargetState.Uncertain && now < target.ReconcileUntil))
                     throw new InvalidOperationException("Replay is a deliberate new request, not an ordinary resume.");
                 replay = action.ActionId;

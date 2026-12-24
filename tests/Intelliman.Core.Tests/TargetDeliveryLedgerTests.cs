@@ -96,6 +96,34 @@ public sealed class TargetDeliveryLedgerTests
     }
 
     [TestMethod]
+    public void VerifiedDirectEvidenceSurvivesTheAttemptCapAndExpiredReconciliationWindow()
+    {
+        DispatchPostCommand command=Command();
+        var target=TargetDeliveryLedger.Freeze(command,command.Destinations[0],"sender",Binding);
+        var state=TargetDeliveryLedger.Initial(target);
+        for(int i=0;i<DurableDispatchCoordinator.MaximumAttemptsPerOperation-1;i++)
+        {
+            var claim=Claim(state,"old-"+i,Start);
+            state=TargetDeliveryLedger.RefuseBeforeSubmit(claim,claim.Version,claim.ClaimId!,Start);
+        }
+        var final=Claim(state,"accepted",Start);
+        var evidence=TargetDeliveryLedger.PreserveAcceptedReceipt(final,final.Version,"accepted",Receipt);
+        _=TargetDeliveryLedger.RequireTransition(final,evidence);
+        evidence=JsonSerializer.Deserialize<TargetDeliveryState>(JsonSerializer.Serialize(evidence))!;
+        Assert.IsTrue(evidence.PendingAcceptedReceipt);
+        Assert.IsTrue(TargetRecoveryIndex.From(evidence).Due(Start.AddDays(1)));
+        Assert.AreEqual(TargetAdmission.NeedsHistory,TargetDeliveryLedger.Admit(evidence,Start.AddDays(1),"must-not-send").Admission);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>TargetDeliveryLedger.HistoryRequest(evidence,Start));
+        var complete=TargetDeliveryLedger.CompletePendingAcceptedReceipt(evidence);
+        _=TargetDeliveryLedger.RequireTransition(evidence,complete);
+        Assert.AreEqual(TargetState.Complete,complete.State);
+        Assert.AreEqual(DurableDispatchCoordinator.MaximumAttemptsPerOperation,complete.Receipts.Single().Attempt);
+        Assert.IsFalse(complete.Receipts.Single().FromHistory);
+        Assert.IsFalse(complete.PendingAcceptedReceipt);
+        Assert.IsFalse(TargetRecoveryIndex.From(complete).Due(Start.AddDays(1)));
+    }
+
+    [TestMethod]
     public void ExpiredClaimAndLateAckCannotSuppressNewAttempt()
     {
         DispatchPostCommand message = Command();
