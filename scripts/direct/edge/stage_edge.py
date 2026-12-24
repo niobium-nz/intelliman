@@ -237,6 +237,10 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
                 bindings.check_aliases(targets)
                 if not allowed.issuperset(targets):
                     raise ValueError("Unknown destination.")
+        # An explicit historical recovery belongs to the selected normal
+        # TEST reader, not the separate challenge-limited live rehearsal.
+        if reader_trial and root.get("relay", {}).get("historyrecovery", {}).get("whatsappenabled", False):
+            raise ValueError("History recovery cannot run in the bounded reader rehearsal.")
         # A name can be rebound while other containers are being created.
         if reader_trial:
             sources = root["watchers"]["whatsapp"]["sources"]

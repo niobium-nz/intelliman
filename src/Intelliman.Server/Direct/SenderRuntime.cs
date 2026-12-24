@@ -58,7 +58,7 @@ internal static class SenderRuntime
             services.AddSingleton(new DispatchSubscription(root));
             if (durable)
             {
-                services.AddDurableDispatchRuntime(root, fingerprint!);
+                services.AddDurableDispatchRuntime(root, fingerprint!, key);
                 RecoveryAdmissionEndpoint.Register(services, root, op);
                 SessionNoticeRegistration.Register(builder,root,Intelliman.Core.Recovery.RecoveryRole.Sender,
                     root["WhatsApp:AccountAlias"] ?? "",

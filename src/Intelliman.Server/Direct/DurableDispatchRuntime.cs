@@ -174,7 +174,7 @@ internal static class DurableDispatchRegistration
 {
     internal static bool Enabled(IConfiguration root) => root.GetValue<bool>("Relay:DurableDispatch:Enabled");
 
-    internal static void AddDurableDispatchRuntime(this IServiceCollection services, IConfiguration root, string fingerprint)
+    internal static void AddDurableDispatchRuntime(this IServiceCollection services, IConfiguration root, string fingerprint, string? guardKey=null)
     {
         if (!root.GetValue<bool>("Relay:PublicationRecovery:Enabled")
             || !root.GetValue<bool>("Dispatch:Enabled") || !string.Equals(root["Environment"], "TEST", StringComparison.OrdinalIgnoreCase)
@@ -188,6 +188,18 @@ internal static class DurableDispatchRegistration
         services.AddTransient<ITargetDeliveryStore, TableTargetDeliveryStore>();
         services.AddTransient<ITargetRecoveryScan, TableTargetRecoveryScan>();
         services.AddTransient<IAcknowledgedPublicationScan, TableAcknowledgedPublicationScan>();
+        bool targetHistory=root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled");
+#if INTELLIMAN_WAHA_HISTORY
+        if(targetHistory)
+        {
+            var groups=root.GetSection("Destinations").GetChildren()
+                .ToDictionary(d=>d.Key,d=>d["GroupId"]??"",StringComparer.Ordinal);
+            GuardedWahaTargetHistoryClient.Register(services,guardKey??"",root["WhatsApp:AccountAlias"]??"",fingerprint,groups);
+        }
+        else
+#else
+        if(targetHistory)throw new InvalidOperationException("Target history requires the independently verified optional build.");
+#endif
         services.AddTransient<ITargetHistory, UnavailableWahaTargetHistory>();
         services.AddScoped(sp => new CatalogDispatchBindings(sp.GetRequiredService<EdgeRoutes>(),
             sp.GetRequiredService<SenderDestinations>(), fingerprint,

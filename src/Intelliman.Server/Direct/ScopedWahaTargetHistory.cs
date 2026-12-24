@@ -4,9 +4,9 @@ using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
 
-// Candidate only, not registered. The current sender supervisor disallows
-// this GET; a separately reviewed private exact-group/account proof must be
-// admitted before the provider capability can be connected.
+// Registered only for the explicit TEST target-history candidate. The role-local
+// caller owns the durable reservation and exact immutable binding. The private
+// guard verifies the selected live account and returns an identity-only proof.
 internal sealed class ScopedWahaTargetHistory(IWahaRetainedTargetHistory reader,ITargetDeliveryStore store,
     string accountAlias,string fingerprint,IReadOnlyDictionary<string,string> allowedGroups,TimeProvider clock) : ITargetHistory
 {
@@ -40,8 +40,10 @@ internal sealed class ScopedWahaTargetHistory(IWahaRetainedTargetHistory reader,
         var current=await store.ReadAsync(target.JobId,target.TargetKey,token);
         if(current==null||current.Version!=state.Version||current.StoreETag!=state.StoreETag
             ||current.State!=TargetState.Uncertain||current.PendingProviderIdentity!=identity
+            ||current.PendingAcceptedReceipt||current.LastHistory!=HistoryStrength.Inconclusive||current.Index!=request.OperationIndex
             ||clock.GetUtcNow()>=request.Deadline)
             return new(HistoryStrength.Inconclusive,result.InspectedEntries,null);
+        TargetDeliveryLedger.RequireSameSnapshot(current,target);
         return result.ExactIdentityFound&&result.InspectedEntries>0
             ? new(HistoryStrength.ExactVerifiedIdentity,result.InspectedEntries,identity)
             : new(HistoryStrength.Inconclusive,result.InspectedEntries,null);

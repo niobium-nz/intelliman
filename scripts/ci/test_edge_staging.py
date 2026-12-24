@@ -144,6 +144,11 @@ class EdgeStagingTests(unittest.TestCase):
         for value in ("DIRECT_", "north", "south", "west", "SourceId"):
             self.assertFalse(any(value in arg for arg in arguments))
 
+    def test_reader_history_cannot_bypass_challenge_limited_trial(self):
+        self.settings["Intelliman"]["Watchers"] = {"WhatsApp": {"Sources": {"inbox": {"GroupId": "12345@g.us"}}}}
+        self.settings["Intelliman"]["Relay"] = {"HistoryRecovery": {"WhatsAppEnabled": True}}
+        self.refused_routes("reader-trial")
+
     def test_test_reader_trial_uses_pinned_private_scope_and_leaves_all_workloads_stopped(self):
         import time
         trial_id = "c" * 25

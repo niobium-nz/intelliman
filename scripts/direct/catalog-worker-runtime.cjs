@@ -10,6 +10,7 @@ const {setTimeout: sleep} = require('node:timers/promises');
 const {configure, handler} = require('./guard.cjs');
 const {catalogClaim} = require('./catalog-claim.cjs');
 const {selectedVendor, withCatalogProof} = require('./catalog-worker.cjs');
+const {catalogTargetHistory} = require('./catalog-target-history.cjs');
 const {createGroupAdminCatalog, administrationHandler} = require('./group-admin-catalog.cjs');
 const senderWebVersion = require('../poc/sender-version.cjs');
 
@@ -119,7 +120,9 @@ function main() {
         adapter:createGroupAdminCatalog({vendor:(path,method,body,signal)=>rawVendor(path,method,body,signal,true),
             verifyOwned:async()=>{await verify();return ready();},slot,fingerprint,groups:JSON.parse(process.env.INTELLIMAN_ADMIN_GROUPS||'[]'),key:secret})})
         : mode === 'worker' ? withCatalogProof(guard, fingerprint) : guard;
-    createServer((req, res) => handle(req, res).catch(() => {
+    const historyEnabled=mode==='worker' && process.env.INTELLIMAN_TARGET_HISTORY_ENABLED==='true';
+    const history=mode==='worker' ? catalogTargetHistory({enabled:historyEnabled,secret,ready,verify,vendor:rawVendor,slot,fingerprint}) : null;
+    createServer((req, res) => (history ? history(req,res,handle) : handle(req,res)).catch(() => {
         if (!res.headersSent) res.writeHead(503, {'Cache-Control': 'no-store'});
         res.end();
     })).listen(3000, '127.0.0.1');

@@ -56,23 +56,65 @@ Existing live images/unsupported observations remain in their original path.
 Durable coverage uses existing conditional history attempt and watermark
 repository, not a new auth or message store.
 
-## Related #20 exact-identity candidate, separate and not enabled
+## Related #20 exact-identity candidate: private named-worker bridge (default off)
 
-The distinct `ScopedWahaTargetHistory` implements ITargetHistory but is not
-registered. The current `UnavailableWahaTargetHistory` stays unchanged for
-the pending runtime. Only an already-known provider receipt digest for one
-exact FrozenTarget/current account/group binding and durable reserved history
-claim can even call the shared proof. Validate current claim/index/ETag before
-the read and require unchanged row/version afterward. The shared query returns
-a numeric inspected count and matches exactly the prior NOWEB-v1 provider
-identity digest from an outbound raw key/time/direction; no body comparison,
-unknown receipt inference, other groups or auto-retry. Empty/no match is
-inconclusive, never proof of failed delivery. Pending accepted direct evidence
-is handled by the existing coordinator, not this history proof. The present
-private sender supervisor denies the required history and me GET paths.
-Do not bypass that boundary or widen normal sender operations. A separate
-reviewed supervisor capability with current account/allowed-group proof is
-necessary for actual #20 history; no such activation or change is in this draft.
+The distinct `ScopedWahaTargetHistory` implements ITargetHistory only when
+the isolated TEST durable Dispatcher opts in. Otherwise the existing
+`UnavailableWahaTargetHistory` remains unchanged. The existing coordinator
+owns the affirmative conditional-write reservation; a lost CAS response
+never authorizes a probe. The adapter reads the exact frozen target row,
+checks selected account and configured destination binding digest, exact
+operation index, known provider receipt digest and reserved Inconclusive
+history marker/ETag, then repeats exact snapshot and ETag checks after the
+proof. An unknown provider ID is not queried. This is a narrowly scoped
+attempt to reconcile exact accepted identity; absence is inconclusive,
+not proof of failure or permission to suppress a retry.
+
+Do not call the ordinary shared WAHA target-history transport on this
+sender supervisor: its ordinary version/status GET handler calls start().
+The new `catalog-target-history.cjs` intercepts exactly one private
+history proof endpoint only for the existing named worker, with the
+existing supervisor X-Api-Key, without starting the runtime or permitting
+generic GET /me /history or any new POST/membership path. It refuses if
+not already ready, checks existing exclusive auth mount and actual named
+Working account fingerprint both before and after the one pinned-version
+NOWEB list query, uses exact group, fixed half-open UTC second interval,
+offset 0, 1–50 rows, fromMe=true, merge=false, downloadMedia=false, and
+bounded request/response/time. The normal provider API uses inclusive
+integer seconds; the client rounds both boundaries upward and Node
+passes through minus one to the inclusive upper filter. It checks exact
+raw key + serialized ID, direction, time and expected digest, never body
+matching. Participant suffixes are verified and normalized as the actual
+shared implementation; only an independently matching known receipt
+digest and exactly one occurrence is a positive proof. It returns only
+bounded numeric inspected count and Boolean exact match, with dedicated
+history proof plus existing selected account fingerprint response headers.
+No provider bodies, raw IDs, group or participant data leave the guard.
+
+Trust boundary: only the authenticated same-app Dispatcher holds the
+guard key and owns durable Table custody and current projected routes.
+The existing send path already trusts this role-local key to submit exact
+physical targets; the new read-only proof discloses less than a normal
+send. There is no external endpoint accepting arbitrary history scope,
+and no independent Node Table credential or duplicate owner-maintained
+group allowlist is needed. Node independently verifies the selected
+physical account and mount and bounds the one exact query; C# owns the
+actual durable claim, route/current destination mapping and ETag checks.
+The former standalone `target-history-claim-fixture.cjs` remains an
+unregistered historical fixture, not the actual bridge or an authority.
+
+Source-only activation contract for a later reviewed isolated TEST
+deployment: use one owner-selected `targetHistoryEnabled` projection to
+set both `Intelliman__Relay__HistoryRecovery__TargetEnabled=true`
+(Server) and `INTELLIMAN_TARGET_HISTORY_ENABLED=true` (named supervisor
+worker). Default both absent/false, set neither in PROD or the ordinary
+operator/standby/administration modes. This draft modifies no deployed
+configuration/template; no new secrets, account, group, or grant.
+It requires a reviewed combined optional history build and matching
+supervisor bundle; old guards return no history proof and C# refuses.
+Normal queue worker startup/readiness remains as before; the proof
+operation itself makes no start/readiness request. Actual live TEST is not
+performed here and the guard will never establish full history coverage.
 
 ## Offline evidence
 
@@ -126,30 +168,45 @@ custody deduplicates live and retained event IDs. Output is an aggregate
 receipt, never source group/account/message/body. Exit 4 denotes persisted
 but unresolved coverage, 2 preflight rejection, 3 incomplete/unknown
 outcome, 0 reserved for actually verified full coverage. There is no such
-proof with this provider. The existing supervisor/guard's ordinary history
-GET restriction remains; this command needs a separately verified
-role-local read-only transport admission before an actual scan.
-Do not enable it in the deployed release.
+proof with this provider. The reader is not the sender guard: existing
+Edge staging owns one raw loopback WAHA in a shared pod network and an
+exclusive auth-volume flock. Its role-local existing reader API key is
+already used for status/media. The explicit private command selects the
+current configured group and fingerprint, and shared typed provider
+adapter verifies version and actual Working account before/after the
+bounded read. It calls only GET operations, not session lifecycle or
+arbitrary inputs. No extra reader guard/secret needed. Reject in the
+separate challenge-limited TEST reader-trial staging profile, which
+must not be bypassed by historical recovery. Do not enable in existing
+deployed release.
 
-The standalone Node `target-history-claim-fixture.cjs` adds only an
-independent source candidate for a single exact outbound query. It is not
-an HTTP endpoint or part of any released guard/worker. It requires a trusted
-current immutable durable claim reader and selected mount proof injected by
-its caller, rejects changed ETag or linked account, fixed inclusive seconds,
-single exact fromMe=true bounded offset-zero query with no media, denies
-other methods and destinations, and strips all body/attachment fields.
-Its identity projection currently omits participant-specific identity rows
-unless no participant exists; those cannot yield exact verification. This
-is not a substitute for the C# transport's identity/status handshake.
-The existing sender supervisor does not own the authoritative Target
-Delivery Table/claim nor have a trusted handoff for a currently reserved
-history claim. Do not wire this fixture to caller-supplied request/header JSON
-or expand the existing guard allowlist. Actual integration requires an
-independently verified private claim bridge, selected binding proof and the
-existing runtime account checks; remain disabled until then.
+The earlier unregistered claim fixture is retained for comparison; actual
+implementation and default-off trust boundary are documented above.
 
-Private combined server build: zero warnings/errors, six filtered real
-composition/storage/claim tests passed, including invocation through the
-private command's RunAsync with an held lock rejection and durable retained
-text outcome (exit 4); no live calls. Three standalone Node claim fixture
-tests passed. These are offline fictional fixtures.
+Latest source candidate, offline:
+- Combined private server Release build 0 warnings/errors, nine focused
+  real composition/storage/custody tests. New private sender proof client
+  sends one bounded GET, rejects wrong guard/account, unavailable supervisor
+  and malformed receipt, rechecks the immutable durable claim after proof.
+  Separate real typed reader transport fixture proves an unselected source
+  never reads, STOPPED does not start, changed saved account never reads a
+  group, and only exact Working account reads the configured group. A
+  fictional returned text enters durable outbox and no immediate queue send.
+- Node 21/21 across existing guard, named catalog worker, standalone prior
+  fixture and actual new private history proof endpoint. The proof fixture
+  covers disabled, idle, wrong credential/malformed path, wrong/duplicate
+  identity, changed live account, stopped state, lost mount and oversized
+  result. No live provider operation; supervisor bundle syntax checked.
+- 36 Edge staging tests pass, including rejection of history opt-in in
+  the challenge-limited reader trial before any pod creation.
+- Cross-language SHA-256 receipt vector (ASCII allowed JID/raw message ID)
+  is pinned in C# and Node fixtures to the existing NOWEB-v1 contract.
+
+Merge selectively: latest changed paths include the new guard module and
+its Node tests, exact typed C# client and sender registration (existing
+key passed into durable registration), ScopedWahaTargetHistory ETag
+checks, bundle manifest, reader/target tests, the Edge trial preflight
+check/test and this document. No unrelated current main changes or
+generated artifacts. Parent combined branch may independently have Page
+history CLI changes; preserve both Program handlers. Do not alter pending
+shared package PR #23 or publish any new package from this draft.
