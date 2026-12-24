@@ -126,8 +126,18 @@ inspect both hosts privately before another operation. The previous ordinary
 TEST session-stop workaround is not the catalog ownership mechanism.
 
 Create an independent private JSON file containing `guardKey` (64 lowercase
-hex) and `operatorKey` (random printable 32–128-character secret). Preserve and
-reuse the pair across later mode changes. Choose a routing revision, e.g. `r1`,
+hex) and `operatorKey` (random printable 32–128-character secret). You can
+create these once without printing or typing either secret:
+
+```sh
+python3 - /private/intelliman-prod/sender-keys.json <<'PYKEYS'
+import json, os, secrets, sys
+with os.fdopen(os.open(sys.argv[1], os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600), 'w') as output:
+    json.dump({'guardKey':secrets.token_hex(32),'operatorKey':secrets.token_hex(32)}, output)
+PYKEYS
+```
+
+Preserve and reuse the pair across later mode changes. Choose a routing revision, e.g. `r1`,
 and the *tested* Server digest. Produce a private ARM parameter file and an
 Edge-safe generated reference file from the exported selection:
 
@@ -177,8 +187,21 @@ creates only one dedicated storage account and one anonymous-read metadata
 container (no application data and no shared-key access). With the correct
 subscription and group, preview `provision=true` and check exactly those two
 creates. Do not expose the main storage account or reuse TEST's public issuer.
-Provision only after that preview. The public issuer root will be
-`https://<metadata-account>.blob.core.windows.net/intelliman-edge-prod/`.
+Provision only after that preview, if using this issuer option:
+
+```sh
+az deployment group what-if --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  --template-file src/Intelliman.AppHost/ProdIssuer.bicep --parameters provision=true --mode Incremental
+# Apply the exact reviewed two creates only.
+az deployment group create --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  --template-file src/Intelliman.AppHost/ProdIssuer.bicep --parameters provision=true --mode Incremental --output none
+META_ACCOUNT=$(az storage account list --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  --query "[?tags.purpose=='intelliman-prod-public-issuer-only'].name" -o tsv)
+# Confirm exactly one account name before proceeding.
+ISSUER_ROOT="https://$META_ACCOUNT.blob.core.windows.net/intelliman-edge-prod/"
+```
+
+Export that issuer URL to the selected Edge operator; it is public metadata, not a secret.
 
 On the chosen non-root Linux Edge operator's own private local filesystem,
 set `INTELLIMAN_EDGE_IDENTITY_ROOT` to an existing mode-0700 absolute directory.
@@ -197,7 +220,35 @@ root. No signing key, assertion or application data belongs in the exported
 public files. Never use an issuer key from TEST. Upload only the four checked
 files from the export tree (two role-specific discovery documents and two
 JWKS documents) to the dedicated metadata container, as the authorized
-operator with its container-scoped Blob Data Contributor grant. Then verify:
+operator with its container-scoped Blob Data Contributor grant. For example,
+use the owner-chosen principal's actual object ID and appropriate principal type
+in the scoped grant (skip if it already exists):
+
+```sh
+META_ID=$(az storage account show --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  -n "$META_ACCOUNT" --query id -o tsv)
+az role assignment create --subscription "$PROD_SUBSCRIPTION_ID" \
+  --assignee-object-id "$ISSUER_OPERATOR_OBJECT_ID" --assignee-principal-type "$ISSUER_OPERATOR_PRINCIPAL_TYPE" \
+  --role 'Storage Blob Data Contributor' --scope "$META_ID/blobServices/default/containers/intelliman-edge-prod" --output none
+```
+
+`ISSUER_OPERATOR_OBJECT_ID` identifies the uploader you selected, and
+`ISSUER_OPERATOR_PRINCIPAL_TYPE` is its actual Azure principal type (e.g. `User` or
+`ServicePrincipal`), not a client ID or a guessed identity. From the private export
+root, these are the four documents, not the signer directory:
+
+```sh
+PUBLIC_TREE=/private/intelliman-prod/public-issuer/intelliman-edge-prod
+for ROLE in storage publisher; do
+  for DOC in .well-known/openid-configuration openid/v1/jwks; do
+    az storage blob upload --subscription "$PROD_SUBSCRIPTION_ID" --auth-mode login \
+      --account-name "$META_ACCOUNT" --container-name intelliman-edge-prod \
+      --name "$ROLE/$DOC" --file "$PUBLIC_TREE/$ROLE/$DOC" --overwrite false --output none
+  done
+done
+```
+
+Use [the CLI's documented secret-free login upload](https://learn.microsoft.com/cli/azure/storage/blob#az-storage-blob-upload) rather than the account keys. Then verify:
 
 ```sh
 python3 -I -B scripts/direct/edge/check_issuer_host.py PROD "$ISSUER_ROOT"
@@ -207,9 +258,38 @@ The [PROD federation model](../../src/Intelliman.AppHost/EdgeFederationProd.bice
 and the previously checked AppHost PROD `--include-direct-access` export
 are separate opt-in administrative operations. Use the actual `bindings.json`
 pair from the PROD runtime root in the secure federation parameter and preview
-exactly two workload trust creates; use all six purpose-specific data-role
-switches only after reviewing those resource scopes. The project does not
-remove or narrow unrelated roles. Identity grants need an authorized Azure role
+exactly two workload trust creates. With the matching `bindings.json` created
+on the selected Edge (public issuer/subject metadata only), this is the
+parameter-file construction and exact provider preview:
+
+```sh
+jq -n --slurpfile bindings "$INTELLIMAN_EDGE_IDENTITY_ROOT/intelliman-edge-prod/bindings.json" \
+  '{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+    contentVersion:"1.0.0.0",parameters:{provision:{value:true},bindings:{value:$bindings[0]}}}' \
+  > /private/intelliman-prod/federation.parameters.json
+az deployment group what-if --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  --template-file src/Intelliman.AppHost/EdgeFederationProd.bicep \
+  --parameters @/private/intelliman-prod/federation.parameters.json --mode Incremental
+```
+
+After the exact preview, use the same `az deployment group create` options.
+For the data-role template, export the PROD version (rather than deploying
+`DirectAccess.bicep` with unresolved placeholders):
+
+```sh
+dotnet run --project src/Intelliman.AppHost --configuration Release -- \
+  --export-azure-model /private/intelliman-prod/access --environment PROD --prefix intelliman \
+  --location westus2 --include-direct-access
+az deployment group what-if --subscription "$PROD_SUBSCRIPTION_ID" -g rg-intelliman-prod \
+  --template-file /private/intelliman-prod/access/intelliman-direct-access.bicep --mode Incremental \
+  --parameters edgePublish=true dispatcherReceive=true dispatcherMedia=true \
+    edgeMedia=true edgeObservations=true edgeProgress=true
+```
+
+These are the six exact workload resource roles, not subscription-wide grants;
+if any assignment is already present, omit its switch from the actual create.
+Use the same reviewed options with `az deployment group create`. The project
+does not remove or narrow unrelated roles. Identity grants need an authorized Azure role
 administrator. No recipient/WhatsApp/provider action occurs during this setup.
 Do not use the historical Apple-only TEST sign-in helper for production.
 
