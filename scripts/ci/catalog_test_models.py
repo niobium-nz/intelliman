@@ -32,6 +32,9 @@ def operator(source):
     }
     for old,new in replacements.items(): source=replace_one(source,old,new)
     source=source.replace('__WhatsAppOnboarding__Prod__','__WhatsAppOnboarding__Test__')
+    # Only the private TEST projection enables the fixed phase classifier.
+    env="            { name: 'WAHA_PRINT_QR', value: 'False' }"
+    source=replace_one(source,env,env+"\n            { name: 'INTELLIMAN_CATALOG_PAUSE_TRACE', value: 'TEST-PAUSE' }")
     if '__WhatsAppOnboarding__Prod__' in source or 'intellimanstdprod' in source:
         raise ValueError('Unexpected cross-environment reference.')
     return source

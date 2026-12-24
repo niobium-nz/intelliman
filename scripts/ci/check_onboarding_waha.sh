@@ -55,9 +55,10 @@ start_catalog() {
         --mount "type=volume,source=$volume,target=/mnt/onboarding" \
         --mount "type=bind,source=$PWD/scripts/direct/catalog-claim.cjs,target=/tmp/catalog-claim.cjs,readonly" \
         --mount "type=bind,source=$PWD/scripts/direct/catalog-operator-runtime.cjs,target=/tmp/catalog-operator-runtime.cjs,readonly" \
+        --mount "type=bind,source=$PWD/scripts/direct/catalog-pause-observer.cjs,target=/tmp/catalog-pause-observer.cjs,readonly" \
         --mount "type=bind,source=$script,target=/tmp/intelliman-onboarding-fixture.cjs,readonly" \
         -e "WAHA_API_KEY=$key" -e WHATSAPP_DEFAULT_ENGINE=NOWEB -e WHATSAPP_API_PORT=3108 \
-        -e IM171_CATALOG_OWNER=1 -e WAHA_PRINT_QR=False -e WHATSAPP_SWAGGER_ENABLED=False -e WAHA_DASHBOARD_ENABLED=False \
+        -e IM171_CATALOG_OWNER=1 -e INTELLIMAN_CATALOG_PAUSE_TRACE=TEST-PAUSE -e WAHA_PRINT_QR=False -e WHATSAPP_SWAGGER_ENABLED=False -e WAHA_DASHBOARD_ENABLED=False \
         "$image" -c '
             fs=$(awk '"'"'$5 == "/mnt/onboarding" { for (i = 7; i < NF; i++) if ($i == "-") { print $(i+1); exit } }'"'"' /proc/self/mountinfo)
             test "$fs" != cifs
@@ -67,6 +68,9 @@ start_catalog() {
 }
 start_catalog
 docker exec "$container" node /tmp/intelliman-onboarding-fixture.cjs fresh
+docker logs "$container" 2>&1 | grep -F 'IM-CATALOG-PAUSE stage=manager-stop-enter elapsedMs=' >/dev/null
+docker logs "$container" 2>&1 | grep -F 'IM-CATALOG-PAUSE stage=manager-stop-return elapsedMs=' >/dev/null
+printf '%s\n' 'Pinned offline provider emitted both allowlisted manager stop phases; no raw vendor log.'
 docker stop --time 60 "$container" >/dev/null
 test "$(docker inspect "$container" --format '{{.State.ExitCode}}')" = 0
 docker rm "$container" >/dev/null

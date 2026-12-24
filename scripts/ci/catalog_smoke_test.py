@@ -210,12 +210,16 @@ def selected_binding(subscription,key,account,alias):
                 require(selected['accountAlias']==account and aliases==[alias],'Wrong saved TEST binding.')
                 # Export may have resumed the selected linked session. Pause it through
                 # the existing identity-checked endpoint before stopping the host.
+                pause_begin=time.monotonic()
                 for _ in range(24):
+                    request_begin=time.monotonic()
                     pause,media,body=call('POST','/pause',{})
+                    print(f'TEST catalog pause HTTP {pause}, requestMs={round((time.monotonic()-request_begin)*1000)} totalMs={round((time.monotonic()-pause_begin)*1000)}.',flush=True)
                     require(pause==200,f'Selected saved TEST pause HTTP {pause}; do not re-pair.')
                     value=decode(media,body)
                     require(isinstance(value,dict) and value.get('alias')==account and value.get('status') in ('Pausing','Stopped'),
                         'Selected saved TEST pause not confirmed.')
+                    print(f"TEST catalog pause state: {value['status']}.",flush=True)
                     if value['status']=='Stopped':
                         print('PASS - same selected saved TEST catalog account paused before host shutdown.',flush=True)
                         return selected

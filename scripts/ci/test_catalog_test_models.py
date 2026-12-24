@@ -15,6 +15,8 @@ class CatalogTestModels(unittest.TestCase):
         self.assertIn('ingress: null',model)
         self.assertIn('dapr: null',model)
         self.assertIn("loadTextContent('catalog-operator-bundle.cjs')",model)
+        self.assertEqual(model.count("name: 'INTELLIMAN_CATALOG_PAUSE_TRACE'"),1)
+        self.assertNotIn("INTELLIMAN_CATALOG_PAUSE_TRACE",(models.ROOT/'OnboardingHostProd.bicep').read_text())
 
     def test_same_selected_runtime_has_no_worker_mode_or_queue_in_test_projection(self):
         model=models.selected_sender((models.ROOT/'CatalogWorkerProd.bicep').read_text())
