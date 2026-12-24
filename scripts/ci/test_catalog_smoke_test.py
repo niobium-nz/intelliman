@@ -17,6 +17,13 @@ class CatalogSmokeTest(unittest.TestCase):
         for rows in ([{**row,'changeType':'Delete'}],[row,{'resourceId':SCOPE+smoke.ORIGINALS[0],'changeType':'Modify'}],[],[row,row]):
             with self.assertRaises(RuntimeError): smoke.check_plan({'status':'Succeeded','changes':rows},SCOPE,'Create')
 
+    def test_resource_id_only_exact_existing_deploy_matches_actual_azure_preview(self):
+        row={'resourceId':SCOPE+smoke.APP_PATH,'changeType':'Deploy'}
+        result={'status':'Succeeded','changes':[row,{'resourceId':SCOPE+smoke.ORIGINALS[0],'changeType':'Ignore'}]}
+        self.assertIsNone(smoke.check_plan(result,SCOPE,smoke.EXISTING_PREVIEW))
+        for rows in ([{**row,'changeType':'Delete'}], [row,{'resourceId':SCOPE+smoke.ORIGINALS[0],'changeType':'Deploy'}], [row,row]):
+            with self.assertRaises(RuntimeError): smoke.check_plan({'status':'Succeeded','changes':rows},SCOPE,smoke.EXISTING_PREVIEW)
+
     def test_private_export_only_selected_alias_and_no_other_operation(self):
         with patch.object(smoke.proxy,'Console') as constructor:
             connection=constructor.return_value

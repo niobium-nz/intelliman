@@ -29,6 +29,9 @@ APP='intelliman-catalog-smoke-test'
 APP_PATH='Microsoft.App/containerApps/'+APP
 ORIGINALS=('Microsoft.App/containerApps/intelliman-onboarding-test','Microsoft.App/containerApps/intelliman-sender-test')
 MOUNT='onboarding-sender-test'
+# Azure ResourceIdOnly reports Deploy for an existing exact resource even with changed properties.
+# https://learn.microsoft.com/en-us/azure/azure-resource-manager/templates/template-deploy-what-if#change-types
+EXISTING_PREVIEW=('Deploy','Modify','NoChange')
 
 
 def scope_for(subscription):
@@ -249,7 +252,7 @@ def run(root,subscription,account,alias):
     model=root/'CatalogSmokeOperatorTest.json'; next_model=root/'CatalogSmokeSenderTest.json'
     run_id=secrets.token_hex(6); attempted=False
     try:
-        plan(scope,subscription,model,values,('Modify','NoChange') if existing else 'Create')
+        plan(scope,subscription,model,values,EXISTING_PREVIEW if existing else 'Create')
         require(snapshot(scope)==before,'Original TEST apps changed.')
         attempted=True
         shared.submit(scope,'intelliman-test-catalog-'+run_id,model,values)
@@ -260,7 +263,7 @@ def run(root,subscription,account,alias):
         require(snapshot(scope)==before,'Original TEST apps changed.')
         keys={'guardKey':secrets.token_hex(32),'operatorKey':secrets.token_hex(32)}
         params=inputs.parameters(binding,'catalog-smoke-'+run_id,digest,'operator',keys,'TEST')['parameters']
-        plan(scope,subscription,next_model,params,'Modify')
+        plan(scope,subscription,next_model,params,EXISTING_PREVIEW)
         shared.submit(scope,'intelliman-test-selected-'+run_id,next_model,params)
         ready(scope,image,'sender')
         # Read-only selected-account status, not a new pairing or a message. Bounded polling of startup.
