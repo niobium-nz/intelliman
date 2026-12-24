@@ -48,9 +48,12 @@ public sealed record DurableDispatchResult(string JobId, ImmutableArray<DurableD
 // #20 manifest/target state. A queue retry invokes this coordinator, not the transport.
 public sealed class DurableDispatchCoordinator(IPublicationIntentStore publications, IPublicationPayloadStore payloads,
     ITargetDeliveryStore targets, IDispatchBindingResolver bindings, IDurableDispatchTransport transport,
-    ITargetHistory history, TimeProvider clock, IDispatchAdmissionGate? gate = null, IDeadLetterRepairIntentStore? repairIntents = null)
+    ITargetHistory history, TimeProvider clock, IDispatchAdmissionGate? gate = null, IDeadLetterRepairIntentStore? repairIntents = null,
+    TargetRetryPolicy? retryPolicy = null)
 {
-    public const int MaximumAttemptsPerOperation = 3;
+    // Compatibility name for existing callers/tests; actual limit is per target.
+    public const int MaximumAttemptsPerOperation = TargetRetryPolicy.DefaultAttemptLimit;
+    private readonly TargetRetryPolicy configuredRetryPolicy = retryPolicy ?? TargetRetryPolicy.Default;
     private static readonly TimeSpan OperationBudget = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan PersistenceBudget = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan HistoryBudget = TimeSpan.FromSeconds(10);
@@ -122,7 +125,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             if (state == null)
             {
                 if (!allowCreate) throw new InvalidOperationException("Repair requires existing target rows.");
-                try { _ = await targets.TryCreateAsync(TargetDeliveryLedger.Initial(target), token); }
+                try { _ = await targets.TryCreateAsync(TargetDeliveryLedger.Initial(target, configuredRetryPolicy), token); }
                 catch (Exception) when (!token.IsCancellationRequested) { /* read back */ }
             }
             _ = await ReadAsync(target, token);
@@ -175,15 +178,20 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             }
             // Durable attempt count and deadline make exhaustion deterministic
             // across restarts without a second authoritative state store.
-            if (state.Attempts >= MaximumAttemptsPerOperation)
+            if (TargetDeliveryLedger.IsExhausted(state))
                 return Result(state, DurableDispatchOutcome.ActionRequired);
+            if (state.RetryNotBefore is { } retryDue && now < retryDue)
+                return Result(state, DurableDispatchOutcome.Retryable);
 
             string claimId = Guid.NewGuid().ToString("N");
             var permit = gate == null ? null : await gate.TryGrantAsync(command,publication,plan,state,claimId,null,token);
             if (gate != null && !ValidPermit(permit,state,claimId,clock.GetUtcNow()))
                 return Result(state,DurableDispatchOutcome.Retryable);
-            var claim = TargetDeliveryLedger.Admit(state,clock.GetUtcNow(),claimId).State;
-            var admitted = await ReplaceReadAsync(state,claim,token);
+            var admission = TargetDeliveryLedger.Admit(state, clock.GetUtcNow(), claimId, configuredRetryPolicy);
+            if (admission.Admission != TargetAdmission.Claimed)
+                return Result(state, admission.Admission == TargetAdmission.Exhausted
+                    ? DurableDispatchOutcome.ActionRequired : DurableDispatchOutcome.Retryable);
+            var admitted = await ReplaceReadAsync(state,admission.State,token);
             if (admitted == null) return Result(state,DurableDispatchOutcome.InFlight);
             var (recorded,outcome) = await SubmitClaimAsync(command,target,admitted,permit,token);
             if (recorded.Index <= admitted.Index || recorded.State == TargetState.Complete)
@@ -293,7 +301,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
                 return (admitted,DurableDispatchOutcome.Uncertain);
             if (!accepted)
                 return (recorded,refused
-                    ? recorded.Attempts >= MaximumAttemptsPerOperation ? DurableDispatchOutcome.ActionRequired : DurableDispatchOutcome.Retryable
+                    ? TargetDeliveryLedger.IsExhausted(recorded) ? DurableDispatchOutcome.ActionRequired : DurableDispatchOutcome.Retryable
                     : DurableDispatchOutcome.Uncertain);
         return (recorded,recorded.State == TargetState.Complete ? DurableDispatchOutcome.ProviderAccepted : DurableDispatchOutcome.Retryable);
     }
@@ -321,7 +329,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
             || !Digest(grant.TargetKey) || !Digest(grant.PublicationPost) || string.IsNullOrWhiteSpace(grant.PublicationSource)
             || string.IsNullOrWhiteSpace(grant.PublicationETag) || grant.PublicationETag == "*"
             || string.IsNullOrWhiteSpace(grant.TargetETag) || grant.TargetETag == "*" || grant.OperationIndex is null or < 0
-            || grant.TargetVersion is null or < 0 || grant.GrantedAttempt is null or < 4
+            || grant.TargetVersion is null or < 0 || grant.GrantedAttempt is null or < 2
             || grant.RecordedAt.Offset != TimeSpan.Zero || grant.RecordedAt > clock.GetUtcNow())
             throw new InvalidOperationException("Exact durable repair grant unavailable.");
         var saved = await publications.ReadAsync(grant.PublicationSource,grant.PublicationPost!,token)
@@ -345,7 +353,7 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
         }
         if (publication.ETag != grant.PublicationETag || plan.PlanSha256 != grant.PlanSha256
             || current.StoreETag != grant.TargetETag || current.Version != grant.TargetVersion || current.Index != grant.OperationIndex
-            || current.State != TargetState.Ready || current.Attempts < MaximumAttemptsPerOperation
+            || current.State != TargetState.Ready || !TargetDeliveryLedger.IsExhausted(current)
             || grant.GrantedAttempt != checked(current.Attempts + 1))
             throw new InvalidOperationException("Repair ownership or operation changed.");
         List<TargetDeliveryState> rows = [];

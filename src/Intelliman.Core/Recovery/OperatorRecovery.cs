@@ -145,7 +145,7 @@ public static class OperatorRecovery
     }
 
     public static bool TargetRequiresAction(TargetDeliveryState target, DateTimeOffset now)
-        => !target.PendingAcceptedReceipt && target.State != TargetState.Complete && target.Attempts >= DurableDispatchCoordinator.MaximumAttemptsPerOperation
+        => !target.PendingAcceptedReceipt && target.State != TargetState.Complete && TargetDeliveryLedger.IsExhausted(target)
             && (target.State == TargetState.Ready || target.State is TargetState.Uncertain or TargetState.Claimed && now >= target.ReconcileUntil);
 
     public static (RecoveryGate Gate, RecoveryActionAudit Audit) Apply(RecoveryScope scope, RecoveryActor actor,

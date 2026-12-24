@@ -105,7 +105,9 @@ RecoveryPublisherComponent for the exact intelliman-sender-test /
 intelliman-sender-test-bus recovery pair. Cross-pair combinations are rejected.
 RoutingRevision, AccountAlias, CatalogAccountFingerprint, Routes and
 Destinations from the existing private owning route projection. The current
-attempt cap is exactly 3. The profile rejects cross-environment or cohosted
+attempt cap is authoritative from each target row (legacy/default 3); the old
+inspection-only MaximumAttempts configuration is not authority. The profile
+rejects cross-environment or cohosted
 worker settings. It constructs the candidate ServiceBus inspector with
 managed identity only, Table through existing Niobium repositories (query
 publication/manifest/target and add only to the repair-intent table), and
@@ -173,7 +175,7 @@ version, operation index and granted attempt. No raw job, group or new
 business ID can be supplied to the endpoint.
 
 A repair is only eligible when the selected existing operation is Ready and
-has exhausted the ordinary cap of three. The actual #24 gate grants the same
+has exhausted its frozen ordinary attempt cap (default three). The actual #24 gate grants the same
 bounded claim permit as ordinary work, checked before and after target CAS
 and at the transport submission deadline. The conditional claim atomically
 records repair ID, grant fingerprint, operation and granted attempt in the

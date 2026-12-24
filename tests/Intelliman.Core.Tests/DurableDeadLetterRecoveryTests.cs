@@ -134,7 +134,8 @@ public sealed class DurableDeadLetterRecoveryTests
     {
         var f = new Fixture();
         var request = await Request(f);
-        var claim = TargetDeliveryLedger.Admit(f.Target,Now,"fixture-claim").State;
+        var claim = TargetDeliveryLedger.AdmitRepair(f.Target,Now,"fixture-claim",
+            new(Guid.NewGuid(),new string('a',64),f.Target.Index,f.Target.Attempts+1,f.Target.Version));
         f.Target = claim with { StoreETag = "claim" };
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => f.Inspector().PreviewRepairAsync(request,default));
         var uncertain = TargetDeliveryLedger.MarkUncertain(claim,claim.Version,"fixture-claim",Now);

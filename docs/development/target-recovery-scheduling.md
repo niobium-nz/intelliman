@@ -11,7 +11,9 @@ The Table record adds recovery eligibility, earliest candidate time and expiry
 as a query-only projection of each validated state. Every conditional create
 and replacement writes the metadata beside the serialized authoritative state;
 point read rejects partial or inconsistent metadata. Complete and exhausted
-Ready rows are ineligible. Claimed work is considered only after claim expiry;
+Ready rows are ineligible; unfinished Ready rows are considered only at/after
+their persisted retry due time (legacy rows without due remain directly eligible).
+Claimed work is considered only after claim expiry;
 uncertain work within its reconciliation window can be inspected, including
 at the attempt cap. Exhausted uncertain work ceases to be eligible at its
 reconciliation deadline. The SDK query filters actual typed Table properties,

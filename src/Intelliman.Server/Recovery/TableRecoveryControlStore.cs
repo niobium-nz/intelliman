@@ -207,13 +207,14 @@ internal sealed class TableDispatchAdmissionGate(TableRecoveryControlStore store
         var current = await store.ReadGateAsync(scope, token);
         if (current is null || current.Paused) return null;
         DateTimeOffset now = clock.GetUtcNow();
-        if (TargetDeliveryLedger.Admit(target, now, claimId).Admission != TargetAdmission.Claimed)
+        // The exact ordinary admission respects the frozen cap and persisted
+        // due time. Explicit repair has a distinct exhausted-Ready path; the
+        // coordinator owns exact durable repair approval, not this pause gate.
+        if (repairId is null && TargetDeliveryLedger.Admit(target, now, claimId).Admission != TargetAdmission.Claimed)
             return null;
-        // The normal coordinator owns attempt caps and explicit repair authority.
-        // This gate never authorizes a repair merely because a repair ID is present.
-        if (repairId is null && target.Attempts >= DurableDispatchCoordinator.MaximumAttemptsPerOperation)
+        if (repairId == Guid.Empty || repairId is not null &&
+            (target.State != TargetState.Ready || !TargetDeliveryLedger.IsExhausted(target)))
             return null;
-        if (repairId == Guid.Empty) return null;
         var permit = new DispatchAdmissionPermit(command.JobId, target.Target.TargetKey,
             target.Version, target.StoreETag, claimId, now.AddSeconds(20));
         var next = current with { Version = checked(current.Version + 1) };

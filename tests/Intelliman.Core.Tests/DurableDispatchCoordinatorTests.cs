@@ -61,8 +61,8 @@ public sealed class DurableDispatchCoordinatorTests
             Intent = PublicationIntentTransitions.Claim(PublicationIntentTransitions.Create(Command, Payload, Start), Start, TimeSpan.FromMinutes(1))!;
         }
 
-        public DurableDispatchCoordinator Coordinator(bool withGate = false) => new(this, this, this, this, this, this, Clock,
-            withGate ? this : null,withGate ? this : null);
+        public DurableDispatchCoordinator Coordinator(bool withGate = false, TargetRetryPolicy? policy = null) => new(this, this, this, this, this, this, Clock,
+            withGate ? this : null,withGate ? this : null, policy);
         public async Task<DispatchAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,
             FrozenDispatchPlan plan,TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)
         {
@@ -169,7 +169,11 @@ public sealed class DurableDispatchCoordinatorTests
         f.Submit = r => r.Target.GroupAlias == "one" && r.OperationIndex == 1
             ? new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure)
             : new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt);
-        for (int i=0;i<3;i++) _=await f.Coordinator().RunAsync(f.Command,default);
+        for (int i=0;i<3;i++)
+        {
+            _=await f.Coordinator().RunAsync(f.Command,default);
+            if (f.Rows.Values.Single(r=>r.Target.GroupAlias=="one").RetryNotBefore is { } due) f.Clock.Now=due;
+        }
         Assert.AreEqual(3,f.Rows.Values.Single(r=>r.Target.GroupAlias=="one").Attempts);
         Assert.HasCount(6,f.Calls);
         return f;
@@ -210,7 +214,7 @@ public sealed class DurableDispatchCoordinatorTests
         Assert.IsTrue(result.GrantConsumed);
         Assert.HasCount(7,f.Calls);
         Assert.AreEqual(DurableDispatchOutcome.Uncertain,(await f.Execute(grant)).Outcome);
-        f.Clock.Now=Start.AddMinutes(7);
+        f.Clock.Now=f.Rows.Values.Single(r=>r.Target.GroupAlias=="one").ReconcileUntil!.Value;
         Assert.AreEqual(DurableDispatchOutcome.Uncertain,(await f.Execute(grant)).Outcome);
         Assert.AreEqual(DurableDispatchOutcome.ActionRequired,(await f.Coordinator().RunAsync(f.Command,default)).Targets[0].Outcome);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.AdmitRepairAsync());
@@ -310,8 +314,77 @@ public sealed class DurableDispatchCoordinatorTests
         Assert.AreEqual(1, first.Targets[0].AcceptedOperations);
         Assert.AreEqual(DurableDispatchOutcome.ProviderAccepted, first.Targets[1].Outcome);
         f.Submit = null;
+        f.Clock.Now = Start.AddSeconds(29);
+        Assert.IsFalse((await f.Coordinator().RunAsync(f.Command, default)).AllProviderAccepted);
+        Assert.HasCount(4,f.Calls);
+        f.Clock.Now = Start.AddSeconds(30);
         Assert.IsTrue((await f.Coordinator().RunAsync(f.Command, default)).AllProviderAccepted);
         CollectionAssert.AreEqual(new[] { ("one",0),("one",1),("two",0),("two",1),("one",1) }, f.Calls);
+    }
+
+    [TestMethod]
+    public async Task FrozenConfiguredPolicyDefersConcurrentRedeliveriesAndPreservesAlbumAcrossChangedPolicyAndRepair()
+    {
+        var f = new Fixture(album: true);
+        var policy = new TargetRetryPolicy(2,7,14);
+        f.Submit = r => r.Target.GroupAlias == "one" && r.OperationIndex == 1
+            ? new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure)
+            : new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt);
+        var first = await f.Coordinator(true,policy).RunAsync(f.Command,default);
+        var row = f.Rows.Values.Single(r=>r.Target.GroupAlias=="one");
+        Assert.AreEqual(DurableDispatchOutcome.Retryable,first.Targets[0].Outcome);
+        Assert.AreEqual(Start.AddSeconds(7),row.RetryNotBefore);
+        Assert.AreEqual(policy,row.RetryPolicy);
+        Assert.AreEqual(1,row.Index);
+        Assert.HasCount(4,f.Calls);
+        int gateCalls=f.GateCalls;
+        f.Clock.Now=Start.AddSeconds(6);
+        var changed=new TargetRetryPolicy(5,1,2);
+        var retries=await Task.WhenAll(f.Coordinator(true,changed).RunAsync(f.Command,default),
+            f.Coordinator(true,changed).RunAsync(f.Command,default));
+        Assert.IsTrue(retries.All(r=>r.Targets[0].Outcome==DurableDispatchOutcome.Retryable));
+        Assert.HasCount(4,f.Calls);
+        Assert.AreEqual(gateCalls,f.GateCalls); // not even a new pause-gate permit before due
+        Assert.AreEqual(row,f.Rows[row.Target.TargetKey]);
+        f.Clock.Now=Start.AddSeconds(7);
+        var exhausted=(await f.Coordinator(true,changed).RunAsync(f.Command,default)).Targets[0];
+        Assert.AreEqual(DurableDispatchOutcome.ActionRequired,exhausted.Outcome);
+        var saved=f.Rows[row.Target.TargetKey];
+        Assert.AreEqual(policy,saved.RetryPolicy);
+        Assert.AreEqual(2,saved.Attempts);
+        Assert.IsNull(saved.RetryNotBefore);
+        Assert.AreEqual(row.Receipts.Single(),saved.Receipts.Single());
+        Assert.IsFalse(TargetRecoveryIndex.From(saved).Due(f.Clock.Now));
+        Assert.IsTrue(OperatorRecovery.TargetRequiresAction(saved,f.Clock.Now));
+        Assert.HasCount(5,f.Calls);
+        var grant=await f.AdmitRepairAsync();
+        Assert.AreEqual(3,grant.GrantedAttempt);
+        f.Submit=null;
+        Assert.IsTrue((await f.Execute(grant)).OperationAccepted);
+        Assert.IsTrue((await f.Execute(grant)).OperationAccepted);
+        Assert.HasCount(6,f.Calls);
+        var completed=f.Rows[row.Target.TargetKey];
+        Assert.AreEqual(3,completed.Receipts[1].Attempt);
+        Assert.AreEqual(row.Receipts[0],completed.Receipts[0]);
+        Assert.AreEqual(policy,completed.RetryPolicy);
+    }
+
+    [TestMethod]
+    public async Task OneAttemptPolicyAllowsExactlyOneExplicitRepairAtAttemptTwo()
+    {
+        var f=new Fixture();
+        f.Submit=r=>r.Target.GroupAlias=="one"
+            ? new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure)
+            : new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt);
+        var result=await f.Coordinator(true,new TargetRetryPolicy(1,2,3)).RunAsync(f.Command,default);
+        Assert.AreEqual(DurableDispatchOutcome.ActionRequired,result.Targets[0].Outcome);
+        var grant=await f.AdmitRepairAsync();
+        Assert.AreEqual(2,grant.GrantedAttempt);
+        f.Submit=null;
+        Assert.IsTrue((await f.Execute(grant)).OperationAccepted);
+        Assert.IsTrue((await f.Execute(grant)).OperationAccepted);
+        Assert.HasCount(3,f.Calls);
+        Assert.AreEqual(2,f.Rows.Values.Single(r=>r.Target.GroupAlias=="one").Receipts.Single().Attempt);
     }
 
     [TestMethod]
@@ -466,7 +539,11 @@ public sealed class DurableDispatchCoordinatorTests
 
         var blocked = new Fixture { Submit = _ => new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure) };
         for (int i = 0; i < DurableDispatchCoordinator.MaximumAttemptsPerOperation; i++)
+        {
             _ = await blocked.Coordinator().RunAsync(blocked.Command, default);
+            var next = blocked.Rows.Values.First().RetryNotBefore;
+            if (next.HasValue) blocked.Clock.Now=next.Value;
+        }
         Assert.IsTrue((await blocked.Coordinator().RunAsync(blocked.Command, default)).Targets.All(t => t.Outcome == DurableDispatchOutcome.ActionRequired));
         Assert.HasCount(6, blocked.Calls);
     }

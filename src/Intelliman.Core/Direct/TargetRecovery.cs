@@ -10,7 +10,7 @@ public sealed record TargetRecoveryIndex(bool Eligible, DateTimeOffset NotBefore
     {
         TargetDeliveryLedger.ValidateState(state);
         if(state.PendingAcceptedReceipt)return new(true,DateTimeOffset.UnixEpoch,Unbounded);
-        bool remaining = state.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation;
+        bool remaining = !TargetDeliveryLedger.IsExhausted(state);
         bool uncertain = state.State is TargetState.Claimed or TargetState.Uncertain;
         bool historyPending = state.LastHistory is null;
         // A completed bounded history read is not useful to repeat while the
@@ -19,6 +19,7 @@ public sealed record TargetRecoveryIndex(bool Eligible, DateTimeOffset NotBefore
         return new(state.State != TargetState.Complete && (remaining || uncertain && historyPending),
             state.State == TargetState.Claimed ? state.ClaimExpiresAt!.Value
                 : state.State == TargetState.Uncertain && !historyPending ? state.ReconcileUntil!.Value
+                : state.State == TargetState.Ready && state.RetryNotBefore is { } retryDue ? retryDue
                 : DateTimeOffset.UnixEpoch,
             !remaining && uncertain ? state.ReconcileUntil!.Value : Unbounded);
     }

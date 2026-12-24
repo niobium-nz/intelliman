@@ -41,7 +41,7 @@ public sealed class TableDeadLetterRepairIntentStore(IRepository<DeadLetterRepai
         if (executable && (!Digest(row.TargetKey!) || !Digest(row.PlanSha256!) || !Digest(row.PublicationPost!)
             || string.IsNullOrWhiteSpace(row.PublicationSource) || string.IsNullOrWhiteSpace(row.PublicationETag) || row.PublicationETag == "*"
             || string.IsNullOrWhiteSpace(row.TargetETag) || row.TargetETag == "*" || row.OperationIndex is null or < 0
-            || row.TargetVersion is null or < 0 || row.GrantedAttempt is null or < 4))
+            || row.TargetVersion is null or < 0 || row.GrantedAttempt is null or < 2))
             throw new InvalidDataException("Executable repair grant is incomplete.");
         if (!Digest(row.ScopeKey) || !Digest(row.OwnershipKey) || !Guid.TryParseExact(row.RepairId, "N", out var id) || id == Guid.Empty
             || !Digest(row.Fingerprint) || !Digest(row.JobId) || !Digest(row.OwnershipSha256)

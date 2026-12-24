@@ -44,6 +44,53 @@ public sealed class TargetDeliveryLedgerTests
     }
 
     [TestMethod]
+    public void LegacyStateRetainsHistoricCapAndAdoptsDefaultAfterAttemptedProgress()
+    {
+        var cmd=Command();
+        var target=TargetDeliveryLedger.Freeze(cmd,cmd.Destinations[0],"sender",Binding);
+        var old=Claim(TargetDeliveryLedger.Initial(target),"legacy",Start);
+        old=TargetDeliveryLedger.RefuseBeforeSubmit(old,old.Version,"legacy",Start);
+        Assert.IsNull(old.RetryPolicy);
+        Assert.IsNull(old.RetryNotBefore);
+        Assert.AreEqual(3,old.AttemptLimit);
+        Assert.IsTrue(TargetRecoveryIndex.From(old).Due(Start));
+        var restored=JsonSerializer.Deserialize<TargetDeliveryState>(JsonSerializer.Serialize(old))!;
+        var configured=new TargetRetryPolicy(9,1,2);
+        var claim=TargetDeliveryLedger.Admit(restored,Start,"new",configured).State;
+        Assert.AreEqual(TargetRetryPolicy.Default,claim.RetryPolicy);
+        _=TargetDeliveryLedger.RequireTransition(restored,claim);
+        var refused=TargetDeliveryLedger.RefuseBeforeSubmit(claim,claim.Version,"new",Start.AddSeconds(4));
+        Assert.AreEqual(Start.AddSeconds(64),refused.RetryNotBefore);
+        _=TargetDeliveryLedger.RequireTransition(claim,refused);
+        Assert.AreEqual(TargetAdmission.RetryDeferred,TargetDeliveryLedger.Admit(refused,Start.AddSeconds(63),"too-soon",configured).Admission);
+        Assert.AreEqual(TargetAdmission.Claimed,TargetDeliveryLedger.Admit(refused,Start.AddSeconds(64),"due",configured).Admission);
+        Assert.AreEqual(configured,TargetDeliveryLedger.Admit(TargetDeliveryLedger.Initial(target),Start,"first",configured).State.RetryPolicy);
+    }
+
+    [TestMethod]
+    public void PersistedDueIsBoundedToOwnedRefusalTimeAndPolicyCannotChangeOnClaim()
+    {
+        var cmd=Command();
+        var target=TargetDeliveryLedger.Freeze(cmd,cmd.Destinations[0],"sender",Binding);
+        var policy=new TargetRetryPolicy(2,5,10);
+        var initial=TargetDeliveryLedger.Initial(target,policy);
+        var claim=Claim(initial,"one",Start);
+        var refused=TargetDeliveryLedger.RefuseBeforeSubmit(claim,claim.Version,"one",Start.AddSeconds(2));
+        Assert.AreEqual(Start.AddSeconds(7),refused.RetryNotBefore);
+        _=TargetDeliveryLedger.RequireTransition(claim,refused);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>TargetDeliveryLedger.RequireTransition(claim,refused with { RetryNotBefore=Start.AddSeconds(4) }));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>TargetDeliveryLedger.RequireTransition(claim,refused with { RetryNotBefore=Start.AddMinutes(2) }));
+        Assert.ThrowsExactly<InvalidDataException>(()=>TargetDeliveryLedger.RequireTransition(claim,refused with { RetryNotBefore=null }));
+        var next=Claim(refused,"two",Start.AddSeconds(7));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>TargetDeliveryLedger.RequireTransition(refused,next with { RetryPolicy=new(9,1,2) }));
+        Assert.AreEqual(TimeSpan.FromSeconds(300),TargetRetryPolicy.Default.Delay(10));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>new TargetRetryPolicy(0,1,2));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>new TargetRetryPolicy(11,1,2));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>new TargetRetryPolicy(3,31,30));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>new TargetRetryPolicy(3,30,301));
+    }
+
+    [TestMethod]
     public void AlbumPersistsFirstImageBeforeSecondAndNeverRepeatsFirstOnRetry()
     {
         DispatchPostCommand message = Command(album: true);

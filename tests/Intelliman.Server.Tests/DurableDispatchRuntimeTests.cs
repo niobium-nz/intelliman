@@ -199,6 +199,55 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
+    public async Task ActualDaprHandlerDefersProvenPreSubmitMediaFailureWithoutProviderCallUntilPersistedDue()
+    {
+        SourceOutboxFixture source=new();
+        var mediaBytes=new byte[]{255,216,255,1};
+        var omitted=new MemoryFiles();
+        var reference=await new ImageWriter(omitted).StoreAsync("image/jpeg",mediaBytes,default);
+        var command=await CaptureAsync(source,[reference]);
+        var files=new MemoryFiles();
+        var targets=new TargetStore();
+        var vendor=new Vendor();
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command));
+        Assert.IsEmpty(vendor.Sends);
+        Assert.IsTrue(targets.States.Values.All(t=>t.Attempts==1&&t.State==TargetState.Ready&&
+            t.RetryNotBefore==source.Clock.Now.AddSeconds(30)&&t.RetryPolicy==TargetRetryPolicy.Default));
+        var restored=await new ImageWriter(files).StoreAsync("image/jpeg",mediaBytes,default);
+        Assert.AreEqual(reference.Sha256,restored.Sha256);
+        Assert.AreEqual(reference.ContentType,restored.ContentType);
+        source.Clock.Now+=TimeSpan.FromSeconds(29);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command));
+        Assert.IsEmpty(vendor.Sends);
+        Assert.IsTrue(targets.States.Values.All(t=>t.Attempts==1));
+        source.Clock.Now+=TimeSpan.FromSeconds(1);
+        await HandleAsync(source,files,targets,vendor,command);
+        Assert.HasCount(2,vendor.Sends);
+        Assert.IsTrue(targets.States.Values.All(t=>t.State==TargetState.Complete&&t.Receipts.Single().Attempt==2&&t.RetryNotBefore==null));
+    }
+
+    [TestMethod]
+    public void ActualDurableRegistrationValidatesBoundedRetryConfiguration()
+    {
+        var builder=Builder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:DurableDispatch:MaximumAttemptsPerOperation"]="2",
+            ["Intelliman:Relay:DurableDispatch:InitialRetryBackoffSeconds"]="9",
+            ["Intelliman:Relay:DurableDispatch:MaximumRetryBackoffSeconds"]="18"
+        });
+        Assert.IsTrue(builder.AddDirect(Profile));
+        using var services=builder.Services.BuildServiceProvider();
+        Assert.AreEqual(new TargetRetryPolicy(2,9,18),services.GetRequiredService<TargetRetryPolicy>());
+        var invalid=Builder();
+        invalid.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:DurableDispatch:MaximumAttemptsPerOperation"]="11"
+        });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>invalid.AddDirect(Profile));
+    }
+
+    [TestMethod]
     public async Task WrongSupervisorOrRouteCannotSubmitAndWrongReceiptIsNotSuccess()
     {
         SourceOutboxFixture source = new();

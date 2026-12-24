@@ -42,7 +42,7 @@ public sealed class BasicRepairFixtureTests
         _ => throw new InvalidOperationException("Fixture table is not mapped.")
     };
 
-    private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+    private sealed class Clock : TimeProvider { internal DateTimeOffset Current=Now; public override DateTimeOffset GetUtcNow() => Current; }
 
     private sealed class TableWire : HttpMessageHandler, IAzureTableClientFactory
     {
@@ -254,7 +254,7 @@ public sealed class BasicRepairFixtureTests
         public async Task<DispatchAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,FrozenDispatchPlan plan,TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)
         {
             if(GateBarrier is { } b){if(Interlocked.Increment(ref gateArrivals)==2)b.TrySetResult();await b.Task.WaitAsync(TimeSpan.FromSeconds(5),token);}
-            return new(target.Target.JobId,target.Target.TargetKey,target.Version,target.StoreETag!,claimId,Now.AddSeconds(20));
+            return new(target.Target.JobId,target.Target.TargetKey,target.Version,target.StoreETag!,claimId,Clock.Current.AddSeconds(20));
         }
         public void Dispose(){Blob.Dispose();Wire.Dispose();}
     }
@@ -336,7 +336,9 @@ public sealed class BasicRepairFixtureTests
         {
             var result=await f.Coordinator().RunAsync(f.Command,Token);
             Assert.IsFalse(result.AllProviderAccepted);
-            Assert.AreEqual(i+1,(await f.State()).Attempts);
+            var stored=await f.State();
+            Assert.AreEqual(i+1,stored.Attempts);
+            if(stored.RetryNotBefore.HasValue)f.Clock.Current=stored.RetryNotBefore.Value;
         }
         Assert.AreEqual(DurableDispatchOutcome.ActionRequired,(await f.Coordinator().RunAsync(f.Command,Token)).Targets.Single().Outcome);
         Assert.AreEqual(3,f.Submissions);

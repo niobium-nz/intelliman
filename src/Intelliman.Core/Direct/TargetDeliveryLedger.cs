@@ -9,7 +9,7 @@ namespace Intelliman.Core.Direct;
 public enum TargetOperationKind { Text, Image }
 public enum TargetState { Ready, Claimed, Uncertain, Complete }
 public enum HistoryStrength { Absent, Inconclusive, ExactVerifiedIdentity }
-public enum TargetAdmission { Claimed, Busy, NeedsHistory, Complete }
+public enum TargetAdmission { Claimed, Busy, NeedsHistory, Complete, RetryDeferred, Exhausted }
 
 public sealed record TargetOperation(TargetOperationKind Kind, string TextSha256, string? MediaSha256, string? ContentType);
 
@@ -33,6 +33,14 @@ public sealed record TargetDeliveryState(FrozenTarget Target, long Version, Targ
     // merely accompanied an ambiguous result. Omitted for existing legacy rows.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool PendingAcceptedReceipt { get; init; }
+    // Legacy rows omit both fields and retain the historic attempt limit and
+    // immediate Ready projection until their next actual ordinary claim.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TargetRetryPolicy? RetryPolicy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? RetryNotBefore { get; init; }
+    [JsonIgnore]
+    public int AttemptLimit => RetryPolicy?.AttemptLimit ?? TargetRetryPolicy.DefaultAttemptLimit;
 }
 
 // Implement atomic create-if-absent and atomic replacement conditioned on the version AND
@@ -206,7 +214,7 @@ public static class TargetDeliveryLedger
         {
             RequireDigest(repair.GrantFingerprint);
             if (repair.RepairId == Guid.Empty || repair.OperationIndex < 0 || repair.OperationIndex >= state.Target.Operations.Length
-                || repair.OperationIndex > state.Index || repair.GrantedAttempt < 4
+                || repair.OperationIndex > state.Index || repair.GrantedAttempt <= state.AttemptLimit
                 || repair.ExpectedVersion < 0 || repair.ExpectedVersion >= state.Version
                 || (repair.OperationIndex == state.Index && state.Attempts < repair.GrantedAttempt))
                 throw new InvalidDataException("Invalid consumed repair claim.");
@@ -216,6 +224,11 @@ public static class TargetDeliveryLedger
         if (state.PendingAcceptedReceipt && (state.State != TargetState.Uncertain
             || state.PendingProviderIdentity == null || state.LastHistory != null))
             throw new InvalidDataException("Verified acceptance must be preserved as exact pending receipt evidence.");
+        if (state.RetryNotBefore is { } due && (due.Offset != TimeSpan.Zero || state.RetryPolicy == null
+            || state.State != TargetState.Ready || state.Attempts == 0 || IsExhausted(state))
+            || state.RetryPolicy != null && state.State == TargetState.Ready && state.Attempts > 0
+            && !IsExhausted(state) && state.RetryNotBefore == null)
+            throw new InvalidDataException("Invalid persisted target retry due time.");
         bool noClaim = state.ClaimId == null && state.ClaimExpiresAt == null;
         bool deadline = state.ReconcileUntil is { Offset: var offset } && offset == TimeSpan.Zero;
         bool valid = state.State switch
@@ -257,10 +270,10 @@ public static class TargetDeliveryLedger
         }
     }
 
-    public static TargetDeliveryState Initial(FrozenTarget target)
+    public static TargetDeliveryState Initial(FrozenTarget target, TargetRetryPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return new(target, 0, TargetState.Ready, 0, 0, null, null, null, null, null, []);
+        return new TargetDeliveryState(target, 0, TargetState.Ready, 0, 0, null, null, null, null, null, []) { RetryPolicy = policy };
     }
 
     public static void RequireSameSnapshot(TargetDeliveryState saved, FrozenTarget expected)
@@ -275,10 +288,12 @@ public static class TargetDeliveryLedger
         }
     }
 
+    public static bool IsExhausted(TargetDeliveryState state) => state.Attempts >= state.AttemptLimit;
+
     // No provider submission before this transition wins a durable compare-exchange.
     // If a claim expires (even if no request was made), it is uncertain until the fixed deadline.
     public static (TargetAdmission Admission, TargetDeliveryState State) Admit(TargetDeliveryState current,
-        DateTimeOffset now, string claimId)
+        DateTimeOffset now, string claimId, TargetRetryPolicy? policy = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimId);
         if (current.State == TargetState.Complete)
@@ -298,16 +313,28 @@ public static class TargetDeliveryLedger
                 : current with { Version = checked(current.Version + 1), State = TargetState.Uncertain, ClaimId = null,
                     ClaimExpiresAt = null });
         }
-        if (current.ClaimId == claimId)
-        {
-            throw new InvalidOperationException("A new attempt needs a new claim identity.");
-        }
+        // A legacy row that has already made progress keeps the historic cap;
+        // an untouched legacy row can adopt the configured policy. Persist the
+        // selected snapshot on the same claim CAS. The no-policy overload
+        // remains available for reconstructing historic transitions.
+        var selected = current.RetryPolicy ?? (policy == null ? null : current.Version == 0 ? policy : TargetRetryPolicy.Default);
+        if (current.Attempts >= (selected?.AttemptLimit ?? TargetRetryPolicy.DefaultAttemptLimit))
+            return (TargetAdmission.Exhausted, current);
+        if (current.RetryNotBefore is { } retryDue && now < retryDue)
+            return (TargetAdmission.RetryDeferred, current);
+        return (TargetAdmission.Claimed, Claim(current, now, claimId, selected));
+    }
 
-        return (TargetAdmission.Claimed, current with {
+    private static TargetDeliveryState Claim(TargetDeliveryState current, DateTimeOffset now, string claimId, TargetRetryPolicy? policy)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(claimId);
+        if (current.ClaimId == claimId || now.Offset != TimeSpan.Zero)
+            throw new InvalidOperationException("A new attempt needs a new UTC claim identity.");
+        return current with {
             Version = checked(current.Version + 1), State = TargetState.Claimed, Attempts = checked(current.Attempts + 1),
             ClaimId = claimId, ClaimExpiresAt = now + ClaimWindow, ReconcileUntil = now + ClaimWindow + ReconciliationWindow,
-            PendingProviderIdentity = null, LastHistory = null // each new claim has its own bounded history reservation
-        });
+            PendingProviderIdentity = null, LastHistory = null, RetryNotBefore = null, RetryPolicy = policy
+        };
     }
 
     // A deliberate same-operation repair may add exactly one attempt to an
@@ -318,12 +345,12 @@ public static class TargetDeliveryLedger
     {
         ValidateState(current);
         RequireDigest(repair.GrantFingerprint);
-        if (current.State != TargetState.Ready || current.Attempts < DurableDispatchCoordinator.MaximumAttemptsPerOperation
+        if (current.State != TargetState.Ready || !IsExhausted(current)
             || repair.RepairId == Guid.Empty || repair.RepairId == current.LastRepairClaim?.RepairId
             || repair.OperationIndex != current.Index || repair.GrantedAttempt != checked(current.Attempts + 1)
             || repair.ExpectedVersion != current.Version)
             throw new InvalidOperationException("Repair grant does not match exhausted operation.");
-        return Admit(current,now,claimId).State with { LastRepairClaim = repair };
+        return Claim(current, now, claimId, current.RetryPolicy ?? TargetRetryPolicy.Default) with { LastRepairClaim = repair };
     }
 
     // A direct response is accepted only by an adapter that has independently verified
@@ -341,8 +368,13 @@ public static class TargetDeliveryLedger
     public static TargetDeliveryState RefuseBeforeSubmit(TargetDeliveryState current, long claimVersion, string claimId, DateTimeOffset now)
     {
         RequireClaim(current, claimVersion, claimId, now);
+        if (now.Offset != TimeSpan.Zero || now < current.ClaimExpiresAt!.Value - ClaimWindow)
+            throw new InvalidOperationException("Refusal time is outside the owned claim.");
+        DateTimeOffset? retryDue = current.RetryPolicy is { } policy && !IsExhausted(current)
+            ? now + policy.Delay(current.Attempts) : null;
         return current with { Version = checked(current.Version + 1), State = TargetState.Ready,
-            ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null, PendingProviderIdentity = null };
+            ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null, PendingProviderIdentity = null,
+            RetryNotBefore = retryDue };
     }
 
     public static TargetDeliveryState MarkUncertain(TargetDeliveryState current, long claimVersion, string claimId,
@@ -427,7 +459,7 @@ public static class TargetDeliveryLedger
         {
             candidate = replacement.LastRepairClaim != expected.LastRepairClaim && replacement.LastRepairClaim is { } repair
                 ? AdmitRepair(expected,expiry - ClaimWindow,replacement.ClaimId!,repair)
-                : Admit(expected, expiry - ClaimWindow, replacement.ClaimId!).State;
+                : Admit(expected, expiry - ClaimWindow, replacement.ClaimId!, replacement.RetryPolicy).State;
         }
         else if (expected.State == TargetState.Claimed && expected.ClaimExpiresAt is { } previousExpiry)
         {
@@ -440,7 +472,13 @@ public static class TargetDeliveryLedger
                 candidate = Acknowledge(expected, expected.Version, expected.ClaimId!, beforeExpiry,
                     replacement.Receipts[^1].ProviderIdentitySha256);
             else if (replacement.State == TargetState.Ready)
-                candidate = RefuseBeforeSubmit(expected, expected.Version, expected.ClaimId!, beforeExpiry);
+            {
+                // Recover the actual refusal clock from the persisted due time
+                // and immutable delay, and validate it lies within the old claim.
+                var refusedAt = replacement.RetryNotBefore is { } retry && expected.RetryPolicy is { } policy
+                    ? retry - policy.Delay(expected.Attempts) : beforeExpiry;
+                candidate = RefuseBeforeSubmit(expected, expected.Version, expected.ClaimId!, refusedAt);
+            }
         }
         else if (expected.State == TargetState.Uncertain && expected.ReconcileUntil is { } deadline)
         {
@@ -476,7 +514,7 @@ public static class TargetDeliveryLedger
             Receipts = current.Receipts.Add(new(current.Index, current.Attempts, identity, history,
                 current.LastRepairClaim is { } repair && repair.OperationIndex == current.Index
                     && repair.GrantedAttempt == current.Attempts ? repair.RepairId : null)),
-            Attempts = 0, ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null,
+            Attempts = 0, ClaimId = null, ClaimExpiresAt = null, ReconcileUntil = null, RetryNotBefore = null,
             PendingProviderIdentity = null, PendingAcceptedReceipt=false,
             LastHistory = history ? HistoryStrength.ExactVerifiedIdentity : null };
     }
