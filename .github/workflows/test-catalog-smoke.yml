@@ -82,7 +82,7 @@ jobs:
             [[ "$job" =~ ^[1-9][0-9]{0,17}$ ]]
             receipt=$(mktemp)
             trap 'rm -f -- "$receipt"' EXIT
-            gh api "repos/niobium-nz/intelliman/actions/jobs/$job/logs" > "$receipt"
+            gh run view "$RESUME_FROM" --repo niobium-nz/intelliman --job "$job" --log > "$receipt"
             grep -Fq 'PASS - Published TEST operator exported the same selected saved TEST binding, with no QR or send.' "$receipt"
             grep -Fq 'PASS - exact published TEST sender profile has one ready private replica; no queue.' "$receipt"
             grep -Fq 'PASS - isolated TEST smoke app stopped at zero replicas.' "$receipt"
