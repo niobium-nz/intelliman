@@ -1,0 +1,83 @@
+name: Verify published catalog handoff in TEST
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_revision:
+        description: Exact main SHA with the published catalog release record
+        required: true
+        type: string
+      account_alias:
+        description: Previously linked, confirmed private TEST account alias
+        required: true
+        type: string
+      destination_alias:
+        description: Previously configured private TEST group alias; no send
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: intelliman-test-services
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Check one saved TEST account with the published operator and selected sender
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 && inputs.release_revision == github.sha
+    environment: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      ACCOUNT_ALIAS: ${{ inputs.account_alias }}
+      DESTINATION_ALIAS: ${{ inputs.destination_alias }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact published catalog image and compile only the no-send TEST projections
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$RESOURCE_GROUP" = rg-intelliman-test
+          test "$LOCATION" = westus2
+          bash scripts/ci/check_release.sh catalog
+          root="$RUNNER_TEMP/catalog-smoke"
+          python3 -B scripts/ci/catalog_test_models.py "$root"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 --output "$RUNNER_TEMP/bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/bicep" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bicep"
+          for model in CatalogSmokeOperatorTest CatalogSmokeSenderTest; do
+            "$RUNNER_TEMP/bicep" build "$root/$model.bicep" --no-restore
+            jq -e '[.resources[].type] == ["Microsoft.App/containerApps"]' "$root/$model.json" >/dev/null
+          done
+          jq -e '.variables.consuming == false and .parameters.mode.allowedValues == ["standby","operator"]' "$root/CatalogSmokeSenderTest.json" >/dev/null
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Verify the saved selected account and return to stopped TEST standby
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/catalog_smoke_test.py "$RUNNER_TEMP/catalog-smoke" "$EXPECTED_SUBSCRIPTION" "$ACCOUNT_ALIAS" "$DESTINATION_ALIAS" | tee -a "$GITHUB_STEP_SUMMARY"

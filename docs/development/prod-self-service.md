@@ -24,6 +24,14 @@ SERVER_IMAGE=$(jq -er .image scripts/ci/catalog-release.json)
 SERVER_DIGEST=${SERVER_IMAGE##*:}
 ```
 
+Before installing the PROD operator, the [same-image TEST handoff workflow](../../.github/workflows/test-catalog-smoke.yml)
+can use one previously linked, privately confirmed TEST account and group alias.
+It projects the same runtime models onto one stopped-off TEST app and existing
+TEST auth share, without queue consumption, a new QR or a send. It checks
+the prior TEST apps remain stopped, exports only the selected saved alias,
+then verifies the named saved session through the published image,
+and returns the isolated app to zero actual replicas.
+
 The protected [stopped PROD operator workflow](../../.github/workflows/prod-catalog.yml) provisions
 only the sender catalog table and its scoped role, one share and mount, and
 the new private operator app. It generates the two private operator keys inside

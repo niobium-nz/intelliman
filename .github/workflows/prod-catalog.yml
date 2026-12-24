@@ -7,6 +7,10 @@ on:
         description: Exact main SHA containing the verified catalog release record
         required: true
         type: string
+      test_run:
+        description: Successful same-image TEST catalog handoff run on this exact main SHA
+        required: true
+        type: string
 
 permissions: {}
 
@@ -28,6 +32,7 @@ jobs:
       AZURE_CORE_OUTPUT: none
       AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
       RELEASE_REVISION: ${{ inputs.release_revision }}
+      TEST_RUN: ${{ inputs.test_run }}
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -46,6 +51,14 @@ jobs:
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           bash scripts/ci/check_release.sh catalog
+          [[ "$TEST_RUN" =~ ^[1-9][0-9]{0,17}$ ]]
+          gh api "repos/niobium-nz/intelliman/actions/runs/$TEST_RUN" | jq -e --arg source "$GITHUB_SHA" '
+            .head_sha == $source and .head_branch == "main" and .event == "workflow_dispatch"
+            and .path == ".github/workflows/test-catalog-smoke.yml" and .conclusion == "success"' >/dev/null
+          gh api "repos/niobium-nz/intelliman/actions/runs/$TEST_RUN/jobs" | jq -e '
+            [.jobs[] | select(.name == "Check one saved TEST account with the published operator and selected sender"
+                and .conclusion == "success") | .steps[] | select(.name == "Verify the saved selected account and return to stopped TEST standby"
+                and .conclusion == "success")] | length == 1' >/dev/null
           python3 -B -c 'import sys;sys.path.insert(0,"scripts/ci");import prod_preview;prod_preview.policy(install=True)'
           root="$RUNNER_TEMP/catalog"
           python3 -B scripts/ci/bundle_catalog_runtime.py "$root"

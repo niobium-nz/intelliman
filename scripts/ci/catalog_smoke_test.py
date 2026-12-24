@@ -35,6 +35,9 @@ def scope_for(subscription):
     require(str(UUID(subscription))==subscription,'Expected explicit TEST subscription UUID.')
     account=host.az('account','show','--subscription',subscription)
     require(account['id']==subscription and account['environmentName']=='AzureCloud' and account['state']=='Enabled','Wrong Azure account.')
+    if os.environ.get('EXPECTED_CLIENT') or os.environ.get('EXPECTED_TENANT'):
+        require(account['tenantId']==os.environ['EXPECTED_TENANT'] and account['user']['type']=='servicePrincipal'
+            and account['user']['name']==os.environ['EXPECTED_CLIENT'],'Unexpected TEST workflow identity.')
     group=host.az('group','show','--name',GROUP,'--subscription',subscription)
     scope='/subscriptions/'+subscription+'/resourceGroups/'+GROUP
     require(group['id'].lower()==scope.lower() and group['location']=='westus2' and group['properties']['provisioningState']=='Succeeded','Unexpected TEST group.')
