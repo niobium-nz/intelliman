@@ -12,7 +12,8 @@ using Niobium.WhatsApp.Waha;
 namespace Intelliman.Server.Recovery;
 
 internal sealed record SessionNoticeSettings(RecoveryScope Scope, string EmailFrom, string EmailTo,
-    SessionMaintenancePolicy? Maintenance, IReadOnlyList<RecoveryScope> DeliveryScopes)
+    SessionMaintenancePolicy? Maintenance, IReadOnlyList<RecoveryScope> DeliveryScopes,
+    string? ReaderAccountFingerprint = null)
 {
     public override string ToString() => nameof(SessionNoticeSettings);
 }
@@ -59,9 +60,10 @@ internal interface IRecoverySessionObserver
 }
 
 // The current named sender's successful private WAHA status and engine
-// requests already require CatalogAccountProof and GuardProof. The reader's
-// legacy client alone cannot prove that the configured alias matches the
-// current linked account; do not turn that status into an identity claim.
+// requests already require CatalogAccountProof and GuardProof. The Reader
+// can use the optional typed own-account metadata proof from the same
+// verified runtime/fingerprint as retained history, not a message read.
+// Legacy/missing Reader account identity remains explicitly unavailable.
 internal sealed class GuardedSessionObserver(IWahaSession session, SessionNoticeSettings settings, TimeProvider clock)
     : IRecoverySessionObserver
 {
@@ -70,10 +72,26 @@ internal sealed class GuardedSessionObserver(IWahaSession session, SessionNotice
         var scope = settings.Scope;
         try
         {
-            await session.VerifyRuntimeAsync(token);
-            WahaSessionState state = await session.GetStatusAsync(token);
-            if (scope.Role != RecoveryRole.Sender)
+            WahaSessionState state;
+            if (scope.Role == RecoveryRole.Reader)
+            {
+#if INTELLIMAN_WAHA_HISTORY
+                if (settings.ReaderAccountFingerprint is not { Length: 64 } fingerprint
+                    || !fingerprint.All(char.IsAsciiHexDigitLower) || session is not IWahaReaderSessionEvidence metadata)
+                    return new(scope.Environment, scope.Role, scope.AccountAlias, clock.GetUtcNow(), false, RecoveryObservedSession.Unavailable);
+                var evidence = await metadata.ObserveAccountAsync(fingerprint, token);
+                if (!evidence.AccountVerified)
+                    return new(scope.Environment, scope.Role, scope.AccountAlias, clock.GetUtcNow(), false, RecoveryObservedSession.Unavailable);
+                state = evidence.State;
+#else
                 return new(scope.Environment, scope.Role, scope.AccountAlias, clock.GetUtcNow(), false, RecoveryObservedSession.Unavailable);
+#endif
+            }
+            else
+            {
+                await session.VerifyRuntimeAsync(token);
+                state = await session.GetStatusAsync(token);
+            }
             var observed = state switch
             {
                 WahaSessionState.Working => RecoveryObservedSession.Working,
@@ -199,7 +217,11 @@ internal static class SessionNoticeRegistration
             }
         }
         var services = builder.Services;
-        services.AddSingleton(new SessionNoticeSettings(scope,from,to,maintenance,deliveryScopes));
+        // Reuse the existing private source runtime fingerprint; never ask
+        // for a second operator-maintained identity or infer it from an alias.
+        string? fingerprint = role == RecoveryRole.Reader ? root["Watchers:WhatsApp:Runtime:AccountFingerprint"] : null;
+        if (fingerprint is not { Length: 64 } || !fingerprint.All(char.IsAsciiHexDigitLower)) fingerprint = null;
+        services.AddSingleton(new SessionNoticeSettings(scope,from,to,maintenance,deliveryScopes,fingerprint));
         services.AddSingleton(TimeProvider.System);
         if (role == RecoveryRole.Sender)
         {
