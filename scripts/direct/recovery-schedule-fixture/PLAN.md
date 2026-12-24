@@ -2,7 +2,7 @@
 
 This is not deployment authorization or an actual KEDA result. Product baseline
 8ebb2d22b2b6440baece3669dac267427ef6a693, linked harness pinned at
-8073f6cb3f798b1229978e5ad8fa1901fc74dff3, framework
+5a442cf652ed6510fdeaaf47af30f8a9e2ddcd08, framework
 91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4. Only fixture code was added. The prior
 actual IM-116 Phase B receipt establishes the same real conditional Table/Blob
 and Dapr transport on the pinned SDK; it did not prove KEDA.
@@ -16,7 +16,7 @@ PublicationOutbox with the fixture-only exact route and actual pinned Niobium
 Dapr publisher. The worker never directly invokes SweepAsync. The scanner's
 hardcoded logical table name is mapped by a TableServiceClient override to the
 one nonce-owned physical table; both fixture-only identity grants and the
-override refuse original Table scope. Actual SDK immutable Blob hash and byte
+override refuse original Table scope. Evidence monitoring point-reads the exact Table state every 15 seconds and only downloads unchanged Blob bytes at captured/acknowledged transitions, independent of product 30s sweep cadence. Actual SDK immutable Blob hash and byte
 custody, conditional intent claims and durable scan cursor are used; no raw
 source, provider account, WAHA, recipient, AI, real delivery or Edge code.
 
