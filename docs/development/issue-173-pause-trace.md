@@ -19,10 +19,12 @@ The source gives plausible delay locations, not proof any particular one caused 
 This isolated WIP adds only timing diagnostics. The TEST operator projection enables an allowlisted
 classifier of the pinned vendor's fixed lifecycle messages (manager stop enter/return, save enter/return/fault,
 socket close timeout, and close-store faults). It emits only stage labels and monotonic elapsed milliseconds;
-bounded transient parsing drops other/oversized lines. Normal PROD projection does not enable it.
+bounded transient parsing drops other/oversized lines. Normal PROD projection does not enable it. The pinned provider uses [PRETTY logging by default](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/utils/logging.ts#L67-L80); only this TEST diagnostic sets JSON/info for the in-memory classifier. The first hosted fictional run completed both actual named stops (~1,005–1,006 ms) but did not emit classified markers under that default. The format correction is a diagnostic change, not a provider timeout fix.
 The existing no-account network-disabled fixture checks the real stop stages, while synthetic fixtures
 prove raw payloads are not forwarded. The selected-account smoke logs each Pause HTTP status,
-request elapsed and total reconciliation time, not the payload. The selected-worker bundle is unchanged.
+request elapsed and total reconciliation time, not the payload. Before the private TEST app stops,
+it reads only those allowlisted phase labels and provider-relative timestamps from its supervisor logs.
+Missing diagnostic output is not a handoff failure. The selected-worker bundle is unchanged.
 
 Next: after the stopped PROD operator gate is resolved, decide whether additional private TEST
 measurement is useful; on one existing authorized no-send saved-account handoff, correlate the

@@ -23,7 +23,8 @@ async function main(filesystem = 'cifs') {
         await claim.verify();
         assert.ok(!stopping);
         child = spawn(process.execPath, ['dist/main'], {cwd: '/app', stdio: trace ? ['ignore','pipe','pipe'] : 'ignore', env: {
-            ...process.env, WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata', WAHA_SESSION_NAMESPACE: 'noweb',
+            ...process.env, ...(trace ? {WAHA_LOG_FORMAT: 'JSON', WAHA_LOG_LEVEL: 'info'} : {}),
+            WAHA_LOCAL_STORE_BASE_DIR: root, WAHA_NAMESPACE: 'metadata', WAHA_SESSION_NAMESPACE: 'noweb',
             WAHA_WORKER_RESTART_SESSIONS: 'False', WHATSAPP_RESTART_ALL_SESSIONS: 'False', WAHA_PRINT_QR: 'False',
             WHATSAPP_START_SESSION: '', WAHA_DASHBOARD_ENABLED: 'False', WHATSAPP_SWAGGER_ENABLED: 'False'
         }});

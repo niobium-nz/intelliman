@@ -158,7 +158,36 @@ JSON_TYPES=('application/json; charset=utf-8','application/json')
 LINK_STATES={'Linked','Starting','Stopped','ScanQrCode','Failed','Missing','AccountChanged'}
 
 
-def selected_binding(subscription,key,account,alias):
+def pause_stage_receipts(data):
+    allowed='manager-stop-enter credentials-save-enter credentials-save-return credentials-save-fault data-store-close-fault auth-store-close-fault manager-stop-fault manager-stop-return socket-close-timeout'.split()
+    pattern=re.compile(r'IM-CATALOG-PAUSE stage=('+'|'.join(allowed)+r') elapsedMs=(\d{1,10})\b')
+    receipts=[]
+    for line in data.splitlines():
+        try:row=json.loads(line)
+        except (ValueError,TypeError):continue
+        if not isinstance(row,dict):continue
+        msg=row.get('Log',row.get('Message',''))
+        if isinstance(msg,str) and (match:=pattern.search(msg)):
+            receipts.append((match[1],int(match[2])))
+    return receipts
+
+
+def catalog_pause_trace(subscription):
+    # Optional diagnostics never make a successful pause fail. The existing
+    # private TEST operator logs fixed phases only, never a raw provider line.
+    argv=['az','containerapp','logs','show','--subscription',subscription,'-g',GROUP,'-n',APP,'--container','onboarding-waha',
+          '--type','console','--tail','100','--format','json','--only-show-errors']
+    try:result=subprocess.run(argv,capture_output=True,text=True,timeout=20)
+    except (OSError,subprocess.TimeoutExpired):
+        print('TEST catalog pause phase trace unavailable.',flush=True)
+        return
+    receipts=pause_stage_receipts(result.stdout) if result.returncode==0 else []
+    for stage,elapsed in receipts:
+        print(f'TEST catalog provider pause phase: {stage} providerElapsedMs={elapsed}.',flush=True)
+    if not receipts:print('TEST catalog pause phase trace unavailable.',flush=True)
+
+
+def selected_binding(subscription,key,account,alias,trace=False):
     console=proxy.Console(environment='TEST',subscription=subscription,catalog_smoke=True)
     prefix=proxy.BASE+'/api/accounts/'+account
     def call(method,path,body=None):
@@ -234,6 +263,7 @@ def selected_binding(subscription,key,account,alias):
         raise RuntimeError('Saved TEST binding not confirmed; no re-pair.')
     finally:
         console.close()
+        if trace:catalog_pause_trace(subscription)
 
 
 def exec_capture(subscription,container,command,parse,seconds=44):
@@ -577,7 +607,7 @@ def run(root,subscription,account,alias,resume_revision=None,diagnostic=False,re
         attempted=True
         shared.submit(scope,'intelliman-test-catalog-'+run_id,model,values)
         ready(scope,image,'catalog')
-        binding=selected_binding(subscription,operator,account,alias)
+        binding=selected_binding(subscription,operator,account,alias,trace=True)
         print('PASS - Published TEST operator exported the same selected saved TEST binding, with no QR or send.',flush=True)
         stop(scope)
         require(snapshot(scope)==before,'Original TEST apps changed.')
