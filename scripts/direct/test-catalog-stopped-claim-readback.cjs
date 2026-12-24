@@ -1,0 +1,21 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const os=require('node:os');
+const {inspect}=require('./catalog-stopped-claim-readback.cjs');
+test('observes absent/present ownership and saved-file metadata without altering any fixture files',async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-stopped-readback-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const slot='im-'+'a'.repeat(32), dir=root+'/noweb/'+slot;
+    await fs.mkdir(dir,{recursive:true});
+    const config=dir+'/.waha.session.config.json', creds=dir+'/creds.json';
+    await fs.writeFile(config,'fictional config');await fs.writeFile(creds,'fictional creds');
+    assert.deepEqual(await inspect(root,slot),{ownerPresent:false,slotConfig:true,slotCredentials:true});
+    await fs.mkdir(root+'/owner');await fs.writeFile(root+'/owner/fictional','marker');
+    assert.deepEqual(await inspect(root,slot),{ownerPresent:true,slotConfig:true,slotCredentials:true});
+    assert.equal(await fs.readFile(root+'/owner/fictional','utf8'),'marker');
+    assert.equal(await fs.readFile(creds,'utf8'),'fictional creds');
+    await assert.rejects(inspect(root,'../bad'));
+});

@@ -32,3 +32,13 @@ HTTP timing with these provider stages. If a 30-second timeout recurs, record th
 whether the existing reconciliation reaches Stopped without another stop. Do not claim that
 a successful no-account fixture reproduces a linked-account timeout. No live test or rollout
 was started from this WIP. No change to the pinned approved PROD release.
+
+
+The successful selected sender subsequently stopped at zero. A separate provider-free
+TEST readback can verify whether its exclusive marker was actually released
+after that shutdown. `scripts/direct/catalog-stopped-claim-readback.cjs` reports
+only owner directory existence and two saved-file metadata booleans. It does not
+read their contents, remove a marker, launch WAHA, or run any account. Use only
+the exact isolated previously stopped TEST smoke app with its original apps
+stopped, then verify it returns to zero. This is independent of the installed
+stopped PROD operator and does not delay manual setup.
