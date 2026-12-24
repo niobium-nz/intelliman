@@ -5,7 +5,7 @@ namespace Intelliman.Core.Recovery;
 
 // An isolated framework adapter owns the SDK subqueue receiver and uses only Peek.
 // This is not a receive/settlement interface; no delete, send or replay operation exists.
-public sealed record PeekedDeadLetter(long SequenceNumber, ReadOnlyMemory<byte> Body, string? Reason, int DeliveryCount);
+public sealed record PeekedDeadLetter(long SequenceNumber, ReadOnlyMemory<byte> Body, string? Reason, int DeliveryCount, string? BrokerMessageIdSha256 = null);
 
 public interface IDeadLetterPeekTransport
 {
@@ -23,13 +23,13 @@ public interface IDeadLetterJobDecoder
 
 public enum RecoveryDisposition { Absent, Complete, Ready, Uncertain, Exhausted }
 public sealed record FrozenRecoveryState(string JobId, string BodySha256, long Version,
-    RecoveryDisposition Disposition, bool HasUncertainTarget);
+    RecoveryDisposition Disposition, bool HasUncertainTarget, string? OwnershipSha256 = null, bool HasActiveTarget = false);
 
 // Authoritative durable job/target state. The adapter checks exact saved envelope relation,
 // not a caller-controlled claim. No mutation is available at the preview boundary.
 public interface IDeadLetterRecoveryState
 {
-    Task<FrozenRecoveryState?> ReadAsync(DeadLetterEvidence evidence, CancellationToken cancellationToken);
+    Task<FrozenRecoveryState?> ReadAsync(DeadLetterEvidence evidence, ReadOnlyMemory<byte> body, CancellationToken cancellationToken);
 }
 
 public interface IDeadLetterReceiptVerifier
@@ -75,14 +75,15 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
     {
         if (request.Evidence.Scope != scope || !Enum.IsDefined(request.Action))
             throw new InvalidOperationException("Repair scope does not match configured inspection.");
-        // Peek exactly at the recorded sequence; a vanished/gapped row or changed bytes is not the same evidence.
-        DeadLetterPage current = await InspectAsync(request.Evidence.SequenceNumber, 1, cancellationToken);
-        if (current.Items.Count != 1 || current.Items[0] != request.Evidence ||
-            !Digest(request.Evidence.BodySha256))
-            throw new InvalidOperationException("DLQ evidence is no longer verified.");
         if (!await receipts.AuthorizesAsync(request, cancellationToken))
             throw new UnauthorizedAccessException("Repair authorization was not verified.");
-
+        // Peek exactly at the recorded sequence; a vanished/gapped row or changed bytes is not the same evidence.
+        if (request.Evidence.SequenceNumber < 0 || request.Evidence.SequenceNumber == long.MaxValue)
+            throw new InvalidOperationException("Invalid DLQ sequence.");
+        var rows = await transport.PeekAsync(scope, request.Evidence.SequenceNumber, 1, cancellationToken);
+        if (rows.Count != 1 || ToEvidence(rows[0]) != request.Evidence ||
+            !Digest(request.Evidence.BodySha256) || !Digest(request.Evidence.BrokerMessageIdSha256))
+            throw new InvalidOperationException("DLQ evidence is no longer verified.");
         DeadLetterEvidence evidence = request.Evidence;
         if (evidence.JobId is null)
         {
@@ -91,9 +92,9 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
             return new(evidence, request.Action, null, null);
         }
 
-        FrozenRecoveryState? state = await recovery.ReadAsync(evidence, cancellationToken);
+        FrozenRecoveryState? state = await recovery.ReadAsync(evidence, rows[0].Body, cancellationToken);
         if (state is null || state.JobId != evidence.JobId || state.BodySha256 != evidence.BodySha256 ||
-            state.Version <= 0)
+            state.Version <= 0 || !Digest(state.OwnershipSha256))
             throw new InvalidOperationException("A matching durable job was not established.");
 
         bool allowed = request.Action switch
@@ -104,18 +105,21 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
                 state.Disposition == RecoveryDisposition.Exhausted && !state.HasUncertainTarget,
             _ => false
         };
-        if (!allowed)
+        if (!allowed || state.HasActiveTarget)
             throw new InvalidOperationException("Requested action does not match current recovery state.");
 
         // Preview only. The future durable repair execution must condition on the same current version
         // and receipt; a preview cannot authorize external delivery or settle a dead-letter.
-        return new(evidence, request.Action, state.JobId, state.Version);
+        return new(evidence, request.Action, state.JobId, state.Version, state.OwnershipSha256);
     }
 
     private DeadLetterEvidence ToEvidence(PeekedDeadLetter row)
     {
+        if (row.SequenceNumber < 0 || row.SequenceNumber == long.MaxValue || row.DeliveryCount < 0)
+            throw new InvalidDataException("Invalid DLQ metadata.");
+        string? messageId = Digest(row.BrokerMessageIdSha256) ? row.BrokerMessageIdSha256 : null;
         if (row.Body.Length > MaximumBody)
-            return new(scope, row.SequenceNumber, null, row.Body.Length, DeadLetterKind.Malformed, row.DeliveryCount, null);
+            return new(scope, row.SequenceNumber, null, row.Body.Length, DeadLetterKind.Malformed, row.DeliveryCount, null, messageId);
         string bodyHash = Convert.ToHexStringLower(SHA256.HashData(row.Body.Span));
         string? job = decoder.DecodeJobId(scope, row.Body);
         if (!Digest(job)) job = null;
@@ -125,7 +129,7 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
             "TTLExpiredException" => DeadLetterKind.Expired,
             _ => DeadLetterKind.Unknown
         };
-        return new(scope, row.SequenceNumber, bodyHash, row.Body.Length, kind, row.DeliveryCount, job);
+        return new(scope, row.SequenceNumber, bodyHash, row.Body.Length, kind, row.DeliveryCount, job, messageId);
     }
 
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);

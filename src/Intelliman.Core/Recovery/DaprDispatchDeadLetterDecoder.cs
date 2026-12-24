@@ -19,7 +19,9 @@ public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string 
         RespectRequiredConstructorParameters = true
     };
 
-    public string? DecodeJobId(DeadLetterScope scope, ReadOnlyMemory<byte> body)
+    public string? DecodeJobId(DeadLetterScope scope, ReadOnlyMemory<byte> body) => DecodeCommand(scope, body)?.JobId;
+
+    public DispatchPostCommand? DecodeCommand(DeadLetterScope scope, ReadOnlyMemory<byte> body)
     {
         if (scope.Queue != RelayQueue.Dispatch || body.Length > DeadLetterInspection.MaximumBody)
             return null;
@@ -27,14 +29,14 @@ public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string 
         {
             Envelope? envelope = JsonSerializer.Deserialize<Envelope>(body.Span, Json);
             if (envelope is not { SpecVersion: "1.0", Type: "com.dapr.event.sent", Data.ValueKind: JsonValueKind.Object } ||
-                string.IsNullOrWhiteSpace(envelope.Id) || envelope.Source != publisherAppId ||
+                string.IsNullOrWhiteSpace(envelope.Id) || envelope.Id.Length > 128 || envelope.Source != publisherAppId ||
                 envelope.PubsubName != publisherComponent || envelope.Topic != scope.QueueName ||
                 envelope.DataBase64.ValueKind != JsonValueKind.Undefined ||
                 (envelope.DataContentType is not null &&
                 (!MediaTypeHeaderValue.TryParse(envelope.DataContentType, out var media) ||
                 !string.Equals(media.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))))
                 return null;
-            return envelope.Data.Deserialize<DispatchPostCommand>(Json)?.JobId;
+            return envelope.Data.Deserialize<DispatchPostCommand>(new JsonSerializerOptions(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
         }
         catch (JsonException) { return null; }
         catch (ArgumentException) { return null; }

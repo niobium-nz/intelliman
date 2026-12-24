@@ -23,7 +23,7 @@ public sealed class DeadLetterInspectionTests
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static PeekedDeadLetter Valid(long seq = 21)
-        => new(seq, Envelope(), "MaxDeliveryCountExceeded", 10);
+        => new(seq, Envelope(), "MaxDeliveryCountExceeded", 10, new string('e',64));
     private static DeadLetterInspection Inspector(Fixture fixture, DeadLetterScope? scope = null) =>
         new(scope ?? Scope, fixture, new DaprDispatchDeadLetterDecoder("edge", "producer"), fixture, fixture);
 
@@ -55,7 +55,7 @@ public sealed class DeadLetterInspectionTests
         DeadLetterInspection inspector = Inspector(f);
         DeadLetterEvidence evidence = (await inspector.InspectAsync(0, 1, default)).Items[0];
         DeadLetterRepairRequest request = new(evidence, RepairAction.ResumeExhausted, "fixture-receipt");
-        f.State = new(Command.JobId, evidence.BodySha256!, 7, RecoveryDisposition.Exhausted, false);
+        f.State = new(Command.JobId, evidence.BodySha256!, 7, RecoveryDisposition.Exhausted, false, new string('f',64));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => inspector.PreviewRepairAsync(request, default));
         f.Authorized = request;
         DeadLetterRepairPreview preview = await inspector.PreviewRepairAsync(request, default);
@@ -75,13 +75,13 @@ public sealed class DeadLetterInspectionTests
         DeadLetterInspection inspector = Inspector(f);
         DeadLetterEvidence evidence = (await inspector.InspectAsync(0, 1, default)).Items[0];
         DeadLetterRepairRequest request = new(evidence, RepairAction.ResumeExhausted, "fixture");
-        f.State = new(Command.JobId, evidence.BodySha256!, 1, RecoveryDisposition.Exhausted, true);
+        f.State = new(Command.JobId, evidence.BodySha256!, 1, RecoveryDisposition.Exhausted, true, new string('f',64));
         f.Authorized = request;
         await Assert.ThrowsAsync<InvalidOperationException>(() => inspector.PreviewRepairAsync(request, default));
         request = request with { Action = RepairAction.ReconcileUncertain };
         f.Authorized = request;
         Assert.AreEqual(RepairAction.ReconcileUncertain, (await inspector.PreviewRepairAsync(request, default)).Action);
-        f.Rows = [new(24, Encoding.UTF8.GetBytes("invalid"), "Invalid", 10)];
+        f.Rows = [new(24, Encoding.UTF8.GetBytes("invalid"), "Invalid", 10, new string('e',64))];
         evidence = (await inspector.InspectAsync(0, 1, default)).Items[0];
         request = new(evidence, RepairAction.ResumeExhausted, "fixture");
         f.Authorized = request;
@@ -127,7 +127,7 @@ public sealed class DeadLetterInspectionTests
             return Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(Rows.Where(row => row.SequenceNumber >= fromSequenceNumber)
                 .Take(maximumMessages).ToArray());
         }
-        public Task<FrozenRecoveryState?> ReadAsync(DeadLetterEvidence evidence, CancellationToken cancellationToken)
+        public Task<FrozenRecoveryState?> ReadAsync(DeadLetterEvidence evidence, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
             => Task.FromResult(State);
         public Task<bool> AuthorizesAsync(DeadLetterRepairRequest request, CancellationToken cancellationToken)
             => Task.FromResult(request == Authorized);
