@@ -7,6 +7,9 @@ using Azure.Core.Pipeline;
 using Azure.Data.Tables;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Preprocessing;
+using Intelliman.Core.Preprocessing;
+using Intelliman.Server.Preprocessing;
 using Intelliman.Core.Dashboard;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
@@ -40,14 +43,45 @@ public sealed class DashboardEndpointTests
     private static readonly SenderDestinations SenderGroups=new("sender",[KeyValuePair.Create("one","123@g.us"),KeyValuePair.Create("two","456@g.us")]);
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow()=>Now; }
 
-    private sealed class Fixture : IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore
+    private sealed class Fixture : IPublicationIntentStore,IPublicationPayloadStore,ITargetDeliveryStore,IRewriteResults
     {
         internal readonly Dictionary<(string,string),StoredPublicationIntent> Publications=[];
         internal readonly Dictionary<string,byte[]> Blobs=[];
         internal readonly Dictionary<string,FrozenDispatchPlan> Plans=[];
         internal readonly Dictionary<(string,string),TargetDeliveryState> States=[];
         internal readonly Dictionary<string,DispatchPostCommand> Commands=[];
+        internal readonly Dictionary<(string,string),PublicationIntent> Inputs=[];
+        internal readonly Dictionary<string,SavedRewrite> Rewrites=[];
         internal int PayloadReads;
+        public Task<SavedRewrite?> ReadAsync(string job,CancellationToken token)=>Task.FromResult(Rewrites.GetValueOrDefault(job));
+        public Task<bool> TryCreateAsync(string job,SavedRewrite rewrite,CancellationToken token)=>Task.FromResult(Rewrites.TryAdd(job,rewrite));
+        private sealed class SameText : IStructuredPostRewriter
+        {
+            public Task<RewriteText?> RewriteAsync(RelayPost source,RewriteProfile profile,CancellationToken token)
+                =>Task.FromResult<RewriteText?>(new(source.Text));
+        }
+        internal async Task<DispatchPostCommand> AddInput(string id,int state,bool joined=false,string revision="rev",bool conflicting=false)
+        {
+            var command=joined ? Commands[id] : DispatchPostCommand.Create("route",revision,
+                new(Source,id,Now.AddMinutes(-5),Now.AddMinutes(-4),"raw secret fixture text",[]),Destinations);
+            var input=new PreprocessPostCommand(1,command,"profile","v1");
+            byte[] bytes=PreprocessSourceOutbox.Encode(input);
+            var key=SourceObservation.Identity(command.Post.Source,command.Post.ProviderPostId);
+            var entry=new PublicationIntent{Source=key.Source,Post=key.Post,JobId=command.JobId,
+                PayloadLength=bytes.Length,PayloadSha256=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)),
+                SchemaVersion=PublicationIntent.CurrentSchema,State=PublicationIntent.Ready,Version=1,
+                CapturedAt=Now.AddMinutes(-3),NextAttemptAt=Now.AddMinutes(-3)};
+            if(state!=PublicationIntent.Ready)
+            {
+                entry=PublicationIntentTransitions.Claim(entry,Now.AddSeconds(-10),TimeSpan.FromMinutes(1))!;
+                if(state==PublicationIntent.ActionRequired) entry=PublicationIntentTransitions.RequireAction(entry,Now,PublicationIntent.InvalidPayload);
+                if(state==PublicationIntent.Acknowledged) entry=PublicationIntentTransitions.Acknowledge(entry,Now);
+            }
+            Inputs.Add((key.Source,key.Post),entry);Blobs.Add(entry.PayloadSha256,bytes);
+            if(joined&&!conflicting)
+                await new VersionedRewrite(new SameText(),this).PrepareAsync(input,new RewriteProfile("profile","v1","fixture",1024,[]),default);
+            return command;
+        }
         public Fixture()
         {
             Add("pending",Source,"route",null);
@@ -108,8 +142,8 @@ public sealed class DashboardEndpointTests
 
     private sealed class Wire(Fixture fixture) : HttpMessageHandler,IAzureTableClientFactory
     {
-        internal bool PartialSource,ForeignPublication,PartialPublication;
-        internal int Reads,SourcePages,PublicationPages;
+        internal bool PartialSource,ForeignPublication,PartialPublication,WrongInputJob,PartialInput;
+        internal int Reads,SourcePages,PublicationPages,InputPages;
         internal List<string> Filters=[];
         internal List<string> MonitorPartitions=[];
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? partition=null,CancellationToken cancellationToken=default)
@@ -138,6 +172,33 @@ public sealed class DashboardEndpointTests
                     rows=new JsonArray(Row(partition,new string(SourcePages%2==0?'d':'c',64),Now.AddMinutes(-3),true));
                     var response=List(rows);response.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey",partition);
                     response.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey","continuation-"+SourcePages);
+                    return Task.FromResult(response);
+                }
+                return Task.FromResult(List(rows));
+            }
+            if(path.StartsWith("/"+PreprocessInputRecord.Table,StringComparison.Ordinal))
+            {
+                if(path.Contains("RowKey=",StringComparison.Ordinal))
+                {
+                    var input=fixture.Inputs.Values.SingleOrDefault(i=>path.Contains("PartitionKey='"+i.Source+"',RowKey='"+i.Post+"'",StringComparison.Ordinal));
+                    if(input==null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                    return Task.FromResult(Entity(new JsonObject{["PartitionKey"]=input.Source,["RowKey"]=input.Post,
+                        ["JobId"]=WrongInputJob?new string('f',64):input.JobId,["SchemaVersion"]=1,["State"]=input.State,
+                        ["IntentJson"]=JsonSerializer.Serialize(input,JsonSerializerOptions.Web)}));
+                }
+                InputPages++; Filters.Add(query);
+                Assert.IsTrue(query.Contains("PartitionKey eq '"+partition+"'",StringComparison.Ordinal),query);
+                var rows=new JsonArray();
+                foreach(var input in fixture.Inputs.Values.Where(x=>x.Source==partition))
+                {
+                    if(query.Contains("JobId eq '",StringComparison.Ordinal)&&!query.Contains(input.JobId,StringComparison.Ordinal)) continue;
+                    rows.Add(new JsonObject{["PartitionKey"]=input.Source,["RowKey"]=input.Post,["JobId"]=input.JobId});
+                }
+                if(PartialInput && rows.Count>0)
+                {
+                    var subset=new JsonArray(rows[(InputPages-1)%rows.Count]!.DeepClone());
+                    var response=List(subset);response.Headers.TryAddWithoutValidation("x-ms-continuation-NextPartitionKey",partition);
+                    response.Headers.TryAddWithoutValidation("x-ms-continuation-NextRowKey","preprocess-continuation-"+InputPages);
                     return Task.FromResult(response);
                 }
                 return Task.FromResult(List(rows));
@@ -193,10 +254,13 @@ public sealed class DashboardEndpointTests
         }
     }
 
-    private static TableDashboardEvidenceReader Evidence(Fixture f,Wire wire)
+    private static TableDashboardEvidenceReader Evidence(Fixture f,Wire wire,bool preprocess=false)
         => new(wire,f,f,f,new CloudTableRepository<FacebookPollProgress>(wire,NullLogger<CloudTableRepository<FacebookPollProgress>>.Instance)
         {TableName=FacebookPollProgress.Table},new DashboardRouteCatalog([..Routes],SenderGroups),
-        new StoredDashboardStatusReader(new TableSessionNoticeStore(wire)),new Clock());
+        new StoredDashboardStatusReader(new TableSessionNoticeStore(wire)),new Clock(),
+        preprocess?new PreprocessRoutes(new EdgeRoutes("rev",Routes),[new(Routes[0],"profile","v1")]):null,
+        preprocess?new TablePreprocessInputStore(new CloudTableRepository<PreprocessInputRecord>(wire,NullLogger<CloudTableRepository<PreprocessInputRecord>>.Instance)
+        {TableName=PreprocessInputRecord.Table}):null,preprocess?f:null);
 
     [TestMethod]
     public async Task ActualBoundedTableQueriesAndStoredMonitorsProjectDistinctOutcomes()
@@ -247,6 +311,54 @@ public sealed class DashboardEndpointTests
         using var partial=new Wire(f){PartialPublication=true};
         var limited=await new OperatorDashboard(Evidence(f,partial)).ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route"),Now,default);
         Assert.IsFalse(limited.JobListingComplete);Assert.AreEqual(2,partial.PublicationPages);Assert.HasCount(2,limited.Jobs);
+    }
+
+    [TestMethod]
+    public async Task PreprocessInputOnlyIsVisibleAndExactDispatchTakesPrecedence()
+    {
+        var f=new Fixture();
+        var pending=await f.AddInput("raw-pending",PublicationIntent.Ready);
+        var claimed=await f.AddInput("raw-claimed",PublicationIntent.Publishing);
+        var blocked=await f.AddInput("raw-blocked",PublicationIntent.ActionRequired);
+        var missingDispatch=await f.AddInput("ack-no-output",PublicationIntent.Acknowledged);
+        var accepted=await f.AddInput("accepted",PublicationIntent.Publishing,joined:true);
+        var conflict=await f.AddInput("uncertain",PublicationIntent.Publishing,joined:true,conflicting:true);
+        var stale=await f.AddInput("stale-input",PublicationIntent.Ready,revision:"old");
+        using var wire=new Wire(f);var dashboard=new OperatorDashboard(Evidence(f,wire,preprocess:true));
+        var view=await dashboard.ReadAsync(Actor,[new(Sender,Reader,Source,"route")],new("TEST","1-source","route"),Now,default);
+        var jobs=view.Jobs.ToDictionary(j=>j.JobId);
+        Assert.AreEqual(DashboardJobStage.Preprocess,jobs[pending.JobId].Stage);
+        Assert.AreEqual(RecoveryJobState.Pending,jobs[pending.JobId].Status.State);
+        Assert.AreEqual(RecoveryJobState.InFlight,jobs[claimed.JobId].Status.State);
+        Assert.AreEqual(RecoveryJobState.ActionRequired,jobs[blocked.JobId].Status.State);
+        Assert.AreEqual(RecoveryJobState.Unavailable,jobs[missingDispatch.JobId].Status.State);
+        Assert.AreEqual(DashboardJobStage.Dispatch,jobs[accepted.JobId].Stage);
+        Assert.AreEqual(RecoveryJobState.ProviderAccepted,jobs[accepted.JobId].Status.State);
+        Assert.IsFalse(jobs.ContainsKey(conflict.JobId));Assert.IsFalse(jobs.ContainsKey(stale.JobId));
+        Assert.IsFalse(view.JobListingComplete);Assert.IsEmpty(jobs[pending.JobId].Targets);
+        Assert.IsFalse(JsonSerializer.Serialize(view).Contains("raw secret fixture text",StringComparison.Ordinal));
+        var selected=await dashboard.ReadAsync(Actor,[new(Sender,Reader,Source,"route")],
+            new("TEST","1-source","route",pending.JobId),Now,default);
+        Assert.AreEqual(pending.JobId,selected.Jobs.Single().JobId);Assert.IsTrue(selected.JobListingComplete);
+        Assert.IsTrue(wire.Filters.Any(x=>x.Contains("JobId eq '"+pending.JobId+"'",StringComparison.Ordinal)));
+        var target=await dashboard.ReadAsync(Actor,[new(Sender,Reader,Source,"route")],
+            new("TEST","1-source","route",pending.JobId,new string('a',64)),Now,default);
+        Assert.IsEmpty(target.Jobs);Assert.IsFalse(target.JobListingComplete);
+    }
+
+    [TestMethod]
+    public async Task PreprocessIndexedJobMismatchAndIncompleteScanFailClosed()
+    {
+        var f=new Fixture();var pending=await f.AddInput("raw-pending",PublicationIntent.Ready);
+        _=await f.AddInput("raw-blocked",PublicationIntent.ActionRequired);
+        using var wrong=new Wire(f){WrongInputJob=true};
+        var rejected=await new OperatorDashboard(Evidence(f,wrong,true)).ReadAsync(Actor,[new(Sender,Reader,Source,"route")],
+            new("TEST","1-source","route",pending.JobId),Now,default);
+        Assert.IsEmpty(rejected.Jobs);Assert.IsFalse(rejected.JobListingComplete);
+        using var partial=new Wire(f){PartialInput=true};
+        var limited=await new OperatorDashboard(Evidence(f,partial,true)).ReadAsync(Actor,[new(Sender,Reader,Source,"route")],
+            new("TEST","1-source","route"),Now,default);
+        Assert.AreEqual(2,partial.InputPages);Assert.IsFalse(limited.JobListingComplete);
     }
 
     [TestMethod]

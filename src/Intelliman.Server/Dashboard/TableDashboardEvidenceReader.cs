@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using Azure.Data.Tables;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Preprocessing;
+using Intelliman.Core.Preprocessing;
 using Intelliman.Core.Dashboard;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Recovery;
@@ -56,7 +58,8 @@ internal sealed class DashboardRouteCatalog(ImmutableArray<DirectRoute> routes,S
 
 internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory factory,
     IPublicationIntentStore publications,IPublicationPayloadStore payloads,ITargetDeliveryStore targets,
-    IRepository<FacebookPollProgress> checkpoints,DashboardRouteCatalog routes,IDashboardObservedStatusReader observed,TimeProvider clock)
+    IRepository<FacebookPollProgress> checkpoints,DashboardRouteCatalog routes,IDashboardObservedStatusReader observed,TimeProvider clock,
+    PreprocessRoutes? preprocessRoutes = null, IPreprocessInputStore? inputs = null, IRewriteResults? rewrites = null)
     : IDashboardEvidenceReader
 {
     internal const int PageSize = 25;
@@ -78,7 +81,7 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
             ? await Optional(()=>observed.SessionAsync(grant.EdgeReader,token),token) : null;
         var cloud = await Optional(()=>observed.HostAsync(query.Environment,HostRole.Dispatcher,grant.Sender.AccountAlias,token),token);
         var edge = await Optional(()=>observed.HostAsync(query.Environment,HostRole.Edge,query.SourceKey,token),token);
-        return new(sourceRead.Observation,cloud,edge,sender,reader,jobsRead.Rows,jobsRead.Complete,sourceRead.Complete);
+        return new(sourceRead.Observation,cloud,edge,sender,reader,jobsRead.Rows,jobsRead.Complete,sourceRead.Complete,jobsRead.Inputs);
     }
 
     private async Task<(RecoverySourceObservation? Observation,bool Complete)> SourceAsync(DashboardGrant grant,DashboardQuery query,CancellationToken token)
@@ -125,7 +128,7 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
         return (new(query.Environment,query.SourceKey,clock.GetUtcNow(),verified,latest,checkpoint),complete);
     }
 
-    private async Task<(ImmutableArray<DashboardJobEvidence> Rows,bool Complete)> JobsAsync(DashboardGrant grant,DashboardQuery query,
+    private async Task<(ImmutableArray<DashboardJobEvidence> Rows,bool Complete,ImmutableArray<DashboardPreprocessEvidence> Inputs)> JobsAsync(DashboardGrant grant,DashboardQuery query,
         int maximumJobs,CancellationToken token)
     {
         var found=ImmutableArray.CreateBuilder<DashboardJobEvidence>();
@@ -139,8 +142,9 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
             (rows,complete)=await ScanAsync(PublicationIntent.Table,query.SourceKey,filter,["PartitionKey","RowKey"],
                 maximumJobs,token);
         }
-        catch (Exception) when (!token.IsCancellationRequested) { return ([],false); }
+        catch (Exception) when (!token.IsCancellationRequested) { return ([],false,[]); }
 
+        bool preprocessSelected = preprocessRoutes?.IsSelectedRoute(query.RouteId) == true;
         foreach (var key in rows)
         {
             try
@@ -154,6 +158,16 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
                 var command = PublicationIntentTransitions.Decode(publication,payload);
                 if (command.RouteId != query.RouteId) continue; // historical unrelated route
                 if (!routes.Admits(command,grant)) { complete=false; continue; }
+                if (preprocessSelected)
+                {
+                    var input = await ReadPreprocessAsync(grant,query,key.RowKey,token);
+                    if (input is null || rewrites == null || input.Input.Intent.JobId != publication.JobId)
+                    { complete=false; continue; }
+                    var original = PreprocessSourceOutbox.Decode(input.Input.Intent,input.Payload);
+                    var rewrite = await rewrites.ReadAsync(publication.JobId,token);
+                    if (rewrite == null) { complete=false; continue; }
+                    VersionedRewrite.VerifyDispatch(rewrite,original,command);
+                }
                 FrozenDispatchPlan? plan = await targets.ReadPlanAsync(command.JobId,token);
                 List<TargetDeliveryState> states = [];
                 if (plan != null)
@@ -190,7 +204,69 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
             }
             catch (Exception) when (!token.IsCancellationRequested) { complete=false; /* no unverified job ID exposed */ }
         }
-        return (found.ToImmutable(),complete);
+        ImmutableArray<DashboardPreprocessEvidence> pending = [];
+        if (preprocessSelected)
+        {
+            var inputRead = await ListPreprocessAsync(grant,query,maximumJobs,found,token);
+            pending=inputRead.Rows;
+            complete &= inputRead.Complete;
+        }
+        return (found.ToImmutable(),complete,pending);
+    }
+
+    private async Task<DashboardPreprocessEvidence?> ReadPreprocessAsync(DashboardGrant grant,DashboardQuery query,string post,CancellationToken token)
+    {
+        var stored = inputs == null ? null : await inputs.ReadAsync(query.SourceKey,post,token);
+        if (stored == null) return null;
+        if (stored.Intent.Source != query.SourceKey || stored.Intent.Post != post ||
+            (query.JobId != null && stored.Intent.JobId != query.JobId) || stored.Intent.CapturedAt > clock.GetUtcNow())
+            throw new InvalidDataException("Preprocess input scope differs.");
+        byte[] bytes=await payloads.ReadAsync(stored.Intent.PayloadSha256,stored.Intent.PayloadLength,token);
+        var command=PreprocessSourceOutbox.Decode(stored.Intent,bytes);
+        if (command.Original.RouteId != query.RouteId || !routes.Admits(command.Original,grant)
+            || preprocessRoutes?.Admits(command) != true)
+            return null;
+        return new(stored,bytes,clock.GetUtcNow());
+    }
+
+    private async Task<(ImmutableArray<DashboardPreprocessEvidence> Rows,bool Complete)> ListPreprocessAsync(
+        DashboardGrant grant,DashboardQuery query,int maximumJobs,ImmutableArray<DashboardJobEvidence>.Builder dispatch,CancellationToken token)
+    {
+        if(inputs == null || rewrites == null) return ([],false);
+        IReadOnlyList<TableEntity> rows;
+        bool complete;
+        try
+        {
+            string filter=query.JobId == null ? TableClient.CreateQueryFilter($"PartitionKey eq {query.SourceKey}")
+                : TableClient.CreateQueryFilter($"PartitionKey eq {query.SourceKey} and JobId eq {query.JobId}");
+            (rows,complete)=await ScanAsync(PreprocessInputRecord.Table,query.SourceKey,filter,
+                ["PartitionKey","RowKey","JobId"],maximumJobs,token);
+        }
+        catch(Exception) when(!token.IsCancellationRequested) { return ([],false); }
+        var found=ImmutableArray.CreateBuilder<DashboardPreprocessEvidence>();
+        foreach(var key in rows)
+        {
+            try
+            {
+                var input=await ReadPreprocessAsync(grant,query,key.RowKey,token);
+                if(input == null || key.GetString("JobId") != input.Input.Intent.JobId)
+                { complete=false; continue; }
+                var intent=input.Input.Intent;
+                // A verified dispatch already took precedence. Do not report a
+                // second stage row, even when its input is still in-flight.
+                if(dispatch.Any(j=>j.Job.Publication?.Post==intent.Post && j.Job.Publication.JobId==intent.JobId))
+                    continue;
+                // If the downstream scan was truncated/raced/conflicted, do
+                // not report an input as pending despite surviving dispatch.
+                if(await publications.ReadAsync(query.SourceKey,intent.Post,token) != null)
+                { complete=false; continue; }
+                if(query.TargetKey != null) { complete=false; continue; }
+                if(dispatch.Count+found.Count>=maximumJobs) { complete=false; break; }
+                found.Add(input);
+            }
+            catch(Exception) when(!token.IsCancellationRequested){complete=false;}
+        }
+        return(found.ToImmutable(),complete);
     }
 
     private async Task<(IReadOnlyList<TableEntity> Rows,bool Complete)> ScanAsync(string tableName,string partition,string filter,

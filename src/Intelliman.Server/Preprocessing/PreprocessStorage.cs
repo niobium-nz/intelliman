@@ -29,7 +29,7 @@ internal sealed class TablePreprocessInputStore(IRepository<PreprocessInputRecor
     {
         PublicationIntentTransitions.Validate(intent);
         if (intent.ETag is not null) throw new InvalidDataException("Unexpected input transition ETag.");
-        return new() { Source = intent.Source, Post = intent.Post, State = intent.State, ETag = etag,
+        return new() { Source = intent.Source, Post = intent.Post, JobId = intent.JobId, State = intent.State, ETag = etag,
             IntentJson = JsonSerializer.Serialize(intent, JsonSerializerOptions.Web) };
     }
 
@@ -43,7 +43,7 @@ internal sealed class TablePreprocessInputStore(IRepository<PreprocessInputRecor
         var input = JsonSerializer.Deserialize<PublicationIntent>(row.IntentJson, JsonSerializerOptions.Web)
             ?? throw new InvalidDataException("Missing preprocess input state.");
         PublicationIntentTransitions.Validate(input);
-        if (input.ETag is not null || input.Source != source || input.Post != post || input.State != row.State)
+        if (input.ETag is not null || input.Source != source || input.Post != post || input.JobId != row.JobId || input.State != row.State)
             throw new InvalidDataException("Preprocess input row differs from normalized state.");
         return new(input, row.ETag ?? "");
     }

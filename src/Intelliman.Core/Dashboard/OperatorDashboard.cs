@@ -3,6 +3,7 @@ using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Recovery;
+using Intelliman.Core.Preprocessing;
 
 namespace Intelliman.Core.Dashboard;
 
@@ -16,10 +17,12 @@ public enum DashboardHostState { Unavailable, Stopped, Starting, Running }
 public sealed record DashboardHostObservation(string Environment, HostRole Role, string WorkloadKey,
     DateTimeOffset ObservedAt, bool IdentityVerified, DashboardHostState State);
 public sealed record DashboardJobEvidence(RecoveryJobObservation Job, string? PublicationETag, byte[]? PublicationPayload);
+public sealed record DashboardPreprocessEvidence(StoredPublicationIntent Input, byte[] Payload, DateTimeOffset ObservedAt);
 public sealed record DashboardEvidence(RecoverySourceObservation? Source,
     DashboardHostObservation? CloudHost, DashboardHostObservation? EdgeHost,
     RecoverySessionObservation? SenderSession, RecoverySessionObservation? ReaderSession,
-    ImmutableArray<DashboardJobEvidence> Jobs, bool JobListingComplete, bool SourceObservationListingComplete = false);
+    ImmutableArray<DashboardJobEvidence> Jobs, bool JobListingComplete, bool SourceObservationListingComplete = false,
+    ImmutableArray<DashboardPreprocessEvidence> PreprocessInputs = default);
 
 // A bounded read of existing source/publication/target stores, and role-specific verified
 // observations. Implementations must limit reads to this exact grant/query, not scan PROD
@@ -31,7 +34,9 @@ public interface IDashboardEvidenceReader
 
 public sealed record DashboardTargetView(string TargetKey, string GroupAlias, RecoveryJobState State,
     int? AcceptedOperations, int OperationCount);
-public sealed record DashboardJobView(string JobId, RecoveryJobStatus Status, ImmutableArray<DashboardTargetView> Targets, DateTimeOffset? CapturedAt = null);
+public enum DashboardJobStage { Dispatch, Preprocess }
+public sealed record DashboardJobView(string JobId, RecoveryJobStatus Status, ImmutableArray<DashboardTargetView> Targets, DateTimeOffset? CapturedAt = null,
+    DashboardJobStage Stage = DashboardJobStage.Dispatch);
 public sealed record DashboardView(string Environment, string SourceKey, SourceKind SourceKind, string RouteId,
     RecoverySourceStatus Source, DashboardHostState CloudDispatcher, DashboardHostState EdgeRoleSource,
     RecoveryObservedSession Sender, RecoveryObservedSession? Reader,
@@ -68,7 +73,8 @@ public sealed class OperatorDashboard(IDashboardEvidenceReader evidence)
             throw new InvalidOperationException("A Facebook Page does not have a WAHA reader.");
 
         DashboardEvidence read = await evidence.ReadAsync(grant, query, MaximumJobs, token);
-        if (read.Jobs.IsDefault || read.Jobs.Length > MaximumJobs)
+        var inputs = read.PreprocessInputs.IsDefault ? ImmutableArray<DashboardPreprocessEvidence>.Empty : read.PreprocessInputs;
+        if (read.Jobs.IsDefault || read.Jobs.Length + inputs.Length > MaximumJobs)
             throw new InvalidOperationException("Dashboard read exceeded its bound.");
         var views = ImmutableArray.CreateBuilder<DashboardJobView>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -109,6 +115,26 @@ public sealed class OperatorDashboard(IDashboardEvidenceReader evidence)
                 continue;
             }
             views.Add(new(command.JobId, status, targets, publication.CapturedAt));
+        }
+        foreach (var row in inputs)
+        {
+            var input = row.Input.Intent;
+            var command = PreprocessSourceOutbox.Decode(input, row.Payload);
+            if (input.Source != query.SourceKey || command.Original.Post.Source != grant.Source
+                || command.Original.RouteId != query.RouteId || command.JobId != input.JobId
+                || (query.JobId != null && command.JobId != query.JobId) || !seen.Add(command.JobId)
+                || command.Original.Destinations.Any(d => d.AccountAlias != null && d.AccountAlias != grant.Sender.AccountAlias))
+                throw new InvalidOperationException("Dashboard preprocess scope mismatch.");
+            // No frozen target manifest yet. An input acknowledgement is never a
+            // delivery receipt; a missing expected dispatch is unavailable.
+            if (query.TargetKey != null) { complete = false; continue; }
+            RecoveryJobState state = !OperatorRecovery.Fresh(row.ObservedAt, now) || input.State == PublicationIntent.Acknowledged
+                ? RecoveryJobState.Unavailable
+                : input.State == PublicationIntent.ActionRequired ? RecoveryJobState.ActionRequired
+                : input.State == PublicationIntent.Publishing && input.ClaimExpiresAt > now ? RecoveryJobState.InFlight
+                : RecoveryJobState.Pending;
+            if (state == RecoveryJobState.Unavailable) complete = false;
+            views.Add(new(command.JobId, new(state,0,0,0,0,0,row.ObservedAt), [],input.CapturedAt,DashboardJobStage.Preprocess));
         }
         if (query.JobId != null && views.Count == 0)
             complete = false;

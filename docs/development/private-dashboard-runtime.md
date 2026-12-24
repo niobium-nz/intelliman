@@ -107,3 +107,42 @@ using the existing scoped publication/target/media read access. No write or
 extra provider permission for the dashboard. Actual operator access,
 independent host evidence and controlled TEST readback remain the next
 acceptance step; do not infer verified workload availability from this test.
+
+## Preprocessing custody visibility (#26/#31)
+
+When an authorized source route selects the Queue next hop, its persisted input
+may exist before a Dispatch publication. The dashboard now reads that same
+`PreprocessInputs` source partition using two bounded pages, at most 50 rows,
+with the optional exact opaque JobId filter. The stored JobId field is validated
+against the normalized serialized intent, source/post keys and content-addressed
+payload. This table schema is new and has not been deployed; do not interpret
+missing or inconsistent JobId as valid old input. The existing TEST Dispatcher
+read roles for PreprocessInputs and RewriteResults in PreprocessorTest.bicep
+already cover the additional reads; no write grants or new credential.
+
+The route/account/version binding and frozen profile must match. Captured-only
+jobs show preprocessing Pending, InFlight or ActionRequired; an acknowledged
+input without its expected output is Unavailable. A target filter requires an
+actual downstream frozen target. If the downstream publication exists, it takes
+precedence only after verifying the original input, saved rewrite and exact
+immutable Dispatch payload as the same logical source/job; stale/conflicting
+joins, unreconciled scans or unavailable reads are marked partial/unavailable.
+The input timestamp is capture evidence, not an inferred provider observation.
+This is a bounded, nontransactional status view as of the read, not a new store,
+worker status/heartbeat, or delivery receipt. No original or rewritten text,
+provider identity, payload bytes, physical group or ETags are returned by the UI.
+Normal Direct routes retain their existing scoped read behavior.
+
+Offline evidence: base bd3eacf1cbd9b46a9de8365f46009a7f8a0cca08; scoped source
+commit d002199fc978b010778c98871135d56e61b55df9, fixture c5def4997d8d9c1147fe9878b11fc261271999b3,
+repository constructor compatibility 1ca60da8c4442e562e020d35e7b34f933306b6bd.
+Release Server build zero warnings/errors, 7/7 DashboardEndpointTests and
+PreprocessorRuntimeTests (actual Table SDK via synthetic HTTP); Release Core
+build zero warnings/errors, 10/10 OperatorDashboardTests and
+PreprocessRuntimeCustodyTests. Fixtures verify pending/claimed/blocked input,
+missing output, exact joined accepted status, stale revision, mismatch of indexed
+JobId and normalized row, continuation, exact job/target filters, and content
+omission. Compiled in a disposable isolated checkout with the rebuilt exact
+combined framework candidate (91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4) and public
+package pins; source package pins/lockfiles unchanged. No Azure/provider call,
+paid inference, actual queue, delivery, account or deployment occurred.
