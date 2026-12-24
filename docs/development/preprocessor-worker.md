@@ -23,3 +23,123 @@ Source-only candidate. The runtime is isolated to TEST and disabled by default. 
 - When changing source next hops or disabling the optional route, stop the source, reconcile all captured Input/Publication states, and keep the deployed PreprocessSource capability enabled for historical input lookup (no Queue next hop means no new preprocessing); retained tables and readback access stay available. Decide how outstanding jobs are handled. Reused revision or profile version cannot silently repoint a stored job. Do not start a second concurrently capturing source with a different route revision.
 - `PreprocessorTest.bicep` is a candidate separate Consumption app, input/output queue-scoped role grants and two private tables. Default no Dapr or worker queue/cron rule; no ingress; zero minimum replicas. Enabling the worker requires separately generated exact route/profile/provider configuration and credentials, an independently verified released build, and controlled TEST. Do not deploy this template as an activation proof. 
 - Private source builds can set `NiobiumAISourceRoot` to the verified shared source checkout; a future pinned published package version uses `NiobiumAIPackageVersion`. Default builds do not activate the AI dependency. There are no invented package versions. Publication of shared dependencies, real controlled-provider acceptance, replica lifecycle proof and owner-selected production rewrite route are outstanding.
+
+## Offline mixed-route TEST deployment projection (#26 continuation)
+
+Source candidate from [e4585d99](https://github.com/niobium-nz/intelliman/commit/e4585d995892aaadb0693acdeb9b974a0374fec8).
+Use the separate optional `scripts/ci/preprocessor_test_models.py` tool
+with the existing current canonical TEST Edge settings, existing selected
+catalog sender export and one private Preprocessor profile configuration.
+It reuses the ordinary #23 Direct route/source/account validation by
+validating each Queue route's eventual Destination projection in a
+temporary copy. It leaves the original Edge settings unchanged and
+restores the exact canonical Queue next hop and typed Preprocess profile
+ID, version and eventual ordered destination references in the generated
+projection. Direct routes retain their exact original legacy/explicit,
+scoped/unscoped destination shape and ordering. All configured sources
+must still have exactly one route. Both roles use the exact same route
+projection and configuration revision; there is no second route matrix.
+The effective destination aliases are derived from all actual route
+targets and the selected existing catalog binding; the Dispatcher only
+receives bound physical groups actually referenced by those routes, and
+the Edge references are generated automatically. No account/group values
+are inferred or created.
+
+The private profile file contains only TEST Preprocessor role settings.
+Illustrative shape (fictional endpoint/model and no API key):
+
+```json
+{
+  "Intelliman": {
+    "Environment": "TEST",
+    "Role": "Preprocessor",
+    "PipelineMode": "Direct",
+    "Preprocessing": {
+      "Provider": "OpenAI",
+      "Endpoint": "https://provider.example.invalid/v1/",
+      "Model": "fictional-model",
+      "Profiles": {
+        "caption": {
+          "Version": "v1",
+          "Instructions": "Illustrative rewrite instructions.",
+          "MaximumTextLength": 800,
+          "RequiredVerbatim": []
+        }
+      }
+    }
+  }
+}
+```
+
+Profiles must contain each Queue route's exact profile ID and version.
+Do not add another Routes section, sender credential, storage/publisher
+identity or provider key to this profile file. The fixed environment,
+role, Dapr app/component, storage and mode are produced from the
+template and the canonical route snapshot. A separate protected provider
+key file is only needed for explicit active-worker parameter preparation,
+not for the default standby model, no-provider fixture or compilation.
+The Dispatcher never receives provider key, endpoint, model, instructions
+or literals. The Preprocessor receives eventual logical group/account
+aliases only as part of route metadata, not physical group IDs, sender
+key, catalog fingerprint, slot, account credentials or auth mount.
+
+To prepare offline in a new private directory, using the exact existing
+project-pinned Bicep tool:
+
+```sh
+python3 -B scripts/ci/preprocessor_test_models.py materialize /private/new-models
+bicep build /private/new-models/CatalogPreprocessorDispatchTest.bicep --stdout --no-restore > /private/dispatcher.json
+bicep build /private/new-models/PreprocessorReliabilityTest.bicep --stdout --no-restore > /private/preprocessor.json
+python3 -B scripts/ci/preprocessor_test_models.py check-compiled /private/dispatcher.json /private/preprocessor.json
+python3 -B scripts/ci/preprocessor_test_models.py parameters /private/catalog-binding.json /private/edge-settings.json /private/profiles.json --digest <verified-image-digest> --keys /private/existing-guard-operator-keys.json --output /private/new-parameters
+```
+
+All generated parameter files have mode 0600 and their containing output
+directory 0700. The result is `dispatcher.parameters.json`,
+`preprocessor.parameters.json` and `edge-references.json`, solely for
+offline verification. The default Dispatcher mode is standby and
+Preprocessor enableWorker false; the models do not configure the optional
+publisher pair or provider key in an active host by default. Both
+preprocessing worker parameter values can be explicitly prepared together
+later using `--enable-worker --provider-key-file /private/provider-key.json`
+(the file has only providerKey). This only generates private values; it is
+not deployment authorization. Verify the released AI/runtime package and
+queue/provider acceptance before any actual worker activation. This
+source-only check does not establish that the chosen real provider/model
+or credentials work and does not call them. Do not use any actual values
+from these fictional tests.
+
+The separate generated TEST Dispatcher model reuses the existing
+CatalogReliabilityTest model and exact PublicationRecoveryTestScale
+module: existing TEST Edge publisher and its own recovery publisher are
+unchanged, explicit PreprocessorDispatch and its exact
+intelliman-preprocessor-test / intelliman-preprocessor-test-bus pair
+are added only on this verified consuming mode. The separate Preprocessor
+model reuses PreprocessorTest.bicep existing scoped table, blob and queue
+roles, independent app ID/component, and input queue plus bounded recovery
+cron scaling, constructing typed profile and route environment names rather
+than accepting arbitrary environment lists. Its Dapr component permits
+publish only dispatchpostcommand and subscribe only preprocesspostcommand.
+Both are private, zero minimum replicas in standby; no ordinary
+sender/reader/group credentials in the Preprocessor. Both generated ARM
+models gate consumption on exact TEST Edge projection/role/revision and
+explicit queue preprocessing mode, and the Preprocessor additionally
+requires typed OpenAI settings and nonempty provider key. Runtime consent
+and release validations remain separate. Do not remove or switch routes
+with outstanding input/publication custody; reconcile those obligations
+before using the ordinary direct-only projection again.
+
+Verification: nine new synthetic Python tests (actual CLI private output,
+mixed Queue/Destination, exact profile/version/endpoint/model, effective
+group binding and role/mode/credential isolation, invalid or ambiguous
+inputs) and all five existing #23 direct-only projection tests passed.
+Pinned Bicep 0.49.2 compiled both generated models with no warnings,
+verified by the executable compiled-model check (identical routeEnv
+expression, preprocessor-only profile/key, dispatcher fixed independent
+publishers, exact queue scopes and default zero). Catalog bundle syntax
+passed. Original CatalogWorkerProd, PreprocessorTest, direct-only #23
+and older TEST no-send smoke templates remain unmodified. No account,
+provider key, live provider/queue calls, Azure writes or deployment
+took place; no shared package publish/branch merge. Add these two
+materialization/compilation checks to the existing CI verifier when
+integrating the source, rather than changing deployment workflows.
