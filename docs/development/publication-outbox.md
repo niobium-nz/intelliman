@@ -1,0 +1,131 @@
+# IM-113 / #19: durable Direct publication foundation
+
+Status: first isolated Contracts/Core slice; **not activated, not Azure tested,
+not a claim of issue completion**. Baseline
+[`1721674ec112879a8f51e3a08a3b4cd37e3eb3d4`](https://github.com/niobium-nz/intelliman/commit/1721674ec112879a8f51e3a08a3b4cd37e3eb3d4).
+The existing Direct flow and runtime release remain unchanged. Issue #18 remains
+the dependency for live rollout. Later retry scheduling, target reconciliation,
+operator repair and retention policy must not be folded into an unbounded replay.
+
+## Current gaps
+
+The [reader](../../src/Intelliman.Core/Direct/ReaderFlow.cs) and
+[Page poller](../../src/Intelliman.Core/Direct/PagePoller.cs) check an existing
+SourceObservation, download/write images, resolve a route, publish the Direct
+command through Dapr and only then record SourceObservation. Page progression is
+a further independent write. A lost publication response or a failed observation
+write can cause a duplicate on the next source read. A failed image, absent
+observation or advance-only checkpoint is not proof of durable capture.
+The earlier MVP intentionally has no outbox; this change must not turn its
+local auth store into a data journal.
+
+## State and payload
+
+- New `PublicationIntents` Table: `Source` partition and `Post` row are the same
+  stable source alias/provider discriminator and hash of opaque provider post ID
+  as SourceObservation. One row represents one initially selected route. Existing
+  routing permits one route per source; it can fan out to several destinations.
+  Never create a second intent on a later revision merely because configuration
+  changed. Older SourceObservation rows remain recognized as historical
+  captured/skipped outcomes; never re-import them automatically.
+- Version 1 Table record holds the schema version, stable existing job ID,
+  SHA-256/length of the normalized command bytes, capture timestamp, state,
+  monotonic logical version, attempt count, claim ID/expiry and acknowledged
+  timestamp. Actual Table ETag is separate I/O metadata. No provider credentials,
+  raw group addresses or temporary signed media URLs in the intent.
+- Freeze the original versioned DispatchPostCommand, including ordered media
+  references, caption bytes (as represented by original UTF-8 JSON), logical
+  destinations and routing revision. Serialize with existing Web JSON settings.
+  Persist that envelope in the matching environment's private Blob storage at
+  a content-addressed path, proposed `/publication/v1/<sha256>`. Keep it separate
+  from image paths. Table stores the pointer to avoid the single-property size
+  limit. First slice caps envelope at 1 MiB; exceeding the bound is explicit
+  failure, never truncate or mark observed. The signed/opaque provider IDs and
+  actual post contents are private; no payloads, keys or raw identifiers in logs.
+- First capture validates/stores media, then envelope, then conditional Table
+  create. Existing same-key intent wins and remains immutable as to payload and
+  routing. A false/unknown result is reconciled by a point read; never overwrite
+  a winner. Only acknowledged persisted intent is eligible for later recovery.
+  If Azure is unavailable, the flow must not tell the provider or operator that
+  an uncommitted event is captured durably. Existing content-addressed media is
+  reused; orphan pre-commit object cleanup is a later controlled retention task.
+- `Ready -> Publishing -> Acknowledged`. A Publishing row includes a fresh
+  claim ID and expiry; after expiry another claim may retry the same frozen
+  job. Claims and acknowledgments use actual conditional storage ETags.
+  Before publication, read back and verify the matching claim, envelope digest,
+  length and command identity, and image references. Do not deliberately start
+  work with an expired lease. Acknowledge only after publish success; this is
+  **broker handoff evidence**, not WhatsApp delivery. Never replace a claim or
+  acknowledge using an ETag read from a different writer's row.
+- Stable command/job identity is not Service Bus Basic duplicate detection.
+  Lost publish response, worker crash after response, expired lease while a
+  request is in flight, or a failed acknowledgement update may cause the same
+  command to be published again. The first slice demonstrates this explicitly,
+  preserving identical semantic command identity, original route and payload.
+  Dispatcher target reconciliation belongs to separate work.
+
+## Commit and recovery boundaries
+
+| Failure/ambiguity | Evidence and next action |
+| --- | --- |
+| Source fetch/media write/verification fails | No intent, no durable acknowledgement; retry only from the source when possible. |
+| Media succeeds, envelope fails | No intent; possible unreferenced media object. |
+| Envelope succeeds, Table create fails before known acceptance | Possible unreferenced objects. Query exact stable Table key on subsequent attempt; no unconditional replacement. |
+| Conditional create committed but response lost | Point read finds the frozen intent; do not rebuild or republish a changed selection. |
+| Intent committed, process restarts | Pending intent and payload recoverable without original provider availability, subject to private storage access. |
+| Conditional claim loses | No queue operation. |
+| Payload or photo missing/corrupt | Never publish; retain intent and diagnose storage. |
+| Publisher fails or response unknown | Keep Publishing claim/evidence; after expiry recover same command. A duplicate is possible. |
+| Publisher succeeds, conditional acknowledge fails | Same retry ambiguity; stale claim cannot overwrite newer claim or acknowledged evidence. |
+| Acknowledged durable row | No further publication from this intent. |
+| Page checkpoint failure | Re-scan source and recognize existing durable intents and legacy observations; don't generate a new one for the same source ID. |
+
+A Table, Blob and Service Bus distributed transaction does not exist here.
+Do not claim zero loss if both Azure and original source history are
+unavailable. Do not claim exactly-once WhatsApp delivery.
+
+## Adapter reuse and rollout integration
+
+The [Niobium data access guide](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/docs/domain-data-access.md)
+documents conditional `IRepository<TEntity>` create/update, mapped string
+ETags and readback semantics. The installed 5.0.0 Table assembly contains
+AddEntityAsync, UpdateEntityAsync and UpsertEntityAsync; that observation alone
+does not prove behavior. `SaveAsync(force: true)` in the current observation
+domain is explicitly not a conditional transition. Reuse the existing Table
+repository with ETag mapping and no unconditional force-save. Read back the
+unique matching claim and version before trusting the returned ETag; documented
+adapter write metadata can be lost during conversion. The new narrow outbox
+storage ports are application-specific semantics, not a replacement generic
+repository framework. The future adapter maps ETag to/from PublicationIntent,
+reusing IFileService for envelope/media; verify bounded reads, content address,
+conditional conflict behavior and provider-level acceptance before enabling it.
+No new shared package is claimed necessary or released by this slice.
+
+Next implement exact environment-scoped Table provisioning and publisher/worker
+data grants for the new private pointer access; prove the real Niobium adapter
+create-only/ETag stale conflict/read-after-write and Blob readback in a local
+fixture and later isolated TEST. Wire capture only behind an explicit
+default-off feature switch. In that mode source knownness includes committed
+intents as well as historical observation/skips; Page progress advances only
+after every eligible event is known/committed. Do not call the current
+publication-and-observation path as well as the new path. Recovery scanning
+must be an explicit cloud-owned workload/activation following the accepted
+design, not a persistent Edge database; use bounded due-work scans/leases,
+record retry policy and respect the current approved routing revision.
+Do not republish an old intent under a changed route/destination; hold and
+reconcile the incompatible revision. Distinguish a recoverable pending state
+from a permanently incompatible/corrupt state in operator workflow. Disable
+the new path without deleting or discarding pending intents and preserve the
+legacy default behavior during rollout. The isolated slice does not implement
+the adapter, scheduler, retry limits/backoff policy, feature flag, route
+revision admission, source-flow integration, deployment, or live verification.
+
+## First offline evidence
+
+Built the exact pinned Contracts/Core source and tests using .NET SDK
+10.0.405 and existing locked dependencies. Four synthetic failure-injection
+fixtures cover media/Blob/create failure, restart/ambiguous queue response,
+acknowledgment failure, stale claim rejection and missing/corrupt payload.
+Tests use only fictional content and in-memory implementations. Existing
+Core Direct and host-profile regressions run alongside them. No Azure, Dapr
+network, Facebook, WhatsApp or actual message processing occurs.
