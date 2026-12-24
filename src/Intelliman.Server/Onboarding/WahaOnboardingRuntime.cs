@@ -50,6 +50,15 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         return await ReadAccountAsync(slot, token);
     }
 
+    public async Task<RuntimeAccount> ReadPauseStatusAsync(string slot, CancellationToken token)
+    {
+        RequireSlot(slot);
+        await VerifyAsync(token);
+        // Only the background named-pause read gets the longer budget.
+        // Ordinary requests keep their short client/bridge deadline.
+        return await ReadAccountAsync(slot, token, TimeSpan.FromSeconds(100));
+    }
+
     public async Task StartNewAsync(string slot, CancellationToken token)
     {
         RequireSlot(slot);
@@ -172,9 +181,9 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         await FetchAsync(path, null, 65536, token, content);
     }
 
-    private async Task<RuntimeAccount> ReadAccountAsync(string slot, CancellationToken token)
+    private async Task<RuntimeAccount> ReadAccountAsync(string slot, CancellationToken token, TimeSpan? budget = null)
     {
-        RuntimeState state = await StateAsync(slot, token);
+        RuntimeState state = await StateAsync(slot, token, budget);
         if (state != RuntimeState.Working)
         {
             return new RuntimeAccount(state, null);
@@ -214,10 +223,10 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         return new AccountIdentity(primary, lid == primary ? null : lid);
     }
 
-    private async Task<RuntimeState> StateAsync(string slot, CancellationToken token)
+    private async Task<RuntimeState> StateAsync(string slot, CancellationToken token, TimeSpan? budget = null)
     {
         (bool missing, byte[] content) = await FetchAsync($"api/sessions/{slot}", "application/json",
-            MaxJson, token, allowMissing: true);
+            MaxJson, token, allowMissing: true, budget: budget);
         if (missing)
         {
             return RuntimeState.Missing;
@@ -415,10 +424,10 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         => value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number) ? number : null;
 
     private async Task<(bool Missing, byte[] Body)> FetchAsync(string path, string? contentType, int limit,
-        CancellationToken token, HttpContent? post = null, bool allowMissing = false)
+        CancellationToken token, HttpContent? post = null, bool allowMissing = false, TimeSpan? budget = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        deadline.CancelAfter(budget ?? TimeSpan.FromSeconds(12));
         using var request = new HttpRequestMessage(post is null ? HttpMethod.Get : HttpMethod.Post,
             new Uri(origin, path)) { Content = post };
         request.Headers.Add("X-Api-Key", key);

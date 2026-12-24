@@ -107,7 +107,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       if (action === 'status') {
         assert.equal(req.method, 'POST');
         if (pausePending && name === 'second') {
-          return reply(res, 200, {alias: name, status: ++pauseChecks === 1 ? 'Linked' : 'Stopped'});
+          return reply(res, 200, {alias: name, status: ++pauseChecks === 1 ? 'Pausing' : 'Stopped'});
         }
         if (scanned && name === 'second') linked.set(name, {alias: name, status: 'Linked'});
         return reply(res, 200, {alias: name, status: linked.get(name).status === 'Linked' ? 'Linked' :

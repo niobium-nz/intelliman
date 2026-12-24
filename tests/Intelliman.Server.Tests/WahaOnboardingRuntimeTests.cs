@@ -35,7 +35,7 @@ public sealed class WahaOnboardingRuntimeTests
         using var runtime = Runtime(handler);
         Func<Task>[] operations =
         [
-            () => runtime.ReadAsync(name, Token), () => runtime.StartNewAsync(name, Token),
+            () => runtime.ReadAsync(name, Token), () => runtime.ReadPauseStatusAsync(name, Token), () => runtime.StartNewAsync(name, Token),
             () => runtime.StartExistingAsync(name, Token), () => runtime.StopAsync(name, Token),
             () => runtime.QrAsync(name, Token), () => runtime.EligibleGroupsAsync(name, Token)
         ];
@@ -99,6 +99,22 @@ public sealed class WahaOnboardingRuntimeTests
         await runtime.StopAsync(Slot, Token);
         Assert.AreEqual(OnboardingProblem.Conflict,
             (await Assert.ThrowsAsync<OnboardingException>(() => runtime.StopAsync(Slot, Token))).Problem);
+        handler.Complete();
+    }
+
+    [TestMethod]
+    public async Task PauseReadbackOnlyChecksPinnedProviderAndExactNamedSlot()
+    {
+        using var handler = new Fixture([
+            Version(), Session("STOPPED"),
+            Version(), Session("WORKING"), Me("123@s.whatsapp.net", "432@lid"),
+            Version(), new("GET", $"api/sessions/{Slot}", HttpStatusCode.ServiceUnavailable)
+        ]);
+        using var runtime = Runtime(handler);
+        Assert.AreEqual(new RuntimeAccount(RuntimeState.Stopped, null), await runtime.ReadPauseStatusAsync(Slot, Token));
+        Assert.AreEqual(new RuntimeAccount(RuntimeState.Working, "123@c.us"), await runtime.ReadPauseStatusAsync(Slot, Token));
+        Assert.AreEqual(OnboardingProblem.Unavailable,
+            (await Assert.ThrowsAsync<OnboardingException>(() => runtime.ReadPauseStatusAsync(Slot, Token))).Problem);
         handler.Complete();
     }
 

@@ -81,3 +81,27 @@ individual Stopped, the existing independently selected cold sender checks the s
 stored account reaches Working with no QR. That proves the provider lifecycle
 before whole-host shutdown, **not** that the current short-budget UI reconciled it.
 The application status/UX fix must be separately tested and promoted before #173 closes.
+
+## Staged application fix
+
+The provider's own 30-second manager timeout is unchanged. The operator now
+represents an ambiguous stop as Pausing and waits for a single bounded
+provider-status read owned by the process, independent of the browser polling
+deadline. Only the exact named session read uses a 100-second limit after
+the normal runtime/version guard; the overall background read is cancelled
+after 115 seconds. Ordinary reads retain their 12-second timeout. A status
+poll does not issue another stop or start overlapping readbacks, or report
+Linked while an uncertain stop is still in progress. On the three-minute
+display deadline it reports PauseUnconfirmed and retains the saved link.
+The operator can use Check link to continue read-only reconciliation;
+the group/export operation cannot resume that slot until Stopped is actually
+observed. The independent host stop remains a separate operational control.
+
+Fixtures verify a delayed same-slot read across repeated short requests and
+the display deadline, account independence, one named stop, no group resume
+while uncertain, exact provider reads, and eventual Stopped. The browser
+poll accepts Pausing and handles an ambiguous original HTTP reply without
+submitting a second stop. The changed application image is **not** deployed;
+keep the current published operator on main while testing this isolated
+candidate. Hosted checks and live exact-candidate verification are required
+before the issue is closed.

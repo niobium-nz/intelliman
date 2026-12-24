@@ -5,7 +5,8 @@
   const labels = {
     Pending: 'Waiting to link', Linked: 'Linked', ScanQrCode: 'Ready to scan',
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
-    Missing: 'Not started', AccountChanged: 'Different account'
+    Missing: 'Not started', AccountChanged: 'Different account',
+    Pausing: 'Waiting for pause confirmation', PauseUnconfirmed: 'Pause not confirmed'
   };
   let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null, senderScope = false, scopeEnvironment = null;
   const panel = () => by('workspace');
@@ -439,12 +440,20 @@
     if (result.status !== 'Linked') await loadSaved();
   }));
   by('pause-link').addEventListener('click', () => void run(async () => {
-    let result = await request(path(selected, '/pause'), {body: {}});
+    let result;
+    try {
+      result = await request(path(selected, '/pause'), {body: {}});
+    } catch (error) {
+      if (error.httpStatus !== 503 && error.name !== 'TimeoutError' && !(error instanceof TypeError)) throw error;
+      // A lost response is not proof that WAHA rejected the stop. Read
+      // status only; never automatically submit another lifecycle operation.
+      result = {status: 'Pausing'};
+    }
     by('add-group').hidden = true;
     if (result.status === 'Pausing') {
       by('selected-status').textContent = 'Pause not yet verified';
       alert('Waiting for WhatsApp to confirm the pause. Your saved link is retained.');
-      const deadline = Date.now() + 120000;
+      const deadline = Date.now() + 180000;
       while (!document.hidden && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 900));
         try {
@@ -454,14 +463,16 @@
           throw error;
         }
         if (result.status === 'Stopped') break;
-        if (!['Linked', 'Starting'].includes(result.status)) {
+        if (result.status === 'PauseUnconfirmed') break;
+        if (!['Pausing', 'Linked', 'Starting'].includes(result.status)) {
           throw new Error('WhatsApp did not confirm a pause. Check the saved link before retrying.');
         }
       }
     }
 
     if (result.status !== 'Stopped') {
-      throw new Error('The pause was not confirmed. The saved link was kept. Check its status before retrying.');
+      by('selected-status').textContent = labels.PauseUnconfirmed;
+      throw new Error('The pause was not confirmed. Your saved link was kept. Use Check link to verify the result; no second stop was submitted.');
     }
     by('selected-status').textContent = labels.Stopped;
     await loadSaved();
