@@ -32,7 +32,7 @@ public sealed class InvitationExecutionTests
     private sealed class Clock:TimeProvider{internal DateTimeOffset UtcNow=Now;public override DateTimeOffset GetUtcNow()=>UtcNow;}
     private sealed class Consents(InvitationAdmission admission,InviteWhatsAppGroupMemberCommand command):IInvitationConsentReader
     {
-        internal bool Revoked,Unavailable,MissingVerifiedTime;
+        internal bool Revoked,Unavailable,MissingVerifiedTime=false;
         internal int Reads;
         public Task<InvitationConsent?> ReadAsync(string env,string producer,string recipient,string binding,CancellationToken token)
         {
