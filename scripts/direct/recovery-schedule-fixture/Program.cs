@@ -216,10 +216,12 @@ scopes:
     {
         while(DateTimeOffset.UtcNow<deadline)
         {
-            var stored=await Read(storage,c,token);
-            if(stored.Intent.State==PublicationIntent.Acknowledged)return stored;
+            var key=Key(c);
+            var stored=await storage.Publications().ReadAsync(key.Source,key.Post,token)??throw new InvalidDataException("Fixture intent absent.");
+            Need(stored.Intent.JobId==c.JobId&&stored.ETag!="*");
+            if(stored.Intent.State==PublicationIntent.Acknowledged)return await Read(storage,c,token);
             Need(stored.Intent.State is PublicationIntent.Ready or PublicationIntent.Publishing);
-            await Task.Delay(TimeSpan.FromSeconds(2),token);
+            await Task.Delay(TimeSpan.FromSeconds(15),token);
         }
         throw new TimeoutException("Fixture hosted sweep missed deadline.");
     }
