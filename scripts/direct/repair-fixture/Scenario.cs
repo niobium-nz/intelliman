@@ -209,6 +209,24 @@ internal sealed class Scenario(FixtureStorage store, Manifest manifest, ServiceB
         var rawAgain=(await inspector.PeekAsync(sequence,1,token)).Single();
         Require(rawAgain.SequenceNumber==original.SequenceNumber&&rawAgain.MessageIdSha256==original.MessageIdSha256&&rawAgain.Body.Span.SequenceEqual(original.Body.Span));
         Require((await receiver.PeekMessagesAsync(1,0,token)).Count==0);
+        var publications=new HashSet<(string,string)>();
+        var targetRows=new HashSet<(string,string)>();
+        var payloadHashes=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var cmd in new[]{transient,exhausted})
+        {
+            var key=SourceObservation.Identity(cmd.Post.Source,cmd.Post.ProviderPostId);
+            var saved=await store.Publications().ReadAsync(key.Source,key.Post,token)??throw new InvalidDataException("Fixture publication vanished.");
+            Require(saved.Intent.State==PublicationIntent.Acknowledged&&saved.Intent.JobId==cmd.JobId);
+            var data=await store.Payloads().ReadAsync(saved.Intent.PayloadSha256,saved.Intent.PayloadLength,token);
+            Require(data.AsSpan().SequenceEqual(Bytes(cmd)));
+            publications.Add((key.Source,key.Post));payloadHashes.Add(saved.Intent.PayloadSha256);
+            targetRows.Add((cmd.JobId,DispatchTargetManifest.Row));targetRows.Add((cmd.JobId,ExpectedPlan(cmd).Targets.Single().TargetKey));
+        }
+        await store.RequireExactRetainedAsync(new()
+        {
+            [PublicationIntent.Table]=publications,[TargetDeliveryRecord.Table]=targetRows,
+            [DeadLetterRepairIntent.Table]=[(grant.ScopeKey,grant.OwnershipKey)]
+        },payloadHashes,token);
         foreach(var row in again.Items)
             Console.WriteLine(JsonSerializer.Serialize(new { row.SequenceNumber,row.BrokerMessageIdSha256,row.BodySha256,row.BodyLength,row.DeliveryCount,Kind=row.Kind.ToString() }));
         Console.WriteLine("PASS phase B: actual Blob/Table ETags, Dapr canonical original DLQ, conditional one-use repair; scripted transport only; DLQ preserved.");
