@@ -1,0 +1,44 @@
+# Native Edge prepared handoff (#176 / #174)
+
+The stopped routing planner already verifies the selected revision and both
+private account catalogs. The next deployment phase derives one private
+envelope for the Page poller and one for each selected reader account from
+that exact verified plan. The same release digest and routing revision bind
+every profile; identifiers are opaque and deterministic. Reader profile
+custody includes only its existing local slot and account fingerprint plus
+authorized source groups and logical destination aliases. The receiving raw
+group addresses, sender credentials, provider keys, original messages and
+session files never enter this projection.
+
+- The protected deployment path prepares a canonical private payload from the
+  existing verified revision. No source values or profile payload are sent
+  through Actions inputs, public logs or artifacts. The public receipt shows
+  only stage, revision, image and profile count.
+- A future persistent same-stage private handoff store holds the envelopes plus
+  the exact digest. Its write authority is the protected deployer; the Edge
+  execution path obtains only the intended projection. Do not grant Edge read
+  access to the private sender catalog merely to avoid this projection.
+- Native host admission must independently receive the selected opaque
+  profile identity, exact digest, release and revision from that protected
+  handoff, not trust a hash supplied by the file being validated. The
+  `edge_handoff.reopen` contract fixes the environment, release, scope and
+  profile; verify the local reader's existing slot/fingerprint separately.
+  The envelope's initial power is stopped. It describes intended runtime
+  settings, and is not permission to start the process or link an account.
+- One-time native setup needs an explicitly owned, environment-bound Linux
+  execution path; no Mac development/SSH relay is part of the intended
+  repeat procedure. Do not register a broad arbitrary Actions runner or copy
+  the local issuer key/session volume as a shortcut. The exact host scope and
+  workload identity need readback before the actual stage/restart workflow.
+
+## Acceptance so far
+
+Fictional tests use the real prepared-routing and projection implementations:
+repeat determinism, separate Page and reader projection, direct and Queue
+next-hop preservation, no recipient address/credentials in an Edge payload,
+no private alias in the public receipt, exact environment/revision/release/
+profile digest checks, rejection of reordered/noncanonical or tampered
+records, and refusal of extra credential, destination or cross-stage settings.
+This is source/contract work only. No native host, private store, provider,
+account or messages were touched. Actual private-store custody and registered
+host no-account stopped staging/readback remain the next engineering steps.
