@@ -1,6 +1,17 @@
 # Hosted onboarding access contract
 
-The currently deployed onboarding operator is deliberately loopback-only. The browser editor's draft storage does not itself make that operator available over the network. This candidate adds a separate opt-in Azure Container Apps native-authentication path while retaining the private loopback emergency bearer console.
+The ordinary hosted browser path now has verified stable TEST and PROD
+addresses and a bounded operator window. Both operators were independently
+verified stopped/zero replicas after the stable installation; authorized
+TEST sign-in, saved-account listing and a native-origin protected status
+action were confirmed on [51775904306](https://github.com/niobium-nz/intelliman/actions/runs/51775904306).
+The separate [stopped PROD stable installation 51773039733](https://github.com/niobium-nz/intelliman/actions/runs/51773039733)
+does not choose a PROD account/route or establish a live sender. See the
+[browser-only owner quickstart](prod-owner-quickstart.md) for the ordinary
+procedure. The historical implementation boundary below explains why the
+native path is separate from the retained loopback emergency console; source
+and historical model notes are not an indication that the installed stable
+addresses are unavailable.
 
 ## Exact hosting boundary
 
