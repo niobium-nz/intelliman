@@ -12,8 +12,22 @@ internal static class PagePolling
 {
     public static void AddPagePolling(this WebApplicationBuilder builder, HostProfile profile, IReadOnlyList<DirectRoute> routes)
     {
-        IConfigurationSection root = builder.Configuration.GetSection("Intelliman");
-        IConfigurationSection watcher = root.GetSection("Watchers:FacebookPage");
+        IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:FacebookPage");
+        var (schedule, provider, keyName) = ReadConfiguration(watcher, profile.Environment,
+            profile.WhatsAppWatcherConfigured, routes);
+        IServiceCollection services = builder.Services;
+        services.AddSingleton(schedule);
+        services.AddFacebookPageReader(provider, builder.Configuration[keyName] ?? "");
+        services.AddTransient<PagePoller>();
+        services.AddHostedService<PageWatcher>();
+    }
+
+    // Shared by the actual runtime and the offline operator routing preview.
+    // This validates settings without creating a provider client or starting a watcher.
+    internal static (PageSchedule Schedule, FacebookPageProvider Provider, string KeyName) ReadConfiguration(
+        IConfigurationSection watcher, DeploymentEnvironment environment, bool whatsappConfigured,
+        IReadOnlyList<DirectRoute> routes)
+    {
         IConfigurationSection poll = watcher.GetSection("Polling");
         TimeSpan interval = ReadInterval(poll.GetSection("IntervalSeconds"), TimeSpan.FromMinutes(30));
         int limit = poll.GetValue<int>("BatchLimit");
@@ -32,8 +46,8 @@ internal static class PagePolling
         IConfigurationSection trialId = watcher.GetSection("TrialPostId");
         bool trialEnabled = watcher.GetValue<bool>("TrialEnabled");
         string? trialPostId = trialId.Value;
-        if ((trialEnabled || trialId.Exists()) && (!trialEnabled || profile.Environment != DeploymentEnvironment.Test
-            || profile.WhatsAppWatcherConfigured || routes.Count != 1 || routes[0].Destinations.Count != 1
+        if ((trialEnabled || trialId.Exists()) && (!trialEnabled || environment != DeploymentEnvironment.Test
+            || whatsappConfigured || routes.Count != 1 || routes[0].Destinations.Count != 1
             || limit > 8 || trialPostId is null || trialId.GetChildren().Any()
             || !Regex.IsMatch(trialPostId, @"\A[A-Za-z0-9_.:-]{1,256}\z")))
         {
@@ -63,11 +77,7 @@ internal static class PagePolling
             throw new InvalidOperationException("Expected one unique Page per enabled route.");
         }
 
-        IServiceCollection services = builder.Services;
-        services.AddSingleton(new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(timeout)));
-        services.AddFacebookPageReader(provider, builder.Configuration[keyName] ?? "");
-        services.AddTransient<PagePoller>();
-        services.AddHostedService<PageWatcher>();
+        return (new PageSchedule(pages.AsReadOnly(), limit, TimeSpan.FromSeconds(timeout)), provider, keyName);
     }
 
     private static TimeSpan ReadInterval(IConfigurationSection setting, TimeSpan fallback)
