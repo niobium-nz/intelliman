@@ -5,6 +5,7 @@ already installed compatible source, stage in private storage and native
 inactive version, then request one bounded guarded update. No commands,
 account/route/provider operation, host credential or unit change is exposed.
 """
+from contextlib import contextmanager
 from datetime import datetime,timezone
 import http.client
 import json
@@ -26,6 +27,35 @@ from native_health_guardian_mailbox import TransitionMailbox,read_request,HELD
 from native_health_transition_guard import make_plan,version,FLOOR
 from operations_health import collect,ROLES,QUEUES,COUNT_FIELDS
 from package_native_health import MANIFEST,checked_files,digest,require
+
+
+PHASES={"trusted-source","scope","cloud-standby","fresh-native-health","active-enrollment-archive",
+        "candidate-source-archive","inactive-stage","fresh-before-transition","transition-submit",
+        "transition-terminal","final-independent-health","pointer-inspection"}
+
+
+class TransitionRefusal(ValueError):
+    def __init__(self,phase,error):
+        require(phase in PHASES)
+        super().__init__("Exact native TEST transition unconfirmed.")
+        self.phase=phase
+        self.error_type=type(error).__name__ if type(error) in (
+            ValueError,TypeError,KeyError,RuntimeError,OSError,http.client.HTTPException,
+            zipfile.BadZipFile,subprocess.CalledProcessError,subprocess.TimeoutExpired) else "unclassified"
+
+    def public(self):
+        return {"status":"native-transition-unconfirmed","phase":self.phase,"errorType":self.error_type,
+                "transitionMayBeSubmitted":self.phase in ("transition-submit","transition-terminal","final-independent-health"),
+                "runtimeActivated":False}
+
+
+@contextmanager
+def phase(name):
+    require(name in PHASES)
+    try:yield
+    except TransitionRefusal:raise
+    except (ValueError,TypeError,KeyError,RuntimeError,OSError,http.client.HTTPException,zipfile.BadZipFile,subprocess.SubprocessError) as error:
+        raise TransitionRefusal(name,error) from None
 
 
 def current_source(env,read_api=api):
@@ -77,8 +107,12 @@ def fresh_native(token,run,source,now,*,mailbox=Mailbox,sleep=time.sleep,check=v
     raise RuntimeError("Fresh exact stopped native health receipt not reported.")
 
 
-def active_fingerprint(store,packages,custody,requester,read_api=api,is_ancestor=ancestor):
-    pointer=store.get_request()
+def active_fingerprint(store,packages,custody,requester,read_api=api,is_ancestor=ancestor,
+                       *,allow_initial_public=False,reconcile_initial=False,details=None,
+                       initial_reader=selected_candidate):
+    require(type(allow_initial_public) is bool and type(reconcile_initial) is bool
+            and (not reconcile_initial or allow_initial_public))
+    pointer=store.get_request();enrollment=None
     if pointer is None:
         enrollment=store.enrollment(custody["source"])
         require(enrollment is not None)
@@ -91,8 +125,31 @@ def active_fingerprint(store,packages,custody,requester,read_api=api,is_ancestor
     require(active["source"]==custody["source"] and active["manifestSha256"]==custody["manifestSha256"]
             and is_ancestor(active["source"],requester))
     body=packages.get(active["source"],active["packageSha256"])
+    state="private-verified"
+    if body is None:
+        # The one-time local bootstrap deliberately consumes a public-source
+        # artifact without copying credentials or requiring a private
+        # package upload. Only the independently attested, pointer-free
+        # initial enrollment can repair this missing immutable copy.
+        require(pointer is None and enrollment is not None and allow_initial_public)
+        body,receipt,actual=initial_reader(active["source"],read_api=read_api)
+        require(actual==active and receipt["source"]==active["source"]
+                and receipt["packageSha256"]==active["packageSha256"]
+                and fingerprint(body,active["source"],active["packageSha256"])==active)
+        verify_source_files(read_api,body,active)
+        require(store.get_request() is None and store.enrollment(active["source"])==enrollment)
+        state="public-initial-verified-not-staged"
+        if reconcile_initial:
+            # Existing private source-package key, one conditional write;
+            # independently reopen exact bytes and enrollment before stage.
+            staged=packages.stage(body,receipt)
+            require(staged["privatePackageVerified"] is True
+                    and packages.get(active["source"],active["packageSha256"])==body
+                    and store.get_request() is None and store.enrollment(active["source"])==enrollment)
+            state="initial-private-reconciled"
     require(body is not None and fingerprint(body,active["source"],active["packageSha256"])==active)
     verify_source_files(read_api,body,active)
+    if details is not None:details["priorPackageState"]=state
     return active
 
 
@@ -150,52 +207,68 @@ def await_transition(store,plan,now,*,sleep=time.sleep):
 
 
 def main():
-    source=current_source(os.environ)
-    mode=os.environ["OPERATION"];scope=require_scope("TEST")
-    token=azure.az("account","get-access-token","--resource","https://storage.azure.com/",
-                   "--subscription",os.environ["EXPECTED_SUBSCRIPTION"],"--query","accessToken")
-    store=TransitionMailbox(token);packages=PackageStore(token)
-    now=lambda:datetime.now(timezone.utc);run=os.environ["GITHUB_RUN_ID"]
+    with phase("trusted-source"):
+        source=current_source(os.environ)
+        mode=os.environ["OPERATION"]
+    with phase("scope"):
+        scope=require_scope("TEST")
+        token=azure.az("account","get-access-token","--resource","https://storage.azure.com/",
+                       "--subscription",os.environ["EXPECTED_SUBSCRIPTION"],"--query","accessToken")
+        store=TransitionMailbox(token);packages=PackageStore(token)
+        now=lambda:datetime.now(timezone.utc);run=os.environ["GITHUB_RUN_ID"]
     if mode=="inspect":
-        report(inspect_pointer(store));return
+        with phase("pointer-inspection"):report(inspect_pointer(store))
+        return
 
-    cloud_standby(scope)
-    prior_health=fresh_native(token,run,source,now)
-    prior=active_fingerprint(store,packages,prior_health,source)
+    with phase("cloud-standby"):cloud_standby(scope)
+    with phase("fresh-native-health"):prior_health=fresh_native(token,run,source,now)
+    details={}
+    with phase("active-enrollment-archive"):
+        if mode=="update":
+            # An immutable archive may be repaired only under the actual
+            # explicit update path, after a fresh stopped source/host check.
+            current_source(os.environ);cloud_standby(scope)
+        prior=active_fingerprint(store,packages,prior_health,source,
+            allow_initial_public=mode in ("preview","update"),reconcile_initial=mode=="update",details=details)
     rollback_of=None
-    if mode=="rollback":
-        candidate,rollback_of=exact_rollback_candidate(store,packages,prior,source)
-    else:body,receipt,candidate=selected_candidate(source)
+    with phase("candidate-source-archive"):
+        if mode=="rollback":
+            candidate,rollback_of=exact_rollback_candidate(store,packages,prior,source)
+        else:body,receipt,candidate=selected_candidate(source)
     report({"operation":mode,"prior":prior,"candidate":candidate,"rollbackOfRequest":rollback_of,"freshStoppedNative":True,
-            "cloudStopped":True,"stageRequested":False,"transitionRequested":False,"runtimeActivated":False})
+            "cloudStopped":True,"stageRequested":False,"transitionRequested":False,"runtimeActivated":False,**details})
     if mode=="preview" or prior==candidate:return
-    require(mode in ("update","rollback") and prior["source"]!=candidate["source"])
-    current_source(os.environ);cloud_standby(scope)
-    if mode=="update":report(packages.stage(body,receipt))
-    report({"inactiveStage":observe_stage(token,run,candidate,now),"runtimeActivated":False})
-    # Independent fresh standby/controller readback immediately after the
-    # inactive stage; never authorize an update against an older receipt.
-    current_source(os.environ);cloud_standby(scope)
-    fresh=fresh_native(token,run,source,now)
-    require(active_fingerprint(store,packages,fresh,source)==prior)
-    current_source(os.environ)
-    if mode=="rollback":
-        require(exact_rollback_candidate(store,packages,prior,source)==(candidate,rollback_of))
-    created=now();plan=make_plan(run,prior,candidate,created,rollback_of=rollback_of)
-    require(store.publish(compact(plan),created)==plan)
-    report({"transitionRequested":True,"requestId":plan["requestId"],"expiresUtc":plan["expiresUtc"],"runtimeActivated":False})
-    final=await_transition(store,plan,now)
-    # The stable guardian's terminal receipt is not a substitute for an
-    # independent fresh ordinary selected controller's private health reply.
-    receipt=fresh_native(token,run,source,now)
-    require(receipt["source"]==final["current"]["source"] and receipt["manifestSha256"]==final["current"]["manifestSha256"]
-            and active_fingerprint(store,packages,receipt,source)==final["current"])
-    cloud_standby(scope)
-    report({"result":final,"independentOrdinaryHealthVerified":True,"cloudStopped":True,"runtimeActivated":False})
-    require(final["status"]==("explicit-rollback-verified" if mode=="rollback" else "candidate-verified"))
+    with phase("inactive-stage"):
+        require(mode in ("update","rollback") and prior["source"]!=candidate["source"])
+        current_source(os.environ);cloud_standby(scope)
+        if mode=="update":report(packages.stage(body,receipt))
+        report({"inactiveStage":observe_stage(token,run,candidate,now),"runtimeActivated":False})
+    # Independent fresh standby/controller readback after staging.
+    with phase("fresh-before-transition"):
+        current_source(os.environ);cloud_standby(scope)
+        fresh=fresh_native(token,run,source,now)
+        require(active_fingerprint(store,packages,fresh,source)==prior)
+        current_source(os.environ)
+        if mode=="rollback":
+            require(exact_rollback_candidate(store,packages,prior,source)==(candidate,rollback_of))
+    with phase("transition-submit"):
+        created=now();plan=make_plan(run,prior,candidate,created,rollback_of=rollback_of)
+        require(store.publish(compact(plan),created)==plan)
+        report({"transitionRequested":True,"requestId":plan["requestId"],"expiresUtc":plan["expiresUtc"],"runtimeActivated":False})
+    with phase("transition-terminal"):final=await_transition(store,plan,now)
+    with phase("final-independent-health"):
+        receipt=fresh_native(token,run,source,now)
+        require(receipt["source"]==final["current"]["source"] and receipt["manifestSha256"]==final["current"]["manifestSha256"]
+                and active_fingerprint(store,packages,receipt,source)==final["current"])
+        cloud_standby(scope)
+        report({"result":final,"independentOrdinaryHealthVerified":True,"cloudStopped":True,"runtimeActivated":False})
+        require(final["status"]==("explicit-rollback-verified" if mode=="rollback" else "candidate-verified"))
 
 
 if __name__=="__main__":
     try:main()
+    except TransitionRefusal as error:
+        report(error.public())
+        sys.exit("STOP - exact native TEST health transition/receipt unconfirmed or verified restored. Inspect; never repeat an uncertain request.")
     except (ValueError,TypeError,KeyError,RuntimeError,OSError,http.client.HTTPException,zipfile.BadZipFile,subprocess.SubprocessError):
         sys.exit("STOP - exact native TEST health transition/receipt unconfirmed or verified restored. Inspect; never repeat an uncertain request.")

@@ -50,6 +50,48 @@ class HostedTransitionTests(unittest.TestCase):
             with self.assertRaises(ValueError):active_fingerprint(s,Reader(),custody,NEXT["source"],api,lambda *_:True)
         with self.assertRaises(ValueError):active_fingerprint(s,Reader(),CUSTODY,NEXT["source"],api,lambda *_:False)
 
+    def test_bootstrap_initial_public_archive_preview_never_writes_and_update_repairs_exact_copy(self):
+        s=Store();s.attest_enrollment(ACTIVE,NOW)
+        class InitiallyMissing:
+            def __init__(self):self.body=None;self.writes=0
+            def get(self,source,digest):return self.body if source==SOURCE and digest==SHA else None
+            def stage(self,body,receipt):
+                self.writes+=1;self.body=body
+                return {**receipt,"privatePackageVerified":True}
+        packages=InitiallyMissing()
+        def initial(source,read_api):
+            self.assertEqual(SOURCE,source);self.assertIs(api,read_api)
+            return BODY,{"source":SOURCE,"packageSha256":SHA},ACTIVE
+        def read(**kwargs):
+            return active_fingerprint(s,packages,CUSTODY,NEXT["source"],api,lambda *_:True,
+                                      initial_reader=initial,**kwargs)
+        with self.assertRaises(ValueError):read()
+        details={}
+        self.assertEqual(ACTIVE,read(allow_initial_public=True,details=details))
+        self.assertEqual("public-initial-verified-not-staged",details["priorPackageState"])
+        self.assertEqual(0,packages.writes)
+        details={}
+        self.assertEqual(ACTIVE,read(allow_initial_public=True,reconcile_initial=True,details=details))
+        self.assertEqual("initial-private-reconciled",details["priorPackageState"])
+        self.assertEqual(1,packages.writes)
+        self.assertEqual(ACTIVE,read())
+        self.assertEqual(1,packages.writes)
+        self.assertIsNone(s.get_request())
+
+    def test_initial_archive_reconciliation_never_uses_foreign_or_post_transition_evidence(self):
+        s=Store();s.attest_enrollment(ACTIVE,NOW)
+        class Missing:
+            def get(self,*_):return None
+            def stage(self,*_):raise AssertionError("foreign or post-transition archive write")
+        good=lambda *_,**kw:(BODY,{"source":SOURCE,"packageSha256":SHA},ACTIVE)
+        wrong=lambda *_,**kw:(BODY,{"source":SOURCE,"packageSha256":SHA},NEXT)
+        with self.assertRaises(ValueError):active_fingerprint(s,Missing(),CUSTODY,NEXT["source"],api,lambda *_:True,
+                  allow_initial_public=True,reconcile_initial=True,initial_reader=wrong)
+        plan=make_plan("123",ACTIVE,NEXT,NOW);s.publish(compact(plan),NOW)
+        s.report(plan,outcome(plan,ACTIVE,"restored-verified"),NOW)
+        with self.assertRaises(ValueError):active_fingerprint(s,Missing(),CUSTODY,NEXT["source"],api,lambda *_:True,
+                  allow_initial_public=True,reconcile_initial=True,initial_reader=good)
+
     def test_held_prior_pointer_cannot_admit_new_release_even_if_prior_health_matches(self):
         s=Store();s.attest_enrollment(ACTIVE,NOW)
         plan=make_plan("123",ACTIVE,NEXT,NOW);s.publish(compact(plan),NOW)
