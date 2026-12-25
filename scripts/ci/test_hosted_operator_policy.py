@@ -1,0 +1,174 @@
+import copy
+import hashlib
+import unittest
+
+from hosted_operator_policy import Expected, VENDOR_IMAGE, public_receipt, validate
+
+SUB = "e4c2f808-7ead-4cb9-84bd-d351d95ad900"
+TENANT = "e18a86ae-c23a-421e-b813-d97cf992cd96"
+CLIENT = "f1ca6422-8978-44fa-9109-dfd8695ea9d0"
+PRINCIPAL = "db73ab01-91df-4260-8879-42cb7b7f3644"
+MANAGED = "11111111-2222-3333-4444-555555555555"
+BOOTSTRAP = "fictional pinned guard; no provider"
+IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "a" * 64
+
+
+def expect(stage="TEST"):
+    return Expected(f"/subscriptions/{SUB}/resourceGroups/rg-intelliman-{stage.lower()}/providers/", stage,
+                    IMAGE, TENANT, CLIENT, PRINCIPAL, MANAGED, hashlib.sha256(BOOTSTRAP.encode()).hexdigest())
+
+
+def meta(expected, *, stopped=True):
+    host = expected.name + ".fixture.westus2.azurecontainerapps.io"
+    prefix = f"Intelliman__WhatsAppOnboarding__{expected.stage.title()}__"
+    env = [{"name": k, "value": v} for k, v in {
+        "ASPNETCORE_URLS": "http://0.0.0.0:8080",
+        "Intelliman__Environment": expected.stage,
+        "Intelliman__Role": "Dispatcher",
+        "Intelliman__WhatsAppOnboarding__Enabled": "true",
+        prefix + "ClientId": MANAGED,
+        prefix + "TableEndpoint": f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net/",
+        prefix + "HostedAccess__Enabled": "true",
+        prefix + "HostedAccess__Host": host,
+        prefix + "HostedAccess__OperatorPrincipal": PRINCIPAL,
+    }.items()] + [{"name": prefix + name, "secretRef": secret, "value": None}
+                  for name, secret in [("OperatorKey", "onboarding-operator"), ("RuntimeKey", "onboarding-runtime")]]
+    vendor = [{"name": name, "value": value} for name, value in [
+        ("WHATSAPP_API_PORT", "3108"), ("WAHA_DASHBOARD_ENABLED", "False"),
+        ("WHATSAPP_SWAGGER_ENABLED", "False"), ("WAHA_PRINT_QR", "False")
+    ]] + [{"name": "WAHA_API_KEY", "secretRef": "onboarding-runtime"}]
+    app = {
+        "id": expected.app_id, "name": expected.name, "location": "westus2",
+        "identity": {"type": "UserAssigned", "userAssignedIdentities": {expected.identity_id: {"clientId": MANAGED}}},
+        "properties": {
+            "environmentId": expected.environment_id, "provisioningState": "Succeeded",
+            "workloadProfileName": "Consumption", "runningStatus": "Stopped" if stopped else "Running",
+            "configuration": {
+                "activeRevisionsMode": "Single", "ingress": {"external": True, "allowInsecure": False, "targetPort": 8080,
+                "transport": "auto", "fqdn": host}, "dapr": None,
+                "secrets": [{"name": name} for name in ("onboarding-operator", "onboarding-runtime", "onboarding-entra-client")]
+            },
+            "template": {
+                "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []},
+                "volumes": [{"name": "onboarding-auth", "storageType": "AzureFile",
+                             "storageName": f"onboarding-sender-{expected.stage.lower()}"}],
+                "containers": [
+                    {"name": "operator", "image": IMAGE, "env": env},
+                    {"name": "onboarding-waha", "image": VENDOR_IMAGE, "env": vendor,
+                     "command": ["/usr/local/bin/node"], "args": ["--eval", BOOTSTRAP],
+                     "volumeMounts": [{"volumeName": "onboarding-auth", "mountPath": "/mnt/onboarding"}]}
+                ],
+            },
+        }
+    }
+    auth = {
+        "id": expected.app_id + "/authConfigs/current",
+        "properties": {
+            "platform": {"enabled": True},
+            "globalValidation": {"unauthenticatedClientAction": "RedirectToLoginPage",
+                                 "redirectToProvider": "azureactivedirectory", "excludedPaths": []},
+            "httpSettings": {"requireHttps": True},
+            "identityProviders": {"azureActiveDirectory": {
+                "enabled": True, "registration": {"clientId": CLIENT,
+                    "clientSecretSettingName": "onboarding-entra-client",
+                    "openIdIssuer": f"https://login.microsoftonline.com/{TENANT}/v2.0"},
+                "validation": {"allowedAudiences": [CLIENT], "defaultAuthorizationPolicy": {
+                    "allowedPrincipals": {"identities": [PRINCIPAL]}}}}},
+            "login": {"tokenStore": {"enabled": False}},
+        }
+    }
+    revision = expected.name + "--fixture"
+    revisions = [{"name": revision, "id": expected.app_id + "/revisions/" + revision,
+                  "properties": {"active": True, "replicas": 0 if stopped else 1}}]
+    return app, auth, revisions
+
+
+class HostedPolicyTests(unittest.TestCase):
+    def test_exact_environment_native_auth_and_stopped_window(self):
+        for stage in ("TEST", "PROD"):
+            expected = expect(stage)
+            result = validate(*meta(expected), expected, stopped=True)
+            self.assertEqual("Stopped", result["runningStatus"])
+            self.assertEqual(0, result["replicas"])
+            self.assertTrue(result["nativeAuthenticationVerified"])
+            public = public_receipt(result)
+            self.assertNotIn("privateRevision", public)
+            self.assertNotIn(PRINCIPAL, repr(public))
+            self.assertNotIn(CLIENT, repr(public))
+            self.assertNotIn("fixture.westus2", repr(public))
+            self.assertEqual(1, validate(*meta(expected, stopped=False), expected, stopped=False)["replicas"])
+        with self.assertRaises(ValueError):
+            validate(*meta(expect("TEST")), expect("PROD"), stopped=True)
+
+    def test_native_access_refuses_any_missing_or_broader_policy(self):
+        expected = expect()
+        app, auth, revisions = meta(expected)
+        for change in (
+            lambda p: p["platform"].update(enabled=False),
+            lambda p: p["globalValidation"].update(unauthenticatedClientAction="AllowAnonymous"),
+            lambda p: p["globalValidation"].update(excludedPaths=["/operator"]),
+            lambda p: p["httpSettings"].update(requireHttps=False),
+            lambda p: p["identityProviders"].update(google={"enabled": True}),
+            lambda p: p["identityProviders"].update(customOpenIdConnectProviders={"other": {"enabled": True}}),
+            lambda p: p["identityProviders"]["azureActiveDirectory"]["registration"].update(openIdIssuer="https://login.microsoftonline.com/common/v2.0"),
+            lambda p: p["identityProviders"]["azureActiveDirectory"]["validation"].update(allowedAudiences=[CLIENT, MANAGED]),
+            lambda p: p["identityProviders"]["azureActiveDirectory"]["validation"]["defaultAuthorizationPolicy"]["allowedPrincipals"].update(identities=[PRINCIPAL, MANAGED]),
+            lambda p: p["login"]["tokenStore"].update(enabled=True),
+        ):
+            changed = copy.deepcopy(auth)
+            change(changed["properties"])
+            with self.assertRaises(ValueError):
+                validate(app, changed, revisions, expected, stopped=True)
+        with self.assertRaises(ValueError):
+            validate(app, {}, revisions, expected, stopped=True)
+
+    def test_ingress_port_host_runtime_and_custody_isolation(self):
+        expected = expect()
+        app, auth, revisions = meta(expected)
+        for change in (
+            lambda p: p["configuration"].update(ingress=None),
+            lambda p: p["configuration"]["ingress"].update(allowInsecure=True),
+            lambda p: p["configuration"]["ingress"].update(targetPort=3108),
+            lambda p: p["configuration"]["ingress"].update(additionalPortMappings=[{"targetPort": 3108}]),
+            lambda p: p["configuration"]["ingress"].update(fqdn="intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io"),
+            lambda p: p["configuration"].update(dapr={"enabled": True}),
+            lambda p: p["template"]["scale"].update(maxReplicas=2),
+            lambda p: p["template"]["scale"].update(rules=[{"name": "queue"}]),
+            lambda p: p["template"]["containers"][0].update(image=VENDOR_IMAGE),
+            lambda p: p["template"]["containers"][0]["env"].append({"name": "Intelliman__Dispatch__Enabled", "value": "true"}),
+            lambda p: p["template"]["containers"][1].update(args=["--eval", "different guard"]),
+            lambda p: p["template"]["volumes"][0].update(storageName="other"),
+            lambda p: p["template"]["containers"][1]["volumeMounts"][0].update(subPath="other"),
+        ):
+            changed = copy.deepcopy(app)
+            change(changed["properties"])
+            with self.assertRaises(ValueError):
+                validate(changed, auth, revisions, expected, stopped=True)
+
+    def test_no_stopped_readback_if_replica_or_unrelated_identity_or_revision(self):
+        expected = expect()
+        app, auth, revisions = meta(expected)
+        for change in (
+            lambda r: r[0]["properties"].update(replicas=1),
+            lambda r: r[0]["properties"].update(active=False),
+            lambda r: r[0].update(id=expected.app_id + "/revisions/unrelated"),
+            lambda r: r.append(copy.deepcopy(r[0])),
+        ):
+            changed = copy.deepcopy(revisions)
+            change(changed)
+            with self.assertRaises(ValueError):
+                validate(app, auth, changed, expected, stopped=True)
+        app["identity"]["userAssignedIdentities"]["/unrelated"] = {"clientId": MANAGED}
+        with self.assertRaises(ValueError):
+            validate(app, auth, revisions, expected, stopped=True)
+
+    def test_unknown_shape_never_passes(self):
+        expected = expect()
+        app, auth, revisions = meta(expected)
+        for malformed in ({}, {"properties": None}, {"identity": False, "properties": app["properties"]}):
+            with self.assertRaises(ValueError):
+                validate(malformed, auth, revisions, expected, stopped=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

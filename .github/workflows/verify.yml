@@ -99,6 +99,16 @@ jobs:
                 and ([.properties.template.containers[].name] | sort) == ["onboarding-waha","operator"]] == [true])
             and ([.resources[] | select(.type == "Microsoft.App/managedEnvironments/storages")
               | .properties.azureFile.accountName == "intellimanpocfilestest"] == [true])' "$root/onboarding-host-test.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/OnboardingAuth.bicep --stdout --no-restore > "$root/onboarding-auth.json"
+          jq -e '.resources | length == 1 and .[0].type == "Microsoft.App/containerApps/authConfigs"
+            and .[0].properties.platform.enabled == true
+            and .[0].properties.globalValidation.unauthenticatedClientAction == "RedirectToLoginPage"
+            and .[0].properties.globalValidation.excludedPaths == []
+            and .[0].properties.httpSettings.requireHttps == true
+            and .[0].properties.identityProviders.azureActiveDirectory.enabled == true
+            and (.[0].properties.identityProviders.azureActiveDirectory.validation.defaultAuthorizationPolicy.allowedPrincipals.identities | length) == 1
+            and .[0].properties.identityProviders.azureActiveDirectory.registration.clientSecretSettingName == "onboarding-entra-client"
+            and .[0].properties.login.tokenStore.enabled == false' "$root/onboarding-auth.json" >/dev/null
           "$root/bicep" build src/Intelliman.AppHost/OnboardingCatalogProd.bicep --stdout --no-restore > "$root/onboarding-prod-catalog.json"
           jq -e '([.resources[] | .type] | sort)
             == (["Microsoft.Authorization/roleAssignments","Microsoft.Storage/storageAccounts/tableServices/tables"] | sort)

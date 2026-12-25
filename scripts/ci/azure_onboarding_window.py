@@ -1,0 +1,239 @@
+"""Native hosted operator management; no WhatsApp API or worker activation.
+
+Only the exact protected TEST/PROD onboarding app is handled. This entry point
+must run from the trusted workflow with its native environment and concurrency.
+"""
+from datetime import datetime, timezone
+import http.client
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+import azure_test as azure
+from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, validate
+from onboarding_window import KEYS, Lease, Snapshot, Window
+
+REPO = "niobium-nz/intelliman"
+WORKFLOW = ".github/workflows/onboarding-operator-window.yml"
+TAG_API = "2021-04-01"
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("The exact hosted operator, release, identity or ownership was not verified.")
+
+
+def require_scope(stage):
+    if stage == "TEST":
+        scope = azure.checked_scope()
+    else:
+        from prod_preview import checked_group
+        scope = checked_group(os.environ)
+    account = azure.az("account", "show")
+    require(account.get("environmentName") == "AzureCloud" and account.get("state") == "Enabled"
+            and guid(account.get("tenantId")) == guid(os.environ["EXPECTED_TENANT"])
+            and guid(account.get("id")) == guid(os.environ["EXPECTED_SUBSCRIPTION"])
+            and account.get("user", {}).get("type") == "servicePrincipal"
+            and guid(account["user"]["name"]) == guid(os.environ["EXPECTED_CLIENT"]))
+    return scope
+
+
+def expected(scope, stage):
+    identity_id = scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + stage.lower() + "-identity"
+    identity = azure.read_resource(identity_id, "2024-11-30")
+    return Expected(scope, stage, os.environ["ONBOARDING_HOSTED_IMAGE"], guid(os.environ["EXPECTED_TENANT"]),
+                    guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), guid(os.environ["ONBOARDING_OPERATOR_OBJECT_ID"]),
+                    guid(identity["properties"]["clientId"]), os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
+
+
+def once(method, path, version, body=None):
+    # Use one HTTPS request with the existing signed-in ARM token. The Azure CLI
+    # client and an automatic HTTP retry could repeat an uncertain start/stop.
+    token = azure.az("account", "get-access-token", "--resource", "https://management.azure.com/",
+                     "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
+    require(isinstance(token, str) and bool(token))
+    headers = {"Authorization": "Bearer " + token}
+    payload = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        payload = json.dumps(body, separators=(",", ":")).encode()
+    connection = http.client.HTTPSConnection("management.azure.com", timeout=45)
+    try:
+        connection.request(method, path + "?api-version=" + version, payload, headers)
+        with connection.getresponse() as response:
+            return response.status
+    except (http.client.HTTPException, OSError) as error:
+        raise RuntimeError("Azure management response unconfirmed.") from error
+    finally:
+        connection.close()
+
+
+def power(app, revisions, model):
+    # Shutdown admission does not depend on the ingress/auth policy continuing
+    # to be healthy, but still proves the exact app, dedicated environment, identity
+    # and active revision before it may stop an owned window.
+    p = app.get("properties", {})
+    own = app.get("identity", {})
+    assigned = own.get("userAssignedIdentities", {})
+    require(app.get("id", "").lower() == model.app_id.lower() and app.get("name") == model.name
+            and app.get("location", "").lower() == "westus2"
+            and p.get("environmentId", "").lower() == model.environment_id.lower()
+            and own.get("type") == "UserAssigned" and isinstance(assigned, dict) and len(assigned) == 1
+            and all(key.lower() == model.identity_id.lower() for key in assigned)
+            and guid(next(iter(assigned.values())).get("clientId")) == model.managed_client)
+    require(p.get("runningStatus") in ("Stopped", "Running", "Progressing") and isinstance(revisions, list) and revisions)
+    names, active, replicas = set(), [], 0
+    for row in revisions:
+        name, details = row.get("name"), row.get("properties", {})
+        require(isinstance(name, str) and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name)
+                and name not in names and row.get("id", "").lower() == (model.app_id + "/revisions/" + name).lower()
+                and type(details.get("active")) is bool and type(details.get("replicas")) is int
+                and details["replicas"] >= 0)
+        names.add(name)
+        if details["active"]:
+            active.append(name)
+        replicas += details["replicas"]
+    require(len(active) == 1 and replicas <= 1)
+    state = p["runningStatus"]
+    if state == "Stopped" and p.get("provisioningState") != "Succeeded":
+        state = "Progressing"
+    return state, replicas, active[0]
+
+
+class AzureOperator:
+    def __init__(self, model):
+        self.model = model
+        self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
+        self.host = None
+
+    def inspect(self):
+        app = azure.read_resource(self.model.app_id, APP_API)
+        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API)
+        state, replicas, revision = power(app, revisions, self.model)
+        tags = azure.read_resource(self.tag_path, TAG_API)["properties"].get("tags")
+        tags = {} if tags is None else tags
+        require(isinstance(tags, dict))
+        native = False
+        try:
+            auth = azure.read_resource(self.model.app_id + "/authConfigs/current", AUTH_API)
+            result = validate(app, auth, revisions, self.model, stopped=state == "Stopped")
+            require(result["privateRevision"] == revision)
+            self.host = app["properties"]["configuration"]["ingress"]["fqdn"]
+            native = True
+        except (ValueError, RuntimeError, KeyError, TypeError, OSError):
+            self.host = None
+        return Snapshot(state, replicas, revision, tags, native)
+
+    def patch(self, operation, tags):
+        require(operation in ("Merge", "Delete") and set(tags) == set(KEYS))
+        # No whole-resource tag replace or global delete. Exact name/value
+        # selective patch from Tags Update At Scope 2021-04-01.
+        status = once("PATCH", self.tag_path, TAG_API, {"operation": operation, "properties": {"tags": tags}})
+        require(status == 200)
+
+    def start(self):
+        require(once("POST", self.model.app_id + "/start", APP_API) in (200, 202))
+
+    def stop(self):
+        require(once("POST", self.model.app_id + "/stop", APP_API) in (200, 202))
+
+    def ready_probe(self):
+        # Current authenticated policy was just verified by inspect. Probe the
+        # same bound public HTTPS operator URL WITHOUT cookies or credentials.
+        # The only successful observation is a native sign-in redirect. Do not
+        # follow it or expose its location, body, or account data in Actions.
+        for _ in range(12):
+            observed = self.inspect()
+            if not observed.native_verified or observed.power != "Running" or not self.host:
+                return False
+            connection = http.client.HTTPSConnection(self.host, timeout=10)
+            try:
+                connection.request("GET", "/operator/whatsapp/onboarding")
+                with connection.getresponse() as response:
+                    location = response.getheader("Location")
+                    if response.status in (301, 302, 303, 307, 308) and location:
+                        parsed = urlsplit(location)
+                        native_path = parsed.path == "/.auth/login/aad" and (
+                            not parsed.netloc or (parsed.scheme == "https" and parsed.netloc == self.host))
+                        entra = parsed.scheme == "https" and parsed.netloc == "login.microsoftonline.com"
+                        return native_path or entra
+                    if response.status not in (404, 502, 503, 504):
+                        return False
+            except (http.client.HTTPException, OSError):
+                pass
+            finally:
+                connection.close()
+            time.sleep(2)
+        return False
+
+    def recovery_authorized(self, lease):
+        # An expired tag from an unrelated workflow/attempt isn't permission to
+        # stop anything. Only the terminal originating protected operator window
+        # in this same environment can authorize its own abandoned closure.
+        owner, attempt = (int(part) for part in lease.owner.split("/"))
+        result = subprocess.run(["gh", "api", f"/repos/{REPO}/actions/runs/{owner}/attempts/{attempt}"],
+                                capture_output=True, timeout=25, check=False)
+        if result.returncode or not 0 < len(result.stdout) <= 256 * 1024:
+            return False
+        try:
+            run = json.loads(result.stdout)
+            repos = [run.get("repository", {}), run.get("head_repository", {})]
+            return (run.get("id") == owner and run.get("run_attempt") == attempt and run.get("head_sha") == lease.source
+                    and run.get("status") == "completed" and run.get("event") == "workflow_dispatch"
+                    and run.get("head_branch") == "main" and run.get("path") == WORKFLOW
+                    and run.get("display_title") == f"Onboarding operator ({self.model.stage.lower()} / open)"
+                    and all(repo.get("full_name") == REPO and type(repo.get("id")) is int and repo["id"] > 0 for repo in repos)
+                    and repos[0]["id"] == repos[1]["id"])
+        except (ValueError, TypeError, AttributeError, KeyError):
+            return False
+
+
+def report(value):
+    print(json.dumps(value, sort_keys=True), flush=True)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write("\n~~~json\n" + json.dumps(value, indent=2, sort_keys=True) + "\n~~~\n")
+
+
+def main():
+    stage = os.environ["STAGE"]
+    operation = os.environ["OPERATION"]
+    require(os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_REF"] == "refs/heads/main"
+            and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired"))
+    model = expected(require_scope(stage), stage)
+    runner = AzureOperator(model)
+    window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
+                    now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=report, verify_available=runner.ready_probe,
+                    authorize_recovery=runner.recovery_authorized)
+    if operation == "inspect":
+        result = runner.inspect()
+        lease = Lease.from_tags(result.tags)
+        report({"environment": stage, "status": result.power, "replicas": result.replicas,
+                "nativeAuthenticationVerified": result.native_verified,
+                "ownedWindowPresent": lease is not None,
+                "deadlineUtc": lease.tags["intelliman-operator-deadline"] if lease else None})
+        return
+    if operation == "reconcile-expired":
+        window.reconcile_expired()
+        return
+    # SIGTERM/SIGINT trigger the ordinary finally closure where the executor
+    # remains available. A hard runner loss leaves the exact durable expiry tag
+    # for the same protected workflow's reconcile-expired operation.
+    def cancel(_signal, _frame):
+        raise InterruptedError("Operator window interrupted.")
+    signal.signal(signal.SIGTERM, cancel)
+    signal.signal(signal.SIGINT, cancel)
+    window.open(owner=os.environ["GITHUB_RUN_ID"] + "/1", source=os.environ["GITHUB_SHA"],
+                minutes=int(os.environ["WINDOW_MINUTES"]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, subprocess.SubprocessError):
+        sys.exit("STOP - native operator window not verified. Inspect the exact operator/lease before any repeat.")

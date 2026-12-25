@@ -1,0 +1,121 @@
+import json
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import azure_onboarding_window as native
+from onboarding_window import Lease, Snapshot
+from test_hosted_operator_policy import expect, meta, SUB
+from test_onboarding_window import START, REV, SOURCE
+
+
+class AzureWindowTests(unittest.TestCase):
+    def test_power_readback_proves_own_revision_even_if_auth_closed(self):
+        model = expect()
+        app, _, revisions = meta(model)
+        result = native.power(app, revisions, model)
+        self.assertEqual(("Stopped", 0, model.name + "--fixture"), result)
+        app["properties"]["provisioningState"] = "InProgress"
+        self.assertEqual("Progressing", native.power(app, revisions, model)[0])
+        revisions[0]["id"] = model.app_id + "/revisions/other"
+        with self.assertRaises(ValueError):
+            native.power(app, revisions, model)
+
+    def test_only_exact_arm_calls_and_selective_tags(self):
+        model = expect()
+        operator = native.AzureOperator(model)
+        lease = Lease("123/1", START, REV, SOURCE)
+        with patch.object(native, "once", side_effect=[200, 202, 200, 200]) as write:
+            operator.patch("Merge", lease.tags)
+            operator.start()
+            operator.stop()
+            operator.patch("Delete", lease.tags)
+            self.assertEqual([
+                ("PATCH", model.app_id + "/providers/Microsoft.Resources/tags/default", native.TAG_API,
+                    {"operation": "Merge", "properties": {"tags": lease.tags}}),
+                ("POST", model.app_id + "/start", native.APP_API),
+                ("POST", model.app_id + "/stop", native.APP_API),
+                ("PATCH", model.app_id + "/providers/Microsoft.Resources/tags/default", native.TAG_API,
+                    {"operation": "Delete", "properties": {"tags": lease.tags}}),
+            ], [call.args for call in write.call_args_list])
+        with patch.object(native, "once") as write:
+            with self.assertRaises(ValueError):
+                operator.patch("Replace", lease.tags)
+            with self.assertRaises(ValueError):
+                operator.patch("Delete", {"unrelated": "do not touch"})
+            write.assert_not_called()
+
+    def test_missing_hosted_auth_still_reports_exact_power_without_start(self):
+        model = expect()
+        app, _, revisions = meta(model)
+        tags = {"properties": {"tags": {"unrelated": "preserve"}}}
+        operator = native.AzureOperator(model)
+        def read(path, _version):
+            if path == model.app_id:
+                return app
+            if path.endswith("/tags/default"):
+                return tags
+            if path.endswith("/authConfigs/current"):
+                raise RuntimeError("Missing.")
+            self.fail("Unexpected resource read.")
+        with patch.object(native.azure, "read_resource", side_effect=read), patch.object(native.azure, "get_list", return_value=revisions):
+            received = operator.inspect()
+            self.assertEqual("Stopped", received.power)
+            self.assertEqual(0, received.replicas)
+            self.assertFalse(received.native_verified)
+            self.assertEqual(tags["properties"]["tags"], received.tags)
+
+    def test_anonymous_probe_checks_only_native_redirect_never_follows_it(self):
+        model = expect()
+        operator = native.AzureOperator(model)
+        operator.host = model.name + ".fixture.westus2.azurecontainerapps.io"
+        with patch.object(operator, "inspect", return_value=Snapshot("Running", 1, REV, {}, True)):
+            for code, location, accepted in (
+                (302, "/.auth/login/aad?post_login_redirect_uri=%2Foperator", True),
+                (302, "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize", True),
+                (302, "https://unrelated.invalid/.auth/login/aad", False),
+                (200, None, False),
+                (403, None, False),
+            ):
+                with patch.object(native.http.client, "HTTPSConnection") as connection:
+                    channel = connection.return_value
+                    result = channel.getresponse.return_value.__enter__.return_value
+                    result.status = code
+                    result.getheader.return_value = location
+                    self.assertEqual(accepted, operator.ready_probe())
+                    connection.assert_called_once_with(operator.host, timeout=10)
+                    channel.request.assert_called_once_with("GET", "/operator/whatsapp/onboarding")
+                    channel.close.assert_called_once()
+
+    def test_recovery_requires_exact_terminal_native_workflow_and_source(self):
+        model = expect()
+        operator = native.AzureOperator(model)
+        lease = Lease("123/1", START, REV, SOURCE)
+        repo = {"full_name": native.REPO, "id": 17}
+        run = {"id": 123, "run_attempt": 1, "head_sha": SOURCE, "status": "completed",
+               "event": "workflow_dispatch", "head_branch": "main", "path": native.WORKFLOW,
+               "display_title": "Onboarding operator (test / open)", "repository": repo, "head_repository": repo}
+        for changed in ({}, {"status": "in_progress"}, {"head_sha": "b" * 40},
+                        {"display_title": "Onboarding operator (prod / open)"}, {"path": ".github/workflows/other.yml"}):
+            response = SimpleNamespace(returncode=0, stdout=json.dumps({**run, **changed}).encode())
+            with patch.object(native.subprocess, "run", return_value=response) as runner:
+                self.assertEqual(not changed, operator.recovery_authorized(lease))
+                runner.assert_called_once()
+                self.assertEqual(["gh", "api", f"/repos/{native.REPO}/actions/runs/123/attempts/1"], runner.call_args.args[0])
+
+    def test_once_has_no_retry_or_redirect(self):
+        with patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), patch.object(native.azure, "az", return_value="fictional-only"), \
+                patch.object(native.http.client, "HTTPSConnection") as connection:
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 202
+            path = expect().app_id + "/start"
+            self.assertEqual(202, native.once("POST", path, native.APP_API))
+            connection.assert_called_once_with("management.azure.com", timeout=45)
+            connection.return_value.request.assert_called_once_with("POST", path + "?api-version=" + native.APP_API, None,
+                                                                    {"Authorization": "Bearer fictional-only"})
+            connection.return_value.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

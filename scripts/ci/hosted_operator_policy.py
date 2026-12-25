@@ -1,0 +1,237 @@
+"""Exact metadata-only admission for the authenticated onboarding operator.
+
+This module neither starts nor mutates an Azure resource. The native browser
+controller uses the same validator before opening or after changing the host.
+"""
+from dataclasses import dataclass
+import hashlib
+import re
+from uuid import UUID
+
+APP_API = "2025-07-01"
+AUTH_API = "2025-07-01"
+VENDOR_IMAGE = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Hosted operator metadata or native authentication is not verified.")
+
+
+def guid(value):
+    try:
+        require(isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value))
+        result = UUID(value)
+        require(result.int > 0)
+        return str(result)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ValueError("Hosted operator identifier not verified.") from error
+
+
+def props(value):
+    require(isinstance(value, dict) and isinstance(value.get("properties"), dict))
+    return value["properties"]
+
+
+def exact_env(container):
+    entries = container.get("env")
+    require(isinstance(entries, list) and all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries))
+    values = {entry["name"]: entry for entry in entries}
+    require(len(values) == len(entries))
+    return values
+
+
+def value(env, key):
+    entry = env.get(key, {})
+    require(isinstance(entry, dict) and entry.get("name") == key and isinstance(entry.get("value"), str)
+            and entry.get("secretRef") in (None, ""))
+    return entry["value"]
+
+
+def secret(env, key, name):
+    entry = env.get(key)
+    require(isinstance(entry, dict) and entry.get("name") == key and entry.get("secretRef") == name
+            and entry.get("value") in (None, "", "*******"))
+
+
+@dataclass(frozen=True)
+class Expected:
+    scope: str
+    stage: str
+    server_image: str
+    tenant: str
+    application_client: str
+    principal: str
+    managed_client: str
+    vendor_bootstrap_sha256: str
+
+    def __post_init__(self):
+        require(self.stage in ("TEST", "PROD") and
+                re.fullmatch(r"/subscriptions/[a-fA-F0-9-]{36}/resourceGroups/rg-intelliman-"
+                             + self.stage.lower() + r"/providers/", self.scope))
+        guid(self.scope.split("/")[2])
+        require(isinstance(self.server_image, str) and
+                re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", self.server_image))
+        require(all(guid(item) == item for item in (self.tenant, self.application_client, self.principal, self.managed_client)))
+        require(isinstance(self.vendor_bootstrap_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", self.vendor_bootstrap_sha256))
+
+    @property
+    def name(self):
+        return f"intelliman-onboarding-{self.stage.lower()}"
+
+    @property
+    def app_id(self):
+        return self.scope + "Microsoft.App/containerApps/" + self.name
+
+    @property
+    def environment_id(self):
+        return self.scope + "Microsoft.App/managedEnvironments/intelliman-aca-" + self.stage.lower()
+
+    @property
+    def identity_id(self):
+        return self.scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + self.stage.lower() + "-identity"
+
+    @property
+    def valid_host(self):
+        return re.compile(re.escape(self.name) + r"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io")
+
+
+def native_policy(auth, expected):
+    require(isinstance(auth, dict) and isinstance(auth.get("id"), str)
+            and auth["id"].lower() == (expected.app_id + "/authConfigs/current").lower())
+    p = props(auth)
+    require(p.get("platform", {}).get("enabled") is True
+            and p.get("globalValidation", {}).get("unauthenticatedClientAction") == "RedirectToLoginPage"
+            and p["globalValidation"].get("redirectToProvider") == "azureactivedirectory"
+            and p["globalValidation"].get("excludedPaths") in (None, [])
+            and p.get("httpSettings", {}).get("requireHttps") is True)
+    providers = p.get("identityProviders")
+    require(isinstance(providers, dict) and isinstance(providers.get("azureActiveDirectory"), dict))
+    # Azure may serialize other disabled provider defaults; no other enabled provider is permitted.
+    for name, provider in providers.items():
+        if name == "azureActiveDirectory":
+            continue
+        if name == "customOpenIdConnectProviders":
+            require(isinstance(provider, dict) and all(isinstance(item, dict) and item.get("enabled") is False
+                                                       for item in provider.values()))
+        else:
+            require(isinstance(provider, dict) and provider.get("enabled") in (False, None))
+    aad = providers["azureActiveDirectory"]
+    registration = aad.get("registration", {})
+    validation = aad.get("validation", {})
+    require(aad.get("enabled") is True and guid(registration.get("clientId")) == expected.application_client
+            and registration.get("clientSecretSettingName") == "onboarding-entra-client"
+            and registration.get("openIdIssuer") == f"https://login.microsoftonline.com/{expected.tenant}/v2.0"
+            and validation.get("allowedAudiences") == [expected.application_client])
+    policy = validation.get("defaultAuthorizationPolicy", {})
+    allowed = policy.get("allowedPrincipals", {})
+    require(isinstance(allowed.get("identities"), list) and len(allowed["identities"]) == 1
+            and guid(allowed["identities"][0]) == expected.principal and allowed.get("groups") in (None, [])
+            and policy.get("allowedApplications") in (None, [], [expected.application_client])
+            and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
+
+
+def validate(app, auth, revisions, expected, *, stopped):
+    try:
+        return checked_metadata(app, auth, revisions, expected, stopped=stopped)
+    except (AttributeError, KeyError, TypeError) as error:
+        raise ValueError("Hosted operator metadata or native authentication is not verified.") from error
+
+
+def checked_metadata(app, auth, revisions, expected, *, stopped):
+    require(type(stopped) is bool)
+    require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
+            and app.get("name") == expected.name and app.get("location", "").lower() == "westus2")
+    p = props(app)
+    require(isinstance(p.get("environmentId"), str) and p["environmentId"].lower() == expected.environment_id.lower()
+            and p.get("provisioningState") == "Succeeded" and p.get("workloadProfileName") == "Consumption")
+    identity = app.get("identity", {})
+    owners = identity.get("userAssignedIdentities")
+    require(identity.get("type") == "UserAssigned" and isinstance(owners, dict) and len(owners) == 1
+            and all(key.lower() == expected.identity_id.lower() for key in owners)
+            and guid(next(iter(owners.values())).get("clientId")) == expected.managed_client)
+    cfg, template = p.get("configuration"), p.get("template")
+    require(isinstance(cfg, dict) and isinstance(template, dict) and cfg.get("activeRevisionsMode") == "Single"
+            and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False))
+    ingress = cfg.get("ingress")
+    require(isinstance(ingress, dict) and ingress.get("external") is True and ingress.get("allowInsecure") is False
+            and ingress.get("targetPort") == 8080 and isinstance(ingress.get("transport"), str)
+            and ingress["transport"].lower() in ("auto", "http", "http2")
+            and ingress.get("additionalPortMappings") in (None, []) and isinstance(ingress.get("fqdn"), str)
+            and expected.valid_host.fullmatch(ingress["fqdn"]))
+    host = ingress["fqdn"]
+    names = cfg.get("secrets")
+    require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
+            and len({item["name"] for item in names}) == len(names)
+            and {"onboarding-operator", "onboarding-runtime", "onboarding-entra-client"} <= {item["name"] for item in names})
+    scale = template.get("scale", {})
+    require(type(scale.get("minReplicas")) is int and scale["minReplicas"] in (0, 1)
+            and type(scale.get("maxReplicas")) is int and scale["maxReplicas"] == 1 and scale.get("rules") in (None, []))
+    containers = template.get("containers")
+    require(isinstance(containers, list) and len(containers) == 2 and all(isinstance(item, dict) for item in containers))
+    by_name = {item.get("name"): item for item in containers}
+    require(set(by_name) == {"operator", "onboarding-waha"} and by_name["operator"].get("image") == expected.server_image
+            and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
+    operator, vendor = by_name["operator"], by_name["onboarding-waha"]
+    env = exact_env(operator)
+    stage = expected.stage.title()
+    prefix = f"Intelliman__WhatsAppOnboarding__{stage}__"
+    require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
+            and value(env, "Intelliman__Environment") == expected.stage and value(env, "Intelliman__Role") == "Dispatcher"
+            and value(env, "Intelliman__WhatsAppOnboarding__Enabled") == "true"
+            and guid(value(env, prefix + "ClientId")) == expected.managed_client
+            and value(env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net"
+            and value(env, prefix + "HostedAccess__Enabled") == "true"
+            and value(env, prefix + "HostedAccess__Host") == host
+            and guid(value(env, prefix + "HostedAccess__OperatorPrincipal")) == expected.principal)
+    for flag in ("Intelliman__Dispatch__Enabled", "Intelliman__Relay__Enabled", "Intelliman__WhatsApp__Runtime__Enabled",
+                 "Intelliman__SenderSignIn__Enabled", "Intelliman__OperatorProbe__Enabled"):
+        require(flag not in env or value(env, flag) == "false")
+    for other in env:
+        require(not other.startswith(f"Intelliman__WhatsAppOnboarding__{'Prod' if stage == 'Test' else 'Test'}__"))
+    secret(env, prefix + "OperatorKey", "onboarding-operator")
+    secret(env, prefix + "RuntimeKey", "onboarding-runtime")
+    args = vendor.get("args")
+    require(vendor.get("command") == ["/usr/local/bin/node"] and isinstance(args, list) and len(args) == 2
+            and args[0] == "--eval" and isinstance(args[1], str)
+            and hashlib.sha256(args[1].encode()).hexdigest() == expected.vendor_bootstrap_sha256)
+    waha = exact_env(vendor)
+    require(value(waha, "WHATSAPP_API_PORT") == "3108" and value(waha, "WAHA_DASHBOARD_ENABLED") == "False"
+            and value(waha, "WHATSAPP_SWAGGER_ENABLED") == "False" and value(waha, "WAHA_PRINT_QR") == "False")
+    secret(waha, "WAHA_API_KEY", "onboarding-runtime")
+    volumes = template.get("volumes")
+    mounts = vendor.get("volumeMounts")
+    require(isinstance(volumes, list) and len(volumes) == 1 and isinstance(volumes[0], dict)
+            and volumes[0].get("name") == "onboarding-auth" and volumes[0].get("storageType") == "AzureFile"
+            and volumes[0].get("storageName") == f"onboarding-sender-{expected.stage.lower()}"
+            and not volumes[0].get("secrets") and not operator.get("volumeMounts")
+            and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
+            and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
+            and not mounts[0].get("subPath"))
+    native_policy(auth, expected)
+    require(isinstance(revisions, list) and revisions)
+    known = []
+    for item in revisions:
+        require(isinstance(item, dict) and isinstance(item.get("name"), str)
+                and re.fullmatch(re.escape(expected.name) + r"--[a-z0-9-]+", item["name"])
+                and isinstance(item.get("id"), str) and item["id"].lower() == (expected.app_id + "/revisions/" + item["name"]).lower())
+        details = props(item)
+        require(type(details.get("active")) is bool and type(details.get("replicas")) is int and details["replicas"] >= 0)
+        known.append((item["name"], details["active"], details["replicas"]))
+    require(len({item[0] for item in known}) == len(known) and sum(item[1] for item in known) == 1)
+    active, = [item[0] for item in known if item[1]]
+    replicas = sum(item[2] for item in known)
+    require(replicas <= 1)
+    if stopped:
+        require(p.get("runningStatus") == "Stopped" and replicas == 0 and scale["minReplicas"] == 0)
+    else:
+        require(p.get("runningStatus") in ("Running", "Progressing"))
+    # Only logical custody/known public image, no principal, host, credential or
+    # provider identity is published by a public Actions receipt.
+    return {"environment": expected.stage, "runningStatus": p["runningStatus"], "replicas": replicas,
+            "activeRevisionCount": 1, "nativeAuthenticationVerified": True, "hostedAccessVerified": True,
+            "serverImage": expected.server_image, "privateRevision": active}
+
+
+def public_receipt(value):
+    return {key: item for key, item in value.items() if key != "privateRevision"}

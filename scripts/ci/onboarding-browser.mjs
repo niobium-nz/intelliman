@@ -50,7 +50,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
-  let routingSaved = null;
+  let routingSaved = null, hostedBrowser = false;
   const draftId = 'draft-' + 'b'.repeat(64);
   const expectedDraft = {
     senderAccountAlias: 'second',
@@ -69,8 +69,16 @@ test('private onboarding UI links a second account, keeps the first, saves an al
   const fixture = createServer(async (req, res) => {
     try {
       const file = files.get(req.url);
-      if (file) return reply(res, 200, await readFile(new URL(file[0], assets)), file[1]);
-      if (!req.url?.startsWith(boundary + '/') || req.headers.authorization !== 'Bearer ' + key) {
+      if (file) {
+        const content = await readFile(new URL(file[0], assets));
+        return reply(res, 200, hostedBrowser && req.url === base
+          ? content.toString('utf8').replace('data-operator-access="loopback"', 'data-operator-access="hosted"') : content, file[1]);
+      }
+      if (req.url === '/.auth/logout' && hostedBrowser) {
+        hostedBrowser = false;
+        return reply(res, 200, 'Signed out of synthetic platform session', 'text/plain');
+      }
+      if (!req.url?.startsWith(boundary + '/') || (hostedBrowser ? req.headers.authorization !== undefined : req.headers.authorization !== 'Bearer ' + key)) {
         return reply(res, req.url?.startsWith(boundary + '/') ? 401 : 404, {});
       }
       calls.push(req.method + ' ' + req.url.slice(boundary.length));
@@ -331,6 +339,17 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     assert.equal(await run("return document.querySelector('#operator-key').value === '' && localStorage.length === 0 && sessionStorage.length === 0 && document.querySelector('#routing-rows').children.length === 0 && document.querySelector('#routing-summary').children.length === 0"), true);
     assert.equal(calls.filter(c => c === 'POST /accounts/second/groups').length, 1);
     assert.ok(calls.every(c => !/send|messages|history/.test(c)));
+    // Use the server-marked platform-authenticated page with no bearer copied into the browser.
+    hostedBrowser = true;
+    await rpc('POST', prefix + '/url', {url: app + base});
+    await until(() => run("return document.body.dataset.operatorAccess === 'hosted' && !document.querySelector('#workspace').hidden && document.querySelector('#scope').textContent === 'TEST · Sender'"), 'synthetic hosted sign-in session');
+    assert.equal(await run("return document.querySelector('#access').hidden && document.querySelector('#operator-key').value === '' && document.querySelector('#lock').textContent === 'Sign out'"), true);
+    await run("document.querySelector('#accounts li:last-child button').click()");
+    await until(() => run("return document.querySelector('#saved').textContent.includes('second / news')"), 'hosted saved aliases');
+    assert.equal(await run("return document.querySelector('#export-panel').hidden"), true);
+    await run("document.querySelector('#lock').click()");
+    await until(() => run("return location.pathname === '/.auth/logout'"), 'native sign-out');
+    assert.equal(hostedBrowser, false);
     await rpc('DELETE', prefix);
   } finally {
     if (driver && driver.exitCode === null) {

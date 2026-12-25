@@ -56,3 +56,5 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; margin-bottom
 
 [hidden] { display: none !important; }
 @media (max-width: 48rem) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+body[data-operator-access="hosted"] #access { display: none; }
