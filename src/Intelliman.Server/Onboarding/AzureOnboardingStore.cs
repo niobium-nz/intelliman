@@ -1,14 +1,16 @@
 using Azure;
 using Azure.Data.Tables;
+using Intelliman.Contracts.Configuration;
 
 namespace Intelliman.Server.Onboarding;
 
 // An existing Table in the selected environment. This store neither creates a table
 // nor reads a credential, and never uses account/group addresses as keys.
-internal sealed class AzureOnboardingStore(TableClient table, string scope) : IOnboardingStore
+internal sealed class AzureOnboardingStore(TableClient table, string scope) : IOnboardingStore, IRoutingDraftStore
 {
     private const int MaximumRows = 512;
     private string Accounts => scope + "-accounts";
+    private string Drafts => scope + "-routing-drafts";
     private string GroupPartition(string alias) => scope + "-groups-" + alias;
 
     public async Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token)
@@ -44,6 +46,54 @@ internal sealed class AzureOnboardingStore(TableClient table, string scope) : IO
             ["GroupAddress"] = group.Address,
             ["GroupLabel"] = group.Label
         }, token));
+
+    public async Task<RoutingDraftRecord?> ReadDraftAsync(string id, CancellationToken token)
+    {
+        _ = DraftEnvironment();
+        TableEntity? row = await ReadAsync(Drafts, RoutingDraftWire.RequireId(id), token);
+        if (row is not null && row.RowKey != id) throw new OnboardingException(OnboardingProblem.Unavailable);
+        return row is null ? null : ReadDraft(row);
+    }
+
+    public async Task<IReadOnlyList<RoutingDraftRecord>> ListDraftsAsync(CancellationToken token)
+    {
+        _ = DraftEnvironment();
+        return (await PartitionAsync(Drafts, token)).Select(ReadDraft).ToArray();
+    }
+
+    public Task InsertDraftAsync(RoutingDraftRecord record, CancellationToken token)
+    {
+        DeploymentEnvironment environment = DraftEnvironment();
+        if (!RoutingDraftWire.Valid(record, environment))
+            throw new OnboardingException(OnboardingProblem.Invalid);
+        TableEntity row = new(Drafts, record.DraftId)
+        {
+            ["State"] = "Draft",
+            ["Environment"] = environment.ToString(),
+            ["CreatedUtc"] = RoutingDraftWire.Created(record.CreatedUtc),
+            ["DraftJson"] = RoutingDraftWire.Json(record.Draft)
+        };
+        return WriteAsync(() => table.AddEntityAsync(row, token));
+    }
+
+    private DeploymentEnvironment DraftEnvironment() => scope switch
+    {
+        "Test-Sender" => DeploymentEnvironment.Test,
+        "Prod-Sender" => DeploymentEnvironment.Prod,
+        _ => throw new OnboardingException(OnboardingProblem.Invalid)
+    };
+
+    private RoutingDraftRecord ReadDraft(TableEntity row)
+    {
+        DeploymentEnvironment environment = DraftEnvironment();
+        if (row.PartitionKey != Drafts || RequireColumn(row, "State") != "Draft"
+            || RequireColumn(row, "Environment") != environment.ToString())
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        var record = new RoutingDraftRecord(row.RowKey, environment,
+            RoutingDraftWire.ReadCreated(RequireColumn(row, "CreatedUtc")), RoutingDraftWire.Parse(RequireColumn(row, "DraftJson")));
+        if (!RoutingDraftWire.Valid(record, environment)) throw new OnboardingException(OnboardingProblem.Unavailable);
+        return record;
+    }
 
     private async Task<TableEntity?> ReadAsync(string partition, string row, CancellationToken token)
     {

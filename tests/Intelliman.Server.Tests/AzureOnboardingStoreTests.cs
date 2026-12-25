@@ -6,6 +6,8 @@ using System.Text.Json;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Contracts.Direct;
 using Intelliman.Server.Onboarding;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -159,6 +161,55 @@ public sealed class AzureOnboardingStoreTests
         await Problem(OnboardingProblem.Unavailable, () => sender.AccountAsync("north", Token));
         await Problem(OnboardingProblem.Unavailable, () => sender.AccountsAsync(Token));
         await Problem(OnboardingProblem.Unavailable, () => sender.GroupsAsync("north", Token));
+        scripts.Complete();
+    }
+
+    [TestMethod]
+    public async Task RoutingDraftRoundTripUsesOneSenderPartitionAndImmutableInsertOnly()
+    {
+        const string partition = "Test-Sender-routing-drafts";
+        var draft = new RoutingDraftRequest("north", new("LurkApiPublic"),
+            [new(SourceKind.FacebookPage, "news", PageId: "123", WatchStartUtc: "2026-12-25T00:00:00Z")],
+            [new("route", SourceKind.FacebookPage, "news", "Destination", [new("north", "sales")])]);
+        string id = RoutingDraftWire.Id(DeploymentEnvironment.Test, draft);
+        var created = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
+        var item = new RoutingDraftRecord(id, DeploymentEnvironment.Test, created, draft);
+        Dictionary<string, JsonElement>? saved = null;
+        string Row() => JsonSerializer.Serialize(saved);
+        using var scripts = new TableWire([
+            Add(partition, id, body =>
+            {
+                saved = body;
+                Assert.AreEqual("Draft", body["State"].GetString());
+                Assert.AreEqual("Test", body["Environment"].GetString());
+                Assert.AreEqual(RoutingDraftWire.Created(created), body["CreatedUtc"].GetString());
+                Assert.AreEqual(RoutingDraftWire.Json(draft), body["DraftJson"].GetString());
+                Assert.HasCount(6, body);
+            }),
+            Entity(partition, id, Row),
+            Query(partition, () => Page(Row())),
+            Add(partition, id, _ => { }, HttpStatusCode.Conflict),
+            Entity("Prod-Sender-routing-drafts", id, () => Error("ResourceNotFound"), HttpStatusCode.NotFound),
+            Query(partition, () => Page(JsonSerializer.Serialize(new
+            {
+                PartitionKey = partition, RowKey = id, State = "Draft", Environment = "Prod",
+                CreatedUtc = RoutingDraftWire.Created(created), DraftJson = RoutingDraftWire.Json(draft)
+            })))
+        ]);
+        using HttpClient offline = new(scripts);
+        IRoutingDraftStore sender = Store(offline, "Test-Sender");
+        await sender.InsertDraftAsync(item, Token);
+        var read = await sender.ReadDraftAsync(id, Token);
+        Assert.IsNotNull(read);
+        Assert.AreEqual(id, read.DraftId);
+        Assert.AreEqual(created, read.CreatedUtc);
+        Assert.AreEqual(RoutingDraftWire.Json(draft), RoutingDraftWire.Json(read.Draft));
+        Assert.AreEqual(id, (await sender.ListDraftsAsync(Token)).Single().DraftId);
+        await Problem(OnboardingProblem.Conflict, () => sender.InsertDraftAsync(item, Token));
+        Assert.IsNull(await Store(offline, "Prod-Sender").ReadDraftAsync(id, Token));
+        await Problem(OnboardingProblem.Invalid, () => Store(offline, "Test-Reader").ReadDraftAsync(id, Token));
+        await Problem(OnboardingProblem.Invalid, () => Store(offline, "Prod-Sender").InsertDraftAsync(item, Token));
+        await Problem(OnboardingProblem.Unavailable, () => sender.ListDraftsAsync(Token));
         scripts.Complete();
     }
 
