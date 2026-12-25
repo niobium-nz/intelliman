@@ -343,3 +343,25 @@ or guardian installation has taken place. Independently authenticated
 release preparation, real one-time native enrollment and fresh ordinary
 hosted health receipt are still required before the protected update and
 rollback workflow can be accepted.
+
+The separate **Prepare one-time native TEST health guardian enrollment**
+workflow is source-only and needs no Azure identity. Its sole manual
+parameter is the already independently identified historical installed
+source commit. It selects both exact protected-main first-attempt
+successful source-package runs and the original ZIP checksums, reads the
+historical declaration and all prior/current package members directly
+from those immutable Git commits, verifies the base service/timer bytes
+are identical, and bundles only public source, the two exact compressed
+archives, the fixed one-time toolkit and an exact aggregate proof/SHA256
+inventory. The operator-side authorized one-time installation uses this
+artifact; no raw local host config, issuer, credentials, messages or
+session files are bundled. Ordinary updates and rollback use the hosted
+guardian workflow, not this one-time tool.
+
+The original c950 health source package's historical artifact is still
+available from the successful source run
+[51779152137](https://github.com/niobium-nz/intelliman/actions/runs/51779152137).
+Its base service and timer Git blobs match the proposed compatible
+guardian source exactly. This establishes a feasible original prior
+archive/source path, not a current native health observation or a
+completed enrollment.
