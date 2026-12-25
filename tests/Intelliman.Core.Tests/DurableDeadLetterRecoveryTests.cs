@@ -14,7 +14,7 @@ public sealed class DurableDeadLetterRecoveryTests
     private static readonly DeadLetterScope Scope = new(DeploymentEnvironment.Test, "fixture-bus", RelayQueue.Dispatch);
 
     private sealed class Fixture : IPublicationIntentStore, IPublicationPayloadStore, ITargetDeliveryStore,
-        IDeadLetterPeekTransport, IDeadLetterReceiptVerifier, IConfirmedDeadLetterRepairVerifier, IDeadLetterRepairIntentStore
+        IDeadLetterEvidenceTransport, IDeadLetterReceiptVerifier, IConfirmedDeadLetterRepairVerifier, IDeadLetterRepairIntentStore
     {
         internal readonly DispatchPostCommand Command;
         internal readonly PublicationIntent Publication;
@@ -29,6 +29,8 @@ public sealed class DurableDeadLetterRecoveryTests
         internal DeadLetterRepairIntent? Intent;
         internal bool LoseCreate;
         internal int Creates;
+        internal bool Removed;
+        private const string ExactReference = "opaque-source-bound-fixture";
         private static readonly TimeProvider Clock = new FixtureClock();
         private sealed class FixtureClock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
 
@@ -49,13 +51,18 @@ public sealed class DurableDeadLetterRecoveryTests
         internal static byte[] Wrap(DispatchPostCommand command) => JsonSerializer.SerializeToUtf8Bytes(new
         { specversion = "1.0", type = "com.dapr.event.sent", id = "fictional-cloud-event", source = "edge", pubsubname = "producer",
             topic = Scope.QueueName, datacontenttype = "application/json", data = command }, JsonSerializerOptions.Web);
-        public DeadLetterInspection Inspector()
+        private sealed class HistoricalPeek(Fixture fixture) : IDeadLetterPeekTransport
+        {
+            public Task<IReadOnlyList<PeekedDeadLetter>> PeekAsync(DeadLetterScope scope,long sequence,int count,CancellationToken token)
+                => fixture.PeekAsync(scope,sequence,count,token);
+        }
+        public DeadLetterInspection Inspector(bool legacyMode = true)
         {
             var decoder = new DaprDispatchDeadLetterDecoder("edge","producer");
-            return new(Scope,this,decoder,new DurableDeadLetterRecoveryState(Scope,decoder,this,this,this,
+            return new(Scope,legacyMode ? new HistoricalPeek(this) : this,decoder,new DurableDeadLetterRecoveryState(Scope,decoder,this,this,this,
                 (command,plan) => RouteOwned && command.ConfigurationVersion == "rev" && plan.PlanSha256 == Plan.PlanSha256,Clock),this);
         }
-        public DeadLetterRepairAdmission Admission() => new(Inspector(),this,this,Clock);
+        public DeadLetterRepairAdmission Admission(bool legacyMode = true) => new(Inspector(legacyMode),this,this,Clock);
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             => Task.FromResult<StoredPublicationIntent?>(source == Publication.Source && post == Publication.Post ? new(Publication,"publication") : null);
         public Task<bool> TryCreateAsync(PublicationIntent intent,CancellationToken token) => throw new NotSupportedException();
@@ -70,9 +77,21 @@ public sealed class DurableDeadLetterRecoveryTests
         public Task<bool> TryReplaceAsync(TargetDeliveryState expected,TargetDeliveryState replacement,CancellationToken token) => throw new NotSupportedException();
         public Task<IReadOnlyList<PeekedDeadLetter>> PeekAsync(DeadLetterScope scope,long sequence,int count,CancellationToken token)
             => Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(sequence <= 20 ? [new(20,Envelope,"MaxDeliveryCountExceeded",10,BrokerId)] : []);
+        private OpaqueDeadLetterObservation Observation => new(new string('a',64),ExactReference,Envelope,
+            Envelope.Length,false,"MaxDeliveryCountExceeded",10,BrokerId);
+        public Task<OpaqueDeadLetterPage> InspectAsync(DeadLetterScope scope,string? continuation,int maximum,CancellationToken token)
+            => Task.FromResult(new OpaqueDeadLetterPage(Removed || continuation != null ? [] : [Observation],
+                Removed || continuation != null ? null : "opaque-continuation"));
+        public Task<OpaqueDeadLetterObservation?> ReadEvidenceAsync(DeadLetterScope scope,string reference,CancellationToken token)
+            => Task.FromResult<OpaqueDeadLetterObservation?>(scope == Scope && reference == ExactReference && !Removed ? Observation : null);
+        public Task<PeekedDeadLetter?> ReadLegacyEvidenceAsync(DeadLetterScope scope,long sequence,CancellationToken token)
+            => Task.FromResult<PeekedDeadLetter?>(scope == Scope && sequence == 20 && !Removed
+                ? new(20,Envelope,"MaxDeliveryCountExceeded",10,BrokerId) : null);
+        public long LegacyCustodySequence(DeadLetterScope scope,string reference)
+            => scope == Scope && reference == ExactReference ? 20 : throw new ArgumentException("Foreign evidence.");
         public Task<bool> AuthorizesAsync(DeadLetterRepairRequest request,CancellationToken token) => Task.FromResult(ApprovedPreview == request);
         public Task<bool> AuthorizesAsync(ConfirmedDeadLetterRepair request,CancellationToken token) => Task.FromResult(ApprovedRepair == request);
-        Task<DeadLetterRepairIntent?> IDeadLetterRepairIntentStore.ReadAsync(string scope,string id,CancellationToken token) => Task.FromResult(Intent);
+        Task<DeadLetterRepairIntent?> IDeadLetterRepairIntentStore.ReadAsync(string scope,string id,CancellationToken token) => Task.FromResult(Intent?.ScopeKey == scope && Intent.OwnershipKey == id ? Intent : null);
         public Task<bool> TryCreateAsync(DeadLetterRepairIntent row,CancellationToken token)
         {
             if (Intent != null) return Task.FromResult(false);
@@ -127,6 +146,52 @@ public sealed class DurableDeadLetterRecoveryTests
         f.Target = f.Target with { StoreETag = "new-etag" };
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => f.Admission().RecordAsync(repair,default));
         Assert.AreEqual(1,f.Creates);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LegacyAndOpaqueEvidenceShareOneDurableOwnershipKeyAndExactReadback(bool opaqueFirst)
+    {
+        var f = new Fixture();
+        var legacy = await Request(f);
+        var evidence = (await f.Inspector(false).InspectAsync((string?)null,1,default)).Items.Single();
+        Assert.AreEqual(-1L,evidence.SequenceNumber);
+        Assert.IsNotNull(evidence.EvidenceReference);
+        Assert.AreEqual(legacy.Evidence.BodySha256,evidence.BodySha256);
+        var opaque = legacy with { Evidence=evidence };
+        var first = opaqueFirst ? opaque : legacy;
+        f.ApprovedPreview=first;
+        var preview=await f.Inspector(false).PreviewRepairAsync(first,default);
+        var repair=f.ApprovedRepair=new(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),"fixture",first,preview.OwnershipSha256!);
+        var row=await f.Admission(!opaqueFirst).RecordAsync(repair,default);
+        Assert.AreEqual(20L,row.SequenceNumber);
+        Assert.AreEqual(first.Evidence.EvidenceReference,row.EvidenceReference);
+        Assert.AreEqual(row,await f.Admission(false).ReadRecordedAsync(first.Evidence,preview.OwnershipSha256!,
+            repair.RepairId,repair.ActorTenant,repair.ActorSubject,default));
+        // The same exact delivered message and target snapshot must not get a
+        // second intent under a new API representation, regardless of order.
+        var competing=f.ApprovedPreview=opaqueFirst ? legacy : opaque;
+        f.ApprovedRepair=repair with { RepairId=Guid.NewGuid(),Request=competing };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission(false).RecordAsync(f.ApprovedRepair!,default));
+        Assert.AreEqual(1,f.Creates);
+        // A vanished native row cannot authorize a new action; an already
+        // recorded intent is still independently readable after loss/expiry.
+        f.Removed=true; f.ApprovedPreview=first;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Inspector(false).PreviewRepairAsync(first,default));
+        Assert.AreEqual(row,await f.Admission(false).ReadRecordedAsync(first.Evidence,preview.OwnershipSha256!,
+            repair.RepairId,repair.ActorTenant,repair.ActorSubject,default));
+    }
+
+    [TestMethod]
+    public async Task CurrentAdapterRefusesNewNativeOnlyIntent()
+    {
+        var f = new Fixture();
+        var legacy = await Request(f);
+        var preview = await f.Inspector(false).PreviewRepairAsync(legacy,default);
+        f.ApprovedRepair = new(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),"fixture",legacy,preview.OwnershipSha256!);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission(false).RecordAsync(f.ApprovedRepair,default));
+        Assert.AreEqual(0,f.Creates);
     }
 
     [TestMethod]

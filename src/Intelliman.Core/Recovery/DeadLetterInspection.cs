@@ -14,6 +14,30 @@ public interface IDeadLetterPeekTransport
         int maximumMessages, CancellationToken cancellationToken);
 }
 
+// Provider-neutral observations at the application boundary. The explicit
+// host adapter owns the original native custody association, not the caller.
+public sealed record OpaqueDeadLetterObservation(string EvidenceId, string EvidenceReference,
+    ReadOnlyMemory<byte> Body, int BodyLength, bool BodyOmitted, string? Reason, int DeliveryCount, string MessageIdSha256)
+{
+    public override string ToString() => nameof(OpaqueDeadLetterObservation);
+}
+public sealed record OpaqueDeadLetterPage(IReadOnlyList<OpaqueDeadLetterObservation> Items, string? Continuation)
+{
+    public override string ToString() => nameof(OpaqueDeadLetterPage);
+}
+
+public interface IDeadLetterEvidenceTransport : IDeadLetterPeekTransport
+{
+    Task<OpaqueDeadLetterPage> InspectAsync(DeadLetterScope scope, string? continuation,
+        int maximumMessages, CancellationToken token);
+    Task<OpaqueDeadLetterObservation?> ReadEvidenceAsync(DeadLetterScope scope, string evidenceReference, CancellationToken token);
+    Task<PeekedDeadLetter?> ReadLegacyEvidenceAsync(DeadLetterScope scope, long sequence, CancellationToken token);
+
+    // Only used to preserve the old intent partition/ownership key and to read
+    // back existing persisted rows. It does NOT establish live broker evidence.
+    long LegacyCustodySequence(DeadLetterScope scope, string evidenceReference);
+}
+
 // Runtime adapter must validate the typed Dapr envelope using the actual producer/queue contract.
 // Return only a stable application job digest; null means malformed, unknown schema or invalid envelope.
 public interface IDeadLetterJobDecoder
@@ -38,7 +62,11 @@ public interface IDeadLetterReceiptVerifier
     Task<bool> AuthorizesAsync(DeadLetterRepairRequest request, CancellationToken cancellationToken);
 }
 
-public sealed record DeadLetterPage(IReadOnlyList<DeadLetterEvidence> Items, long? NextSequence);
+public sealed record DeadLetterPage(IReadOnlyList<DeadLetterEvidence> Items, long? NextSequence)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Continuation { get; init; }
+}
 
 // One bounded, read-only page. A short or empty peek does not establish permanent absence.
 public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekTransport transport,
@@ -70,6 +98,42 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
         return new(evidence.AsReadOnly(), evidence.Count == 0 ? null : minimum);
     }
 
+    public async Task<DeadLetterPage> InspectAsync(string? continuation, int maximumMessages, CancellationToken token)
+    {
+        if (maximumMessages is <= 0 or > MaximumPage || continuation is { Length: > 512 or 0 })
+            throw new ArgumentOutOfRangeException(nameof(maximumMessages));
+        var page = await EvidenceTransport().InspectAsync(scope, continuation, maximumMessages, token);
+        if (page.Items.Count > maximumMessages || page.Continuation is { Length: > 512 or 0 }
+            || (page.Items.Count != 0 && page.Continuation != null && page.Continuation == continuation)
+            || page.Items.Select(row => row.EvidenceId).Distinct(StringComparer.Ordinal).Count() != page.Items.Count
+            || page.Items.Select(row => row.EvidenceReference).Distinct(StringComparer.Ordinal).Count() != page.Items.Count)
+            throw new InvalidDataException("Unexpected opaque DLQ page.");
+        return new(page.Items.Select(ToEvidence).ToArray(), null) { Continuation = page.Continuation };
+    }
+
+    internal bool SupportsOpaqueEvidence => transport is IDeadLetterEvidenceTransport;
+
+    private IDeadLetterEvidenceTransport EvidenceTransport() => transport as IDeadLetterEvidenceTransport
+        ?? throw new InvalidOperationException("This inspection transport has no exact evidence capability.");
+
+    // Internal legacy custody compatibility only; all public new scan and
+    // point lookup use the opaque reference, never a broker sequence.
+    internal long CustodySequence(DeadLetterEvidence evidence)
+    {
+        if (evidence.Scope != scope)
+            throw new InvalidOperationException("Dead-letter custody scope mismatch.");
+        long sequence;
+        if (evidence.EvidenceId is null && evidence.EvidenceReference is null)
+            sequence = evidence.SequenceNumber;
+        else if (evidence.SequenceNumber == -1 && Digest(evidence.EvidenceId)
+            && evidence.EvidenceReference is { Length: > 0 and <= 512 })
+            sequence = EvidenceTransport().LegacyCustodySequence(scope, evidence.EvidenceReference);
+        else throw new InvalidOperationException("Invalid exact evidence reference.");
+        if (sequence < 0 || sequence == long.MaxValue)
+            throw new InvalidOperationException("Invalid DLQ custody position.");
+        return sequence;
+    }
+
     public async Task<DeadLetterRepairPreview> PreviewRepairAsync(DeadLetterRepairRequest request,
         CancellationToken cancellationToken)
     {
@@ -77,14 +141,35 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
             throw new InvalidOperationException("Repair scope does not match configured inspection.");
         if (!await receipts.AuthorizesAsync(request, cancellationToken))
             throw new UnauthorizedAccessException("Repair authorization was not verified.");
-        // Peek exactly at the recorded sequence; a vanished/gapped row or changed bytes is not the same evidence.
-        if (request.Evidence.SequenceNumber < 0 || request.Evidence.SequenceNumber == long.MaxValue)
-            throw new InvalidOperationException("Invalid DLQ sequence.");
-        var rows = await transport.PeekAsync(scope, request.Evidence.SequenceNumber, 1, cancellationToken);
-        if (rows.Count != 1 || ToEvidence(rows[0]) != request.Evidence ||
-            !Digest(request.Evidence.BodySha256) || !Digest(request.Evidence.BrokerMessageIdSha256))
-            throw new InvalidOperationException("DLQ evidence is no longer verified.");
+        // Resolve only the exact selected observation. A removed/gapped or
+        // changed row is never substituted. Legacy and neutral evidence share
+        // the original custody key, but neutral point verification uses both
+        // source-bound reference and the adapter's legacy association.
         DeadLetterEvidence evidence = request.Evidence;
+        long sequence = CustodySequence(evidence);
+        ReadOnlyMemory<byte> body;
+        DeadLetterEvidence? observed;
+        if (evidence.EvidenceReference is { } reference)
+        {
+            var row = await EvidenceTransport().ReadEvidenceAsync(scope, reference, cancellationToken);
+            observed = row == null ? null : ToEvidence(row);
+            body = row?.Body ?? ReadOnlyMemory<byte>.Empty;
+        }
+        else
+        {
+            PeekedDeadLetter? row;
+            if (transport is IDeadLetterEvidenceTransport exact)
+                row = await exact.ReadLegacyEvidenceAsync(scope, sequence, cancellationToken);
+            else
+            {
+                var rows = await transport.PeekAsync(scope, sequence, 1, cancellationToken);
+                row = rows.Count == 1 && rows[0].SequenceNumber == sequence ? rows[0] : null;
+            }
+            observed = row == null ? null : ToEvidence(row);
+            body = row?.Body ?? ReadOnlyMemory<byte>.Empty;
+        }
+        if (observed != evidence || !Digest(evidence.BodySha256) || !Digest(evidence.BrokerMessageIdSha256))
+            throw new InvalidOperationException("DLQ evidence is no longer verified.");
         if (evidence.JobId is null)
         {
             if (request.Action != RepairAction.InspectMalformed)
@@ -92,7 +177,7 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
             return new(evidence, request.Action, null, null);
         }
 
-        FrozenRecoveryState? state = await recovery.ReadAsync(evidence, rows[0].Body, cancellationToken);
+        FrozenRecoveryState? state = await recovery.ReadAsync(evidence, body, cancellationToken);
         if (state is null || state.JobId != evidence.JobId || state.BodySha256 != evidence.BodySha256 ||
             state.Version <= 0 || !Digest(state.OwnershipSha256))
             throw new InvalidOperationException("A matching durable job was not established.");
@@ -135,6 +220,26 @@ public sealed class DeadLetterInspection(DeadLetterScope scope, IDeadLetterPeekT
             _ => DeadLetterKind.Unknown
         };
         return new(scope, row.SequenceNumber, bodyHash, row.Body.Length, kind, row.DeliveryCount, job, messageId);
+    }
+
+    private DeadLetterEvidence ToEvidence(OpaqueDeadLetterObservation row)
+    {
+        if (!Digest(row.EvidenceId) || !Digest(row.MessageIdSha256)
+            || row.EvidenceReference is not { Length: > 0 and <= 512 } || row.DeliveryCount < 0
+            || row.BodyLength < 0 || row.BodyOmitted != (row.BodyLength > MaximumBody)
+            || (row.BodyOmitted ? !row.Body.IsEmpty : row.BodyLength != row.Body.Length))
+            throw new InvalidDataException("Invalid opaque DLQ evidence.");
+        string? bodyHash = row.BodyOmitted ? null : Convert.ToHexStringLower(SHA256.HashData(row.Body.Span));
+        string? job = row.BodyOmitted ? null : decoder.DecodeJobId(scope, row.Body);
+        if (!Digest(job)) job = null;
+        DeadLetterKind kind = job is null ? DeadLetterKind.Malformed : row.Reason switch
+        {
+            "MaxDeliveryCountExceeded" => DeadLetterKind.DeliveryLimit,
+            "TTLExpiredException" => DeadLetterKind.Expired,
+            _ => DeadLetterKind.Unknown
+        };
+        return new(scope, -1, bodyHash, row.BodyLength, kind, row.DeliveryCount, job, row.MessageIdSha256)
+        { EvidenceId = row.EvidenceId, EvidenceReference = row.EvidenceReference };
     }
 
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);

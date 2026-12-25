@@ -9,6 +9,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.Messaging.ServiceBus;
+using Niobium.Messaging;
+using Intelliman.Core.Recovery;
 
 namespace Intelliman.Server.Tests;
 
@@ -43,6 +45,69 @@ public sealed class DeadLetterAdapterTests
         var row = (await transport.PeekAsync(scope,20,1,default)).Single();
         Assert.AreEqual(new string('e',64),row.BrokerMessageIdSha256);
         Assert.AreEqual(20L,row.SequenceNumber);
+    }
+
+    private sealed class OpaqueFixture : IServiceBusDeadLetterInspector, IDeadLetterEvidenceReader
+    {
+        public string FullyQualifiedNamespace => "fixture.servicebus.windows.net";
+        public string QueueName => "dispatchpostcommand";
+        public string Destination => QueueName;
+        public bool Removed, Changed, WrongReference;
+        public int NativeCalls, ReferenceCalls, ExactCalls;
+        private readonly byte[] body = [1, 2, 3];
+        private DeadLetterMessage Current => new(new string('a',64),"opaque-framework-point",new string('b',64),
+            Changed ? new byte[] { 1, 2, 9 } : body,3,false,"fixture",3);
+        public Task<IReadOnlyList<ServiceBusDeadLetter>> PeekAsync(long sequence,int maximum,CancellationToken token)
+        {
+            NativeCalls++;
+            return Task.FromResult<IReadOnlyList<ServiceBusDeadLetter>>(sequence <= 20
+                ? [new(20,new string('b',64),body,"fixture",3)] : []);
+        }
+        Task<Niobium.Messaging.DeadLetterPage> IDeadLetterInspector.PeekAsync(string? continuation,int maximum,CancellationToken token)
+            => throw new AssertFailedException("The migration bridge must obtain the exact legacy association.");
+        public Task<DeadLetterMessage?> ReadEvidenceAsync(string reference,CancellationToken token)
+        {
+            ReferenceCalls++;
+            Assert.AreEqual("opaque-framework-point",reference);
+            return Task.FromResult<DeadLetterMessage?>(WrongReference
+                ? Current with { EvidenceReference="different-point" } : Current);
+        }
+        internal Task<DeadLetterMessage?> Legacy(long sequence,CancellationToken token)
+        {
+            ExactCalls++;
+            return Task.FromResult<DeadLetterMessage?>(sequence == 20 && !Removed ? Current : null);
+        }
+    }
+
+    [TestMethod]
+    public async Task OpaquePageMapsExactNativeEvidenceAndRejectsVanishedOrMismatchedPoint()
+    {
+        DeadLetterScope scope = new(DeploymentEnvironment.Test,"fixture",RelayQueue.Dispatch);
+        var fixture = new OpaqueFixture();
+        var transport = new ServiceBusDeadLetterTransport(scope, fixture.FullyQualifiedNamespace, fixture, fixture, fixture.Legacy);
+        var page = await transport.InspectAsync(scope,null,50,default);
+        Assert.IsNotNull(page.Continuation);
+        var evidence = page.Items.Single();
+        Assert.AreEqual(new string('a',64),evidence.EvidenceId);
+        CollectionAssert.AreEqual(new byte[] {1,2,3},evidence.Body.ToArray());
+        Assert.AreEqual(20L,transport.LegacyCustodySequence(scope,evidence.EvidenceReference));
+        Assert.AreEqual(evidence,(await transport.ReadEvidenceAsync(scope,evidence.EvidenceReference,default))!);
+        Assert.HasCount(0,(await transport.InspectAsync(scope,page.Continuation,50,default)).Items);
+        Assert.AreEqual(2,fixture.NativeCalls);
+        Assert.AreEqual(1,fixture.ReferenceCalls);
+        Assert.AreEqual(2,fixture.ExactCalls);
+        var other = new ServiceBusDeadLetterTransport(new(DeploymentEnvironment.Prod,"fixture",RelayQueue.Dispatch),
+            fixture.FullyQualifiedNamespace, fixture, fixture, fixture.Legacy);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => other.ReadEvidenceAsync(
+            new(DeploymentEnvironment.Prod,"fixture",RelayQueue.Dispatch),evidence.EvidenceReference,default));
+        fixture.WrongReference=true;
+        Assert.IsNull(await transport.ReadEvidenceAsync(scope,evidence.EvidenceReference,default));
+        fixture.WrongReference=false; fixture.Removed=true;
+        Assert.IsNull(await transport.ReadEvidenceAsync(scope,evidence.EvidenceReference,default));
+        Assert.IsNull(await transport.ReadLegacyEvidenceAsync(scope,20,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => transport.InspectAsync(scope,null,50,default));
+        fixture.Removed=false; fixture.Changed=true;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => transport.InspectAsync(scope,null,50,default));
     }
 
     [TestMethod]

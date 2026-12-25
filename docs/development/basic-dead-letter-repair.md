@@ -121,8 +121,20 @@ no-cache, existing private operator bearer convention plus
 X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
 rather than public ingress. Never include credentials in URL or logs.
 
-- /operator/dead-letter/inspect: JSON fromSequenceNumber and maximumMessages
-  (1–50).
+- /operator/dead-letter/inspect: JSON maximumMessages (1–50) and optional
+  opaque continuation returned by the previous observation. Omit continuation
+  to start a new scan; retain it unchanged. New evidence includes opaque
+  EvidenceId and EvidenceReference; SequenceNumber=-1 is an obsolete
+  compatibility sentinel, not a broker position. The explicit Service Bus
+  compatibility edge maps at most five native rows per request with exact
+  neutral point readback (follow the continuation even for a short page).
+  A legacy client may still supply fromSequenceNumber instead of continuation
+  while reading old evidence; never supply both. New intents require the
+  opaque representation; legacy evidence only supports existing recorded
+  intent readback/reverification. Existing durable repair
+  ownership keys and recorded native positions are preserved privately: a new
+  representation of the same delivery cannot create a second intent. A
+  vanished row or a changed native/reference association blocks preview.
 - /operator/dead-letter/preview: JSON evidence (one exact returned item),
   action (RepairAction numeric enum), repairId (stable UUID), reason and
   optional targetKey. The initial preview lists eligible exhausted targets

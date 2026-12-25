@@ -155,10 +155,13 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         services.AddSingleton(_ => new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D"))));
         services.AddSingleton(sp => new ServiceBusClient(Namespace, sp.GetRequiredService<ManagedIdentityCredential>(),
             new ServiceBusClientOptions { RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(20) } }));
-        services.AddSingleton<IServiceBusDeadLetterInspector>(sp => new ServiceBusDeadLetterInspector(
+        services.AddSingleton(sp => new ServiceBusDeadLetterInspector(
             sp.GetRequiredService<ServiceBusClient>(), Namespace, Scope.QueueName));
-        services.AddSingleton<IDeadLetterPeekTransport>(sp => new ServiceBusDeadLetterTransport(Scope, Namespace,
-            sp.GetRequiredService<IServiceBusDeadLetterInspector>()));
+        services.AddSingleton<IDeadLetterPeekTransport>(sp =>
+        {
+            var inspector = sp.GetRequiredService<ServiceBusDeadLetterInspector>();
+            return new ServiceBusDeadLetterTransport(Scope, Namespace, inspector, inspector, inspector.ReadLegacyEvidenceAsync);
+        });
         services.AddSingleton<IAzureTableClientFactory>(sp => new DeadLetterOperatorTableFactory(new TableServiceClient(
             new Uri(TableEndpoint), sp.GetRequiredService<ManagedIdentityCredential>(), new TableClientOptions
             { Retry = { MaxRetries = 0 }, Diagnostics = { IsLoggingContentEnabled = false } })));
@@ -197,8 +200,11 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         app.MapPost(Path + "/inspect", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
             var input = await BodyAsync<InspectInput>(http, token);
-            return Results.Json(await http.RequestServices.GetRequiredService<DeadLetterInspection>()
-                .InspectAsync(input.FromSequenceNumber,input.MaximumMessages,token));
+            if (input.FromSequenceNumber != null && input.Continuation != null) return Results.BadRequest();
+            var inspection = http.RequestServices.GetRequiredService<DeadLetterInspection>();
+            return Results.Json(input.FromSequenceNumber is long legacy
+                ? await inspection.InspectAsync(legacy,input.MaximumMessages,token)
+                : await inspection.InspectAsync(input.Continuation,input.MaximumMessages,token));
         }));
         app.MapPost(Path + "/preview", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
@@ -269,7 +275,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.UTF8.GetBytes(expected));
     private static bool Identity(string? value,out Guid id) => Guid.TryParseExact(value,"D",out id) && id != Guid.Empty;
     private static bool Digest(string value) => value is { Length:64 } && value.All(char.IsAsciiHexDigitLower);
-    private sealed record InspectInput(long FromSequenceNumber,int MaximumMessages);
+    private sealed record InspectInput(int MaximumMessages, string? Continuation = null, long? FromSequenceNumber = null);
     private sealed record PreviewInput(DeadLetterEvidence Evidence,RepairAction Action,Guid RepairId,string Reason,string? TargetKey = null);
     private sealed record StatusInput(Guid RepairId,DeadLetterEvidence Evidence,string ExpectedOwnershipSha256);
     private sealed record AdmitInput(Guid RepairId,string Reason,DeadLetterRepairRequest Request,string ExpectedOwnershipSha256,bool Confirm);

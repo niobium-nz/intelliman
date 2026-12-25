@@ -41,7 +41,7 @@ public sealed class DeadLetterOperatorEndpointTests
         [Section+"Destinations:one:GroupId"] = "123456@g.us"
     };
 
-    private sealed class Fixture : IDeadLetterPeekTransport, IPublicationIntentStore, IPublicationPayloadStore,
+    private sealed class Fixture : IDeadLetterEvidenceTransport, IPublicationIntentStore, IPublicationPayloadStore,
         ITargetDeliveryStore, IDeadLetterRepairIntentStore
     {
         internal int Peeks, Creates;
@@ -78,6 +78,26 @@ public sealed class DeadLetterOperatorEndpointTests
             return Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(sequence <= 20
                 ? [new(20,Envelope,"MaxDeliveryCountExceeded",10,new string('e',64))] : []);
         }
+        private const string Reference = "opaque-source-fixture";
+        private OpaqueDeadLetterObservation Observation => new(new string('f',64), Reference,Envelope,Envelope.Length,
+            false,"MaxDeliveryCountExceeded",10,new string('e',64));
+        public Task<OpaqueDeadLetterPage> InspectAsync(DeadLetterScope scope,string? continuation,int max,CancellationToken token)
+        {
+            Assert.AreEqual(Scope,scope); Peeks++;
+            return Task.FromResult(new OpaqueDeadLetterPage(continuation == null ? [Observation] : [],
+                continuation == null ? "opaque-next" : null));
+        }
+        public Task<OpaqueDeadLetterObservation?> ReadEvidenceAsync(DeadLetterScope scope,string reference,CancellationToken token)
+        {
+            Peeks++; return Task.FromResult<OpaqueDeadLetterObservation?>(scope == Scope && reference == Reference ? Observation : null);
+        }
+        public Task<PeekedDeadLetter?> ReadLegacyEvidenceAsync(DeadLetterScope scope,long sequence,CancellationToken token)
+        {
+            Peeks++; return Task.FromResult<PeekedDeadLetter?>(scope == Scope && sequence == 20
+                ? new(20,Envelope,"MaxDeliveryCountExceeded",10,new string('e',64)) : null);
+        }
+        public long LegacyCustodySequence(DeadLetterScope scope,string reference)
+            => scope == Scope && reference == Reference ? 20 : throw new ArgumentException("Unknown scope/reference.");
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             => Task.FromResult<StoredPublicationIntent?>(source==Publication.Source && post==Publication.Post ? new(Publication,"publication") : null);
         public Task<bool> TryCreateAsync(PublicationIntent intent,CancellationToken token) => throw new NotSupportedException();
@@ -122,13 +142,16 @@ public sealed class DeadLetterOperatorEndpointTests
     }
 
     [TestMethod]
-    public async Task PrivateOptInRequiresActorBoundPreviewAndExplicitConfirmationBeforeRecordingOnly()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PrivateOptInRequiresActorBoundPreviewAndExplicitConfirmationBeforeRecordingOnly(bool opaque)
     {
         var f = new Fixture();
         await using var origin = new ScaffoldServerFactory("Production",Settings());
         await using var app = WithFakes(origin,f);
         using var client = app.CreateClient();
-        object scan = new { fromSequenceNumber=0L,maximumMessages=1 };
+        object scan = opaque ? new { maximumMessages=1 } : (object)new { fromSequenceNumber=0L,maximumMessages=1 };
+        Assert.AreEqual(HttpStatusCode.BadRequest,(await Post(client,"inspect",new { fromSequenceNumber=0L,continuation="fixture",maximumMessages=1 })).StatusCode);
         Assert.AreEqual(HttpStatusCode.Unauthorized,(await Post(client,"inspect",scan,false)).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound,(await Post(client,"inspect",scan,forwarded:"127.0.0.1")).StatusCode);
         Assert.AreEqual(0,f.Peeks);
@@ -138,6 +161,9 @@ public sealed class DeadLetterOperatorEndpointTests
         var page = await response.Content.ReadFromJsonAsync<DeadLetterPage>();
         Assert.IsNotNull(page);
         var evidence = page.Items.Single();
+        Assert.AreEqual(opaque ? -1L : 20L,evidence.SequenceNumber);
+        Assert.AreEqual(opaque ? "opaque-next" : null,page.Continuation);
+        Assert.AreEqual(opaque,evidence.EvidenceReference != null);
         string redacted = JsonSerializer.Serialize(page);
         Assert.IsFalse(redacted.Contains("private fixture text",StringComparison.Ordinal));
         Assert.IsFalse(redacted.Contains("123456@g.us",StringComparison.Ordinal));
@@ -157,6 +183,12 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(HttpStatusCode.Unauthorized,(await Post(client,"admit",new { repairId=id,reason,request,expectedOwnershipSha256=new string('9',64),confirm=true })).StatusCode);
         Assert.AreEqual(0,f.Creates);
         var admitted = await Post(client,"admit",admit);
+        if (!opaque)
+        {
+            Assert.AreEqual(HttpStatusCode.Conflict,admitted.StatusCode);
+            Assert.AreEqual(0,f.Creates);
+            return;
+        }
         Assert.AreEqual(HttpStatusCode.Created,admitted.StatusCode);
         using var result = JsonDocument.Parse(await admitted.Content.ReadAsStringAsync());
         Assert.IsFalse(result.RootElement.GetProperty("executionAvailable").GetBoolean());

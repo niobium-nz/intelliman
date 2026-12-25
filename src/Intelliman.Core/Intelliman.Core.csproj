@@ -1,10 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Niobium.SNS" Version="5.0.144" />
-    <PackageReference Include="Niobium.SNS.Facebook" Version="5.0.144" />
     <PackageReference Include="Niobium.File" Version="5.0.139" />
-    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.144" Condition="'$(NiobiumWahaAdminPackageVersion)' == ''" />
-    <PackageReference Include="Niobium.WhatsApp.Waha" Version="$(NiobiumWahaAdminPackageVersion)" Condition="'$(NiobiumWahaAdminPackageVersion)' != ''" />
     <ProjectReference Include="../Intelliman.Contracts/Intelliman.Contracts.csproj" />
   </ItemGroup>
 </Project>

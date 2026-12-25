@@ -1,7 +1,6 @@
 #if INTELLIMAN_WAHA_HISTORY
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
-using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Core.Tests;
 
@@ -12,28 +11,28 @@ public sealed class WhatsAppHistoryRecoveryTests
     private static readonly SourceIdentity Source=new(SourceKind.WhatsApp,"source");
     private static readonly WhatsAppHistorySelection Config=new(Source,"reader","100@g.us",new string('a',64),Now.AddHours(-1));
     private sealed class Clock:TimeProvider{public override DateTimeOffset GetUtcNow()=>Now;}
-    private sealed class Reader:IWahaRetainedReaderHistory
+    private sealed class Reader:IRetainedWhatsAppHistory
     {
         internal List<(int Offset,int Limit)> Calls=[];
-        public Task<WahaRetainedPage> ReadInboundAsync(string group,string fingerprint,DateTimeOffset from,DateTimeOffset through,
+        public Task<RetainedInboundPage> ReadAsync(WhatsAppHistorySelection selection,DateTimeOffset from,DateTimeOffset through,
             int offset,int limit,CancellationToken token=default)
         {
-            Assert.AreEqual(Config.GroupAddress,group);Assert.AreEqual(Config.AccountFingerprint,fingerprint);
+            Assert.AreEqual(Config,selection);
             Calls.Add((offset,limit));
             var rows=offset switch
             {
-                0=>new WahaRetainedEntry[]{
-                    new("live-id",from,"already known",WahaRetainedKind.Text),
-                    new("new-id",from.AddSeconds(1),"fiction",WahaRetainedKind.Text),
-                    new("media-id",from.AddSeconds(2),null,WahaRetainedKind.MediaUnavailable),
-                    new("unverified-id",from.AddSeconds(3),null,WahaRetainedKind.Unverified),
-                    new("end-id",through,"outside",WahaRetainedKind.Text)},
+                0=>new RetainedInboundEntry[]{
+                    new("live-id",from,"already known",RetainedInboundKind.Text),
+                    new("new-id",from.AddSeconds(1),"fiction",RetainedInboundKind.Text),
+                    new("media-id",from.AddSeconds(2),null,RetainedInboundKind.MediaUnavailable),
+                    new("unverified-id",from.AddSeconds(3),null,RetainedInboundKind.Unverified),
+                    new("end-id",through,"outside",RetainedInboundKind.Text)},
                 25=>[],
-                50=>new[]{new WahaRetainedEntry("later-visible",from.AddSeconds(4),"fiction",WahaRetainedKind.Text),
-                    new WahaRetainedEntry("new-id",from.AddSeconds(1),"fiction",WahaRetainedKind.Text)},
+                50=>new[]{new RetainedInboundEntry("later-visible",from.AddSeconds(4),"fiction",RetainedInboundKind.Text),
+                    new RetainedInboundEntry("new-id",from.AddSeconds(1),"fiction",RetainedInboundKind.Text)},
                 _=>throw new InvalidOperationException("Exceeded fixture page budget.")
             };
-            return Task.FromResult(new WahaRetainedPage(offset,limit,rows));
+            return Task.FromResult(new RetainedInboundPage(offset,limit,rows));
         }
     }
     [TestMethod]

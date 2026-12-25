@@ -27,7 +27,16 @@ public sealed record DeadLetterScope
 
 // Safe operator evidence. No raw message body, reason description, address, or broker MessageId.
 public sealed record DeadLetterEvidence(DeadLetterScope Scope, long SequenceNumber,
-    string? BodySha256, int BodyLength, DeadLetterKind Kind, int DeliveryCount, string? JobId, string? BrokerMessageIdSha256 = null);
+    string? BodySha256, int BodyLength, DeadLetterKind Kind, int DeliveryCount, string? JobId, string? BrokerMessageIdSha256 = null)
+{
+    // Existing native records retain their original serialization. A new
+    // inspection carries opaque source-bound evidence and uses -1 in the
+    // obsolete SequenceNumber field; it is never a broker position.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EvidenceId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EvidenceReference { get; init; }
+}
 
 // Receipt reference is not authorization by itself. A trusted verifier must grant the exact action and evidence scope.
 public sealed record DeadLetterRepairRequest(DeadLetterEvidence Evidence, RepairAction Action, string ReceiptReference, string? TargetKey = null);
@@ -68,7 +77,11 @@ public sealed record DeadLetterRepairIntent
     public Guid ActorSubject { get; init; }
     public string Reason { get; init; } = null!;
     public int Action { get; init; }
+    // Retained private native compatibility position, not an application
+    // cursor. Existing ownership keys cannot be rekeyed during adoption.
     public long SequenceNumber { get; init; }
+    public string? EvidenceId { get; init; }
+    public string? EvidenceReference { get; init; }
     public string BrokerMessageIdSha256 { get; init; } = null!;
     public string BodySha256 { get; init; } = null!;
     public DateTimeOffset RecordedAt { get; init; }
