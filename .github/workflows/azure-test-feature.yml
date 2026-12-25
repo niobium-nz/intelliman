@@ -17,10 +17,12 @@ concurrency:
 
 jobs:
   source:
-    name: Match a successful main or feature push to its exact CI receipt
+    name: Match a successful main or feature verification to its exact CI receipt
     if: >-
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.event.workflow_run.event == 'push' &&
+      github.ref_protected &&
+      (github.event.workflow_run.event == 'push' ||
+       (github.event.workflow_run.event == 'repository_dispatch' && github.event.workflow_run.head_branch == 'main')) &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
       (github.event.workflow_run.head_branch == 'main' || startsWith(github.event.workflow_run.head_branch, 'feature/'))
@@ -48,14 +50,23 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           HEAD: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           [[ "$RUN" =~ ^[1-9][0-9]{0,17}$ && "$ATTEMPT" =~ ^[1-9][0-9]{0,17}$ && "$HEAD" =~ ^[a-f0-9]{40}$ ]]
           CURRENT_MAIN=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           export CURRENT_MAIN
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" |
-            python3 -B -E -s scripts/ci/ci_inventory_receipt.py >> "$GITHUB_OUTPUT"
+          if [[ "$SOURCE_EVENT" = repository_dispatch ]]; then
+            # The checked-pin dispatch can skip both jobs when its supplied SHA
+            # is stale. Verify those jobs actually succeeded on the exact main.
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" |
+              jq -cs --argjson jobs "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=3")" '{run:.[0],jobs:$jobs}' |
+              python3 -B -E -s scripts/ci/ci_inventory_receipt.py >> "$GITHUB_OUTPUT"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" |
+              python3 -B -E -s scripts/ci/ci_inventory_receipt.py >> "$GITHUB_OUTPUT"
+          fi
           echo "[Source verification](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT) passed for $HEAD." >> "$GITHUB_STEP_SUMMARY"
 
   inventory:

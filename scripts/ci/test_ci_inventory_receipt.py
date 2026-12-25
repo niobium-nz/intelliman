@@ -18,6 +18,24 @@ class CiInventoryReceiptTests(unittest.TestCase):
     def test_current_main_success(self):
         self.assertEqual(validate(self.receipt, **self.args), "main")
 
+    def test_checked_pin_dispatch_requires_both_successful_exact_main_profiles(self):
+        receipt = dict(self.receipt, event="repository_dispatch")
+        jobs = {"total_count": 2, "jobs": [
+            {"name": name, "run_id": 12345, "run_attempt": 2, "head_sha": "a" * 40,
+             "status": "completed", "conclusion": "success"}
+            for name in ("Verify Intelliman", "Verify signed optional adapter graph")]}
+        self.assertEqual(validate(receipt, **self.args, event="repository_dispatch", jobs=jobs), "main")
+        for field, value in (("conclusion", "skipped"), ("run_attempt", 1), ("head_sha", "b" * 40),
+                             ("run_id", 54321), ("name", "Verify signed optional adapter graph")):
+            changed = dict(jobs, jobs=[dict(jobs["jobs"][0], **{field: value}), jobs["jobs"][1]])
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate(receipt, **self.args, event="repository_dispatch", jobs=changed)
+        with self.assertRaises(ValueError):
+            validate(receipt, **self.args, event="repository_dispatch")
+        with self.assertRaises(ValueError):
+            validate(dict(receipt, head_branch="feature/test"), **dict(self.args, branch="feature/test"),
+                     event="repository_dispatch", jobs=jobs)
+
     def test_feature_receipt_uses_current_trusted_main(self):
         args = dict(self.args, head="b"*40, branch="feature/example")
         receipt = dict(self.receipt, head_sha="b"*40, head_branch="feature/example")
