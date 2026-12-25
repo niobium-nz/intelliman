@@ -97,6 +97,29 @@ class MailboxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_receipt(req,value,NOW)
 
+    def test_controller_receipt_distinguishes_actual_execution_from_request_and_legacy(self):
+        m=Memory("TEST");req=m.publish(self.request(),NOW)
+        legacy=read_receipt(make_receipt(req,health(),NOW),req)
+        self.assertEqual(1,legacy["schema"]);self.assertNotIn("controller",legacy)
+        controller={"source":"b"*40,"manifestSha256":"c"*64,"filesVerified":21}
+        new=m.observe_once(req,health(),NOW,controller)
+        self.assertEqual(2,new["schema"])
+        self.assertEqual(SOURCE,new["source"])
+        self.assertEqual(controller,new["controller"])
+        self.assertEqual(new,read_receipt(m.get_receipt(req),req))
+        self.assertEqual(new,m.observe_once(req,health(),NOW,controller))
+        self.assertEqual(2,len(m.puts))
+        for changed in ({**controller,"nativeHost":"fictional"},{**controller,"filesVerified":True},
+                        {**controller,"manifestSha256":"bad"},{**controller,"source":"bad"}):
+            with self.assertRaises(ValueError):
+                make_receipt(req,health(),NOW,changed)
+        tampered=deepcopy(new);tampered["schema"]=1
+        with self.assertRaises(ValueError):
+            read_receipt(compact(tampered),req)
+        tampered=deepcopy(new);del tampered["controller"]
+        with self.assertRaises(ValueError):
+            read_receipt(compact(tampered),req)
+
     def test_expiry_replacement_and_foreign_receipt_refusal(self):
         m=Memory("TEST")
         req=m.publish(self.request(),NOW)

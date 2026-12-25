@@ -1,0 +1,71 @@
+name: Prepare one-time native TEST health guardian enrollment
+run-name: Native TEST guardian bootstrap source (${{ github.event_name == 'workflow_dispatch' && 'prepare' || 'offline' }})
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - '.github/workflows/prepare-native-health-bootstrap.yml'
+      - 'scripts/ci/prepare_native_health_bootstrap.py'
+      - 'scripts/ci/test_prepare_native_health_bootstrap.py'
+  workflow_dispatch:
+    inputs:
+      prior_source:
+        description: Exact independently identified installed historical native TEST source commit
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  validate:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Source-only exact historical bootstrap package contracts
+        run: |
+          set -euo pipefail
+          cd scripts/ci
+          python3 -B -m unittest -q test_prepare_native_health_bootstrap test_native_health_guardian_bootstrap test_bootstrap_native_health_guardian
+  prepare:
+    needs: validate
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PRIOR_SOURCE: ${{ inputs.prior_source }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reopen exact two source archives and public bootstrap toolkit
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_KIND" = github-hosted
+          python3 -B -E -s scripts/ci/prepare_native_health_bootstrap.py "$RUNNER_TEMP/native-health-bootstrap"
+      - name: Retain checked source-only bootstrap inputs and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-health-guardian-bootstrap-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/native-health-bootstrap/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

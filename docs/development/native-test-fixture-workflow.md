@@ -26,10 +26,128 @@ fixture and independently verifies absence. Normal operation needs no
 manual file, credentials, host or development checkout. No other resource,
 provider or payload is affected.
 
-Four fictional regressions prove the exact path and body, lost-create/delete
-readback and cleanup, untouched foreign/preexisting records, and exact
-terminal fixture reconciliation. Actual isolated Azure Blob acceptance
-follows the newly compiled private TEST container/role installation; no
-real fixture has been created by the source commit alone. The earlier real
-queue/storage/AI synthetic acceptance receipts remain distinct (not replaced
-by this no-provider handoff fixture).
+Six fictional regressions prove the exact path and body, lost-create/delete
+readback and cleanup, untouched foreign/preexisting records, exact terminal
+fixture reconciliation and interruption handling. Actual hosted
+[normal fixture 51766059915](https://github.com/niobium-nz/intelliman/actions/runs/51766059915)
+created one synthetic two-profile Blob, reopened exact bytes and verified
+conditional cleanup/final absence. The `interrupt-after-readback` mode
+deliberately enters the same cleanup after a checked create and readback:
+[51784250949](https://github.com/niobium-nz/intelliman/actions/runs/51784250949)
+passed, with separate read-only terminal-run
+[inspection 51784387550](https://github.com/niobium-nz/intelliman/actions/runs/51784387550)
+also confirming absence. This is a controlled exception, not proof of an
+uncontrolled runner kill. The earlier real queue/storage/AI synthetic
+acceptance receipts remain distinct (not replaced by this no-provider
+handoff fixture).
+
+
+## Retained hosted session-notice fixture preview
+
+**Verify isolated Intelliman fixture proof** now has an optional
+`preview_native` flag on the manual `notice-hosted` scenario. Its ordinary
+push/manual offline behavior is unchanged. The same workflow first reopens
+the historically reviewed public fixture source, exact SDK and raw package
+hashes, reruns its offline proof, compiles and verifies the exact four-create
+model, and retains the model/hash receipt. Only first-attempt protected main
+manual runs with the new flag use the existing TEST OIDC identity. The next
+job reopens the same-run artifact, checks source, historical pin, package
+count and compiled model bytes, reruns the exact model verifier, derives a
+run-specific nonce without operator input, and runs Azure provider validation
+and a full read-only what-if. Success allows exactly one new isolated Table,
+one UAMI, one role scoped to that precise Table and one manual Consumption Job,
+with no other changes. A different grant scope, existing target, missing
+create, different source or nonfinal result is not an acceptance.
+
+The preview does not submit any deployment, create a role, start a job or
+contact a provider; it cannot replace the previously retained actual
+[hosted notice receipt](../../scripts/direct/notice-hosted-fixture/actual-test-receipt.md).
+The actual four-resource create/one-execution/verified-cleanup lifecycle and
+closed-run reconciliation are a separate follow-on, not silently enabled by
+the preview flag.
+
+
+### Full native lifecycle and protected workflow (source qualification)
+
+The new pure lifecycle verifier and in-memory regression driver are deliberately
+independent of the protected preview workflow's actual ARM identity. They bind
+the four exact create IDs from the independently checked what-if, Table-only
+role and UAMI client/principal/tenant, immutable image and original startup
+script, fixed manual one-execution limits and no other environment, registry,
+secret, storage, queue, provider or runtime. The execution must independently
+match list and point readback, exact template, one fresh start, terminal state
+and at least a real minute of elapsed time for a successful assertion result.
+Azure's [2025-07-01 job execution list](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/jobs-executions/list?view=rest-resource-manager-containerapps-2025-07-01)
+and [point read](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/job-execution/job-execution?view=rest-resource-manager-containerapps-2025-07-01)
+may omit the redundant ID in example JSON; the protected adapter must instead
+derive each exact point path from the single verified originating job/name.
+If the service provides an ID it must also match.
+
+The fictional lifecycle tests cover immutable private intent-before-write,
+lost deployment/start responses (no restart), created-before-start
+interruption, incomplete/foreign create refusal, exact one terminal point
+readback, old/fast/unknown execution refusal, dependency-ordered verified
+cleanup, missing response and read-only reconciliation. A terminated original
+workflow can recover a lost complete-creation receipt only after independent
+readback of exact deployment outputs and all four resources. Partial or
+unverified creation, active job, or unknown deletion remains explicitly
+unconfirmed; a routine inspection cannot mutate anything. A later cleanup
+attempt never blindly repeats an unknown delete; verified actual absence lets
+reconciliation proceed to the next exact owned resource.
+
+The concrete protected adapter now accepts only exact same-source run or
+interrupt-after-readback, and a separate original-run inspect or reconcile.
+On protected main, select the notice-hosted scenario and desired native_operation.
+No local checkout, script command, development machine or copied credential
+is involved. Preview submits only provider validation and what-if; run repeats
+that admission, verifies the original stopped TEST fleet, empty queues and
+ownership metadata, and journals exact immutable intent in the existing private
+TEST handoff container. It submits the exact four-resource incremental
+deployment once, verifies each resource and the new identity's single Table
+grant, waits for role propagation, and starts the verified job once without
+overrides. Success requires independent list/point terminal metadata, the
+immutable fixture's real physical assertion exit, dependency-ordered exact
+cleanup, absence and unchanged initial standby metadata. The controlled
+interruption instead creates and verifies the four resources, never starts
+the job, and enters the same cleanup.
+
+For a terminal originating run, enter its exact workflow run ID for inspect
+(read-only) or reconcile. Authenticated GitHub metadata must prove its original
+protected main dispatch and unchanged lifecycle source. The original artifact
+and private journal establish identity; the controller cannot use a different
+run, delete a foreign resource or blindly repeat a start/delete. Retain the
+private journal and ARM deployment history, even after all four fixture
+resources are independently absent. These repository changes and fictional
+wire/driver tests are source qualification only: the new protected Azure
+lifecycle has not yet been run or accepted. The earlier actual historical
+notice proof remains distinct. Do not treat fictional success as actual native
+execution or alter unrelated identities, resources or runtime to shortcut it.
+
+## Historical preprocessing custody reproduction
+
+**Verify isolated historical preprocessing fixture** is a separate
+source-only workflow for retained #26 evidence. It runs only on changes
+to that fixed workflow/helper or by a manual dispatch with no operator
+inputs. It reopens the exact public application, Niobium framework,
+Niobium.AI, native model and historical management verifier commits and
+trees from the existing [actual isolated preprocessing receipt](../../scripts/direct/preprocess-fixture/management/actual-test-receipt.md).
+The raw SHA256 source inventories (156/140/44 files) and 236 exact public
+package archives are verified before the original pinned local flat-feed
+restore helper runs. Network access is disabled for the nonroot build
+and actual fictional Host/typed-callback self-test, using the original
+isolated fake transport only. The real native harness is compiled but
+never executed. The pinned Bicep 0.49.2 compiler must reproduce the
+historical exact compiled ARM hash, and the historical 25-create model
+and synthetic management readback verifier run in the same no-network
+boundary.
+
+The aggregate receipt distinguishes historical product composition,
+static exact native model, and real-mode compilation from actual Azure
+execution. It contains only public source/model hashes and no private
+identity, payload/session, account, provider key, or operational data.
+The original retained real Basic/Dapr/Table/Blob scripted-model result
+remains distinct; this new workflow does not create any namespace,
+Table, container, identity, grant, job, queue or provider call. A new
+actual 25-resource native lifecycle needs a separately scoped exact
+owned-resource admission and cleanup contract rather than silently
+submitting the old management scripts.
