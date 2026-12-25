@@ -222,6 +222,7 @@ public sealed class AzureOnboardingStoreTests
             new(StringComparer.Ordinal) { ["sales"] = "987@g.us" },
             new(StringComparer.Ordinal) { ["Routes:FacebookPage:news-relay:SourceId"] = "news" });
         string id = PreparedRoutingWire.Id(DeploymentEnvironment.Test, draftId, payload);
+        Assert.AreEqual("r-988cd1147900c172a2606012286da7220ce39ac09f904599892ea74fe4452d3c", id);
         var created = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
         var revision = new PreparedRoutingRevision(id, draftId, DeploymentEnvironment.Test, created, payload);
         Dictionary<string, JsonElement>? saved = null;
