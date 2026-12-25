@@ -212,9 +212,22 @@ without another change. Inspection writes nothing; the same exact terminal
 evidence can be reopened without a second switch or rollback. Both versions
 and all transition receipts remain retained.
 
-This state machine and its simulated regression tests are source-only.
-The stable owner-local launcher, immutable authenticated enrollment and
-unit/lock integration, source-bound hosted request adapter and independent
-actual native candidate/recovery proof are not implemented by this
-contract. Do not register it as a general native execution runner, replace
-the existing timer or promote a release without those separate checks.
+A fixed local adapter now implements the owner-mode append-only transition
+journal, independently reopens the existing atomic pointer-change journal,
+and executes only the verified current version's fixed, bounded TEST
+health self-check. The self-check exercises actual version manifest and
+dual-graph metadata without assertion exchange, storage/mailbox request,
+provider contact or account/relay operation. The wrapper validates the
+exact exit/result, source, manifest and stopped evidence before recording a
+pass. File-backed integration tests use actual staged source archives,
+atomic current/rollback links and owner-only immutable receipts in an
+isolated temporary sandbox; subprocess and health results remain fictional.
+
+These changes remain source-only. The stable owner-local launcher,
+immutable authenticated enrollment and unit/lock integration, source-bound
+hosted request adapter and independent actual native candidate/recovery and
+next ordinary hosted health receipt are not implemented by this contract.
+Do not register it as a general native execution runner, replace the
+existing timer or promote a release without those separate checks. A
+separately verified one-time bootstrap must enroll the compatible version
+with this fixed self-check before it can be relied on for exact rollback.
