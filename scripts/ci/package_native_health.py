@@ -164,6 +164,147 @@ def stage(root,body,source,expected_digest,*,uid=None,minimum_free=12_500_000_00
             "freeBytes":free,"staged":True,"activation":False,"serviceChanged":False}
 
 
+UNITS=tuple(name for name in FILES if "/systemd/" in name)
+TRANSITION_ID=re.compile(r"t-[a-f0-9]{64}")
+
+
+def _fsync_dir(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+
+def _owner_bytes(path,uid,limit):
+    require(path.resolve(strict=True)==path and not path.is_symlink())
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    with os.fdopen(fd,"rb") as stream:
+        info=os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==uid and stat.S_IMODE(info.st_mode)==0o600
+                and 0<info.st_size<=limit)
+        raw=stream.read(limit+1)
+    require(len(raw)==info.st_size)
+    return raw
+
+
+def _version(root,version,uid):
+    source,package_digest,body=version
+    files=checked_files(body,source,package_digest)
+    read_staged(root/source,files,uid)
+    return {"source":source,"packageSha256":package_digest,"manifestSha256":digest(files[MANIFEST])},files
+
+
+def _active(root,uid):
+    link=root/"current";info=link.lstat()
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid==uid)
+    target=Path(os.readlink(link))
+    require(target.parent==root and re.fullmatch(r"[a-f0-9]{40}",target.name))
+    private_dir(target,uid)
+    require(link.resolve(strict=True)==target)
+    return target.name
+
+
+def current_controller(root,running_version):
+    """Verify the exact executing source and all owner-only installed files.
+
+    The request's workflow SHA identifies the requester, not the installed
+    controller. This readback never trusts that remote SHA as local custody.
+    """
+    root,running_version=Path(root),Path(running_version)
+    uid=os.getuid();require(uid>0);private_dir(root,uid)
+    source=_active(root,uid)
+    target=root/source
+    require(running_version==target)
+    raw=_owner_bytes(target/MANIFEST,uid,MAX_FILE);manifest=json.loads(raw)
+    require(isinstance(manifest,dict) and set(manifest)=={"schema","source","files"}
+            and type(manifest["schema"]) is int and manifest["schema"]==1 and manifest["source"]==source
+            and isinstance(manifest["files"],dict) and set(manifest["files"])==set(FILES)
+            and canonical(manifest)==raw)
+    files={MANIFEST:raw}
+    for name,check in manifest["files"].items():
+        require(isinstance(check,dict) and set(check)=={"length","sha256"} and type(check["length"]) is int
+                and 0<check["length"]<=MAX_FILE and isinstance(check["sha256"],str)
+                and re.fullmatch(r"[a-f0-9]{64}",check["sha256"]))
+        data=_owner_bytes(target/name,uid,MAX_FILE)
+        require(len(data)==check["length"] and digest(data)==check["sha256"])
+        files[name]=data
+    require(sum(map(len,files.values()))<=MAX_TOTAL)
+    read_staged(target,files,uid)
+    require(_active(root,uid)==source)
+    return {"source":source,"manifestSha256":digest(raw),"filesVerified":len(files)}
+
+
+def transition_id(plan):
+    return "t-"+digest(b"intelliman/native-health-current/v1\n"+canonical(plan))
+
+
+def _record(directory,record_id,uid):
+    require(isinstance(record_id,str) and TRANSITION_ID.fullmatch(record_id))
+    raw=_owner_bytes(directory/(record_id+".json"),uid,MAX_FILE)
+    plan=json.loads(raw)
+    require(isinstance(plan,dict) and set(plan)=={"schema","operation","environment","run","prior","candidate","rollbackOf"}
+            and type(plan["schema"]) is int and plan["schema"]==1 and plan["environment"]=="TEST"
+            and canonical(plan)==raw and transition_id(plan)==record_id)
+    return plan
+
+
+def change_current(root,units,run,prior,candidate,*,rollback_of=None,minimum_free=12_500_000_000):
+    """Local-only primitive for an already staged, trusted source transition.
+
+    Caller must have separately authenticated both archives, exclusive
+    health-service lifecycle admission and verified both owned graphs stopped.
+    No hosted command or CLI exposes this primitive. Only the single existing
+    health current symlink can change, and only after a durable one-use intent.
+    Units must be byte-identical. A failed prior intent is never retried.
+    No new Python process is invoked; the next independent health challenge is
+    still required. Both versions and intent are retained for exact rollback.
+    """
+    uid=os.getuid()
+    require(uid>0 and isinstance(run,str) and re.fullmatch(r"[1-9][0-9]{0,17}",run)
+            and type(minimum_free) is int and minimum_free>=0)
+    root,units=Path(root),Path(units)
+    private_dir(root,uid)
+    require(units.is_absolute() and units.resolve(strict=True)==units and units.is_dir())
+    before,before_files=_version(root,prior,uid);after,after_files=_version(root,candidate,uid)
+    require(before["source"]!=after["source"])
+    for name in UNITS:
+        require(before_files[name]==after_files[name]==_owner_bytes(units/Path(name).name,uid,MAX_FILE))
+    directory=root/"transitions"
+    if not directory.exists() and not directory.is_symlink():
+        directory.mkdir(mode=0o700);_fsync_dir(root)
+    private_dir(directory,uid)
+    if rollback_of is not None:
+        old=_record(directory,rollback_of,uid)
+        require(old["operation"]=="switch" and old["rollbackOf"] is None
+                and old["prior"]==after and old["candidate"]==before)
+    plan={"schema":1,"operation":"switch" if rollback_of is None else "rollback","environment":"TEST",
+          "run":run,"prior":before,"candidate":after,"rollbackOf":rollback_of}
+    record_id=transition_id(plan)
+    journal=directory/(record_id+".json")
+    # A duplicate request reconciles only the exact already-installed link.
+    # An interrupted intent whose link remains old is explicitly unconfirmed.
+    if journal.exists() or journal.is_symlink():
+        require(_record(directory,record_id,uid)==plan and _active(root,uid)==after["source"])
+        return {"transitionId":record_id,"operation":plan["operation"],"current":after,
+                "previous":before,"alreadyChanged":True,"unitChanged":False,"runtimeActivated":False}
+    require(_active(root,uid)==before["source"])
+    disk=os.statvfs(root)
+    require(disk.f_bavail*disk.f_frsize>=minimum_free+MAX_TOTAL)
+    fd=os.open(journal,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"wb") as stream:
+        os.fchmod(stream.fileno(),0o600);stream.write(canonical(plan));stream.flush();os.fsync(stream.fileno())
+    _fsync_dir(directory)
+    # Serialize supported callers at the health lifecycle boundary. Recheck
+    # immediately before the only atomic replacement, never follow a caller path.
+    temp=root/(".current-"+record_id)
+    require(not temp.exists() and not temp.is_symlink() and _active(root,uid)==before["source"])
+    temp.symlink_to(root/after["source"],target_is_directory=True)
+    require(_active(root,uid)==before["source"])
+    os.replace(temp,root/"current");_fsync_dir(root)
+    require(_active(root,uid)==after["source"] and _record(directory,record_id,uid)==plan)
+    return {"transitionId":record_id,"operation":plan["operation"],"current":after,
+            "previous":before,"alreadyChanged":False,"unitChanged":False,"runtimeActivated":False}
+
+
 if __name__=="__main__":
     try:
         if len(sys.argv)==4 and sys.argv[1]=="--stage":

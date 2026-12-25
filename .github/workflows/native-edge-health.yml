@@ -43,7 +43,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          # Verify historical installed source from immutable local Git blobs.
+          # Only current trusted source executes; historical sources are data.
+          fetch-depth: 0
       - name: Confirm the trusted hosted source
         env:
           RUNNER_KIND: ${{ runner.environment }}

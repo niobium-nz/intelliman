@@ -31,6 +31,23 @@ class TickTests(unittest.TestCase):
         self.assertEqual(["TEST"],calls)
         self.assertIsNotNone(store.get_receipt(req))
 
+    def test_controller_custody_proof_is_required_before_a_new_receipt_and_not_repeated(self):
+        store=Memory("TEST")
+        req=store.publish(make_request("TEST","1",SOURCE,NOW),NOW)
+        def invalid():
+            raise ValueError("manifest not confirmed")
+        with self.assertRaises(ValueError):
+            tick(store,"TEST",lambda:NOW,health,invalid)
+        self.assertIsNone(store.get_receipt(req))
+        calls=[]
+        def custody():
+            calls.append(True)
+            return {"source":"b"*40,"manifestSha256":"c"*64,"filesVerified":21}
+        self.assertEqual("receipt-verified",tick(store,"TEST",lambda:NOW,health,custody))
+        self.assertEqual([True],calls)
+        self.assertEqual("already-verified",tick(store,"TEST",lambda:NOW,health,invalid))
+        self.assertEqual([True],calls)
+
     def test_replaced_request_during_observation_does_not_write_old_receipt(self):
         store=Memory("TEST")
         req=store.publish(make_request("TEST","1",SOURCE,NOW),NOW)
