@@ -180,3 +180,19 @@ current verification rather than being treated as historical pass or
 silently changing the original pins. Retained proof contains only the
 public static model and aggregate fictional result, not an Azure
 deployment or real provider/recipient operation.
+
+The corresponding **Verify isolated historical target retry-policy
+custody** workflow reopens the exact diagnostic source `fc0ca13f` and
+static model `bec638bc`, associated with the
+[previously successful actual isolated retry-policy receipt](https://github.com/niobium-nz/intelliman/blob/0855bbaf938b3bcd0a0a972ad5060fc14d7ddb2e/scripts/direct/target-retry-fixture/actual-test-diagnostic-receipt.md).
+An independent public current signature/audit pass checks all 89 raw
+locked packages and three consumed signed Niobium adapters before the
+unmodified original historical offline helper runs. The original helper
+retains its historical offline-cache/audit settings; it is not used as
+the new audit authority. Actual builds and the exact three fictional
+deferred/restarted/one-use-repair markers are reproduced with networking
+disabled as a nonroot process; the actual-native harness is compiled
+only, not executed. The four-create static model, one Table child grant
+and exact historical zero-retry manual-job definition are checked
+locally; no real broker, Dapr, Azure, provider or external message is
+used, and this does not stand in for actual DLQ or recipient evidence.

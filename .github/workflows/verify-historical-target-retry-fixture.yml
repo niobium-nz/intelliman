@@ -1,0 +1,60 @@
+name: Verify isolated historical target retry-policy custody
+run-name: Historical target retry fixture (offline provider only)
+'on':
+  push:
+    branches:
+    - main
+    - feature/**
+    paths:
+    - .github/workflows/verify-historical-target-retry-fixture.yml
+    - scripts/ci/verify_historical_target_retry_fixture.sh
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  historical-retry:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Reopen exact historical retry fixture source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: fc0ca13fc876d347837e8fa29adcc4c3c81dc492
+        persist-credentials: false
+        repository: niobium-nz/intelliman
+        path: historical-retry-work/source
+    - name: Reopen exact static historical model
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: bec638bc41ed66df112fe49a1c913276069bea55
+        persist-credentials: false
+        repository: niobium-nz/intelliman
+        path: historical-retry-work/model
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/historical-retry-dotnet
+      with:
+        dotnet-version: 10.0.405
+    - name: Verify fresh public signature/audit, network-disabled historical self-test and exact model
+      run: |
+        set -euo pipefail
+        umask 077
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        mkdir "$RUNNER_TEMP/historical-retry-proof"
+        bash scripts/ci/verify_historical_target_retry_fixture.sh "$GITHUB_WORKSPACE/historical-retry-work" "$RUNNER_TEMP/historical-retry-proof"
+        printf '%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
+        cat "$RUNNER_TEMP/historical-retry-proof/fixture-proof.json" >> "$GITHUB_STEP_SUMMARY"
+        printf '%s\n' '~~~' >> "$GITHUB_STEP_SUMMARY"
+    - name: Retain only public static model and fictional aggregate proof
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: historical-target-retry-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/historical-retry-proof/
+        if-no-files-found: error
+        retention-days: 30
+        compression-level: 0
