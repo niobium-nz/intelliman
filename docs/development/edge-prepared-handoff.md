@@ -262,3 +262,38 @@ The stable launcher now binds this mailbox to the checked local enrollment,
 exact archive and pointer readback. The protected hosted dispatcher and
 actual guardian enrollment/health challenge remain to be verified rather
 than permitting arbitrary host commands.
+
+### Protected compatible guardian updates (source qualification)
+
+The planned **Verify or update native TEST health controller** workflow
+has three fixed options: inspect (read existing private pointer and bounded
+status receipts only), preview (authenticate the exact current-main checked
+source archive; issue a fresh metadata-only stopped native health challenge
+and verify the currently enrolled source and its independently read private
+archive), and update. Preview does not stage a package or request a link
+change. Update first stages the exact checked candidate in private storage
+and the inactive native source version through the existing stage operation,
+then independently repeats the stopped cloud/native and exact active-source
+checks. It requests only the expiring fixed guardian transition, waits for
+its exact terminal receipt, and requires an independent ordinary selected
+controller's subsequent verified health receipt with the same source/manifest
+and unchanged cloud standby before reporting success. A known candidate
+failure may only restore the exact prior version within that transition;
+the result reports restored rather than candidate updated. An uncertain or
+expired update is inspected, never redispatched as a new attempt.
+
+The two native/storage workflows serialize through their existing native
+and TEST service concurrency groups; ordinary branch tests cannot acquire
+or cancel those operational windows. No operator enters shell commands,
+copies an assertion, selects an account or supplies an arbitrary source or
+path. A stable one-time bootstrap emits an immutable source-specific initial
+enrollment receipt only after independently verifying its exact active
+initial version, then the ordinary health challenge proves the actual
+active source; subsequent verified transition receipts carry the current
+fingerprint. Unknown predecessor ownership suppresses any new request.
+The fixture-only tests verify those source, current-main, stopped,
+archive, terminal-receipt and read-only paths. The initial compatible
+guardian bootstrap and new protected workflow's actual native
+normal/failure/rollback/readback remain to be demonstrated on TEST after
+source integration. No active account, relay, production resource or unit
+has been changed by this branch.

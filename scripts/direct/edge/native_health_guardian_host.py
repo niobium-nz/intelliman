@@ -47,8 +47,11 @@ def host_tick(root,units,running,token,now,lock,*,enrollment=checked_enrollment,
         v=enrolled["initialVersion"]
         require(trusted() and _active(root,os.getuid())==v["source"]
                 and _version(root,(v["source"],v["packageSha256"],initial_body),os.getuid())[0]==v)
-        # No change requested: preserve ordinary health visibility even
-        # for running/unhealthy pods or capacity below update admission.
+        # One immutable metadata-only enrollment receipt binds the exact
+        # bootstrap fingerprint to its source. No change requested: preserve
+        # ordinary health visibility even for running or low-capacity pods.
+        require(store.get_request() is None and trusted())
+        store.attest_enrollment(v,now())
         return "no-request"
     plan=read_request(pointer[0])
     def fresh():

@@ -9,12 +9,13 @@ import re
 
 from edge_control import Mailbox, object_bytes, stamp, utc_stamp
 from edge_handoff import compact
-from native_health_transition_guard import checked_plan, admitted_time, outcome
+from native_health_transition_guard import checked_plan, admitted_time, outcome, version
 from package_native_health import require
 
 REQUEST="/routing-edge-handoffs/control/native-health-transition-current.json"
 RECEIPTS="/edge-control-receipts/native-health-transition/"
 ID=re.compile(r"g-[a-f0-9]{64}")
+SOURCE=re.compile(r"[a-f0-9]{40}")
 FINAL=("candidate-verified","restored-verified","not-started-expired")
 HELD=("switch-unconfirmed","candidate-unconfirmed","candidate-failed-held","rollback-unconfirmed",
       "restored-unconfirmed","restore-check-failed-held","switched-unverified","restored-unverified")
@@ -49,10 +50,45 @@ def read_receipt(body,plan,status):
     return value
 
 
+def enrollment_path(source):
+    require(isinstance(source,str) and SOURCE.fullmatch(source))
+    return RECEIPTS+"enrollment/"+source+".json"
+
+
+def enrollment_receipt(initial,now):
+    initial=version(initial)
+    return compact({"schema":1,"environment":"TEST","initialVersion":initial,"guardianVersion":initial,
+                    "observedUtc":utc_stamp(now),"unitChanged":False,"runtimeActivated":False})
+
+
+def read_enrollment(body,source):
+    value=object_bytes(body)
+    require(value==object_bytes(enrollment_receipt(value["initialVersion"],stamp(value["observedUtc"])))
+            and value["initialVersion"]["source"]==source)
+    return value
+
+
 class TransitionMailbox(Mailbox):
     def __init__(self,token,connect=http.client.HTTPSConnection):super().__init__("TEST",token,connect=connect)
 
     def get_request(self):return self.get_blob(REQUEST)
+
+    def enrollment(self,source):
+        row=self.get_blob(enrollment_path(source))
+        return None if row is None else read_enrollment(row[0],source)
+
+    def attest_enrollment(self,initial,now):
+        initial=version(initial);source=initial["source"]
+        previous=self.enrollment(source)
+        if previous is not None:
+            require(previous["initialVersion"]==initial);return previous
+        require(self.get_request() is None)
+        body=enrollment_receipt(initial,now);path=enrollment_path(source)
+        try:self.put_blob(path,body,None)
+        except InterruptedError:raise
+        except (OSError,http.client.HTTPException):pass
+        row=self.get_blob(path);require(row is not None and row[0]==body)
+        return read_enrollment(row[0],source)
 
     def receipt_path(self,plan,status):
         value=plan["requestId"];require(isinstance(value,str) and ID.fullmatch(value) and status in STATUSES)

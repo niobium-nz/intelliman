@@ -89,7 +89,11 @@ class StableHostTickTests(unittest.TestCase):
             store=Store();obs=lambda _:(_ for _ in ()).throw(AssertionError("ordinary health remains independent"))
             self.assertEqual("no-request",host_tick(root,units,running,"fictional-token",lambda:NOW,lambda:True,
                    service=lambda *_:True,observer=obs,mailbox=lambda _:store,reader=lambda _:Reader(archives)))
-            self.assertEqual([],store.writes)
+            self.assertEqual(expected["initialVersion"],store.enrollment(SOURCE)["initialVersion"])
+            self.assertEqual(1,len(store.writes))
+            self.assertEqual("no-request",host_tick(root,units,running,"fictional-token",lambda:NOW,lambda:True,
+                   service=lambda *_:True,observer=obs,mailbox=lambda _:store,reader=lambda _:Reader(archives)))
+            self.assertEqual(1,len(store.writes))
 
     def test_terminal_guardian_reopens_actual_link_and_journal_with_running_health(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -31,6 +31,16 @@ class GuardianMailboxTests(unittest.TestCase):
     def controller(self,plan,now,fresh):
         self.assertTrue(fresh())
         return guard(self.j,self.p,plan,now,apply=True)
+    def test_enrollment_is_exact_source_bound_and_cannot_be_replaced(self):
+        m=Store();m.lost=True
+        enrolled=m.attest_enrollment(OLD,NOW)
+        self.assertEqual(OLD,enrolled["initialVersion"])
+        self.assertEqual(enrolled,m.attest_enrollment(OLD,NOW+timedelta(seconds=1)))
+        self.assertEqual(enrolled,m.enrollment(OLD["source"]));self.assertEqual(1,len(m.writes))
+        with self.assertRaises(ValueError):m.attest_enrollment({**OLD,"packageSha256":"f"*64},NOW)
+        m.publish(compact(self.plan),NOW)
+        with self.assertRaises(ValueError):m.attest_enrollment(NEW,NOW)
+
     def test_lost_response_successor_only_after_exact_verified_terminal_receipt(self):
         self.m.lost=True
         self.assertEqual("candidate-verified",tick(self.m,self.clock,self.controller))
