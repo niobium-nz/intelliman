@@ -1,0 +1,28 @@
+# #29 actual isolated native group-admin audit acceptance
+
+25 December 2026 UTC. This is an actual Azure Table fixture for the durable audit boundary using the existing private mapped product endpoint and typed WAHA signed public package. Every provider response is fictional, terminal test handler only. No real account, group, member, provider operation, public ingress, notification, existing product data or PROD change.
+
+## Frozen source and native administration proof
+
+- Hosted-green application main `3db4ce845946decd38dc04a63eb9e1cd41801ebf`; exact fixture runner `135ec4c74a5ff2f740b4c02f536e272f91a6765f`, tree `008b3eaa9099d832d58e11349113cc9a25a7458d`. Independent clean public fetch verified all fixture/runner blobs and exact physical checkout hashes, including fixture-specific LF downloader attribute. See [source and model proof](group-admin-native-fixture.md). Exact signed WAHA `5.0.122` SHA256 `4c32701e4a1842105bce849b65e93f943ca2011bc38645e26152cb86692ee136`, official repository signature and exact raw graph verified in both cloud and native runner. 138 official raw packages / four original unchanged lockfiles, locked restore and fail-closed online audit retained.
+- Pinned Bicep0.49.2 independently recompiled on Mac to exact cloud ARM SHA256 `de7d88dfb17b54711843c4e41c4a45d133d115bf39002d661a6c736da5c94b28`; official immutable SDK manifest and config raw hashes reverified, Linux/amd64 SDK10.0.405 and ASP.NET10.0.16.
+- Fresh nonce `9792e5d1df191e54` exact four resource IDs absent from existing TEST scope, original TEST OAuth-only Standard_LRS storage, Consumption ACA, five stopped apps, two original zero-count queues and 22 role grants independently verified. Native What-if Succeeded, exactly 4 Create, 22 independently existing unchanged Ignore entries (before==after, no delta), no other changes or diagnostics. No broader footprint.
+- One incremental deploy Succeeded. Exact native ARM readback confirmed new nonce Table in TEST storage, new UAMI, solely that nonce Table's one child Storage Table Data Contributor role, new manual Job, verified exact pinned executable arguments, existing TEST Consumption environment, one container, Main UAMI lifecycle, 1 vCPU/2GiB, 900s replica, one completion/parallelism, retry zero, no secret/registry/volume, and zero prior executions. No original Table read/write.
+- One manual start accepted 02:41:40Z, execution `im29admin-9792e5d1df191e54-ahsyb90`; actual ARM start 02:41:41Z, end 02:43:32Z, terminal **Succeeded** (111s), observed 02:43:34Z. No start override or retry.
+
+## Actual native test evidence
+
+```text
+2026-12-25T02:42:35.5486289Z Fresh official raw package hashes verified: 138.
+2026-12-25T02:42:36.3006153Z Verifying Niobium.WhatsApp.Waha.5.0.122
+2026-12-25T02:43:23.1111308Z Test run summary: Passed! (8 total, 8 succeeded, 0 failed/skipped, 1.148s)
+2026-12-25T02:43:23.1320329Z PASS signed 5.0.122 exact locked graph and eight offline fixture checks.
+2026-12-25T02:43:29.2799115Z Test run summary: Passed! (1 total, 1 succeeded, 0 failed/skipped, 5.902s)
+2026-12-25T02:43:29.3027817Z PASS native group admin fixture exactly one selected test.
+```
+
+Both actual SDK build invocations (package-free downloader and app/test) 0 warnings/0 errors; signed WAHA verified and raw package/lock post-restore inventory exact. One actual opt-in test contains seven independent scenarios and ends with exact seven Recorded physical rows. The real SDK verified actual nonce Table empty before seeding. No existing Table read/write. Same real mapped private endpoint/role authorization, typed WAHA and product TableGroupAdminAuditStore; only fixture table mapping and fictional terminal provider response wire. Independently direct physical SDK point reads with actual non-wildcard ETag confirmed Submitting version1/actor/eligible target identity before any fictional mutation, partial accepted vs Unknown, protected/absent member outcomes, fresh hosts duplicate no new inventory/provider invocation, changed actor/reason/rebound group conflict, wrong key/group denied without storage/provider mutation. Revoked permission between plan and reserve produces PermissionDenied/no provider mutation. Real persisted Submitting/Recorded after caller loss, fresh restart exact hold through 30s submission + 10s final recording budget, conservative expiry Unknown (not accepted), protected/completed retained. Actual Table SDK's independently committed real finalizer wins with exact current ETag; original stale conditional update received actual HTTP412 exactly once and known accepted outcome survived, no second fictional provider invocation. Physical duplicate ETag unchanged. Physical direct SDK verification uses same fixture-only UAMI rather than separate administrative data access. No real provider acceptance, group/member or actual notification receipt claimed.
+
+## Cleanup
+
+Before removal, independent readback exact four IDs, identity, child role, job config and one terminal execution verified. Deleted only exact Job, role ID, nonce Table and UAMI; each direct ARM GET independently reported not found; new principal independently has zero residual grants. Exact normalized before/after TEST projections matched: original resources, tables/containers, 22 original grants, storage/ACA configuration, all existing jobs, five stopped apps, two original queues with all management counts zero. No existing group or account changes, no broad cleanup. Administrative deployment history retained. Actual billing not measured, no recurring compute/resources. This closes the independently actionable actual Table durable audit fixture boundary; live selected provider/account/group acceptance and any deployment of the product are separate.
