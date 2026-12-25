@@ -106,7 +106,6 @@ jobs:
       NATIVE_OPERATION: ${{ inputs.operation }}
       FIXTURE_RUN: ''
       GH_TOKEN: ${{ github.token }}
-      RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -117,6 +116,8 @@ jobs:
             scripts/direct/notice-hosted-reusable
             scripts/direct/notice-fixture-foundation
       - name: Confirm current protected main before TEST sign-in
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$RUNNER_KIND" = github-hosted
@@ -133,6 +134,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Reverify immutable same-run proof and exact two-resource TEST lifecycle
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
@@ -168,7 +171,6 @@ jobs:
       NATIVE_OPERATION: ${{ inputs.operation }}
       FIXTURE_RUN: ${{ inputs.fixture_run }}
       GH_TOKEN: ${{ github.token }}
-      RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -176,6 +178,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm current protected main and exact originating terminal workflow
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$RUNNER_KIND" = github-hosted
@@ -197,6 +201,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Read or reconcile only originally verified exact reusable fixture
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
