@@ -16,8 +16,8 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
     "scripts/direct/edge/local_issuer.py", "scripts/direct/edge/project_identity.py",
-    "scripts/direct/edge/stage_edge.py", "scripts/direct/edge/issuer-key.cjs",
-    "scripts/direct/edge/edge_control_host.py", "scripts/direct/edge/native-edge-health.cjs",
+    "scripts/direct/edge/stage_edge.py", "scripts/direct/edge/health_issuer.py",
+    "scripts/direct/edge/edge_control_host.py", "scripts/direct/edge/native_edge_health.py",
     "scripts/direct/edge/systemd/intelliman-native-health-test.service",
     "scripts/direct/edge/systemd/intelliman-native-health-test.timer",
     "scripts/ci/edge_control.py", "scripts/ci/edge_handoff.py", "scripts/ci/prepared_route_plan.py",

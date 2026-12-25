@@ -244,6 +244,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           PYTHONPATH=scripts/ci:scripts/direct/edge python3 -B -m unittest discover -s scripts/ci -p 'test_edge_control*.py'
           PYTHONPATH=scripts/ci python3 -B -m unittest discover -s scripts/ci -p 'test_package_native_health.py'
+          PYTHONPATH=scripts/ci:scripts/direct/edge python3 -B -m unittest discover -s scripts/ci -p 'test_native_health_python.py'
           node --test scripts/direct/edge/test-native-edge-health.cjs
           out="$RUNNER_TEMP/native-health-source"
           mkdir -m 700 "$out"

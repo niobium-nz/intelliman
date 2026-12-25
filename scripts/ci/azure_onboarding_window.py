@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
 from hosted_release import installed_release
+from hosted_certificate_renewal import Renewal
 from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
 
 REPO = "niobium-nz/intelliman"
@@ -205,9 +206,13 @@ class AzureOperator:
             run = json.loads(result.stdout)
             repos = [run.get("repository", {}), run.get("head_repository", {})]
             return (run.get("id") == owner and run.get("run_attempt") == attempt and run.get("head_sha") == lease.source
-                    and run.get("status") == "completed" and run.get("event") == "workflow_dispatch"
+                    and run.get("status") == "completed"
                     and run.get("head_branch") == "main" and run.get("path") == WORKFLOW
-                    and run.get("display_title") == f"Onboarding operator ({self.model.stage.lower()} / open)"
+                    and ((run.get("event") == "workflow_dispatch" and run.get("display_title") in (
+                          f"Onboarding operator ({self.model.stage.lower()} / open)",
+                          f"Onboarding operator ({self.model.stage.lower()} / renew-certificate)"))
+                         or (self.model.stage == "TEST" and run.get("event") == "schedule" and
+                             run.get("display_title") == "Onboarding operator (test / renew-certificate)"))
                     and all(repo.get("full_name") == REPO and type(repo.get("id")) is int and repo["id"] > 0 for repo in repos)
                     and repos[0]["id"] == repos[1]["id"])
         except (ValueError, TypeError, AttributeError, KeyError):
@@ -224,8 +229,10 @@ def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
     require(os.environ["GITHUB_REPOSITORY"] == REPO and os.environ["GITHUB_REF"] == "refs/heads/main"
-            and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
-            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired"))
+            and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+            and (os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or
+                 (os.environ["GITHUB_EVENT_NAME"] == "schedule" and stage == "TEST" and operation == "renew-certificate"))
+            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired", "renew-certificate"))
     model = expected(require_scope(stage), stage)
     runner = AzureOperator(model)
     window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
@@ -249,8 +256,16 @@ def main():
         raise InterruptedError("Operator window interrupted.")
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
+    maintenance = None
+    if operation == "renew-certificate":
+        renew = Renewal(model, inspect=runner.inspect, read=azure.read_resource,
+                        put=lambda path, version, body: once("PUT", path, version, body), report=report)
+        prior = renew.plan()
+        if prior is None:
+            return
+        maintenance = lambda lease: renew.renew(lease, prior)
     window.open(owner=os.environ["GITHUB_RUN_ID"] + "/1", source=os.environ["GITHUB_SHA"],
-                minutes=int(os.environ["WINDOW_MINUTES"]))
+                minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance)
 
 
 if __name__ == "__main__":

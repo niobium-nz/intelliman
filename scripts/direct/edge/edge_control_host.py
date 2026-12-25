@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 HERE = Path(__file__).resolve().parent
 CI = HERE.parents[1] / "ci"
 sys.path.insert(0, str(CI))
+sys.path.insert(0, str(HERE))
+from native_edge_health import inspect as inspect_native
 from edge_control import Mailbox, checked_health, read_request, read_receipt, stamp
 from hosted_operator_policy import guid
 from prepared_routing import require, unique
@@ -62,11 +64,7 @@ def exchange(stage, assertion):
 
 
 def inspect(stage):
-    result = subprocess.run(["node", str(HERE / "native-edge-health.cjs"), stage],
-                            check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=40,
-                            env={k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR") if k in os.environ})
-    require(0 < len(result.stdout) <= 8192)
-    return checked_health(json.loads(result.stdout, object_pairs_hook=unique), stage)
+    return checked_health(inspect_native(stage), stage)
 
 
 def tick(store, stage, now, observer):

@@ -1,0 +1,32 @@
+name: Inspect hosted operator TLS certificates
+run-name: Hosted operator TLS certificate metadata
+
+on:
+  schedule:
+    - cron: '17 20 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: intelliman-hosted-certificate-observation
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    name: Observe public TLS expiry without contacting the application
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Check the fixed verified hostnames
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -E -s scripts/ci/hosted_certificate_status.py
