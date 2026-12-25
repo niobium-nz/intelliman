@@ -116,10 +116,34 @@ read-only bounded Blob adapter. Names and account details are not request
 parameters. Actual deployment must apply corresponding least-privilege Azure
 grants; no deployment or grants are included here.
 
-All endpoints are POST, loopback only, no query or forwarded requests,
+All existing machine operations are POST, loopback only, no query or forwarded requests,
 no-cache, existing private operator bearer convention plus
 X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
 rather than public ingress. Never include credentials in URL or logs.
+
+### Private review browser (#177)
+
+The same dedicated TEST inspection profile exposes a private, loopback-only
+`GET /operator/dead-letter` browser shell; it uses the existing bearer in
+memory and the same four server-side inspection/preview/admission/status
+operations (the `/ui/` wire adapter preserves 64-bit sequence numbers and
+versions as exact decimal strings; the machine API is unchanged). The page
+allows bounded evidence pagination, a reason, initial preview, one chosen
+exhausted target and a second exact preview where required. Recording an
+intent is a deliberate separate operator confirmation. A missing or ambiguous
+response retains the status receipt in the current tab, disables other repair
+actions and requires an exact readback; there is no automatic repeat or
+execution/settlement route. A malformed item can be inspected but not recorded
+as executable repair. The browser never displays raw message content or group
+addresses, stores no credential, and shows immediate loading feedback.
+
+This removes hand-written request JSON from the dedicated private review
+operation. It does **not** publish a new hosted ingress, change the selected
+operator/role/data grants, or make the separate existing owning Dispatcher
+execution endpoint newly callable. A browser-independent protected hosting
+and account/route-bound setup still needs separate verified integration;
+the normal authorized low-level fallback below continues to work. Keep the
+tab open during any uncertain admission for its exact status handle.
 
 - /operator/dead-letter/inspect: JSON fromSequenceNumber and maximumMessages
   (1–50).

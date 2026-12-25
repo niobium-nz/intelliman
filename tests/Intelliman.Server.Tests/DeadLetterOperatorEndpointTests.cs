@@ -45,6 +45,7 @@ public sealed class DeadLetterOperatorEndpointTests
         ITargetDeliveryStore, IDeadLetterRepairIntentStore
     {
         internal int Peeks, Creates;
+        internal long Sequence = 20;
         internal DeadLetterRepairIntent? Intent;
         internal readonly DispatchPostCommand Command;
         internal readonly PublicationIntent Publication;
@@ -75,8 +76,8 @@ public sealed class DeadLetterOperatorEndpointTests
             Assert.AreEqual(Scope,scope);
             Assert.IsTrue(max <= 50);
             Peeks++;
-            return Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(sequence <= 20
-                ? [new(20,Envelope,"MaxDeliveryCountExceeded",10,new string('e',64))] : []);
+            return Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(sequence <= Sequence
+                ? [new(Sequence,Envelope,"MaxDeliveryCountExceeded",10,new string('e',64))] : []);
         }
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             => Task.FromResult<StoredPublicationIntent?>(source==Publication.Source && post==Publication.Post ? new(Publication,"publication") : null);
@@ -174,6 +175,52 @@ public sealed class DeadLetterOperatorEndpointTests
         f.State = f.State with { StoreETag="changed" };
         Assert.AreEqual(HttpStatusCode.Conflict,(await Post(client,"admit",admit)).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound,(await Post(client,"execute",admit)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task BrowserUsesSamePrivateAuthorizationAndPreservesLargeExactNumbers()
+    {
+        const long sequence = 9007199254740993L; // deliberately outside JS safe integer range
+        var f = new Fixture { Sequence=sequence };
+        await using var origin = new ScaffoldServerFactory("Production",Settings());
+        await using var nonLocal = WithFakes(origin,f,"192.0.2.1");
+        using var remote = nonLocal.CreateClient();
+        Assert.AreEqual(HttpStatusCode.NotFound,(await remote.GetAsync(Path)).StatusCode);
+        await using var app = WithFakes(origin,f);
+        using var client = app.CreateClient();
+        var shell = await client.GetAsync(Path);
+        Assert.AreEqual(HttpStatusCode.OK,shell.StatusCode);
+        Assert.IsTrue(shell.Headers.CacheControl!.NoStore);
+        Assert.IsTrue(shell.Headers.Contains("Content-Security-Policy"));
+        Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(Path+"/app.js")).StatusCode);
+        Assert.AreEqual(0,f.Peeks);
+        var scan = new { fromSequenceNumber="9007199254740993",maximumMessages="1" };
+        Assert.AreEqual(HttpStatusCode.Unauthorized,(await Post(client,"ui/inspect",scan,false)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await Post(client,"ui/inspect",scan,forwarded:"127.0.0.1")).StatusCode);
+        Assert.AreEqual(0,f.Peeks);
+        var response = await Post(client,"ui/inspect",scan);
+        Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
+        using var page = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var evidence = page.RootElement.GetProperty("items")[0];
+        Assert.AreEqual("9007199254740993",evidence.GetProperty("sequenceNumber").GetString());
+        Assert.AreEqual("9007199254740994",page.RootElement.GetProperty("nextSequence").GetString());
+        Guid id=Guid.NewGuid(); const string reason="browser fixture";
+        var p = await Post(client,"ui/preview",new { evidence,action=RepairAction.ResumeExhausted,repairId=id,reason,targetKey=f.State.Target.TargetKey });
+        Assert.AreEqual(HttpStatusCode.OK,p.StatusCode);
+        using var preview = JsonDocument.Parse(await p.Content.ReadAsStringAsync());
+        var request=preview.RootElement.GetProperty("request");
+        string ownership=preview.RootElement.GetProperty("preview").GetProperty("ownershipSha256").GetString()!;
+        Assert.AreEqual("9007199254740993",request.GetProperty("evidence").GetProperty("sequenceNumber").GetString());
+        Assert.AreEqual(0,f.Creates);
+        Assert.AreEqual(HttpStatusCode.BadRequest,(await Post(client,"ui/admit",new { repairId=id,reason,request,expectedOwnershipSha256=ownership,confirm=false })).StatusCode);
+        var admitted=await Post(client,"ui/admit",new { repairId=id,reason,request,expectedOwnershipSha256=ownership,confirm=true });
+        Assert.AreEqual(HttpStatusCode.Created,admitted.StatusCode);
+        Assert.AreEqual(sequence,f.Intent!.SequenceNumber);
+        Assert.AreEqual(1,f.Creates);
+        int peeks=f.Peeks;
+        Assert.AreEqual(HttpStatusCode.OK,(await Post(client,"ui/status",new { repairId=id,evidence,expectedOwnershipSha256=ownership })).StatusCode);
+        Assert.AreEqual(peeks,f.Peeks);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await Post(client,"ui/execute",new { repairId=id,confirm=true })).StatusCode);
     }
 
     [TestMethod]
