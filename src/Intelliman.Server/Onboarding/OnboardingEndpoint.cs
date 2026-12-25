@@ -13,7 +13,7 @@ using Intelliman.Server.Direct;
 namespace Intelliman.Server.Onboarding;
 
 internal sealed partial class OnboardingEndpoint(string key, string environment, string role, IReadOnlyList<LegacyLinkView> legacy,
-    bool routingDrafts = false)
+    bool routingDrafts = false, HostedOperatorAccess? hostedAccess = null)
 {
     internal const string Page = "/operator/whatsapp/onboarding";
     private const string Api = Page + "/api";
@@ -76,7 +76,8 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             || preprocessingEnabled != (profiles.Length > 0) || profiles.Distinct().Count() != profiles.Length)
             throw new InvalidOperationException("Configure routing drafts only on the stopped sender operator with explicit catalog and rewrite capability.");
 
-        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots, routingEnabled));
+        HostedOperatorAccess? hosted = HostedOperatorAccess.Read(target.GetSection("HostedAccess"), profile.Environment, reader);
+        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots, routingEnabled, hosted));
         builder.Services.AddSingleton<AzureOnboardingStore>(_ =>
         {
             TokenCredential credential = reader
@@ -191,6 +192,8 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             app.MapPost(Api + "/accounts/{alias}/groups/export", (HttpContext http, string alias, CancellationToken token) =>
                 InvokeAsync(http, async () =>
                 {
+                    // Raw private binding export is retained only for the emergency loopback console.
+                    if (hostedAccess?.Matches(http.Request) == true) return Results.NotFound();
                     Dictionary<string, string> body = await BodyAsync(http.Request, ["aliases"], token, maximumValueLength: 1024);
                     SenderBindingExport binding = await Ui(http).ExportSenderBindingsAsync(alias, body["aliases"], token);
                     return Results.Json(new { environment, binding.AccountAlias, binding.Slot,
@@ -262,25 +265,32 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             || IPAddress.TryParse(http.Request.Host.Host, out IPAddress? host) && IPAddress.IsLoopback(host));
     }
 
-    private static IResult Asset(HttpContext http, string name, string contentType)
+    private IResult Asset(HttpContext http, string name, string contentType)
     {
-        if (!Private(http))
-        {
-            return Results.NotFound();
-        }
-
+        bool local = Private(http);
+        bool hosted = hostedAccess?.Matches(http.Request) == true;
+        if (!local && !hosted) return Results.NotFound();
         Stream? content = typeof(OnboardingEndpoint).Assembly.GetManifestResourceStream(Assets + name);
-        return content is null ? Results.NotFound() : Results.Stream(content, contentType);
+        if (content is null) return Results.NotFound();
+        if (hosted && name == "index.html")
+        {
+            using var reader = new StreamReader(content, Encoding.UTF8);
+            return Results.Text(reader.ReadToEnd().Replace("data-operator-access=\"loopback\"",
+                "data-operator-access=\"hosted\"", StringComparison.Ordinal), contentType);
+        }
+        return Results.Stream(content, contentType);
     }
 
     private async Task<IResult> InvokeAsync(HttpContext http, Func<Task<IResult>> run, CancellationToken token)
     {
-        if (!Private(http))
+        bool local = Private(http);
+        bool hosted = hostedAccess?.Matches(http.Request) == true;
+        if (!local && !hosted) return Results.NotFound();
+        if (hosted)
         {
-            return Results.NotFound();
+            if (!hostedAccess!.AllowsOperation(http.Request)) return Results.StatusCode(403);
         }
-
-        if (!CryptographicOperations.FixedTimeEquals(authorization,
+        else if (!CryptographicOperations.FixedTimeEquals(authorization,
             Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString())))
         {
             return Results.Unauthorized();

@@ -2,6 +2,7 @@
   'use strict';
   const by = id => document.getElementById(id);
   const api = location.pathname.replace(/\/$/, '') + '/api';
+  const hosted = document.body.dataset.operatorAccess === 'hosted';
   const labels = {
     Pending: 'Waiting to link', Linked: 'Linked', ScanQrCode: 'Ready to scan',
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
@@ -20,7 +21,7 @@
   }
 
   async function request(pathname, {body, qr} = {}) {
-    const headers = {Authorization: 'Bearer ' + key};
+    const headers = hosted ? {} : {Authorization: 'Bearer ' + key};
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       headers['X-Intelliman-Operation'] = pathname.startsWith('/routing/') ? 'routing-draft' : 'onboarding';
@@ -28,7 +29,7 @@
     const response = await fetch(api + pathname, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: 'omit', cache: 'no-store', redirect: 'error',
+      credentials: hosted ? 'same-origin' : 'omit', cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(qr ? 5000 : 25000)
     });
     if (!response.ok) {
@@ -45,7 +46,8 @@
       const errors = {
         400: pathname.startsWith('/routing/') ? 'Check the source, next hop, and saved group choices or polling settings.'
           : 'Check the alias and group selection, then try again.',
-        401: 'That operator key was not accepted.',
+        401: hosted ? 'Your operator session has expired. Open the authorized page again.' : 'That operator key was not accepted.',
+        403: hosted ? 'This operator session or request is not authorized.' : 'This operator action was not authorized.',
         404: 'This account or group is not available. Refresh and try again.',
         409: 'The alias is already in use, or the account or group changed. Refresh to verify the current state.',
         503: 'The saved settings or WhatsApp could not be verified. Check the current status before trying again.'
@@ -310,7 +312,7 @@
     clearReference();
     const saved = by('saved');
     saved.replaceChildren();
-    by('export-panel').hidden = !senderScope || !groups.some(group => group.selectable);
+    by('export-panel').hidden = hosted || !senderScope || !groups.some(group => group.selectable);
     for (const group of groups) {
       const item = document.createElement('li');
       const alias = document.createElement('strong');
@@ -322,7 +324,7 @@
       label.append(alias, document.createElement('br'), status);
       item.append(label);
       if (group.selectable) {
-        if (senderScope) {
+        if (senderScope && !hosted) {
           const choice = document.createElement('input');
           choice.type = 'checkbox';
           choice.className = 'binding-choice';
@@ -472,7 +474,7 @@
   }));
   by('export-bindings').addEventListener('click', () => void run(async () => {
     const aliases = Array.from(by('saved').querySelectorAll('.binding-choice:checked'), box => box.value);
-    if (!senderScope || aliases.length === 0) throw new Error('Select at least one verified receiving alias.');
+    if (hosted || !senderScope || aliases.length === 0) throw new Error('Select at least one verified receiving alias.');
     const value = await request(path(selected, '/groups/export'), {body: {aliases: aliases.join(',')}});
     if (value.environment !== scopeEnvironment || value.accountAlias !== selected || !value.destinationGroups ||
         Object.keys(value.destinationGroups).length !== aliases.length ||
@@ -805,6 +807,7 @@
     by('access').hidden = false;
     by('scope').textContent = 'Private operator console';
     alert('');
+    if (hosted) { location.assign('/.auth/logout'); return; }
     by('operator-key').focus();
   });
   addEventListener('pagehide', () => {
@@ -825,4 +828,12 @@
     if (document.hidden) clearQr();
     scheduleCheck();
   });
+  if (hosted) {
+    by('access').hidden = true;
+    by('lock').textContent = 'Sign out';
+    void run(async () => {
+      await reload();
+      panel().hidden = false;
+    });
+  }
 })();

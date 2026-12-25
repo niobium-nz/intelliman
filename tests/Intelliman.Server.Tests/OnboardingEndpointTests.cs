@@ -182,6 +182,96 @@ public sealed class OnboardingEndpointTests
         Assert.ThrowsExactly<InvalidOperationException>(() => origin.CreateClient());
     }
 
+    [TestMethod]
+    public async Task HostedSenderAccessRequiresTheExactPlatformPrincipalAndSameOriginMutationWithoutBearer()
+    {
+        const string host = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
+        const string principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
+        Dictionary<string, string?> settings = Settings();
+        settings[Section + "Test:HostedAccess:Enabled"] = "true";
+        settings[Section + "Test:HostedAccess:Host"] = host;
+        settings[Section + "Test:HostedAccess:OperatorPrincipal"] = principal;
+        Runtime runtime = new();
+        await using ScaffoldServerFactory origin = new("Production", settings);
+        await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime, "192.0.2.1");
+        using HttpClient client = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://" + host) });
+
+        async Task<HttpResponseMessage> Request(string path, string? actor = principal, string? originHeader = null,
+            string? body = null, string? requestedHost = null, string? fetchSite = null)
+        {
+            using HttpRequestMessage request = new(body is null ? HttpMethod.Get : HttpMethod.Post, path);
+            request.Headers.Host = requestedHost ?? host;
+            if (actor is not null) request.Headers.Add("X-MS-CLIENT-PRINCIPAL-ID", actor);
+            if (originHeader is not null) request.Headers.Add("Origin", originHeader);
+            if (fetchSite is not null) request.Headers.Add("Sec-Fetch-Site", fetchSite);
+            if (body is not null)
+            {
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                request.Headers.Add("X-Intelliman-Operation", "onboarding");
+            }
+            return await client.SendAsync(request);
+        }
+
+        // Synthetic platform headers test only the handler contract; this is not proof of
+        // the Azure native sidecar stripping/issuing them or actual PROD authorization.
+        using var missing = await Request(Page, actor: null);
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+        using var wrong = await Request(Accounts, actor: "f1ca6422-8978-44fa-9109-dfd8695ea9d0");
+        Assert.AreEqual(HttpStatusCode.NotFound, wrong.StatusCode);
+        using var wrongHost = await Request(Page, requestedHost: "intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io");
+        Assert.AreEqual(HttpStatusCode.NotFound, wrongHost.StatusCode);
+        using var scopeQuery = await Request(Accounts + "?environment=PROD");
+        Assert.AreEqual(HttpStatusCode.NotFound, scopeQuery.StatusCode);
+        using var hosted = await Request(Page);
+        Assert.AreEqual(HttpStatusCode.OK, hosted.StatusCode);
+        StringAssert.Contains(await hosted.Content.ReadAsStringAsync(), "data-operator-access=\"hosted\"");
+        Assert.IsTrue(hosted.Headers.CacheControl!.NoStore);
+        using var list = await Request(Accounts);
+        Assert.AreEqual(HttpStatusCode.OK, list.StatusCode);
+        Assert.AreEqual(0, runtime.NewStarts);
+        using var absentOrigin = await Request(Accounts, body: """{"alias":"team"}""");
+        Assert.AreEqual(HttpStatusCode.Forbidden, absentOrigin.StatusCode);
+        using var otherOrigin = await Request(Accounts, originHeader: "https://unrelated.invalid", body: """{"alias":"team"}""");
+        Assert.AreEqual(HttpStatusCode.Forbidden, otherOrigin.StatusCode);
+        using var crossSite = await Request(Accounts, originHeader: "https://" + host, body: """{"alias":"team"}""",
+            fetchSite: "cross-site");
+        Assert.AreEqual(HttpStatusCode.Forbidden, crossSite.StatusCode);
+        Assert.AreEqual(0, runtime.NewStarts);
+        using var sameOrigin = await Request(Accounts, originHeader: "https://" + host, body: """{"alias":"team"}""",
+            fetchSite: "same-origin");
+        Assert.AreEqual(HttpStatusCode.NoContent, sameOrigin.StatusCode);
+        Assert.AreEqual(1, runtime.NewStarts);
+        using var rawExport = await Request(Accounts + "/team/groups/export", originHeader: "https://" + host,
+            body: """{"aliases":"news"}""");
+        Assert.AreEqual(HttpStatusCode.NotFound, rawExport.StatusCode);
+
+        await using WebApplicationFactory<Program> fallback = WithFakes(origin, new Store(), new Runtime());
+        using HttpClient local = fallback.CreateClient();
+        using HttpResponseMessage localShell = await local.GetAsync(Page);
+        StringAssert.Contains(await localShell.Content.ReadAsStringAsync(), "data-operator-access=\"loopback\"");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await local.GetAsync(Accounts)).StatusCode);
+        local.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        Assert.AreEqual(HttpStatusCode.OK, (await local.GetAsync(Accounts)).StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow("Host", "intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io")]
+    [DataRow("Host", "unrelated.invalid")]
+    [DataRow("OperatorPrincipal", "00000000-0000-0000-0000-000000000000")]
+    [DataRow("OperatorPrincipal", "not-a-guid")]
+    [DataRow("Enabled", "false")]
+    public async Task HostedAccessRefusesBadOrCrossStageHostAndPrincipal(string setting, string value)
+    {
+        Dictionary<string, string?> settings = Settings();
+        string prefix = Section + "Test:HostedAccess:";
+        settings[prefix + "Enabled"] = "true";
+        settings[prefix + "Host"] = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
+        settings[prefix + "OperatorPrincipal"] = "db73ab01-91df-4260-8879-42cb7b7f3644";
+        settings[prefix + setting] = value;
+        await using ScaffoldServerFactory origin = new("Production", settings);
+        Assert.ThrowsExactly<InvalidOperationException>(() => origin.CreateClient());
+    }
+
     private Dictionary<string, string?> Settings() => new()
     {
         ["Intelliman:Environment"] = "Test",
