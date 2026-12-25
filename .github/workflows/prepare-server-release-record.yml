@@ -1,0 +1,100 @@
+name: Prepare immutable Server release record
+run-name: Release receipt for image run ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows: [Intelliman Server image]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: intelliman-release-receipt-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare the checked digest record without deployment
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    env:
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      # The current default-branch tools are pinned; neither downloaded files
+      # nor the completed workflow's branch can run arbitrary source here.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the exact successful publication and receipt artifact
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$RUN" =~ ^[1-9][0-9]{0,17}$ && "$ATTEMPT" =~ ^[1-9][0-9]{0,17}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          base="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          gh api "$base/attempts/$ATTEMPT" > "$RUNNER_TEMP/release-run.json"
+          gh api "$base/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/release-jobs.json"
+          gh api "$base/artifacts?per_page=100" > "$RUNNER_TEMP/release-artifacts.json"
+          selected=$(python3 -B -E -s scripts/ci/release_receipt.py select \
+            "$RUNNER_TEMP/release-run.json" "$RUNNER_TEMP/release-jobs.json" "$RUNNER_TEMP/release-artifacts.json")
+          if [[ "$(jq -r .ready <<< "$selected")" = false ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Check-only source run. No publication, no release record and no deployment." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Only prepare records for a published Server whose actual inputs still
+          # match current main, just like the existing check_release.sh policy.
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          git diff --exit-code --quiet "$SOURCE_SHA" HEAD -- src ':!src/Intelliman.AppHost' \
+            ':(top,glob)*.props' ':(top,glob)*.targets' NuGet.Config global.json .gitattributes
+          id=$(jq -er .artifact_id <<< "$selected")
+          digest=$(jq -er .artifact_digest <<< "$selected")
+          [[ "$id" =~ ^[1-9][0-9]{0,17}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=$id" >> "$GITHUB_OUTPUT"
+          echo "artifact_digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Reopen the exact bounded release receipt and verify public image identity
+        if: steps.source.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_ID: ${{ steps.source.outputs.artifact_id }}
+          RECEIPT_DIGEST: ${{ steps.source.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RECEIPT_ID" =~ ^[1-9][0-9]{0,17}$ && "$RECEIPT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RECEIPT_ID/zip" > "$RUNNER_TEMP/release-receipt.zip"
+          python3 -B -E -s scripts/ci/release_receipt.py prepare "$RUNNER_TEMP/release-receipt.zip" > "$RUNNER_TEMP/prepared-release-record.json"
+          image=$(jq -er .record.image "$RUNNER_TEMP/prepared-release-record.json")
+          image_id=$(jq -er .record.image_id "$RUNNER_TEMP/prepared-release-record.json")
+          tag="docker.io/niobiumnz/intelliman:poc-$SOURCE_SHA-$RUN-$ATTEMPT"
+          [[ "$image" =~ ^docker[.]io/niobiumnz/intelliman@sha256:[a-f0-9]{64}$ && "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" | jq -er .digest)" = "${image#*@}"
+          test "$(docker buildx imagetools inspect --raw "$image" | jq -er .config.digest)" = "$image_id"
+          echo "Release record prepared for the verified public digest from source $SOURCE_SHA, original run $RUN attempt $ATTEMPT. No Azure sign-in, worker activation, or route selection." >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the validated deployment record without activating it
+        if: steps.source.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: server-release-record-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/prepared-release-record.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
