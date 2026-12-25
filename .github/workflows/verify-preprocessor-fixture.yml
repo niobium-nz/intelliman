@@ -1,0 +1,81 @@
+name: Verify isolated historical preprocessing fixture
+run-name: Preprocessing custody fixture (offline only)
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - '.github/workflows/verify-preprocessor-fixture.yml'
+      - 'scripts/ci/verify_preprocessor_fixture.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-preprocessing:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reopen exact prior fixture source (public)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/intelliman
+          ref: 98a56b0ebbae2a4775deabe4314bb3c6357fb493
+          path: preprocessor-fixture-work/app
+          persist-credentials: false
+      - name: Reopen exact prior shared framework (public)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/Niobium
+          ref: 97a5384e5ebee254d0b79418cc7a8bad0aa54234
+          path: preprocessor-fixture-work/framework
+          persist-credentials: false
+      - name: Reopen exact prior scripted AI abstraction (public)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/Niobium.AI
+          ref: 76fd9c55d0b32d8dc4a0f589310abf05c70b8b16
+          path: preprocessor-fixture-work/ai
+          persist-credentials: false
+      - name: Reopen exact historical native model
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/intelliman
+          ref: 3e0404e4e077648c978f3e55bf32cce9df0f6f54
+          path: preprocessor-fixture-work/model
+          persist-credentials: false
+      - name: Reopen exact historical management model verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/intelliman
+          ref: 751f04aa5dfaefeff1289f3bfa24af244de3aff1
+          path: preprocessor-fixture-work/management
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.405
+      - name: Check source, actual offline-only product composition, and exact historical model
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/preprocessor-fixture-proof"
+          bash scripts/ci/verify_preprocessor_fixture.sh "$GITHUB_WORKSPACE/preprocessor-fixture-work" "$RUNNER_TEMP/preprocessor-fixture-proof"
+          echo 'Historical fixture and exact source/model reproduced, no real Azure or provider execution.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/preprocessor-fixture-proof/fixture-proof.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '~~~' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain exact aggregate proof and reviewed static model
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preprocessor-fixture-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/preprocessor-fixture-proof/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

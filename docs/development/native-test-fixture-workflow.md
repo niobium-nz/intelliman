@@ -122,3 +122,32 @@ wire/driver tests are source qualification only: the new protected Azure
 lifecycle has not yet been run or accepted. The earlier actual historical
 notice proof remains distinct. Do not treat fictional success as actual native
 execution or alter unrelated identities, resources or runtime to shortcut it.
+
+## Historical preprocessing custody reproduction
+
+**Verify isolated historical preprocessing fixture** is a separate
+source-only workflow for retained #26 evidence. It runs only on changes
+to that fixed workflow/helper or by a manual dispatch with no operator
+inputs. It reopens the exact public application, Niobium framework,
+Niobium.AI, native model and historical management verifier commits and
+trees from the existing [actual isolated preprocessing receipt](../../scripts/direct/preprocess-fixture/management/actual-test-receipt.md).
+The raw SHA256 source inventories (156/140/44 files) and 236 exact public
+package archives are verified before the original pinned local flat-feed
+restore helper runs. Network access is disabled for the nonroot build
+and actual fictional Host/typed-callback self-test, using the original
+isolated fake transport only. The real native harness is compiled but
+never executed. The pinned Bicep 0.49.2 compiler must reproduce the
+historical exact compiled ARM hash, and the historical 25-create model
+and synthetic management readback verifier run in the same no-network
+boundary.
+
+The aggregate receipt distinguishes historical product composition,
+static exact native model, and real-mode compilation from actual Azure
+execution. It contains only public source/model hashes and no private
+identity, payload/session, account, provider key, or operational data.
+The original retained real Basic/Dapr/Table/Blob scripted-model result
+remains distinct; this new workflow does not create any namespace,
+Table, container, identity, grant, job, queue or provider call. A new
+actual 25-resource native lifecycle needs a separately scoped exact
+owned-resource admission and cleanup contract rather than silently
+submitting the old management scripts.
