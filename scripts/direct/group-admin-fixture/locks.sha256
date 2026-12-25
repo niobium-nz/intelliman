@@ -1,0 +1,4 @@
+50eefb3fe610d72bd66bde104c7d23bc84e1b4edab942d42f2cf1097d7a34264  src/Intelliman.Contracts/packages.lock.json
+f4ae9fcbe0c2b2399e7fe0316f1742796db1727b2fc0df9340128e31a010db40  src/Intelliman.Core/packages.lock.json
+162fa6db03026d436d18d889aa79f8b473a3b3d8acfa8f0b17dd749ac2c5e7b1  src/Intelliman.Server/packages.lock.json
+352974b3399d235521ef514d046da66a770c6ae349ea184dfa886a9d7f6ac194  tests/Intelliman.Server.Tests/packages.lock.json

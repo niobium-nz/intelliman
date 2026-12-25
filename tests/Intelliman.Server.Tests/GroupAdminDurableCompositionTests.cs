@@ -5,6 +5,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core.Pipeline;
+using Azure.Core;
+using Azure;
+using Azure.Identity;
 using Azure.Data.Tables;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Core.Administration;
@@ -41,24 +44,95 @@ public sealed class GroupAdminDurableCompositionTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    // Opt-in native trial only: one exact nonce table within TEST, no user
+    // supplied host, original table, credential chain, key, SAS or provider network.
+    private sealed record NativeScope(string Table,Guid Client)
+    {
+        internal static NativeScope Parse(string? mode,string? nonce,string? account,string? table,string? client)
+        {
+            if(mode!="isolated-fictional-group-admin-once"||nonce is not {Length:16}||!nonce.All(char.IsAsciiHexDigitLower)
+                ||account!="intellimanstdtest"||table!="im29admin"+nonce||!Guid.TryParseExact(client,"D",out var id)||id==Guid.Empty)
+                throw new InvalidOperationException("Invalid isolated TEST trial scope.");
+            return new(table,id);
+        }
+        internal TableClient Create(HttpPipelinePolicy? policy=null)
+        {
+            var options=new TableClientOptions{Retry={MaxRetries=0}};
+            options.Diagnostics.IsLoggingContentEnabled=false;
+            if(policy!=null)options.AddPolicy(policy,HttpPipelinePosition.PerCall);
+            return new TableClient(new Uri("https://intellimanstdtest.table.core.windows.net"),Table,
+                new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(Client.ToString("D"))),options);
+        }
+    }
+    private static readonly AsyncLocal<NativeScope?> Native = new();
+
+    // The real HTTP pipeline, not a simulated Table response. Only inject
+    // caller response-loss and an independent real final-writer race.
+    private sealed class NativeFaultPolicy(Fixture fixture):HttpPipelinePolicy
+    {
+        private AdminAudit? Before(HttpMessage message)
+        {
+            var method=message.Request.Method;
+            if(method!=RequestMethod.Put)return null;
+            var prior=fixture.Saved();Assert.IsNotNull(prior);
+            if(prior.Phase==AdminAuditPhase.Submitting&&fixture.LossMode==Loss.FinalBeforeCommit)
+            {fixture.LossMode=Loss.None;throw new IOException("fictional final request lost before service call");}
+            if(prior.Phase==AdminAuditPhase.Submitting&&fixture.RaceFinalOnExpiry)
+            {
+                fixture.RaceFinalOnExpiry=false;
+                var row=fixture.Physical!.GetEntity<TableEntity>("TEST",fixture.Id.ToString("D")).Value;
+                var winner=GroupAdministration.Record(prior,prior.Version,
+                    [new AdminProviderResult("902@lid","902@lid",AdminDecision.Accepted,200)],prior.SubmitUntil!.Value);
+                row["AuditJson"]=JsonSerializer.Serialize(winner,Json);row["Version"]=winner.Version;
+                fixture.Physical.UpdateEntity(row,row.ETag,TableUpdateMode.Replace);fixture.Replaces++;
+            }
+            return prior;
+        }
+        private void After(HttpMessage message,AdminAudit? prior)
+        {
+            if(message.Response.Status==412){fixture.Conflicts++;return;}
+            if(message.Response.Status is <200 or >=300)return;
+            if(message.Request.Method==RequestMethod.Post){fixture.Creates++;return;}
+            if(message.Request.Method!=RequestMethod.Put)return;
+            fixture.Replaces++;
+            if((prior?.Phase==AdminAuditPhase.Planned&&fixture.LossMode==Loss.ClaimCommitted)
+                ||(prior?.Phase==AdminAuditPhase.Submitting&&fixture.LossMode==Loss.FinalCommitted))
+            {fixture.LossMode=Loss.None;throw new IOException("fictional caller lost actual committed response");}
+        }
+        public override void Process(HttpMessage message,ReadOnlyMemory<HttpPipelinePolicy> pipeline)
+        {var prior=Before(message);ProcessNext(message,pipeline);After(message,prior);}
+        public override async ValueTask ProcessAsync(HttpMessage message,ReadOnlyMemory<HttpPipelinePolicy> pipeline)
+        {var prior=Before(message);await ProcessNextAsync(message,pipeline);After(message,prior);}
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string directory = System.IO.Directory.CreateTempSubdirectory("im-admin-fixture-").FullName;
+        internal TableClient? Physical { get; } = Native.Value?.Create();
         internal string Row => Path.Combine(directory, "one-fictional-row.json");
         internal Guid Id { get; } = Guid.NewGuid();
         internal readonly ManualClock Clock = new();
         internal Loss LossMode;
         internal bool LoseProvider, RevokeOnReserve, RaceFinalOnExpiry;
-        internal int ProviderCalls, InventoryCalls, Creates, Replaces;
+        internal int ProviderCalls, InventoryCalls, Creates, Replaces, Conflicts;
         internal string Command(string reason = "fictional reason") => JsonSerializer.Serialize(new {
             commandId = Id, operation = "remove", reason, participantIds = new[] {"901@lid", "902@lid", "903@lid", "999@lid"}
         });
         internal AdminAudit? Saved()
         {
+            if(Physical is not null)
+            {
+                var result=Physical.GetEntityIfExists<TableEntity>("TEST",Id.ToString("D"));
+                if(!result.HasValue)return null;
+                var entity=result.Value!;Assert.AreNotEqual(default(ETag),entity.ETag);Assert.AreEqual(1,entity.GetInt32("Schema"));
+                var audit=JsonSerializer.Deserialize<AdminAudit>(entity.GetString("AuditJson")!,Json)!;
+                Assert.AreEqual(audit.Version,entity.GetInt64("Version"));return audit;
+            }
             if (!File.Exists(Row)) return null;
             var row = JsonNode.Parse(File.ReadAllText(Row))!.AsObject();
             return JsonSerializer.Deserialize<AdminAudit>(row["AuditJson"]!.GetValue<string>(), Json);
         }
+        internal ETag? PhysicalTag()=>Physical?.GetEntity<TableEntity>("TEST",Id.ToString("D")).Value.ETag;
         internal void Persist(JsonObject row)
         {
             var tmp = Row + ".new";
@@ -235,6 +309,7 @@ public sealed class GroupAdminDurableCompositionTests
             options.Diagnostics.IsLoggingContentEnabled=false;
             var client = new TableClient(new Uri("https://fixture.table.invalid"),"GroupAdminAudits",
                 new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),options);
+            if(Native.Value is { } native)client=native.Create(new NativeFaultPolicy(fixture));
             builder.Services.RemoveAll<TimeProvider>();
             builder.Services.AddSingleton<TimeProvider>(fixture.Clock);
             builder.Services.RemoveAll<IGroupAdminAuditStore>();
@@ -289,7 +364,7 @@ public sealed class GroupAdminDurableCompositionTests
         Assert.AreEqual(Actor,saved.Command.Actor);Assert.AreEqual("fictional reason",saved.Command.Reason);
         CollectionAssert.AreEqual(new[]{AdminDecision.Protected,AdminDecision.Accepted,AdminDecision.Unknown,AdminDecision.AlreadyCompleted},
             saved.Targets.Select(x=>x.Decision).ToArray());
-        int before=f.InventoryCalls;
+        int before=f.InventoryCalls;var physicalTag=f.PhysicalTag();
         f.Clock.Now=saved.SubmitUntil!.Value.AddMinutes(1);
         await using(var host=Host.Create(f,groupAddress:"100-11@g.us"))
             Assert.AreEqual(409,(await host.CommandAsync(f.Command())).Code);
@@ -306,6 +381,7 @@ public sealed class GroupAdminDurableCompositionTests
             Assert.AreEqual(409,(await other.CommandAsync(f.Command())).Code);
         Assert.AreEqual(before,f.InventoryCalls);Assert.AreEqual(1,f.ProviderCalls);
         Assert.AreEqual(1,f.Creates);Assert.AreEqual(2,f.Replaces);
+        Assert.AreEqual(physicalTag,f.PhysicalTag());
     }
 
     [TestMethod]
@@ -410,6 +486,44 @@ public sealed class GroupAdminDurableCompositionTests
             StringAssert.Contains((await host.CommandAsync(f.Command())).Body,"Accepted");
         Assert.AreEqual(before,f.InventoryCalls);Assert.AreEqual(1,f.ProviderCalls);
         Assert.AreEqual(1,f.Creates);Assert.AreEqual(2,f.Replaces);
+        if(f.Physical!=null)Assert.AreEqual(1,f.Conflicts,"The actual Table service must reject stale If-Match.");
     }
+#if INTELLIMAN_GROUP_ADMIN_AZURE_FIXTURE
+    [TestMethod]
+    public void NativeFixtureScopeRejectsOriginalTableAndForeignHost()
+    {
+        const string nonce="12345678abcdef90";const string client="10000000-0000-0000-0000-000000000001";
+        Assert.AreEqual("im29admin"+nonce,NativeScope.Parse("isolated-fictional-group-admin-once",nonce,"intellimanstdtest","im29admin"+nonce,client).Table);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeScope.Parse("isolated-fictional-group-admin-once",nonce,"intellimanstdtest","GroupAdminAudits",client));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeScope.Parse("isolated-fictional-group-admin-once",nonce,"other","im29admin"+nonce,client));
+    }
+
+    [TestMethod,DoNotParallelize]
+    public async Task ActualAzureFreshHostAuditAndNoSecondProviderInvocation()
+    {
+        var scope=NativeScope.Parse(Environment.GetEnvironmentVariable("INTELLIMAN_ADMIN_FIXTURE_MODE"),
+            Environment.GetEnvironmentVariable("INTELLIMAN_ADMIN_FIXTURE_NONCE"),Environment.GetEnvironmentVariable("INTELLIMAN_ADMIN_FIXTURE_ACCOUNT"),
+            Environment.GetEnvironmentVariable("INTELLIMAN_ADMIN_FIXTURE_TABLE"),Environment.GetEnvironmentVariable("INTELLIMAN_ADMIN_FIXTURE_IDENTITY"));
+        var physical=scope.Create();
+        await foreach(var row in physical.QueryAsync<TableEntity>(maxPerPage:1))Assert.Fail("Nonce audit table is not empty.");
+        Native.Value=scope;
+        try
+        {
+            await RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts();
+            await RevokedPermissionBetweenPlanAndReservePersistsWithoutMutation();
+            await LostProviderOrCommittedFinalResponseDoesNotReplayAfterRestart(true);
+            await LostProviderOrCommittedFinalResponseDoesNotReplayAfterRestart(false);
+            await UncertainDurableSubmittingCustodyDoesNotReplayAfterRestart(true);
+            await UncertainDurableSubmittingCustodyDoesNotReplayAfterRestart(false);
+            await KnownResultWinningExpiredClaimCasIsNeverOverwritten();
+        }
+        finally {Native.Value=null;}
+        int count=0;await foreach(var row in physical.QueryAsync<TableEntity>())
+        {Assert.AreEqual("TEST",row.PartitionKey);Assert.AreNotEqual(default(ETag),row.ETag);Assert.AreEqual(1,row.GetInt32("Schema"));
+            var audit=JsonSerializer.Deserialize<AdminAudit>(row.GetString("AuditJson")!,Json)!;
+            Assert.AreEqual(AdminAuditPhase.Recorded,audit.Phase);Assert.AreEqual(audit.Version,row.GetInt64("Version"));count++;}
+        Assert.AreEqual(7,count);Console.WriteLine("PASS native fictional group admin exact seven audits; fresh hosts, conditional ETag, partial/revoked/expiry, no second provider invocation.");
+    }
+#endif
 }
 #endif
