@@ -13,7 +13,7 @@ sys.path.insert(0,str(CI));sys.path.insert(0,str(HERE))
 
 from edge_control_host import exchange,inspect
 from native_health_guardian_enrollment import checked_enrollment,systemd_scope,exclusive
-from native_health_guardian_local import LocalJournal,LocalPort
+from native_health_guardian_local import LocalJournal,LocalPort,rollback_origin
 from native_health_guardian_mailbox import TransitionMailbox,read_request,tick,FINAL
 from native_health_transition_guard import guard,verify_terminal_custody
 from native_health_package_store import PackageReader
@@ -31,6 +31,10 @@ def host_tick(root,units,running,token,now,lock,*,enrollment=checked_enrollment,
         return current==enrolled and body==initial_body and service(units,os.environ) is True and lock() is True
 
     def port_for(plan,fresh):
+        if plan["rollbackOfRequest"] is not None:
+            original,_=rollback_origin(root,plan)
+            witnessed=store.terminal(original)
+            require(witnessed is not None and witnessed["result"]==LocalJournal(root,original["requestId"]).get("complete"))
         archives={}
         for name in ("prior","candidate"):
             v=plan[name]

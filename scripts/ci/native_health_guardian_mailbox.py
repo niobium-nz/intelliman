@@ -16,7 +16,7 @@ REQUEST="/routing-edge-handoffs/control/native-health-transition-current.json"
 RECEIPTS="/edge-control-receipts/native-health-transition/"
 ID=re.compile(r"g-[a-f0-9]{64}")
 SOURCE=re.compile(r"[a-f0-9]{40}")
-FINAL=("candidate-verified","restored-verified","not-started-expired")
+FINAL=("candidate-verified","explicit-rollback-verified","restored-verified","not-started-expired")
 HELD=("switch-unconfirmed","candidate-unconfirmed","candidate-failed-held","rollback-unconfirmed",
       "restored-unconfirmed","restore-check-failed-held","switched-unverified","restored-unverified")
 STATUSES=FINAL+HELD
@@ -27,7 +27,11 @@ def read_request(body):
 
 
 def checked_result(value,plan,status):
-    expected=plan["candidate"] if status in ("candidate-verified","candidate-unconfirmed","candidate-failed-held",
+    require(status!="explicit-rollback-verified" or plan["rollbackOfRequest"] is not None)
+    require(status!="candidate-verified" or plan["rollbackOfRequest"] is None)
+    if plan["rollbackOfRequest"] is not None:
+        require(status not in ("restored-verified","rollback-unconfirmed","restored-unconfirmed","restore-check-failed-held","restored-unverified"))
+    expected=plan["candidate"] if status in ("candidate-verified","explicit-rollback-verified","candidate-unconfirmed","candidate-failed-held",
                  "rollback-unconfirmed","switched-unverified") else plan["prior"]
     require(status in STATUSES and value==outcome(plan,expected,status))
     return value
@@ -116,6 +120,11 @@ class TransitionMailbox(Mailbox):
             # reports verified success, restoration or never-started expiry.
             final=self.terminal(prior);require(final is not None)
             require(final["result"]["current"]==wanted["prior"])
+            if wanted["rollbackOfRequest"] is not None:
+                require(prior["requestId"]==wanted["rollbackOfRequest"] and prior["operation"]=="switch-health-controller"
+                        and final["result"]["status"]=="candidate-verified" and wanted["prior"]==prior["candidate"]
+                        and wanted["candidate"]==prior["prior"])
+        else:require(wanted["rollbackOfRequest"] is None)
         try:self.put_blob(REQUEST,body,etag)
         except InterruptedError:raise
         except (OSError,http.client.HTTPException):pass

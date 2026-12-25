@@ -13,6 +13,7 @@ from edge_control import checked_health, NUMBER, SHA, TTL, stamp, utc_stamp
 from package_native_health import require, canonical, TRANSITION_ID
 
 HEX = re.compile(r"[a-f0-9]{64}")
+REQUEST_ID = re.compile(r"g-[a-f0-9]{64}")
 FLOOR = 12_500_000_000
 FIELDS = {"source","packageSha256","manifestSha256"}
 EVENTS = ("intent","switch","candidate-proof","rollback-intent","rollback","prior-proof","complete")
@@ -29,11 +30,14 @@ def request_id(plan):
     return "g-"+hashlib.sha256(b"intelliman/native-health-guardian/v1\n"+canonical(plan)).hexdigest()
 
 
-def make_plan(run, prior, candidate, now):
+def make_plan(run, prior, candidate, now, *, rollback_of=None):
     require(isinstance(run,str) and NUMBER.fullmatch(run))
     prior,candidate=version(prior),version(candidate)
-    require(prior["source"]!=candidate["source"])
-    body={"schema":1,"environment":"TEST","run":run,"operation":"switch-health-controller",
+    require(prior["source"]!=candidate["source"] and
+            (rollback_of is None or isinstance(rollback_of,str) and REQUEST_ID.fullmatch(rollback_of)))
+    body={"schema":1,"environment":"TEST","run":run,
+          "operation":"switch-health-controller" if rollback_of is None else "rollback-health-controller",
+          "rollbackOfRequest":rollback_of,
           "prior":prior,"candidate":candidate,"createdUtc":utc_stamp(now),
           "expiresUtc":utc_stamp(now+timedelta(seconds=TTL))}
     return {**body,"requestId":request_id(body)}
@@ -41,10 +45,10 @@ def make_plan(run, prior, candidate, now):
 
 def checked_plan(plan):
     require(isinstance(plan,dict) and set(plan)=={"schema","environment","run","operation","prior","candidate",
-                                                 "createdUtc","expiresUtc","requestId"})
+                                                 "createdUtc","expiresUtc","requestId","rollbackOfRequest"})
     require(type(plan["schema"]) is int and plan["schema"]==1 and plan["environment"]=="TEST"
-            and plan["operation"]=="switch-health-controller")
-    require(plan==make_plan(plan["run"],plan["prior"],plan["candidate"],stamp(plan["createdUtc"])))
+            and plan["operation"] in ("switch-health-controller","rollback-health-controller"))
+    require(plan==make_plan(plan["run"],plan["prior"],plan["candidate"],stamp(plan["createdUtc"]),rollback_of=plan["rollbackOfRequest"]))
     return plan
 
 
@@ -105,6 +109,17 @@ def proof(value,plan,expected):
     return value
 
 
+def original_transition(port,plan):
+    ref=port.explicit_rollback_origin(plan) if plan["rollbackOfRequest"] is not None else None
+    require((ref is None)==(plan["rollbackOfRequest"] is None))
+    if ref is not None:require(isinstance(ref,str) and TRANSITION_ID.fullmatch(ref))
+    return ref
+
+
+def verified_status(plan):
+    return "candidate-verified" if plan["rollbackOfRequest"] is None else "explicit-rollback-verified"
+
+
 def outcome(plan,current,status):
     require(current in (plan["prior"],plan["candidate"]))
     return {"requestId":plan["requestId"],"current":current,"status":status,
@@ -131,6 +146,7 @@ def guard(journal,port,plan,now,*,apply=False):
     plan=checked_plan(plan)
     current=scoped_observation(port,plan)
     prior,candidate=plan["prior"],plan["candidate"]
+    origin=original_transition(port,plan)
     intent=journal.get("intent")
     if intent is None:
         require(current==prior and all(journal.get(event) is None for event in EVENTS[1:]))
@@ -147,7 +163,7 @@ def guard(journal,port,plan,now,*,apply=False):
         require(all(journal.get(event) is None for event in EVENTS[2:]))
         return outcome(plan,current,"switch-unconfirmed")
 
-    switched=transition(port.switch_evidence(plan),prior,candidate,None)
+    switched=transition(port.switch_evidence(plan),prior,candidate,origin)
     existing=journal.get("switch")
     if existing is None:
         require(current==candidate)
@@ -174,12 +190,18 @@ def guard(journal,port,plan,now,*,apply=False):
     if checked["status"]=="passed":
         require(current==candidate and journal.get("rollback-intent") is None
                 and journal.get("rollback") is None and journal.get("prior-proof") is None)
-        result=outcome(plan,current,"candidate-verified")
+        result=outcome(plan,current,verified_status(plan))
         require(scoped_observation(port,plan)==candidate)
         if completed is not None:require(completed==result)
         return exact_event(journal,"complete",result) if apply else result
 
     require(checked["status"]=="failed")
+    if origin is not None:
+        # This was already an explicit, exact rollback of the previous
+        # successful switch. Never silently reverse a rollback-of-rollback.
+        require(current==candidate and completed is None and
+                all(journal.get(event) is None for event in ("rollback-intent","rollback","prior-proof")))
+        return outcome(plan,current,"candidate-failed-held")
     restore={"requestId":plan["requestId"],"rollbackOf":switched["transitionId"],
              "previous":candidate,"restore":prior}
     pending=journal.get("rollback-intent")
@@ -240,14 +262,15 @@ def verify_terminal_custody(journal,port,plan,result):
         require(all(journal.get(event) is None for event in EVENTS))
         return result
     require(journal.get("intent")==plan and journal.get("complete")==result)
-    sw=transition(port.switch_evidence(plan),prior,candidate,None)
+    origin=original_transition(port,plan)
+    sw=transition(port.switch_evidence(plan),prior,candidate,origin)
     require(journal.get("switch")==sw)
     candidate_proof=proof(journal.get("candidate-proof"),plan,candidate)
-    if result==outcome(plan,candidate,"candidate-verified"):
+    if result==outcome(plan,candidate,verified_status(plan)):
         require(candidate_proof["status"]=="passed" and
                 all(journal.get(event) is None for event in ("rollback-intent","rollback","prior-proof")))
         return result
-    require(result==outcome(plan,prior,"restored-verified") and candidate_proof["status"]=="failed")
+    require(origin is None and result==outcome(plan,prior,"restored-verified") and candidate_proof["status"]=="failed")
     restore={"requestId":plan["requestId"],"rollbackOf":sw["transitionId"],"previous":candidate,"restore":prior}
     require(journal.get("rollback-intent")==restore)
     rb=transition(port.rollback_evidence(plan,sw["transitionId"]),candidate,prior,sw["transitionId"])

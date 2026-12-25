@@ -63,6 +63,18 @@ class GuardianMailboxTests(unittest.TestCase):
         self.assertEqual([],self.p.actions);self.assertEqual([],self.j.writes)
         next_plan=make_plan("124",OLD,NEW,later)
         self.assertEqual(next_plan,self.m.publish(compact(next_plan),later))
+    def test_explicit_rollback_only_exact_terminal_previous_successful_switch(self):
+        tick(self.m,self.clock,self.controller)
+        foreign=make_plan("124",NEW,OLD,NOW,rollback_of="g-"+"f"*64)
+        with self.assertRaises(ValueError):self.m.publish(compact(foreign),NOW)
+        proper=make_plan("124",NEW,OLD,NOW,rollback_of=self.plan["requestId"])
+        self.assertEqual(proper,self.m.publish(compact(proper),NOW))
+        with self.assertRaises(ValueError):
+            self.m.report(proper,outcome(proper,OLD,"candidate-verified"),NOW)
+        self.m.report(proper,outcome(proper,OLD,"explicit-rollback-verified"),NOW)
+        denied=make_plan("125",OLD,NEW,NOW,rollback_of=proper["requestId"])
+        with self.assertRaises(ValueError):self.m.publish(compact(denied),NOW)
+
     def test_foreign_prior_or_multiple_terminal_receipts_rejected(self):
         tick(self.m,self.clock,self.controller)
         wrong=make_plan("125",OLD,NEW,NOW)

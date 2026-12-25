@@ -31,7 +31,7 @@ from package_native_health import MANIFEST,checked_files,digest,require
 def current_source(env,read_api=api):
     require(env["GITHUB_REPOSITORY"]==REPO and env["GITHUB_REF"]=="refs/heads/main" and env["GITHUB_REF_PROTECTED"]=="true"
             and env["GITHUB_RUN_ATTEMPT"]=="1" and env["GITHUB_EVENT_NAME"]=="workflow_dispatch"
-            and env["RUNNER_KIND"]=="github-hosted" and env["OPERATION"] in ("preview","update","inspect"))
+            and env["RUNNER_KIND"]=="github-hosted" and env["OPERATION"] in ("preview","update","rollback","inspect"))
     source=sha(env["GITHUB_SHA"])
     result=subprocess.run(["git","rev-parse","HEAD"],capture_output=True,timeout=10,check=False)
     require(result.returncode==0 and result.stdout.decode().strip()==source
@@ -96,6 +96,20 @@ def active_fingerprint(store,packages,custody,requester,read_api=api,is_ancestor
     return active
 
 
+def exact_rollback_candidate(store,packages,active,requester,read_api=api,is_ancestor=ancestor):
+    pointer=store.get_request();require(pointer is not None)
+    original=read_request(pointer[0]);terminal=store.terminal(original)
+    require(original["operation"]=="switch-health-controller" and original["rollbackOfRequest"] is None
+            and terminal is not None and terminal["result"]["status"]=="candidate-verified"
+            and terminal["result"]["current"]==active==original["candidate"])
+    target=original["prior"]
+    require(is_ancestor(target["source"],requester))
+    body=packages.get(target["source"],target["packageSha256"])
+    require(body is not None and fingerprint(body,target["source"],target["packageSha256"])==target)
+    verify_source_files(read_api,body,target)
+    return target,original["requestId"]
+
+
 def observe_stage(token,run,candidate,now,*,mailbox=StageMailbox,sleep=time.sleep):
     store=mailbox(token);created=now()
     req=store.publish(make_stage_request(run,candidate["source"],candidate["packageSha256"],created),created)
@@ -145,16 +159,19 @@ def main():
     if mode=="inspect":
         report(inspect_pointer(store));return
 
-    body,receipt,candidate=selected_candidate(source)
     cloud_standby(scope)
     prior_health=fresh_native(token,run,source,now)
     prior=active_fingerprint(store,packages,prior_health,source)
-    report({"operation":mode,"prior":prior,"candidate":candidate,"freshStoppedNative":True,
+    rollback_of=None
+    if mode=="rollback":
+        candidate,rollback_of=exact_rollback_candidate(store,packages,prior,source)
+    else:body,receipt,candidate=selected_candidate(source)
+    report({"operation":mode,"prior":prior,"candidate":candidate,"rollbackOfRequest":rollback_of,"freshStoppedNative":True,
             "cloudStopped":True,"stageRequested":False,"transitionRequested":False,"runtimeActivated":False})
     if mode=="preview" or prior==candidate:return
-    require(mode=="update" and prior["source"]!=candidate["source"])
+    require(mode in ("update","rollback") and prior["source"]!=candidate["source"])
     current_source(os.environ);cloud_standby(scope)
-    report(packages.stage(body,receipt))
+    if mode=="update":report(packages.stage(body,receipt))
     report({"inactiveStage":observe_stage(token,run,candidate,now),"runtimeActivated":False})
     # Independent fresh standby/controller readback immediately after the
     # inactive stage; never authorize an update against an older receipt.
@@ -162,7 +179,9 @@ def main():
     fresh=fresh_native(token,run,source,now)
     require(active_fingerprint(store,packages,fresh,source)==prior)
     current_source(os.environ)
-    created=now();plan=make_plan(run,prior,candidate,created)
+    if mode=="rollback":
+        require(exact_rollback_candidate(store,packages,prior,source)==(candidate,rollback_of))
+    created=now();plan=make_plan(run,prior,candidate,created,rollback_of=rollback_of)
     require(store.publish(compact(plan),created)==plan)
     report({"transitionRequested":True,"requestId":plan["requestId"],"expiresUtc":plan["expiresUtc"],"runtimeActivated":False})
     final=await_transition(store,plan,now)
@@ -173,7 +192,7 @@ def main():
             and active_fingerprint(store,packages,receipt,source)==final["current"])
     cloud_standby(scope)
     report({"result":final,"independentOrdinaryHealthVerified":True,"cloudStopped":True,"runtimeActivated":False})
-    require(final["status"]=="candidate-verified")
+    require(final["status"]==("explicit-rollback-verified" if mode=="rollback" else "candidate-verified"))
 
 
 if __name__=="__main__":

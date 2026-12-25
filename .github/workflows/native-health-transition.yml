@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Inspect existing request, preview exact compatible main source, or stage and update the stopped TEST health controller
+        description: Inspect existing request, preview exact compatible main source, update stopped TEST health, or restore exact previous verified source
         type: choice
-        options: [inspect, preview, update]
+        options: [inspect, preview, update, rollback]
         default: inspect
         required: true
 

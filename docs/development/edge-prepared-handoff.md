@@ -266,7 +266,7 @@ than permitting arbitrary host commands.
 ### Protected compatible guardian updates (source qualification)
 
 The planned **Verify or update native TEST health controller** workflow
-has three fixed options: inspect (read existing private pointer and bounded
+has four fixed options: inspect (read existing private pointer and bounded
 status receipts only), preview (authenticate the exact current-main checked
 source archive; issue a fresh metadata-only stopped native health challenge
 and verify the currently enrolled source and its independently read private
@@ -277,8 +277,13 @@ then independently repeats the stopped cloud/native and exact active-source
 checks. It requests only the expiring fixed guardian transition, waits for
 its exact terminal receipt, and requires an independent ordinary selected
 controller's subsequent verified health receipt with the same source/manifest
-and unchanged cloud standby before reporting success. A known candidate
-failure may only restore the exact prior version within that transition;
+and unchanged cloud standby before reporting success. Rollback selects only
+the exact prior retained version from the existing terminal, independently
+verified successful ordinary switch: it reopens both archives and fresh
+stopped observations, verifies the original local and private transition
+receipts, and reverses that exact recorded link change. A manual rollback
+whose target self-check fails is held, not silently reversed a second time.
+A known ordinary update candidate failure may only restore the exact prior version within that transition;
 the result reports restored rather than candidate updated. An uncertain or
 expired update is inspected, never redispatched as a new attempt.
 

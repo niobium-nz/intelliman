@@ -94,6 +94,47 @@ class LocalGuardianTests(unittest.TestCase):
             self.assertTrue((root/plan["candidate"]["source"]).is_dir())
             self.assertTrue((root/plan["prior"]["source"]).is_dir())
 
+    def test_explicit_rollback_reverses_only_previous_verified_successful_switch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root,units,archives,plan=setup(temp);j=LocalJournal(root,plan["requestId"])
+            def process_for(request,fail=False):
+                def run(args,**options):
+                    if fail:return subprocess.CompletedProcess(args,1,stdout=b"")
+                    v=request["candidate"]
+                    payload={"schema":1,"requestId":request["requestId"],"source":v["source"],"manifestSha256":v["manifestSha256"],
+                             "health":HEALTH,"readOnly":True,"providerContact":False,"mutations":0}
+                    return subprocess.CompletedProcess(args,0,stdout=json.dumps(payload).encode())
+                return run
+            port=LocalPort(root,units,plan,archives,lambda _:HEALTH,lambda:True,lambda:True,run=process_for(plan),minimum_free=0)
+            self.assertEqual("candidate-verified",guard(j,port,plan,lambda:NOW,apply=True)["status"])
+            original=make_plan("124",plan["candidate"],plan["prior"],NOW,rollback_of=plan["requestId"])
+            restore=LocalJournal(root,original["requestId"])
+            port=LocalPort(root,units,original,archives,lambda _:HEALTH,lambda:True,lambda:True,run=process_for(original),minimum_free=0)
+            self.assertEqual("explicit-rollback-verified",guard(restore,port,original,lambda:NOW,apply=True)["status"])
+            self.assertEqual(j.get("switch")["transitionId"],restore.get("switch")["rollbackOf"])
+            self.assertEqual(root/SOURCE,(root/"current").resolve())
+            self.assertEqual(2,len(list((root/"transitions").iterdir())))
+
+    def test_explicit_rollback_target_failure_is_held_not_reversed_a_second_time(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root,units,archives,plan=setup(temp);j=LocalJournal(root,plan["requestId"])
+            def passed(args,**opts):
+                v=plan["candidate"]
+                payload={"schema":1,"requestId":plan["requestId"],"source":v["source"],"manifestSha256":v["manifestSha256"],
+                         "health":HEALTH,"readOnly":True,"providerContact":False,"mutations":0}
+                return subprocess.CompletedProcess(args,0,stdout=json.dumps(payload).encode())
+            p=LocalPort(root,units,plan,archives,lambda _:HEALTH,lambda:True,lambda:True,run=passed,minimum_free=0)
+            guard(j,p,plan,lambda:NOW,apply=True)
+            restore=make_plan("124",plan["candidate"],plan["prior"],NOW,rollback_of=plan["requestId"])
+            rj=LocalJournal(root,restore["requestId"])
+            p=LocalPort(root,units,restore,archives,lambda _:HEALTH,lambda:True,lambda:True,
+                        run=lambda *a,**kw:subprocess.CompletedProcess([],2,stdout=b""),minimum_free=0)
+            result=guard(rj,p,restore,lambda:NOW,apply=True)
+            self.assertEqual("candidate-failed-held",result["status"])
+            self.assertEqual(result,guard(rj,p,restore,lambda:NOW,apply=True))
+            self.assertIsNone(rj.get("rollback-intent"))
+            self.assertEqual(2,len(list((root/"transitions").iterdir())))
+
     def test_missing_or_malformed_process_result_never_rolls_back(self):
         with tempfile.TemporaryDirectory() as temp:
             root,units,archives,plan=setup(temp);j=LocalJournal(root,plan["requestId"])

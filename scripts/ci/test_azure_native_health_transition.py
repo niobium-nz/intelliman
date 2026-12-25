@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from azure_native_health_transition import current_source,active_fingerprint,inspect_pointer,await_transition,cloud_standby,fresh_native
+from azure_native_health_transition import current_source,active_fingerprint,inspect_pointer,await_transition,cloud_standby,fresh_native,exact_rollback_candidate
 from edge_control import make_receipt
 from edge_handoff import compact
 from native_health_transition_guard import make_plan,outcome
@@ -64,6 +64,14 @@ class HostedTransitionTests(unittest.TestCase):
         self.assertEqual(wanted,inspect_pointer(s)["result"])
         self.assertEqual(ACTIVE,active_fingerprint(s,Reader(),CUSTODY,NEXT["source"],api,lambda *_:True))
         self.assertEqual(2,len(s.writes))
+
+    def test_explicit_rollback_selects_only_exact_previous_verified_archive(self):
+        s=Store();plan=make_plan("123",ACTIVE,NEXT,NOW);s.publish(compact(plan),NOW)
+        with self.assertRaises(ValueError):exact_rollback_candidate(s,Reader(),NEXT,NEXT["source"],api,lambda *_:True)
+        s.report(plan,outcome(plan,NEXT,"candidate-verified"),NOW)
+        self.assertEqual((ACTIVE,plan["requestId"]),exact_rollback_candidate(s,Reader(),NEXT,NEXT["source"],api,lambda *_:True))
+        with self.assertRaises(ValueError):exact_rollback_candidate(s,Reader(),ACTIVE,NEXT["source"],api,lambda *_:True)
+        with self.assertRaises(ValueError):exact_rollback_candidate(s,Reader(),NEXT,NEXT["source"],api,lambda *_:False)
 
     def test_cloud_standby_requires_exact_fleet_and_empty_counts(self):
         health={"status":"observed","findings":[],"otherAppCount":0,
