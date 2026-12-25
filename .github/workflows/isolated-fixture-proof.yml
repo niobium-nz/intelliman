@@ -201,7 +201,6 @@ jobs:
       NATIVE_OPERATION: ${{ inputs.native_operation }}
       FIXTURE_RUN: ${{ inputs.fixture_run }}
       GH_TOKEN: ${{ github.token }}
-      RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -209,6 +208,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify trusted exact protected source
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$RUNNER_KIND" = github-hosted
@@ -225,6 +226,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Execute or reconcile only the exact verified fictional notice fixture
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
@@ -263,7 +266,6 @@ jobs:
       NATIVE_OPERATION: ${{ inputs.native_operation }}
       FIXTURE_RUN: ${{ inputs.fixture_run }}
       GH_TOKEN: ${{ github.token }}
-      RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -271,6 +273,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify trusted exact protected source
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$RUNNER_KIND" = github-hosted
@@ -295,6 +299,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Execute or reconcile only the exact verified fictional notice fixture
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
