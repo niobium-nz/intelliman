@@ -14,3 +14,29 @@ The supported release operation is still the [Intelliman Server image workflow](
 If the source workflow fails before publication, there is no successful public receipt. If it fails after the push (for example receipt artifact transfer), the unique public tag may exist; reconcile that exact original run/tag and anonymous digest identity before any further authorized release. Do not repeat a public push merely to create evidence. A stale or incompatible source, missing/expired artifact, duplicate or changed receipt, unsupported provider response, differing public tag or image ID, or incomplete run reports **unconfirmed**; no environment operation occurs. Artifacts are intentionally bounded and expire after 30 days; durable source/image/acceptance records must remain pinned in the reviewed deployment history. Existing pre-receipt publications retain their separately verified historical records, including the [optional image first publication](official-optional-adapter-integration.md#corrected-terminal-hosted-verification-and-actual-optional-image); do not invent newer artifact evidence for them.
 
 Fixture tests cover exact receipt creation/normalization, wrong repo/event/source/run/attempt/profile/custody, wrong tag/digest/image ID, malformed/extra fields, check-only outcomes, exact original native step/receipt artifact selection, expired/duplicate receipt and bounded ZIP shape/digest. Future actual authorized publication plus automatic readback is required before claiming live end-to-end receipt automation. No production activation or added provider charges are part of source verification.
+
+## Apply an already-published compatible record without typing identifiers
+
+Run **Pin checked Server release**, choose the compile profile and `preview`
+(or explicitly choose `pin`). It checks up to 30 recent successful protected
+main image runs, verifies the real original build/publication/readback jobs and
+exact bounded receipt archive, and independently verifies the public tag,
+manifest digest and config ID. It selects only the newest compatible receipt
+matching the chosen profile whose runtime source still matches the current
+main tree. A missing/expired/ambiguous receipt is unconfirmed, not a reason to
+repeat publication. `ordinary` selects only `direct-release.json`; `optional`
+selects only `catalog-release.json`. Existing exact value is a verified no-op;
+older run/attempt or non-descendant source is refused.
+
+Preview has only Actions/contents read permission. An explicit pin operation
+repeats the selection independently and compares the exact preview record hash,
+checks unchanged current main, creates a commit with precisely one changed pin
+file, verifies the compare and full blob readback, and performs one normal
+non-force branch update. A platform denial or uncertain response is never
+bypassed or retried. The job uses only the repository's native `GITHUB_TOKEN`,
+which does not cause ordinary push-triggered workflows; after verified main
+readback it uses the [documented repository-dispatch exception](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+to request source verification for exactly that main SHA. This does not itself
+prove the verification run passed, publish an image, perform Azure login or
+deploy/activate any installation. Check the exact verification outcome before
+using the separate authorized stopped-install workflow.
