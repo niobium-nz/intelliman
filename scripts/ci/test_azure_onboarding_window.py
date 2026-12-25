@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import azure_onboarding_window as native
-from onboarding_window import Lease, Snapshot
+from onboarding_window import Lease, OperationInProgress, Snapshot
 from test_hosted_operator_policy import expect, meta, SUB
 from test_onboarding_window import START, REV, SOURCE
 
@@ -17,6 +17,8 @@ class AzureWindowTests(unittest.TestCase):
         result = native.power(app, revisions, model)
         self.assertEqual(("Stopped", 0, model.name + "--fixture"), result)
         app["properties"]["provisioningState"] = "InProgress"
+        self.assertEqual("Progressing", native.power(app, revisions, model)[0])
+        app["properties"]["runningStatus"] = "Running"
         self.assertEqual("Progressing", native.power(app, revisions, model)[0])
         revisions[0]["id"] = model.app_id + "/revisions/other"
         with self.assertRaises(ValueError):
@@ -85,7 +87,7 @@ class AzureWindowTests(unittest.TestCase):
                     result.getheader.return_value = location
                     self.assertEqual(accepted, operator.ready_probe())
                     connection.assert_called_once_with(operator.host, timeout=10)
-                    channel.request.assert_called_once_with("GET", "/operator/whatsapp/onboarding")
+                    channel.request.assert_called_once_with("GET", "/operator/whatsapp/onboarding", headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; Intelliman operator verification)"})
                     channel.close.assert_called_once()
 
     def test_recovery_requires_exact_terminal_native_workflow_and_source(self):
@@ -103,6 +105,19 @@ class AzureWindowTests(unittest.TestCase):
                 self.assertEqual(not changed, operator.recovery_authorized(lease))
                 runner.assert_called_once()
                 self.assertEqual(["gh", "api", f"/repos/{native.REPO}/actions/runs/123/attempts/1"], runner.call_args.args[0])
+
+    def test_explicit_native_conflict_reports_only_the_known_rejected_stop(self):
+        with patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), patch.object(native.azure, "az", return_value="fixture"), \
+                patch.object(native.http.client, "HTTPSConnection") as connection:
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 409
+            response.read.return_value = b'{"error":{"code":"ContainerAppOperationInProgress"}}'
+            with self.assertRaises(OperationInProgress):
+                native.once("POST", expect().app_id + "/stop", native.APP_API)
+            response.read.return_value = b'{"error":{"code":"OtherConflict"}}'
+            self.assertEqual(409, native.once("POST", expect().app_id + "/stop", native.APP_API))
+            response.read.return_value = b'{"error":{"code":"ContainerAppOperationInProgress"}}'
+            self.assertEqual(409, native.once("POST", expect().app_id + "/start", native.APP_API))
 
     def test_once_has_no_retry_or_redirect(self):
         with patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), patch.object(native.azure, "az", return_value="fictional-only"), \

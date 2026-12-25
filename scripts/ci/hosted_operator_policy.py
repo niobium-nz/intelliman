@@ -56,6 +56,13 @@ def props(value):
     return value["properties"]
 
 
+def allowed_hosts(host):
+    # Kestrel's separate Host Filtering middleware uses AllowedHosts; the
+    # native authentication and application-specific host checks are not a
+    # substitute. Keep loopback probes and the exact selected ingress only.
+    return "localhost;127.0.0.1;[::1];" + host
+
+
 def exact_env(container):
     entries = container.get("env")
     require(isinstance(entries, list) and all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries))
@@ -201,6 +208,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
     stage = expected.stage.title()
     prefix = f"Intelliman__WhatsAppOnboarding__{stage}__"
     require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
+            and value(env, "AllowedHosts") == allowed_hosts(host)
             and value(env, "Intelliman__Environment") == expected.stage and value(env, "Intelliman__Role") == "Dispatcher"
             and value(env, "Intelliman__WhatsAppOnboarding__Enabled") == "true"
             and guid(value(env, prefix + "ClientId")) == expected.managed_client

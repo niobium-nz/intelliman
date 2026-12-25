@@ -15,7 +15,7 @@ def legacy(stage="TEST"):
     p["configuration"]["secrets"].pop()
     operator, vendor = p["template"]["containers"]
     operator["image"] = SDK_IMAGE if stage == "TEST" else "docker.io/niobiumnz/intelliman@sha256:" + "b" * 64
-    operator["env"] = [x for x in operator["env"] if "HostedAccess__" not in x["name"]]
+    operator["env"] = [x for x in operator["env"] if "HostedAccess__" not in x["name"] and x["name"] != "AllowedHosts"]
     for entry in operator["env"]:
         if entry["name"] == "ASPNETCORE_URLS":
             entry["value"] = "http://127.0.0.1:8080"
@@ -70,6 +70,7 @@ class InstallPlanTests(unittest.TestCase):
             self.assertEqual("true", values[prefix + "RoutingDrafts__ReaderCatalogEnabled"])
             self.assertEqual("true", values[prefix + "RoutingDrafts__Enabled"])
             self.assertEqual(PRINCIPAL, values[prefix + "HostedAccess__OperatorPrincipals"])
+            self.assertEqual("localhost;127.0.0.1;[::1];" + result.host, values["AllowedHosts"])
             self.assertNotIn("Intelliman__Relay__Enabled", values)
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
@@ -84,6 +85,17 @@ class InstallPlanTests(unittest.TestCase):
         values = {item["name"]: item.get("value") for item in result.patch["properties"]["template"]["containers"][0]["env"]}
         self.assertEqual(",".join(ids), values["Intelliman__WhatsAppOnboarding__Test__HostedAccess__OperatorPrincipals"])
         self.assertNotIn(PRINCIPAL, repr(result.summary()))
+
+    def test_stopped_existing_operator_missing_host_filter_gets_exact_config_repair(self):
+        model, app, auth, rev, env = upgrade()
+        operator = app["properties"]["template"]["containers"][0]
+        operator["env"] = [row for row in operator["env"] if row["name"] != "AllowedHosts"]
+        result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        values = {row["name"]: row.get("value") for row in result.patch["properties"]["template"]["containers"][0]["env"]}
+        self.assertEqual("localhost;127.0.0.1;[::1];" + result.host, values["AllowedHosts"])
+        self.assertFalse(result.needs_secret)
+        self.assertFalse(result.needs_native_policy)
+        self.assertEqual(IMAGE, result.patch["properties"]["template"]["containers"][0]["image"])
 
     def test_already_installed_stopped_is_noop_not_repeat_patch(self):
         model, app, auth, rev, env = upgrade()

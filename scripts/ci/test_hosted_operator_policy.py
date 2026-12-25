@@ -23,6 +23,7 @@ def meta(expected, *, stopped=True):
     prefix = f"Intelliman__WhatsAppOnboarding__{expected.stage.title()}__"
     env = [{"name": k, "value": v} for k, v in {
         "ASPNETCORE_URLS": "http://0.0.0.0:8080",
+        "AllowedHosts": "localhost;127.0.0.1;[::1];" + host,
         "Intelliman__Environment": expected.stage,
         "Intelliman__Role": "Dispatcher",
         "Intelliman__WhatsAppOnboarding__Enabled": "true",
@@ -175,6 +176,22 @@ class HostedPolicyTests(unittest.TestCase):
             change(changed["properties"])
             with self.assertRaises(ValueError):
                 validate(changed, auth, revisions, expected, stopped=True)
+
+    def test_exact_host_filter_is_required_for_authenticated_external_requests(self):
+        for stage in ("TEST", "PROD"):
+            expected = expect(stage)
+            app, auth, revisions = meta(expected)
+            env = app["properties"]["template"]["containers"][0]["env"]
+            allowed = next(item for item in env if item["name"] == "AllowedHosts")
+            original = allowed["value"]
+            for wrong in ("*", "localhost;127.0.0.1;[::1]", original + ";unrelated.invalid",
+                          original.replace("onboarding-" + stage.lower(), "onboarding-other")):
+                allowed["value"] = wrong
+                with self.assertRaises(ValueError):
+                    validate(app, auth, revisions, expected, stopped=True)
+            env.remove(allowed)
+            with self.assertRaises(ValueError):
+                validate(app, auth, revisions, expected, stopped=True)
 
     def test_no_stopped_readback_if_replica_or_unrelated_identity_or_revision(self):
         expected = expect()

@@ -79,6 +79,10 @@ class Snapshot:
                 and isinstance(self.tags, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in self.tags.items()))
 
 
+class OperationInProgress(RuntimeError):
+    """The Azure stop was explicitly rejected, not an ambiguous submission."""
+
+
 class Window:
     def __init__(self, *, inspect, patch, start, stop, now, sleep, report, verify_available, authorize_recovery=lambda lease: False):
         self.inspect = inspect
@@ -110,9 +114,7 @@ class Window:
         for _ in range(121):
             observed = self.inspect()
             require(self.own(observed, lease))
-            if state(observed):
-                if native:
-                    require(observed.native_verified)
+            if state(observed) and (not native or observed.native_verified):
                 return observed
             if utc(self.now()) >= until:
                 break
@@ -144,18 +146,38 @@ class Window:
     def close(self, lease, *, force_stop=False):
         current = self.inspect()
         require(self.own(current, lease))
+        until = utc(self.now()) + timedelta(minutes=4)
+        # Do not race a reported native power transition. This also prevents
+        # an already-accepted asynchronous start from rejecting our stop.
+        if current.power == "Progressing":
+            current = self.wait_for(lease, state=lambda value: value.power != "Progressing", until=until)
         initially_stopped = self.stopped(current)
         if force_stop or not initially_stopped:
             # A stop is allowed only for this exact owned revision. Even if
             # authentication changed during the window, safe shutdown remains
             # possible via the validated resource/revision readback.
             failure = None
+            for _ in range(48):
+                try:
+                    self.stop()
+                    failure = None
+                    break
+                except OperationInProgress as error:
+                    failure = error
+                    if utc(self.now()) >= until:
+                        break
+                    self.sleep(5)
+                    current = self.wait_for(lease, state=lambda value: value.power != "Progressing", until=until)
+                    if not force_stop and self.stopped(current):
+                        break
+                    if utc(self.now()) >= until:
+                        break
+                except (ValueError, RuntimeError, OSError, TimeoutError) as error:
+                    # An ambiguous submission is never repeated.
+                    failure = error
+                    break
             try:
-                self.stop()
-            except (ValueError, RuntimeError, OSError, TimeoutError) as error:
-                failure = error
-            try:
-                current = self.wait_for(lease, state=self.stopped, until=utc(self.now()) + timedelta(minutes=4))
+                current = self.wait_for(lease, state=self.stopped, until=until)
                 # If start itself was uncertain and the app has never been seen
                 # running, a still-stopped read alone cannot prove that a late
                 # start is canceled. Require the one explicit stop acceptance.

@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from onboarding_window import Lease, Snapshot, Window, WINDOW, DEADLINE, REVISION
+from onboarding_window import Lease, OperationInProgress, Snapshot, Window, WINDOW, DEADLINE, REVISION
 
 SOURCE = "a" * 40
 REV = "intelliman-onboarding-test--fixture"
@@ -99,6 +99,54 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(0, f.stops)
             self.assertEqual(before, f.tags)
             self.assertEqual([], f.patch_calls)
+
+    def test_start_power_and_native_policy_may_settle_before_readiness(self):
+        f = Fixture()
+        def start():
+            f.starts += 1
+            f.power, f.native = "Progressing", False
+        def settle():
+            # Azure can report running before native policy/readiness has settled.
+            seconds = (f.clock - START).total_seconds()
+            if seconds >= 12 and f.power != "Stopped":
+                f.power, f.native, f.replicas = "Running", True, 1
+            elif seconds >= 4 and f.power != "Stopped":
+                f.power, f.native = "Running", False
+        f.start = start
+        f.after_sleep = settle
+        f.controller().open(owner="123/1", source=SOURCE, minutes=10)
+        self.assertEqual((1, 1), (f.starts, f.stops))
+        self.assertEqual(["available", "stopped"], [row["status"] for row in f.reports])
+        self.assertEqual({"other-owner": "preserved"}, f.tags)
+
+    def test_only_explicit_power_conflict_can_retry_stop_after_observing_same_lease(self):
+        f = Fixture()
+        f.available = False
+        original = f.stop
+        def delayed_stop():
+            if f.stops == 0:
+                f.stops += 1
+                raise OperationInProgress("Start has not yet settled.")
+            original()
+        f.stop = delayed_stop
+        with self.assertRaises(ValueError):
+            f.controller().open(owner="123/1", source=SOURCE, minutes=10)
+        self.assertEqual((1, 2), (f.starts, f.stops))
+        self.assertEqual("Stopped", f.power)
+        self.assertEqual({"other-owner": "preserved"}, f.tags)
+
+    def test_explicit_stop_conflict_never_retries_after_ownership_changed(self):
+        f = Fixture()
+        f.available = False
+        def reject():
+            f.stops += 1
+            raise OperationInProgress("Start has not settled.")
+        f.stop = reject
+        f.after_sleep = lambda: setattr(f, "revision", "intelliman-onboarding-test--different")
+        with self.assertRaises(ValueError):
+            f.controller().open(owner="123/1", source=SOURCE, minutes=10)
+        self.assertEqual((1, 1), (f.starts, f.stops))
+        self.assertIn(WINDOW, f.tags)
 
     def test_uncertain_start_is_not_retried_and_owned_revision_is_closed(self):
         f = Fixture()

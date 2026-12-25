@@ -11,7 +11,7 @@ import hashlib
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, exact_env, native_policy, require, secret, validate, value, westus2
+from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, validate, value, westus2
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
@@ -117,6 +117,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     # existing TEST logical links exactly, but not SDK build-time variables.
     values = {
         "ASPNETCORE_ENVIRONMENT": "Production", "ASPNETCORE_URLS": "http://0.0.0.0:8080", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "AllowedHosts": allowed_hosts(host),
         "Intelliman__Environment": model.stage, "Intelliman__Role": "Dispatcher", "Intelliman__WhatsAppOnboarding__Enabled": "true",
         prefix + "TableEndpoint": value(old_env, prefix + "TableEndpoint"), prefix + "ClientId": model.managed_client,
         prefix + "HostedAccess__Enabled": "true", prefix + "HostedAccess__Host": host,

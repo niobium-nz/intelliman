@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
 from hosted_release import installed_release
-from onboarding_window import KEYS, Lease, Snapshot, Window
+from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/onboarding-operator-window.yml"
@@ -75,6 +75,16 @@ def once(method, path, version, body=None):
     try:
         connection.request(method, path + "?api-version=" + version, payload, headers)
         with connection.getresponse() as response:
+            # This exact documented/observed conflict is a rejected stop, not
+            # an uncertain accepted write. Only the owner controller may wait
+            # and resubmit it after a fresh same-lease state read.
+            if method == "POST" and path.endswith("/stop") and response.status == 409:
+                try:
+                    raw = response.read(16385)
+                    if len(raw) <= 16384 and json.loads(raw).get("error", {}).get("code") == "ContainerAppOperationInProgress":
+                        raise OperationInProgress("Azure explicitly rejected stop while a power operation was in progress.")
+                except (ValueError, AttributeError, TypeError):
+                    pass
             return response.status
     except (http.client.HTTPException, OSError) as error:
         raise RuntimeError("Azure management response unconfirmed.") from error
@@ -109,7 +119,7 @@ def power(app, revisions, model):
         replicas += details["replicas"]
     require(len(active) == 1 and replicas <= 1)
     state = p["runningStatus"]
-    if state == "Stopped" and p.get("provisioningState") != "Succeeded":
+    if p.get("provisioningState") == "InProgress" or (state == "Stopped" and p.get("provisioningState") != "Succeeded"):
         state = "Progressing"
     return state, replicas, active[0]
 
@@ -162,7 +172,7 @@ class AzureOperator:
                 return False
             connection = http.client.HTTPSConnection(self.host, timeout=10)
             try:
-                connection.request("GET", "/operator/whatsapp/onboarding")
+                connection.request("GET", "/operator/whatsapp/onboarding", headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; Intelliman operator verification)"})
                 with connection.getresponse() as response:
                     location = response.getheader("Location")
                     if response.status in (301, 302, 303, 307, 308) and location:
