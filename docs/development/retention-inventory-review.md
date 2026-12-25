@@ -164,3 +164,37 @@ do not imply an actual cloud retention inspection.
 ### Actual stopped TEST metadata observation
 
 [Protected reference-metadata 51860588675](https://github.com/niobium-nz/intelliman/actions/runs/51860588675) independently verified stable stopped cloud/empty broker and stable metadata readback. All listed reference families and blob metadata were unavailable, native custody was unverified, eight roots unresolved; therefore no unreferenced report was produced and zero deletions authorized, zero payload bodies read. These are unknown/unavailable observations, not evidence of zero stored data. The next metadata-only receipt includes bounded response-status and known storage-service-code counts per fixed table-presence/table-projection/blob-list operation, preserving the same GET-only projection, never reading denied response bodies or exposing keys, blob names or credentials. Do not broaden storage roles or change retention based on missing evidence.
+
+### Authority-local metadata boundary (TEST source contract)
+
+The deployment identity's actual stopped TEST metadata inspection returned
+storage authorization refusals, not an empty inventory. Do not grant that
+identity the ability to read payloads merely to make a report pass. The
+source-only role-local collector `owner_retention_metadata.py` partitions all
+twelve known Table names once under the two reviewed owning workload scopes:
+
+- Edge storage: source observations, Facebook cursor, history coverage and
+  watermark, session notices. Only key-presence checks.
+- Dispatcher: received/preprocess input, target/repair/replay/control
+  presence; primitive PublicationIntents and RewriteResults projections,
+  plus immutable media-container Blob listing. The address-to-version join
+  stays in one private role context. Neither context outputs object names,
+  continuation keys, tokens, raw reference values or user data.
+
+These are the existing intended TEST resource grants, not evidence that
+optional grants are presently installed. No provider request, identity
+acquisition, new grant, live-job launch or payload/deletion operation is
+implemented by the collector. A future protected binding must independently
+authenticate the actual workload identity, admit only the existing
+TEST stopped cloud fleet, empty exact queue inventory and fresh native
+stopped custody, and independently reconfirm that stable custody after
+the bounded read. The stable custody digest is private, supplied by the
+authenticated controller and never emitted. This is not a transaction
+or a substitute for actual live and historical custody proof. An unavailable or changed observation does not establish reference
+coverage. Partial bounded metadata may protect individually observed
+possible versions, but all unreferenced suggestions remain suppressed; even fully readable role aggregates cannot be
+unioned to infer a whole retention graph. Tests exercise fictional
+authorization and unavailable metadata, exact calls, native drift and
+redaction. The existing hosted deployment-identity workflow remains
+unchanged; actual authority-local execution requires a verified separate
+binding and its own stopped TEST readback.
