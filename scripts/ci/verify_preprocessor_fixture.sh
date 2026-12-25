@@ -124,7 +124,20 @@ offline(){
   sudo /usr/bin/unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- \
     /usr/bin/env -i PATH="$PATH" HOME="$work" USER="$(id -un)" LANG=C.UTF-8 "$@"
 }
-offline python3 -B -E -s -c 'import os; assert os.getuid()!=0 and open("/proc/net/route").read().count("\n")==1'
+outside_net="$(readlink /proc/self/ns/net)"
+outside_uid="$(id -u)"
+outside_gid="$(id -g)"
+test "$outside_uid" != 0
+offline python3 -B -E -s - "$outside_net" "$outside_uid" "$outside_gid" <<'ISOLATION'
+import os,socket,sys
+uid,gid=int(sys.argv[2]),int(sys.argv[3])
+assert os.getuid()==os.geteuid()==uid and uid!=0, "Offline UID not confirmed."
+assert os.getgid()==os.getegid()==gid, "Offline GID not confirmed."
+assert os.readlink("/proc/self/ns/net")!=sys.argv[1], "Distinct network namespace not confirmed."
+assert {name for _,name in socket.if_nameindex()}=={"lo"}, "Unexpected non-loopback interface."
+assert not ({key for key in os.environ if key.startswith(("AZURE_","ARM_","GH_","GITHUB_","ACTIONS_","OPENAI_"))}), "Credential environment not isolated."
+print("Nonroot isolated network namespace; loopback alone and no provider/GitHub environment.")
+ISOLATION
 offline bash "$fixture/restore-build.sh" "$work" "$fixture"
 offline "$compiler" build "$modeldir/job.bicep" --no-restore --outfile "$output/compiled-arm.json"
 arm_sha="$(sha256sum "$output/compiled-arm.json" | cut -d' ' -f1)"
