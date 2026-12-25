@@ -3,12 +3,15 @@ from datetime import datetime, timezone
 import http.client
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
-from edge_control import Mailbox, make_request, read_receipt, stamp
+from edge_control import Mailbox, checked_controller, make_request, read_receipt, stamp
+from package_native_health import FILES, MAX_FILE, MAX_TOTAL, canonical, digest
 from prepared_routing import require
 
 
@@ -17,6 +20,53 @@ def checked_context(env):
             and env["GITHUB_REF_PROTECTED"] == "true"
             and env["GITHUB_EVENT_NAME"] in ("workflow_dispatch", "schedule") and env["GITHUB_RUN_ATTEMPT"] == "1")
     return "TEST"  # no caller-supplied environment or operation
+
+
+def verify_controller(reply, requester, ancestor, read):
+    """Rebuild the canonical public manifest from exact immutable Git blobs.
+
+    Schema 1 still proves an actual read-only health observation, but provides
+    no installed controller identity. Schema 2 must independently match the
+    exact main-ancestor source; a claimed/requested SHA is never enough.
+    Historical code is read as data, never checked out or executed.
+    """
+    require(isinstance(requester,str) and re.fullmatch(r"[a-f0-9]{40}",requester)
+            and reply["source"]==requester)
+    controller=reply.get("controller")
+    if controller is None:
+        require(reply["schema"]==1)
+        return {"sourceVerified":False,"reason":"legacy-receipt"}
+    require(reply["schema"]==2)
+    checked_controller(controller,"TEST")
+    source=controller["source"];require(ancestor(source,requester))
+    files={};total=0
+    for name in FILES:
+        body=read(source,name)
+        require(isinstance(body,bytes) and 0<len(body)<=MAX_FILE)
+        total+=len(body);require(total<=MAX_TOTAL)
+        files[name]={"length":len(body),"sha256":digest(body)}
+    manifest=canonical({"schema":1,"source":source,"files":files})
+    require(total+len(manifest)<=MAX_TOTAL and digest(manifest)==controller["manifestSha256"]
+            and controller["filesVerified"]==len(FILES)+1)
+    return {**controller,"sourceVerified":True}
+
+
+def ancestor(source,requester):
+    return subprocess.run(["git","merge-base","--is-ancestor",source,requester],
+                          stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,timeout=10,check=False).returncode==0
+
+
+def git_blob(source,name):
+    require(name in FILES and re.fullmatch(r"[a-f0-9]{40}",source))
+    ref=source+":"+name
+    size=subprocess.run(["git","cat-file","-s",ref],stdin=subprocess.DEVNULL,
+                        capture_output=True,check=True,timeout=15).stdout.strip()
+    require(re.fullmatch(rb"[1-9][0-9]{0,5}",size) and int(size)<=MAX_FILE)
+    body=subprocess.run(["git","cat-file","blob",ref],stdin=subprocess.DEVNULL,
+                        capture_output=True,check=True,timeout=15).stdout
+    require(len(body)==int(size))
+    return body
 
 
 def main():
@@ -41,9 +91,10 @@ def main():
         result = store.get_receipt(request)
         if result is not None:
             reply = read_receipt(result, request)
+            custody=verify_controller(reply,os.environ["GITHUB_SHA"],ancestor,git_blob)
             report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"verified",
                     "host":reply["health"], "observedUtc":reply["observedUtc"],
-                    "controller":reply.get("controller"), "activation":False})
+                    "controller":custody, "activation":False})
             return
         time.sleep(30)
     report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"not-reported-before-expiry",
@@ -54,5 +105,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError, http.client.HTTPException, subprocess.SubprocessError):
         sys.exit("STOP - private native TEST health request or receipt unconfirmed. No native process start or other action inferred.")

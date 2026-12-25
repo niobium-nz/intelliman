@@ -7,7 +7,7 @@ import tarfile
 import unittest
 from unittest.mock import patch
 
-from package_native_health import FILES, MANIFEST, UNITS, canonical, change_current, checked_files, digest, stage, verify
+from package_native_health import FILES, MANIFEST, UNITS, canonical, change_current, checked_files, current_controller, digest, stage, verify
 
 SOURCE="a"*40
 
@@ -84,6 +84,50 @@ class NativeHealthPackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):stage(root,body,SOURCE,digest(body),minimum_free=0)
             self.assertEqual(b"changed",file.read_bytes())
 
+
+    def test_current_controller_matches_executing_path_and_all_installed_files(self):
+        body=package()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            stage(root,body,SOURCE,digest(body),minimum_free=0)
+            target=root/SOURCE
+            (root/"current").symlink_to(target,target_is_directory=True)
+            manifest=checked_files(body,SOURCE,digest(body))[MANIFEST]
+            self.assertEqual({"source":SOURCE,"manifestSha256":digest(manifest),"filesVerified":len(FILES)+1},
+                             current_controller(root,target))
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,root/("b"*40))
+            actual=target/FILES[0];original=actual.read_bytes()
+            actual.write_bytes(b"changed content")
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,target)
+            actual.write_bytes(original);actual.chmod(0o644)
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,target)
+            actual.chmod(0o600)
+            unexpected=target/"unexpected";unexpected.write_bytes(b"foreign")
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,target)
+            self.assertEqual(b"foreign",unexpected.read_bytes())
+
+    def test_current_controller_refuses_symlink_and_wrong_manifest_source(self):
+        body=package()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);stage(root,body,SOURCE,digest(body),minimum_free=0)
+            target=root/SOURCE
+            (root/"current").symlink_to(target,target_is_directory=True)
+            snapshot=(target/MANIFEST).read_bytes()
+            invalid=json.loads(snapshot);invalid["source"]="b"*40
+            (target/MANIFEST).write_bytes(canonical(invalid))
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,target)
+            (target/MANIFEST).write_bytes(snapshot)
+            path=target/FILES[0];payload=path.read_bytes()
+            outside=root/"outside";outside.write_bytes(payload);outside.chmod(0o600)
+            path.unlink();path.symlink_to(outside)
+            with self.assertRaises((ValueError,OSError)):
+                current_controller(root,target)
+            self.assertEqual(payload,outside.read_bytes())
 
 class TransitionTests(unittest.TestCase):
     def fixture(self,directory,changes=None):
