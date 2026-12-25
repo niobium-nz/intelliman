@@ -26,10 +26,77 @@ fixture and independently verifies absence. Normal operation needs no
 manual file, credentials, host or development checkout. No other resource,
 provider or payload is affected.
 
-Four fictional regressions prove the exact path and body, lost-create/delete
-readback and cleanup, untouched foreign/preexisting records, and exact
-terminal fixture reconciliation. Actual isolated Azure Blob acceptance
-follows the newly compiled private TEST container/role installation; no
-real fixture has been created by the source commit alone. The earlier real
-queue/storage/AI synthetic acceptance receipts remain distinct (not replaced
-by this no-provider handoff fixture).
+Six fictional regressions prove the exact path and body, lost-create/delete
+readback and cleanup, untouched foreign/preexisting records, exact terminal
+fixture reconciliation and interruption handling. Actual hosted
+[normal fixture 51766059915](https://github.com/niobium-nz/intelliman/actions/runs/51766059915)
+created one synthetic two-profile Blob, reopened exact bytes and verified
+conditional cleanup/final absence. The `interrupt-after-readback` mode
+deliberately enters the same cleanup after a checked create and readback:
+[51784250949](https://github.com/niobium-nz/intelliman/actions/runs/51784250949)
+passed, with separate read-only terminal-run
+[inspection 51784387550](https://github.com/niobium-nz/intelliman/actions/runs/51784387550)
+also confirming absence. This is a controlled exception, not proof of an
+uncontrolled runner kill. The earlier real queue/storage/AI synthetic
+acceptance receipts remain distinct (not replaced by this no-provider
+handoff fixture).
+
+
+## Retained hosted session-notice fixture preview
+
+**Verify isolated Intelliman fixture proof** now has an optional
+`preview_native` flag on the manual `notice-hosted` scenario. Its ordinary
+push/manual offline behavior is unchanged. The same workflow first reopens
+the historically reviewed public fixture source, exact SDK and raw package
+hashes, reruns its offline proof, compiles and verifies the exact four-create
+model, and retains the model/hash receipt. Only first-attempt protected main
+manual runs with the new flag use the existing TEST OIDC identity. The next
+job reopens the same-run artifact, checks source, historical pin, package
+count and compiled model bytes, reruns the exact model verifier, derives a
+run-specific nonce without operator input, and runs Azure provider validation
+and a full read-only what-if. Success allows exactly one new isolated Table,
+one UAMI, one role scoped to that precise Table and one manual Consumption Job,
+with no other changes. A different grant scope, existing target, missing
+create, different source or nonfinal result is not an acceptance.
+
+The preview does not submit any deployment, create a role, start a job or
+contact a provider; it cannot replace the previously retained actual
+[hosted notice receipt](../../scripts/direct/notice-hosted-fixture/actual-test-receipt.md).
+The actual four-resource create/one-execution/verified-cleanup lifecycle and
+closed-run reconciliation are a separate follow-on, not silently enabled by
+the preview flag.
+
+
+### Full native lifecycle source-only preparation (not yet executable)
+
+The new pure lifecycle verifier and in-memory regression driver are deliberately
+independent of the protected preview workflow's actual ARM identity. They bind
+the four exact create IDs from the independently checked what-if, Table-only
+role and UAMI client/principal/tenant, immutable image and original startup
+script, fixed manual one-execution limits and no other environment, registry,
+secret, storage, queue, provider or runtime. The execution must independently
+match list and point readback, exact template, one fresh start, terminal state
+and at least a real minute of elapsed time for a successful assertion result.
+Azure's [2025-07-01 job execution list](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/jobs-executions/list?view=rest-resource-manager-containerapps-2025-07-01)
+and [point read](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/job-execution/job-execution?view=rest-resource-manager-containerapps-2025-07-01)
+may omit the redundant ID in example JSON; the protected adapter must instead
+derive each exact point path from the single verified originating job/name.
+If the service provides an ID it must also match.
+
+The fictional lifecycle tests cover immutable private intent-before-write,
+lost deployment/start responses (no restart), created-before-start
+interruption, incomplete/foreign create refusal, exact one terminal point
+readback, old/fast/unknown execution refusal, dependency-ordered verified
+cleanup, missing response and read-only reconciliation. A terminated original
+workflow can recover a lost complete-creation receipt only after independent
+readback of exact deployment outputs and all four resources. Partial or
+unverified creation, active job, or unknown deletion remains explicitly
+unconfirmed; a routine inspection cannot mutate anything. A later cleanup
+attempt never blindly repeats an unknown delete; verified actual absence lets
+reconciliation proceed to the next exact owned resource.
+
+No protected runtime mutation is yet wired. The concrete ARM and private
+journal adapter, original stopped-fleet baseline/role verification, actual
+source-bound ARM preview/run/reconcile workflow and independent native
+execution/cleanup acceptance remain required. Do not treat fictional driver
+success as native job execution or add a new identity/role to shortcut it.
