@@ -4,7 +4,7 @@ set -eu
 if [ "$INTELLIMAN_ALBUM_MODE" = fixture ] && [ "$EMULATOR" = 127.0.0.1 ]; then
     test "$(ls /sys/class/net)" = lo
 fi
-echo "$EMULATOR devstoreaccount1.blob.localhost" >> /etc/hosts
+echo "$EMULATOR devstoreaccount1.blob.localhost devstoreaccount1.table.localhost" >> /etc/hosts
 mkdir -p /lab/src/Intelliman.Server
 cp /input/Intelliman.slnx /lab/
 cp -R /input/linux /lab/
@@ -29,3 +29,17 @@ if ! setpriv --reuid 1654 --regid 1654 --clear-groups dotnet Intelliman.Server.T
     exit 1
 fi
 cat /tmp/album-result
+
+# The real hosted routing + Azure Table SDK acceptance uses only the
+# already isolated fixture emulator; never execute it in live album mode.
+if [ "$INTELLIMAN_ALBUM_MODE" = fixture ]; then
+    test "$(ls /sys/class/net)" = lo
+    export INTELLIMAN_ROUTING_STORAGE_FIXTURE=1
+    if ! setpriv --reuid 1654 --regid 1654 --clear-groups dotnet Intelliman.Server.Tests.dll         --results-directory /tmp/routing-results         --filter 'FullyQualifiedName=Intelliman.Server.Tests.HostedRoutingStorageFixtureTests.ActualHostedRoutingAndPersistentRoleBoundTableReadback'         --minimum-expected-tests 1 >/dev/null 2>&1; then
+        stage=$(cat /tmp/routing-storage-stage 2>/dev/null || printf '%s' unknown)
+        case "$stage" in isolation|table-create|role-seed|hosted-mapped-endpoints|independent-table-read|reopened-host|final-readback) ;; *) stage=unknown ;; esac
+        printf 'Stage routing-storage %s\n' "$stage"
+        exit 1
+    fi
+    cat /tmp/routing-storage-result
+fi
