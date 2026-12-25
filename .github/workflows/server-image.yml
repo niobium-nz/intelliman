@@ -11,6 +11,14 @@ on:
         options:
           - check
           - publish
+      adapter_profile:
+        description: Select ordinary or all optional compiled adapters (does not activate workers or routes)
+        type: choice
+        required: true
+        default: ordinary
+        options:
+          - ordinary
+          - optional
       test_candidate_sha:
         description: Exact main SHA for an owner-dispatched TEST candidate during the temporary direct-push period
         required: false
@@ -41,6 +49,9 @@ jobs:
     env:
       TAG: poc-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      NiobiumWahaHistory: ${{ inputs.adapter_profile == 'optional' && 'true' || 'false' }}
+      NiobiumWahaInvitation: ${{ inputs.adapter_profile == 'optional' && 'true' || 'false' }}
+      NiobiumAI: ${{ inputs.adapter_profile == 'optional' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

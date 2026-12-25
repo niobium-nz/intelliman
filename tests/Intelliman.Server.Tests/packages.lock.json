@@ -941,8 +941,8 @@
       },
       "Niobium.WhatsApp.Waha": {
         "type": "Transitive",
-        "resolved": "5.0.122",
-        "contentHash": "T8z1QCycC6kZA68Txl8lWZCLRsKuZELUZ73V5B0tYmWBAVRnMdpt/6H/JDQ3hlwvUVIZw/RsWDpsxhZ5tswOaA==",
+        "resolved": "5.0.124",
+        "contentHash": "TUsdtiL1ckQI+WeHh6gPOEug90JTjKY3Uy31r42eGWSUghX1uDz4UAhDe8h5GUPm9atv/CsgJaddx2cc9LgKhA==",
         "dependencies": {
           "Microsoft.Extensions.Http.Resilience": "10.9.0",
           "Niobium.Helper": "5.0.0"
@@ -1110,7 +1110,7 @@
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.File": "[5.0.0, )",
           "Niobium.SNS.Facebook": "[5.0.115, )",
-          "Niobium.WhatsApp.Waha": "[5.0.122, )"
+          "Niobium.WhatsApp.Waha": "[5.0.124, )"
         }
       },
       "intelliman.server": {
@@ -1127,7 +1127,7 @@
           "Niobium.Messaging.ServiceBus": "[5.0.122, )",
           "Niobium.Platform": "[5.0.94, )",
           "Niobium.Platform.Notification.Email.Resend": "[5.0.94, )",
-          "Niobium.WhatsApp.Waha": "[5.0.122, )"
+          "Niobium.WhatsApp.Waha": "[5.0.124, )"
         }
       }
     }

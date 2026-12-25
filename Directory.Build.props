@@ -7,7 +7,13 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
-    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.122</NiobiumWahaAdminPackageVersion>
+    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.124</NiobiumWahaAdminPackageVersion>
+    <!-- AI is a separately selected build graph; ordinary Direct images do not acquire the provider dependency. -->
+    <NiobiumAIPackageVersion Condition="'$(NiobiumAIPackageVersion)' == '' And '$(NiobiumAI)' == 'true' And '$(NiobiumAISourceRoot)' == ''">1.0.0-preview.1</NiobiumAIPackageVersion>
+  </PropertyGroup>
+  <!-- Only Server and its tests gain the AI package graph; keep ordinary project locks intact. -->
+  <PropertyGroup Condition="'$(NiobiumAIPackageVersion)' != '' And '$(NiobiumAISourceRoot)' == '' And ('$(MSBuildProjectName)' == 'Intelliman.Server' Or '$(MSBuildProjectName)' == 'Intelliman.Server.Tests')">
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.ai.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(NiobiumWahaHistory)' == 'true' And ('$(NiobiumReliabilitySourceRoot)' != '' Or '$(NiobiumWahaAdminPackageVersion)' != '')">
     <DefineConstants>$(DefineConstants);INTELLIMAN_WAHA_HISTORY</DefineConstants>
