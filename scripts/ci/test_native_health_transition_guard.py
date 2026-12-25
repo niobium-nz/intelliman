@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import datetime,timezone,timedelta
 import unittest
 
-from native_health_transition_guard import guard,make_plan
+from native_health_transition_guard import guard,make_plan,verify_terminal_custody
 from edge_control import TTL
 
 NOW=datetime(2026,12,25,tzinfo=timezone.utc)
@@ -110,6 +110,14 @@ class GuardTests(unittest.TestCase):
         self.j.rows["switch"]["transitionId"]=ROLLBACK
         with self.assertRaises(ValueError):self.verify()
         self.assertEqual(["switch"],self.p.actions)
+    def test_terminal_receipt_allows_ordinary_read_only_health_when_running_or_low_capacity(self):
+        result=self.verify();writes=self.j.writes[:]
+        self.p.health.update(observedRunningPods=1,allOwnedPodsStopped=False,graphFreeBytes=1)
+        self.assertEqual(result,verify_terminal_custody(self.j,self.p,self.plan,result))
+        self.assertEqual(writes,self.j.writes);self.assertEqual(["switch"],self.p.actions)
+        self.j.rows.pop("candidate-proof")
+        with self.assertRaises(ValueError):verify_terminal_custody(self.j,self.p,self.plan,result)
+
     def test_completed_marker_does_not_replace_exact_candidate_or_prior_proof(self):
         self.verify()
         self.j.rows.pop("candidate-proof")

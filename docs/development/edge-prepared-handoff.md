@@ -223,14 +223,30 @@ pass. File-backed integration tests use actual staged source archives,
 atomic current/rollback links and owner-only immutable receipts in an
 isolated temporary sandbox; subprocess and health results remain fictional.
 
-These changes remain source-only. The stable owner-local launcher,
-immutable authenticated enrollment and unit/lock integration, source-bound
-hosted request adapter and independent actual native candidate/recovery and
-next ordinary hosted health receipt are not implemented by this contract.
-Do not register it as a general native execution runner, replace the
-existing timer or promote a release without those separate checks. A
-separately verified one-time bootstrap must enroll the compatible version
-with this fixed self-check before it can be relied on for exact rollback.
+The stable source-only launcher now derives a single fixed owner-local
+systemd pre-start drop-in from the enrolled guardian source hash. It
+requires the independent stable archive and staged source, exact initial
+version, owner-mode enrollment, byte-identical existing base service and
+timer, exact sole drop-in, matching live systemd pre-start invocation and
+an exclusive owner-local file lock. The stable TEST-only issuer sends its
+existing storage assertion privately to the fixed guardian mailbox consumer;
+that process obtains only the existing storage token. Both compatible
+version packages are independently reopened, and only the separately
+verified active source runs the narrow read-only self-check. No general
+remote execution agent, provider access or credential copying is added.
+A terminal pointer never suppresses ordinary health observation just
+because the existing workload is deliberately running or low on disk.
+
+These changes remain source-only. The actual one-time authenticated
+enrollment (including the exact checked archive, initial compatible active
+version, stable copy and fixed drop-in), source-bound hosted request
+adapter, independent actual native candidate/recovery and next ordinary
+hosted health receipt remain unverified. No existing unit/timer or host
+has been changed. This expanded package has a new literal file list;
+the old enrolled package cannot accept it through its narrower stage
+protocol. A separately verified one-time bootstrap, including exact
+stopped rollback of the old initial source, is required. Subsequent
+compatible host transitions do not replace the guardian or its drop-in.
 
 The separate guardian mailbox contract uses one fixed TEST pointer and
 bounded exact per-request status/terminal receipts. Unlike inactive staging,
@@ -242,6 +258,7 @@ failed/unknown candidate or unconfirmed restoration preserves that
 original pointer. A successor must expect the terminal verified version.
 The simulated conditional storage transport covers lost response, stale
 pointer, held expiry, terminal collision and never-started expiry.
-The real protected dispatcher and stable guardian enrollment still must
-bind this mailbox to authenticated checked archives and a fresh native
-health challenge, rather than permitting arbitrary host commands.
+The stable launcher now binds this mailbox to the checked local enrollment,
+exact archive and pointer readback. The protected hosted dispatcher and
+actual guardian enrollment/health challenge remain to be verified rather
+than permitting arbitrary host commands.

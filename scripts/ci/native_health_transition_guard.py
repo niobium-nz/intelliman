@@ -219,3 +219,37 @@ def guard(journal,port,plan,now,*,apply=False):
     result=outcome(plan,current,"restored-verified")
     if completed is not None:require(completed==result)
     return exact_event(journal,"complete",result) if apply else result
+
+
+def verify_terminal_custody(journal,port,plan,result):
+    """Read-only terminal source proof, even when ordinary workload is active.
+
+    A finished update must not prevent the normal metadata-only health
+    observation from reporting running or unhealthy pods. Stopped/capacity
+    admission applied to the original mutation, not ongoing health reporting.
+    No switch, process proof, journal creation or rollback occurs here.
+    """
+    checked_plan(plan)
+    observed=port.observe()
+    require(isinstance(observed,dict) and observed["guardianVerified"] is True
+            and observed["ownedLifecycleLock"] is True and observed["current"]==result["current"])
+    checked_health(observed["health"],"TEST")
+    prior,candidate=plan["prior"],plan["candidate"]
+    for target in (prior,candidate):require(port.verified_version(target)==target)
+    if result==outcome(plan,prior,"not-started-expired"):
+        require(all(journal.get(event) is None for event in EVENTS))
+        return result
+    require(journal.get("intent")==plan and journal.get("complete")==result)
+    sw=transition(port.switch_evidence(plan),prior,candidate,None)
+    require(journal.get("switch")==sw)
+    candidate_proof=proof(journal.get("candidate-proof"),plan,candidate)
+    if result==outcome(plan,candidate,"candidate-verified"):
+        require(candidate_proof["status"]=="passed" and
+                all(journal.get(event) is None for event in ("rollback-intent","rollback","prior-proof")))
+        return result
+    require(result==outcome(plan,prior,"restored-verified") and candidate_proof["status"]=="failed")
+    restore={"requestId":plan["requestId"],"rollbackOf":sw["transitionId"],"previous":candidate,"restore":prior}
+    require(journal.get("rollback-intent")==restore)
+    rb=transition(port.rollback_evidence(plan,sw["transitionId"]),candidate,prior,sw["transitionId"])
+    require(journal.get("rollback")==rb and proof(journal.get("prior-proof"),plan,prior)["status"]=="passed")
+    return result

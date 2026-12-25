@@ -80,13 +80,14 @@ def verify_controller(request):
 def main():
     if len(sys.argv)==4 and sys.argv[1:3]==["TEST","--verify-controller"]:
         return verify_controller(sys.argv[3])
-    if sys.argv[1:] != ["TEST"]:
+    guardian=sys.argv[1:]==["TEST","--guardian-mailbox"]
+    if sys.argv[1:] != ["TEST"] and not guardian:
         raise ValueError("Only the exact TEST health mailbox is supported.")
     spec = importlib.util.spec_from_file_location("intelliman_local_issuer", HERE / "local_issuer.py")
     issuer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(issuer)
     issuer.crypto = crypto  # exact equivalent backend for this one consumer only
-    return issuer.main(["TEST", "health-mailbox"])
+    return issuer.main(["TEST", "guardian-mailbox" if guardian else "health-mailbox"])
 
 
 if __name__ == "__main__":
