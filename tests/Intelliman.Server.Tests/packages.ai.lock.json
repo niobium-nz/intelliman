@@ -1517,9 +1517,7 @@
         "dependencies": {
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.File": "[5.0.139, )",
-          "Niobium.SNS": "[5.0.144, )",
-          "Niobium.SNS.Facebook": "[5.0.144, )",
-          "Niobium.WhatsApp.Waha": "[5.0.144, )"
+          "Niobium.SNS": "[5.0.144, )"
         }
       },
       "intelliman.server": {
@@ -1538,6 +1536,7 @@
           "Niobium.Messaging.ServiceBus": "[5.0.142, )",
           "Niobium.Platform": "[5.0.139, )",
           "Niobium.Platform.Notification.Email.Resend": "[5.0.139, )",
+          "Niobium.SNS.Facebook": "[5.0.144, )",
           "Niobium.WhatsApp.Waha": "[5.0.144, )"
         }
       }

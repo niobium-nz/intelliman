@@ -98,6 +98,7 @@ public sealed class ServiceBusDeadLetterTransport(DeadLetterScope scope, string 
         CancellationToken token)
     {
         RequireScope(requested);
+        _ = Reader;
         if (sequence < 0 || sequence == long.MaxValue)
             throw new ArgumentException("Invalid legacy evidence position.");
         var mapped = await ReadLegacyPointAsync(sequence, token);

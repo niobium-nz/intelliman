@@ -6,7 +6,6 @@ using Intelliman.Core.Preprocessing;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.Messaging;
-using Niobium.Messaging.Dapr;
 using Niobium.Platform;
 using Niobium.SNS;
 using Niobium.WhatsApp.Waha;

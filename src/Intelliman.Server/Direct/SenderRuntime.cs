@@ -5,7 +5,6 @@ using Intelliman.Core.Direct;
 using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
 using Niobium.Messaging;
-using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;

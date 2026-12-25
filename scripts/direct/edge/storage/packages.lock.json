@@ -76,6 +76,17 @@
           "OpenTelemetry.Instrumentation.Runtime": "1.18.0"
         }
       },
+      "Niobium.SNS.Facebook": {
+        "type": "Direct",
+        "requested": "[5.0.144, )",
+        "resolved": "5.0.144",
+        "contentHash": "XKHekwKrciYEJglA39M5vjT4hBgtsDdy8FyqUm2D82WOfuwthHpZqA96w6Mg0FaXDvN0Vrm6LyTjOMfymPWMeA==",
+        "dependencies": {
+          "Microsoft.Extensions.Http.Resilience": "10.9.0",
+          "Niobium.Helper": "5.0.139",
+          "Niobium.SNS": "5.0.144"
+        }
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.62.0",
@@ -567,26 +578,6 @@
         "resolved": "5.0.144",
         "contentHash": "InkN5sjrJ+fYTZVdCtvLuCoblMvN4dvV5zhr4CGsPhASMB0sijHn/ufsOmfHVzGAaPCTIae1TWQWJmYKiukUSA=="
       },
-      "Niobium.SNS.Facebook": {
-        "type": "Transitive",
-        "resolved": "5.0.144",
-        "contentHash": "XKHekwKrciYEJglA39M5vjT4hBgtsDdy8FyqUm2D82WOfuwthHpZqA96w6Mg0FaXDvN0Vrm6LyTjOMfymPWMeA==",
-        "dependencies": {
-          "Microsoft.Extensions.Http.Resilience": "10.9.0",
-          "Niobium.Helper": "5.0.139",
-          "Niobium.SNS": "5.0.144"
-        }
-      },
-      "Niobium.WhatsApp.Waha": {
-        "type": "Transitive",
-        "resolved": "5.0.144",
-        "contentHash": "B6OY0nd2E3nfrtTmge2XlpRXW/PFaO4Ku9umVhWppoyeBmuDlpnLh3lL87Y6VMgp/0o6/ODCRGKD67t1t8SR2g==",
-        "dependencies": {
-          "Microsoft.Extensions.Http.Resilience": "10.9.0",
-          "Niobium.Helper": "5.0.139",
-          "Niobium.SNS": "5.0.144"
-        }
-      },
       "OpenTelemetry": {
         "type": "Transitive",
         "resolved": "1.18.0",
@@ -734,9 +725,7 @@
         "dependencies": {
           "Intelliman.Contracts": "[1.0.0, )",
           "Niobium.File": "[5.0.139, )",
-          "Niobium.SNS": "[5.0.144, )",
-          "Niobium.SNS.Facebook": "[5.0.144, )",
-          "Niobium.WhatsApp.Waha": "[5.0.144, )"
+          "Niobium.SNS": "[5.0.144, )"
         }
       }
     }

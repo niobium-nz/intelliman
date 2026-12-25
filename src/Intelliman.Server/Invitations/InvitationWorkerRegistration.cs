@@ -9,7 +9,6 @@ using Intelliman.Contracts.Invitations;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Invitations;
 using Niobium.Messaging;
-using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 #endif
 
