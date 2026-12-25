@@ -122,3 +122,18 @@ an overwrite. This is an inactive source-staging primitive, not authority to
 switch a service version or run arbitrary workflow code. Protected artifact
 delivery and exact stopped update/rollback admission still need independent
 implementation/verification before they are normal hosted operations.
+
+**Prepare checked native TEST health package** adds the protected artifact
+delivery half. Select `preview` (no Azure sign-in) to derive the current exact
+main's successful first-attempt Native Edge staging run and source artifact,
+verify both native no-account jobs and package job, archive/manifest hashes,
+and all allow-listed public source file bytes against that commit. Select
+`stage` to rederive the identical artifact and digest and conditionally write
+one immutable gzip package under the owning TEST handoff container's dedicated
+native-health-packages prefix. An independent exact readback is mandatory;
+an existing exact package is a no-op, a lost reply is not re-sent, and unknown
+content is not replaced or deleted. No additional credential/role, private
+session material or arbitrary source input enters Actions. The native
+controller has no new command/activation capability from this workflow; the
+delivered package is inert until the separate host version-staging and stopped
+switch/rollback contract is explicitly implemented and verified.
