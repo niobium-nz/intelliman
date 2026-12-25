@@ -156,6 +156,19 @@ project="$app/tests/Intelliman.Server.Tests/Intelliman.Server.Tests.csproj"
   offline dotnet build "$project" -c Release --no-restore --disable-build-servers -m:1 -p:UseSharedCompilation=false
   offline dotnet "$app/tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll" --minimum-expected-tests "$count" --filter "$filter" | tee "$output/fictional-test-summary.txt"
 )
+# The historical proof names an exact selected count, not merely a
+# successful process/minimum. Refuse missing, duplicate or changed test
+# summary counters before creating any passing aggregate evidence.
+python3 -B - "$output/fictional-test-summary.txt" "$count" <<'TESTCOUNTS'
+import pathlib,re,sys
+raw=pathlib.Path(sys.argv[1]).read_text()
+text=re.sub(r"\x1b\[[0-9;]*[A-Za-z]","",raw)
+count=int(sys.argv[2])
+assert text.count("Test run summary: Passed!")==1
+for key,expected in (("total",count),("failed",0),("succeeded",count),("skipped",0)):
+    found=re.findall(r"^\s*"+key+r":\s*([0-9]+)\s*$",text,re.MULTILINE)
+    assert found==[str(expected)], "Exact fictional test count refused: "+key
+TESTCOUNTS
 # Retain only fictional test output and the statically verified public ARM.
 offline "$compiler" build "$fixture/job.bicep" --no-restore --outfile "$output/compiled-arm.json"
 test "$(sha256sum "$output/compiled-arm.json" | cut -d' ' -f1)" = "$arm_sha"
