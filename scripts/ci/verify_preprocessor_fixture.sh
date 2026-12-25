@@ -25,7 +25,35 @@ check_pin(){
   echo "Source checkout $(basename "$dir"): head=$observed_head tree=$observed_tree clean=$([[ -z "$status" ]] && echo true || echo false)"
   test "$observed_head" = "$head"
   test "$observed_tree" = "$tree"
-  test -z "$status"
+  # Historical repositories contain tracked CRLF files whose current
+  # checkout attributes can report normalization-only worktree changes.
+  # Verify each reported tracked file against its actual immutable Git
+  # blob, restore raw bytes only for CRLF-equivalent working files, and
+  # reject any substantive, staged, symlink, mode or untracked difference.
+  python3 -B - "$dir" <<'PYCODE'
+import os,pathlib,stat,subprocess,sys
+root=pathlib.Path(sys.argv[1]).resolve()
+def git(*args):
+    return subprocess.run(["git","-C",str(root),*args],capture_output=True,check=True).stdout
+assert git("diff","--cached","--name-only","-z","HEAD")==b""
+rows=[x for x in git("status","--porcelain","-z","--untracked-files=normal").split(b"\0") if x]
+restored=0
+for row in rows:
+    assert row.startswith(b" M "), "Non-normalization checkout status refused: "+row[:2].decode()
+    name=row[3:].decode("utf-8",errors="strict")
+    path=root/name
+    assert path.is_file() and not path.is_symlink() and path.resolve()==path and path.is_relative_to(root)
+    entry=git("ls-tree","-z","HEAD","--",name).rstrip(b"\0")
+    meta,observed=entry.split(b"\t",1);mode,kind,sha=meta.split()
+    assert os.fsdecode(observed)==name and kind==b"blob" and mode in (b"100644",b"100755")
+    assert bool(path.stat().st_mode&stat.S_IXUSR)==(mode==b"100755")
+    original=git("cat-file","blob",sha.decode("ascii"))
+    working=path.read_bytes()
+    assert original==working or original.replace(b"\r\n",b"\n")==working.replace(b"\r\n",b"\n"), "Substantive checkout difference refused."
+    if original!=working:path.write_bytes(original);restored+=1
+    assert path.read_bytes()==original
+print("Exact dirty-source Git-blob readback: "+str(len(rows))+", raw newline-restored: "+str(restored)+".")
+PYCODE
 }
 check_pin "$work/app" "$app" 7dacbdbe34a2e935e14287cf3d588e474684fb5b
 check_pin "$work/framework" "$framework" d88e992e1f1c9898330d5f7f718196e9b58668cb
