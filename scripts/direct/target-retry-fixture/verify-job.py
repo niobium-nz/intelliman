@@ -15,7 +15,7 @@ def verify(model,script):
     variables=model['variables']
     role="[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]"
     check(variables=={'fixture':"[format('im116r-{0}', parameters('nonce'))]",'tableName':"[format('im116r{0}', parameters('nonce'))]",
-        'location':'westus2','purpose':'im116r-public-target-retry-fixture','revision':'fe1a2428f06bac64fda0487d80707364163f49d3',
+        'location':'westus2','purpose':'im116r-public-target-retry-fixture','revision':'fc0ca13fc876d347837e8fa29adcc4c3c81dc492',
         'sdkImage':'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17','startup':script,'role':role},'exact source, variables and official image')
     table_type='Microsoft.Storage/storageAccounts/tableServices/tables';mi_type='Microsoft.ManagedIdentity/userAssignedIdentities';job_type='Microsoft.App/jobs';grant_type='Microsoft.Authorization/roleAssignments'
     table_id="resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', 'intellimanstdtest', 'default', variables('tableName'))"
