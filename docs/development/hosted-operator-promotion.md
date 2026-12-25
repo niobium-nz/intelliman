@@ -9,6 +9,30 @@ optional release are independently checked against the publication
 receipt and anonymous immutable registry digest. A newer unpinned
 candidate, expired receipt or changed current main fails closed.
 
+The normal **Intelliman verification** already runs the ordinary and
+optional Linux image checks with networking disabled. After both
+succeed on the exact current main first attempt, CI now retains a
+small checked-image receipt with both local image IDs and archive
+SHA256s, plus the exact source, originating run and attempt. Feature
+CI remains source-only; it cannot qualify a release. No tested image
+archive or additional container registry/identity is uploaded by this
+receipt. The first-attempt exact-main publication workflow independently
+checks the completed native CI run, both named image-check/hash jobs,
+receipt artifact origin, digest and decoded bytes before publication.
+A failed, rerun, stale, missing, expired or ambiguous receipt cannot
+authorize a publication. Publication remains a separate explicitly
+authorized dispatch, with its own checked archive/anonymous registry
+pull comparison. The new version-2 publication receipt links the
+qualifying CI metadata to that separately tested release; historical
+version-1 deployment pins remain supported. The pre-existing explicit
+owner-and-exact-SHA temporary direct-main candidate exception is
+retained for publication only, not for protected promotion.
+
+Promotion also independently qualifies the exact current pinned-source
+CI (including the first-attempt repository-dispatch verification after
+a pin) and records that qualification beside its immutable image and
+known child runs.
+
 The single workflow offers:
 
 - **preview-test** or **preview-prod**: existing protected read-only

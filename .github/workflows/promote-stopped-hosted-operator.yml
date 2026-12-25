@@ -8,6 +8,10 @@ on:
       - '.github/workflows/promote-stopped-hosted-operator.yml'
       - 'scripts/ci/hosted_operator_promotion.py'
       - 'scripts/ci/test_hosted_operator_promotion.py'
+      - 'scripts/ci/ci_checked_image_receipt.py'
+      - 'scripts/ci/test_ci_checked_image_receipt.py'
+      - 'scripts/ci/release_receipt.py'
+      - 'scripts/ci/test_release_receipt.py'
   workflow_dispatch:
     inputs:
       operation:
@@ -40,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           cd scripts/ci
-          python3 -B -m unittest -q test_hosted_operator_promotion test_hosted_operator_install test_hosted_release
+          python3 -B -m unittest -q test_hosted_operator_promotion test_hosted_operator_install test_hosted_release test_ci_checked_image_receipt test_release_receipt
   promote:
     needs: validate
     if: >-

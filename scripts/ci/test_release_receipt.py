@@ -171,3 +171,20 @@ class PublicationSelectionTests(unittest.TestCase):
                 self.select(artifacts=artifacts)
         with self.assertRaises(ValueError):
             self.select(artifacts=dict(total_count=2, artifacts=self.artifacts["artifacts"]*2))
+
+
+class QualifiedPublicationTests(ReleaseReceiptTests):
+    def test_schema2_exact_qualification_reuses_pin(self):
+        qualification=dict(source="a"*40,run=77,attempt=1,artifact_id=91,artifact_digest="sha256:"+"a"*64,
+                           receipt_sha256="sha256:"+"b"*64,event="push")
+        receipt=create(**dict(self.values,attempt="1",image_ref=f"{IMAGE}:poc-{'a'*40}-123-1",
+                              qualifying_ci=qualification))
+        self.assertEqual(receipt["schema"],2)
+        self.assertEqual(receipt["qualifying_ci"],qualification)
+        pin=deployment_record(receipt,source="a"*40,run=123,attempt=1,profile="optional")
+        self.assertEqual(pin["image_id"],self.receipt["image_id"])
+        for v in (dict(qualification,attempt=2),dict(qualification,artifact_id=True),
+                  dict(qualification,event="pull_request"),dict(qualification,receipt_sha256="bad"),dict(qualification,source="f"*40)):
+            with self.subTest(v=v),self.assertRaises(ValueError):
+                deployment_record(dict(receipt,qualifying_ci=v),source="a"*40,run=123,attempt=1,profile="optional")
+        with self.assertRaises(ValueError):create(**dict(self.values,qualifying_ci=qualification))

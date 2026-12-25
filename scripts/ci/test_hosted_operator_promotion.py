@@ -15,6 +15,8 @@ from azure_onboarding_window import require_stopped_release
 SOURCE="a"*40
 RECORD={"source":"b"*40,"run":123,"attempt":1,"image":"docker.io/niobiumnz/intelliman@sha256:"+"c"*64,
         "image_id":"sha256:"+"d"*64}
+CI={"source":SOURCE,"run":456,"attempt":1,"artifact_id":789,"artifact_digest":"sha256:"+"e"*64,
+    "receipt_sha256":"sha256:"+"f"*64,"event":"push"}
 
 def run(i,key,source=SOURCE,**extra):
     spec=child_spec(key,source)
@@ -49,7 +51,7 @@ class Fake:
 
 class PromotionTests(unittest.TestCase):
     def fixture(self,temp,operation):
-        return Checkpoint(Path(temp)/"checkpoint.json",999,SOURCE,operation,RECORD),Fake()
+        return Checkpoint(Path(temp)/"checkpoint.json",999,SOURCE,operation,RECORD,CI),Fake()
     def test_full_one_operation_exact_test_link_proof_before_prod_native_dispatch(self):
         with tempfile.TemporaryDirectory() as t:
             check,api=self.fixture(t,"promote-stopped-prod")
@@ -58,6 +60,7 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual(len(api.dispatches),len(result["stages"]))
             self.assertTrue(all(stage["status"]=="verified" for stage in result["stages"]))
             self.assertFalse(result["activation"] or result["publicationRequested"])
+            self.assertEqual(result["checkedCi"],CI)
             self.assertEqual(result,json.loads(check.path.read_bytes()))
             with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
 

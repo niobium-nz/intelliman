@@ -42,7 +42,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
+      qualifying_ci: ${{ steps.qualify.outputs.receipt }}
       archive: ${{ steps.archive.outputs.artifact-id }}
       archive_digest: ${{ steps.archive.outputs.artifact-digest }}
       archive_sha256: ${{ steps.archive_hash.outputs.sha256 }}
@@ -58,6 +60,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify exact successful first-attempt main CI before publication
+        id: qualify
+        if: inputs.operation == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_CANDIDATE_SHA: ${{ inputs.test_candidate_sha }}
+        run: |
+          set -euo pipefail
+          receipt="$(python3 -B -E -s scripts/ci/ci_checked_image_receipt.py qualify)"
+          test -n "$receipt"
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
@@ -156,10 +169,12 @@ jobs:
         env:
           DISTRIBUTION_DIGEST: ${{ steps.readback.outputs.distribution_digest }}
           PULLED_ID: ${{ steps.readback.outputs.pulled_id }}
+          QUALIFYING_CI: ${{ needs.build.outputs.qualifying_ci }}
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$QUALIFYING_CI"
           python3 -B -E -s scripts/ci/release_receipt.py > "$RUNNER_TEMP/release-receipt.json"
           echo "Publication receipt records exact source, profile, archive, tested image and anonymous digest readback. No route or deployment selected." >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the exact publication receipt for promotion

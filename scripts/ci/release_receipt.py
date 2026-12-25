@@ -38,7 +38,7 @@ def identifier(value):
 
 def create(*, repository, ref, event, source, run, attempt, profile,
            archive_id, archive_artifact_digest, archive_sha256, image_ref,
-           checked_id, distribution_digest, pulled_id):
+           checked_id, distribution_digest, pulled_id, qualifying_ci=None):
     require(repository == REPOSITORY and ref == "refs/heads/main" and event == "workflow_dispatch")
     require(isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source))
     run_id, attempt_id, artifact_id = (identifier(value) for value in (run, attempt, archive_id))
@@ -47,7 +47,7 @@ def create(*, repository, ref, event, source, run, attempt, profile,
     require(image_ref == f"{IMAGE}:{tag}")
     require(digest(checked_id) == digest(pulled_id))
     require(isinstance(archive_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", archive_sha256))
-    return {
+    result = {
         "schema": 1,
         "repository": REPOSITORY,
         "workflow": WORKFLOW,
@@ -65,6 +65,28 @@ def create(*, repository, ref, event, source, run, attempt, profile,
         },
         "anonymous_pull_image_id": pulled_id,
     }
+    if qualifying_ci is not None:
+        # Schema 2 records the exact independently qualified source CI and
+        # the separately rebuilt/checked publication archive. These are
+        # two proofs, not a claim that container builds are deterministic.
+        require(attempt_id == 1)
+        result["schema"] = 2
+        result["qualifying_ci"] = checked_ci_reference(qualifying_ci,source)
+    return result
+
+
+def checked_ci_reference(value,source):
+    require(isinstance(value, dict) and set(value) == {
+        "source", "run", "attempt", "artifact_id", "artifact_digest", "receipt_sha256", "event"})
+    require(isinstance(source,str) and re.fullmatch(r"[0-9a-f]{40}",source) and value["source"]==source)
+    require(type(value["run"]) is int and type(value["artifact_id"]) is int
+            and type(value["attempt"]) is int and value["attempt"] == 1
+            and value["event"] in ("push", "repository_dispatch"))
+    identifier(str(value["run"]))
+    identifier(str(value["artifact_id"]))
+    digest(value["artifact_digest"])
+    digest(value["receipt_sha256"])
+    return dict(value)
 
 
 def deployment_record(receipt, *, source, run, attempt, profile):
@@ -74,7 +96,8 @@ def deployment_record(receipt, *, source, run, attempt, profile):
     still verify the authenticated GitHub run/attempt, jobs and artifact custody,
     exact source compatibility and the independently pulled registry image.
     """
-    require(isinstance(receipt, dict) and type(receipt.get("schema")) is int and receipt["schema"] == 1)
+    require(isinstance(receipt, dict) and type(receipt.get("schema")) is int and receipt["schema"] in (1, 2))
+    qualifying_ci = checked_ci_reference(receipt.get("qualifying_ci"),source) if receipt["schema"] == 2 else None
     archive = receipt.get("checked_archive")
     require(isinstance(archive, dict) and set(archive) == {"artifact_id", "artifact_digest", "sha256"})
     require(receipt.get("source") == source and receipt.get("run") == run and
@@ -91,7 +114,8 @@ def deployment_record(receipt, *, source, run, attempt, profile):
                         archive_sha256=digest(raw).removeprefix("sha256:"),
                         image_ref=f"{IMAGE}:{receipt.get('tag')}", checked_id=receipt.get("image_id"),
                         distribution_digest=image.removeprefix(IMAGE + "@"),
-                        pulled_id=receipt.get("anonymous_pull_image_id"))
+                        pulled_id=receipt.get("anonymous_pull_image_id"),
+                        qualifying_ci=qualifying_ci)
     require(receipt == normalized)
     # Avoid Python's permissive equality for JSON booleans or floats in IDs.
     require(type(receipt.get("run")) is int and type(receipt.get("attempt")) is int)
@@ -217,7 +241,12 @@ def main():
         "image_ref": "REF", "checked_id": "CHECKED_ID", "distribution_digest": "DISTRIBUTION_DIGEST",
         "pulled_id": "PULLED_ID",
     }
-    receipt = create(**{argument: os.environ[name] for argument, name in names.items()})
+    args = {argument: os.environ[name] for argument, name in names.items()}
+    # Historical schema 1 receipts remain readable. New workflow requires
+    # a schema 2 qualification output and passes it through this environment.
+    if os.environ.get("QUALIFYING_CI"):
+        args["qualifying_ci"] = json.loads(os.environ["QUALIFYING_CI"])
+    receipt = create(**args)
     print(json.dumps(receipt, sort_keys=True, indent=2))
 
 

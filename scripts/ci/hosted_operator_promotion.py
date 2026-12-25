@@ -19,6 +19,8 @@ import zipfile
 
 from checked_release_pin import Native as CheckedRelease,choose
 from prepared_routing import unique
+from release_receipt import checked_ci_reference
+from ci_checked_image_receipt import qualify
 
 REPO="niobium-nz/intelliman"
 API_VERSION="2026-03-10"
@@ -159,10 +161,11 @@ class GitHub:
 
 
 class Checkpoint:
-    def __init__(self,path,parent,source,operation,record):
+    def __init__(self,path,parent,source,operation,record,ci):
         self.path=Path(path);require(not self.path.exists() and not self.path.is_symlink())
         self.data={"schema":1,"parentRun":run_id(parent),"source":sha(source),"operation":operation,
-                   "record":checked_record(record),"stages":[],"activation":False,"publicationRequested":False}
+                   "record":checked_record(record),"checkedCi":checked_ci_reference(ci,source),
+                   "stages":[],"activation":False,"publicationRequested":False}
         require(operation in SEQUENCES)
         self.write()
 
@@ -245,11 +248,11 @@ def checkpoint_archive(raw,artifact,parent,source,operation):
         require(z.namelist()==["operator-promotion-checkpoint.json"]
                 and 0<z.infolist()[0].file_size<=64*1024)
         value=json.loads(z.read("operator-promotion-checkpoint.json"),object_pairs_hook=unique)
-    require(isinstance(value,dict) and set(value)=={"schema","parentRun","source","operation","record","stages","activation","publicationRequested"}
+    require(isinstance(value,dict) and set(value)=={"schema","parentRun","source","operation","record","checkedCi","stages","activation","publicationRequested"}
             and type(value["schema"]) is int and value["schema"]==1 and value["parentRun"]==parent
             and value["source"]==source and value["operation"]==operation
             and value["activation"] is False and value["publicationRequested"] is False)
-    checked_record(value["record"]);steps=value["stages"];seq=SEQUENCES[operation]
+    checked_record(value["record"]);checked_ci_reference(value["checkedCi"],source);steps=value["stages"];seq=SEQUENCES[operation]
     require(isinstance(steps,list) and len(steps)<=len(seq))
     seen=set()
     for index,row in enumerate(steps):
@@ -323,15 +326,17 @@ def main():
     # compatibility and anonymous registry digest checks. This parent never
     # changes a pin or publishes an image; a different available candidate
     # must be authorized/pinned using the existing explicit release flow.
-    plan=choose("optional",source,CheckedRelease())
+    native=CheckedRelease()
+    ci=qualify(native,source)
+    plan=choose("optional",source,native)
     require(plan["changed"] is False and plan["base"]==source and api.main()==source)
     record=checked_record(plan["record"])
     path=Path(env["RUNNER_TEMP"])/"operator-promotion-checkpoint.json"
-    check=Checkpoint(path,int(env["GITHUB_RUN_ID"]),source,operation,record)
+    check=Checkpoint(path,int(env["GITHUB_RUN_ID"]),source,operation,record,ci)
     def report(data):
         line=json.dumps(data,sort_keys=True);print(line,flush=True)
         with open(env["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as stream:stream.write("\n"+line+"\n")
-    report({"operation":operation,"source":source,"checkedPinnedImage":record["image"],"publicationRequested":False})
+    report({"operation":operation,"source":source,"checkedPinnedImage":record["image"],"checkedCi":ci,"publicationRequested":False})
     report(orchestrate(api,check,report=report))
 
 
