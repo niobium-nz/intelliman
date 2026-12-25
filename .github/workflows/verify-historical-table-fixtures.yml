@@ -1,0 +1,63 @@
+name: Verify isolated historical group-admin and replay fixtures
+run-name: Historical Table custody fixture (${{ github.event_name }})
+'on':
+  push:
+    branches:
+    - main
+    - feature/**
+    paths:
+    - .github/workflows/verify-historical-table-fixtures.yml
+    - scripts/ci/verify_historical_table_fixture.sh
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  historical:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - scenario: group-admin
+          source: 135ec4c74a5ff2f740b4c02f536e272f91a6765f
+        - scenario: replay-custody
+          source: 2462494b6f96d8d9f96474cf071e022943491a9c
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Reopen exact prior public fixture source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ matrix.source }}
+        persist-credentials: false
+        repository: niobium-nz/intelliman
+        path: historical-table-work/app
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/historical-table-dotnet
+      with:
+        dotnet-version: 10.0.405
+    - name: Verify pinned public signature/audit, network-disabled fictional tests and exact model
+      env:
+        SCENARIO: ${{ matrix.scenario }}
+      run: |
+        set -euo pipefail
+        umask 077
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        mkdir "$RUNNER_TEMP/historical-table-proof"
+        bash scripts/ci/verify_historical_table_fixture.sh "$SCENARIO" "$GITHUB_WORKSPACE/historical-table-work" "$RUNNER_TEMP/historical-table-proof"
+        printf '%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
+        cat "$RUNNER_TEMP/historical-table-proof/fixture-proof.json" >> "$GITHUB_STEP_SUMMARY"
+        printf '%s\n' '~~~' >> "$GITHUB_STEP_SUMMARY"
+    - name: Retain only the static historical model and aggregate fictional proof
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: historical-table-fixture-${{ matrix.scenario }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/historical-table-proof/
+        if-no-files-found: error
+        retention-days: 30
+        compression-level: 0

@@ -151,3 +151,32 @@ Table, container, identity, grant, job, queue or provider call. A new
 actual 25-resource native lifecycle needs a separately scoped exact
 owned-resource admission and cleanup contract rather than silently
 submitting the old management scripts.
+
+## Historical group-admin and replay custody verification
+
+The source-only **Verify isolated historical group-admin and replay
+fixtures** workflow reconstructs, without Azure deployment, the
+original exact public group-admin fixture (source `135ec4c7`, tree
+`008b3eaa`) and corrected replay custody fixture (source `2462494b`, tree
+`b656bab9`). The original actual scoped native receipts are
+[group-admin](https://github.com/niobium-nz/intelliman/blob/e6a05872698eea1be8ba19513f24fe580bd3e772/docs/development/group-admin-native-actual-proof.md)
+and [replay custody](https://github.com/niobium-nz/intelliman/blob/1bf5c875585baa56412a43c533e0be58ac43b202/docs/development/replay-native-custody-actual-proof.md).
+Those previous actual Table runs and exact cleanup are separately
+recorded, not newly repeated by this workflow.
+
+Both scenarios check the exact pinned historical Git objects, 138
+original public raw packages, four unchanged lockfiles, repository
+signature for WAHA 5.0.122, original fail-closed public NuGet audit and
+the exact standard .NET SDK and Bicep binary. Only public package and
+audit metadata acquisition requires networking. Actual build, fictional
+test execution and static model verification run as the nonroot runner
+in separate loopback-only network namespaces with no GitHub/Azure/
+provider credentials or actual-native fixture mode. The original
+`job-start.sh` and actual-native test entrypoints are never executed.
+The scenarios verify the exact four-/six-resource compiled historical
+models and 1/2 scoped child Table grants respectively. A missing raw
+package, stale signature, new audit refusal or model drift fails the
+current verification rather than being treated as historical pass or
+silently changing the original pins. Retained proof contains only the
+public static model and aggregate fictional result, not an Azure
+deployment or real provider/recipient operation.
