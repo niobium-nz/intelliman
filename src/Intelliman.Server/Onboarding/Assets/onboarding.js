@@ -29,7 +29,11 @@
     const response = await fetch(api + pathname, {
       method: body === undefined ? 'GET' : 'POST',
       headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: hosted ? 'same-origin' : 'omit', cache: 'no-store', redirect: 'error',
+      credentials: hosted ? 'same-origin' : 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      // The document deliberately sends no referrer. For a native-cookie POST that policy
+      // serializes the browser Origin as null; retain only the HTTPS origin for the exact
+      // same-origin operation check, never an account/group path or cross-origin request.
+      referrerPolicy: hosted && body !== undefined ? 'strict-origin' : 'no-referrer',
       signal: AbortSignal.timeout(qr ? 5000 : 25000)
     });
     if (!response.ok) {
