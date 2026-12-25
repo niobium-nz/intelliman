@@ -82,3 +82,22 @@ PROD orchestration, stage and rollback commands require exact native
 acceptance and must not be silently enabled by the inspection service.
 
 The **Native Edge staging** workflow now packages the narrowly allow-listed source-only TEST controller after both native no-account staging jobs succeed on protected main. The artifact includes exact source, per-file manifest, byte hash, and explicit no-install/no-activation receipt. At the one-time host installation, obtain that exact artifact from its authenticated run, compare the archive and per-file hashes before extracting only the reviewed regular files to the dedicated versioned Edge directory, and never copy the private issuer data or old checkout. No new native engine or binary is contained in this package; the existing owner-local runtime is independently inspected. The health-only entrypoint uses the existing Linux system Python and its installed `cryptography` RSA implementation; it is byte-equivalent to the legacy Node key public/signature backend and retains the existing issuer pin and assertion verification. The inventory uses Python standard-library Podman metadata, statvfs and Linux MemAvailable, not Node or a downloaded runtime. Only the selected TEST storage signer is required for the fixed health mailbox; no publisher or PROD signer is used. Native keys are never bundled or transferred through Actions artifacts.
+### Native TEST health store custody
+
+The dedicated TEST host has two distinct verified rootless graph roots. The system
+Podman store contains the existing two storage identity identifiers; the pinned
+isolated reader engine retains its own graph and saved-session volume. Use the
+system engine explicitly for the two identifier reads, verify both independent
+graph roots for every health receipt, sum the aggregate pod counts, and report
+the minimum free-space readback (not a sum). Missing, duplicate or foreign graph
+metadata is an unconfirmed observation, not zero. No names, volumes or saved
+session files are read into the receipt. The exact tested source-only package
+and user-local service run from the dedicated owner's home; no developer Mac
+or Node runtime is needed.
+
+First actual scoped storage exchange and private independent health receipt:
+[51774263110](https://github.com/niobium-nz/intelliman/actions/runs/51774263110).
+Both native graphs separately reported stopped before this source correction;
+the original single-graph receipt covered the system store only. The periodic
+controller must use the dual-graph package and its next actual verified receipt
+before claiming complete automated native health.

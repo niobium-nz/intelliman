@@ -60,6 +60,27 @@ class NativeInventoryTests(unittest.TestCase):
         self.assertNotIn("other-private-pod",repr(result))
         self.assertTrue(self.collect([])["allOwnedPodsStopped"])
 
+    def test_both_rootless_graphs_must_be_seen_and_capacity_uses_minimum(self):
+        def graph(root, rows):
+            def run(args):
+                if args[0]=="pod":return json.dumps(rows)
+                return root if "GraphRoot" in args[-1] else "true linux amd64"
+            return run, root
+        system=graph("/fictional/system", [{"name":"intelliman-edge-test","status":"Stopped"}])
+        isolated=graph("/fictional/reader", [{"name":"intelliman-edge-test-p-"+"a"*64,"status":"Running"},
+                                           {"name":"unrelated-fictional","status":"Stopped"}])
+        args=dict(disk=lambda root:SimpleNamespace(f_bavail=8 if root=="/fictional/system" else 3,f_frsize=4096),
+                  memory=lambda:45678,machine=lambda:("linux","x86_64",1001))
+        result=inspect("TEST",stores=(system,isolated),**args)
+        self.assertEqual(12288,result["graphFreeBytes"])
+        self.assertEqual((2,1,1),(result["observedOwnPods"],result["observedRunningPods"],result["additionalPodCount"]))
+        self.assertFalse(result["allOwnedPodsStopped"])
+        self.assertNotIn("unrelated-fictional",repr(result))
+        for stores in ((system,system),(system,(isolated[0],"/wrong/reader"))):
+            with self.assertRaises(ValueError):inspect("TEST",stores=stores,**args)
+        def unavailable(args):raise subprocess.CalledProcessError(125,["fictional"])
+        with self.assertRaises(subprocess.CalledProcessError):inspect("TEST",stores=(system,(unavailable,"/fictional/reader")),**args)
+
     def test_refuses_foreign_rootless_state_unknown_or_duplicate_rows(self):
         for kwargs in ({"rootless":"false linux amd64"},{"machine":("linux","x86_64",0)}):
             with self.assertRaises(ValueError):self.collect([],**kwargs)

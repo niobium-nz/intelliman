@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 CI = HERE.parents[1] / "ci"
 sys.path.insert(0, str(CI))
 sys.path.insert(0, str(HERE))
-from native_edge_health import inspect as inspect_native
+from native_edge_health import SYSTEM_PODMAN, inspect as inspect_native
 from edge_control import Mailbox, checked_health, read_request, read_receipt, stamp
 from hosted_operator_policy import guid
 from prepared_routing import require, unique
@@ -30,7 +30,7 @@ def private_id(stage, kind):
     # runtime or authentication credential, are inspected in this process.
     require(stage == "TEST" and kind in ("tenant", "client"))
     name = "intelliman-edge-test-storage-" + kind
-    result = subprocess.run(["podman", "--remote=false", "secret", "inspect", "--showsecret", name],
+    result = subprocess.run([SYSTEM_PODMAN, "--remote=false", "secret", "inspect", "--showsecret", name],
                             stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=10)
     require(0 < len(result.stdout) <= 8192)
     rows = json.loads(result.stdout, object_pairs_hook=unique)
