@@ -26,7 +26,8 @@ def originating(run):
             and repos[0]["id"]==repos[1]["id"] and value.get("id")==int(run) and value.get("run_attempt")==1
             and value.get("status")=="completed" and value.get("conclusion") in ("success","failure","cancelled","timed_out")
             and value.get("head_branch")=="main" and value.get("event")=="workflow_dispatch" and value.get("path")==WORKFLOW
-            and value.get("display_title")=="TEST fixture (edge-handoff-storage / run)")
+            and value.get("display_title") in ("TEST fixture (edge-handoff-storage / run)",
+                                               "TEST fixture (edge-handoff-storage / interrupt-after-readback)"))
     source=value["head_sha"]
     require(re.fullmatch(r"[a-f0-9]{40}",source))
     for args in (["git","merge-base","--is-ancestor",source,"HEAD"],
@@ -43,8 +44,8 @@ def main():
             and os.environ["GITHUB_EVENT_NAME"]=="workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"]=="1"
             and os.environ["SCENARIO"]=="edge-handoff-storage")
     operation=os.environ["OPERATION"]
-    require(operation in ("run","inspect","reconcile"))
-    if operation=="run":
+    require(operation in ("run","interrupt-after-readback","inspect","reconcile"))
+    if operation in ("run","interrupt-after-readback"):
         require(os.environ["FIXTURE_RUN"]=="")
         run,source=os.environ["GITHUB_RUN_ID"],os.environ["GITHUB_SHA"]
     else:
@@ -54,12 +55,12 @@ def main():
     token=azure.az("account","get-access-token","--resource","https://storage.azure.com/",
                    "--subscription",os.environ["EXPECTED_SUBSCRIPTION"],"--query","accessToken")
     store=FixtureStore(token)
-    if operation=="run":
+    if operation in ("run","interrupt-after-readback"):
         def cancel(_signal,_frame):
             raise InterruptedError("Fixture interrupted.")
         signal.signal(signal.SIGTERM,cancel)
         signal.signal(signal.SIGINT,cancel)
-        result=run_fixture(store,run,source)
+        result=run_fixture(store,run,source,interrupt_after_readback=operation=="interrupt-after-readback")
     else:
         result=reconcile_fixture(store,run,source,apply=operation=="reconcile")
     public=json.dumps(result,sort_keys=True)

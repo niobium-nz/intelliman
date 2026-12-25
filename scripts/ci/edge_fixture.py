@@ -66,35 +66,53 @@ def validate(body, run, source):
     return {"run": run, "source": source, "synthetic": True, "profiles": len(profiles), "digest": obj["digest"]}
 
 
-def run_fixture(store, run, source):
+class PlannedInterruption(Exception):
+    """The fixed TEST fixture interrupts after verified creation, not a real instrumented runtime."""
+
+
+def run_fixture(store, run, source, *, interrupt_after_readback=False):
+    require(type(interrupt_after_readback) is bool)
     data = fixture_body(run, source)
     require(store.read_fixture(run) is None)
     complete = False
     result = None
     attempted = False
     try:
-        attempted = True
         try:
-            store.create_fixture(run, data)
-        except (OSError, http.client.HTTPException):
-            # One attempted conditional creation, independent readback only.
-            pass
-        actual = store.read_fixture(run)
-        require(actual is not None and actual[0] == data)
-        result = validate(actual[0], run, source)
-        complete = True
-    finally:
-        if attempted:
+            attempted = True
+            try:
+                store.create_fixture(run, data)
+            except InterruptedError:
+                raise
+            except (OSError, http.client.HTTPException):
+                # One attempted conditional creation, independent readback only.
+                pass
             actual = store.read_fixture(run)
-            if actual is not None:
-                # Unknown/foreign content is never deleted, even on failure.
-                require(actual[0] == data)
-                validate(actual[0], run, source)
-                try:
-                    store.delete_fixture(run, actual[1])
-                except (OSError, http.client.HTTPException):
-                    pass
-                require(store.read_fixture(run) is None)
+            require(actual is not None and actual[0] == data)
+            result = validate(actual[0], run, source)
+            if interrupt_after_readback:
+                # Exercise the same finally/conditional cleanup boundary with
+                # a deterministic synthetic abort after actual custody.
+                raise PlannedInterruption()
+            complete = True
+        finally:
+            if attempted:
+                actual = store.read_fixture(run)
+                if actual is not None:
+                    # Unknown/foreign content is never deleted, even on failure.
+                    require(actual[0] == data)
+                    validate(actual[0], run, source)
+                    try:
+                        store.delete_fixture(run, actual[1])
+                    except InterruptedError:
+                        raise
+                    except (OSError, http.client.HTTPException):
+                        pass
+                    require(store.read_fixture(run) is None)
+    except PlannedInterruption:
+        require(interrupt_after_readback and result is not None and store.read_fixture(run) is None)
+        return {**result, "plannedInterruptionAfterReadback": True, "createdReopenedAndDeleted": True,
+                "finalAbsent": True, "providerCall": False, "runtimeStarted": False}
     require(complete and result is not None)
     return {**result, "createdReopenedAndDeleted": True, "finalAbsent": True,
             "providerCall": False, "runtimeStarted": False}
@@ -109,6 +127,8 @@ def reconcile_fixture(store, run, source, *, apply):
         if apply:
             try:
                 store.delete_fixture(run, existing[1])
+            except InterruptedError:
+                raise
             except (OSError, http.client.HTTPException):
                 pass
             require(store.read_fixture(run) is None)

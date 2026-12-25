@@ -11,13 +11,13 @@ on:
         default: edge-handoff-storage
         required: true
       operation:
-        description: Run once or inspect/reconcile only a verified terminal originating run
+        description: Run once, prove cleanup after a planned synthetic interruption, or inspect/reconcile a verified terminal run
         type: choice
-        options: [run, inspect, reconcile]
+        options: [run, interrupt-after-readback, inspect, reconcile]
         default: run
         required: true
       fixture_run:
-        description: Leave blank for run; otherwise exact original terminal run ID
+        description: Leave blank for either new fixture mode; otherwise exact original terminal run ID
         type: string
         default: ''
         required: false

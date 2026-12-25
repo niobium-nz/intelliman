@@ -55,6 +55,37 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
             self.assertIsNone(store.data)
 
+    def test_planned_interruption_uses_actual_cleanup_and_refuses_uncertain_absence(self):
+        store=Store(lost_delete=True)
+        out=run_fixture(store,RUN,SOURCE,interrupt_after_readback=True)
+        self.assertTrue(out["plannedInterruptionAfterReadback"])
+        self.assertTrue(out["finalAbsent"])
+        self.assertEqual(1,store.puts)
+        self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
+        self.assertIsNone(store.data)
+        class RefusedDelete(Store):
+            def delete_fixture(self,run,etag):
+                self.deletes.append((run,etag)) # deletion did not occur
+        retained=RefusedDelete()
+        with self.assertRaises(ValueError):
+            run_fixture(retained,RUN,SOURCE,interrupt_after_readback=True)
+        self.assertEqual(1,len(retained.deletes))
+        self.assertEqual(fixture_body(RUN,SOURCE),retained.data[0])
+
+    def test_real_interruption_after_conditional_create_is_not_reported_success(self):
+        class Interrupted(Store):
+            def create_fixture(self,run,data):
+                super().create_fixture(run,data)
+                raise InterruptedError("actual cancellation")
+        store=Interrupted()
+        # InterruptedError inherits OSError; the current response-lost handler
+        # must preserve cancellation rather than claim a successful normal run.
+        with self.assertRaises(InterruptedError):
+            run_fixture(store,RUN,SOURCE)
+        self.assertEqual(1,store.puts)
+        self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
+        self.assertIsNone(store.data)
+
     def test_reconcile_exact_retained_fixture_and_refuse_foreign(self):
         store=Store()
         store.data=(fixture_body(RUN,SOURCE),'"old"')
