@@ -22,6 +22,12 @@ on:
       - scripts/ci/test_edge_staging.py
       - scripts/ci/test_native_edge.py
       - scripts/ci/test_prepare_reader.py
+      - scripts/ci/package_native_health.py
+      - scripts/ci/test_package_native_health.py
+      - scripts/ci/edge_control.py
+      - scripts/ci/edge_handoff.py
+      - scripts/ci/edge_handoff_store.py
+      - scripts/ci/catalog-release.json
 
 permissions:
   contents: read
@@ -215,3 +221,39 @@ jobs:
           path: ${{ runner.temp }}/test-edge-pasta/
           if-no-files-found: error
           retention-days: 7
+
+
+  native-health-package:
+    name: Package the checked source-only native TEST health controller
+    needs: stage
+    if: >-
+      needs.stage.result == 'success' && github.repository == 'niobium-nz/intelliman' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bundle only the exact public source and verify package custody
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONPATH=scripts/ci:scripts/direct/edge python3 -B -m unittest discover -s scripts/ci -p 'test_edge_control*.py'
+          PYTHONPATH=scripts/ci python3 -B -m unittest discover -s scripts/ci -p 'test_package_native_health.py'
+          node --test scripts/direct/edge/test-native-edge-health.cjs
+          out="$RUNNER_TEMP/native-health-source"
+          mkdir -m 700 "$out"
+          python3 -B -E -s scripts/ci/package_native_health.py "$GITHUB_SHA" "$out/intelliman-native-health-test.tar.gz" > "$out/receipt.json"
+          (cd "$out" && sha256sum intelliman-native-health-test.tar.gz > SHA256SUMS)
+          cat "$out/receipt.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-health-test-source-${{ github.sha }}
+          path: ${{ runner.temp }}/native-health-source
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

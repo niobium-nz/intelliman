@@ -80,3 +80,5 @@ and regular timing coordination remain pending; do not change other services.
 The first native workflow is TEST-only and inspect-only. Separate protected
 PROD orchestration, stage and rollback commands require exact native
 acceptance and must not be silently enabled by the inspection service.
+
+The **Native Edge staging** workflow now packages the narrowly allow-listed source-only TEST controller after both native no-account staging jobs succeed on protected main. The artifact includes exact source, per-file manifest, byte hash, and explicit no-install/no-activation receipt. At the one-time host installation, obtain that exact artifact from its authenticated run, compare the archive and per-file hashes before extracting only the reviewed regular files to the dedicated versioned Edge directory, and never copy the private issuer data or old checkout. No new native engine or binary is contained in this package; the existing owner-local runtime is independently inspected.
