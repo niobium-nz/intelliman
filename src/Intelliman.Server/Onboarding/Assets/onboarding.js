@@ -57,6 +57,7 @@
           'group-resume-submission': 'The start response was not confirmed. The saved link was kept; check its status before retrying.',
           'group-resume-connection': 'WhatsApp did not confirm the saved account connection within the allowed time. Check its status before retrying.',
           'group-resume-identity': 'The original linked account identity could not be confirmed. No new link was requested.',
+          'group-catalog-read': 'The saved account or group catalog could not be read. Nothing was started. Try again later.',
           'group-window-timeout': 'The group check did not finish within four minutes. The saved link was kept. Check its status before retrying.'
         };
         if (Object.hasOwn(groupErrors, detail?.code)) throw new Error(groupErrors[detail.code]);

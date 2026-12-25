@@ -6,7 +6,7 @@ namespace Intelliman.Server.Onboarding;
 internal enum LinkState { Pending, Linked, Cancelled }
 internal enum RuntimeState { Missing, Stopped, Starting, ScanQrCode, Working, Failed }
 internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting, PausePending, GroupsLoading, GroupIdentityUnavailable, GroupInventoryRead, GroupCountRead, GroupInventoryContract,
-    GroupResumeStateRead, GroupResumePreflight, GroupResumeSubmission, GroupResumeConnection, GroupResumeIdentity, GroupWindowTimeout }
+    GroupResumeStateRead, GroupResumePreflight, GroupResumeSubmission, GroupResumeConnection, GroupResumeIdentity, GroupWindowTimeout, GroupCatalogRead }
 
 internal sealed class OnboardingException(OnboardingProblem problem) : Exception("WhatsApp onboarding could not complete.")
 {
@@ -447,8 +447,7 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
                     throw new OnboardingException(OnboardingProblem.PausePending);
             }
         }
-        AccountBinding account = await RequireAccountAsync(alias, token);
-        IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
+        (AccountBinding account, IReadOnlyList<GroupBinding> saved) = await ReadGroupCatalogAsync(alias, background, token);
         IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token, background,
             background ? saved : null);
         Dictionary<string, RuntimeGroup> known = current.ToDictionary(x => x.Address, StringComparer.Ordinal);
@@ -642,6 +641,26 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return groups.GroupBy(g => (g.Label, g.MemberCount, g.CreatedAt))
             .Where(g => g.Count() == 1).Select(g => g.Single())
             .OrderBy(g => g.Label, StringComparer.Ordinal).ThenBy(g => g.Address, StringComparer.Ordinal).ToArray();
+    }
+
+    private async Task<(AccountBinding, IReadOnlyList<GroupBinding>)> ReadGroupCatalogAsync(
+        string alias, bool background, CancellationToken token)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                AccountBinding account = await RequireAccountAsync(alias, token);
+                return (account, await store.GroupsAsync(account.Alias, token));
+            }
+            catch (OnboardingException error) when (background && error.Problem == OnboardingProblem.Unavailable)
+            {
+                // Read-only catalog refresh before any provider lifecycle
+                // operation. If the store is still unavailable, stop here.
+                if (attempt != 0) throw new OnboardingException(OnboardingProblem.GroupCatalogRead);
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+            }
+        }
     }
 
     private async Task<RuntimeAccount> ReadInitialGroupStateAsync(string slot, CancellationToken token)

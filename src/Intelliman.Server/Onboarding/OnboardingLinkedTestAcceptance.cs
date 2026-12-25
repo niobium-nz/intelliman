@@ -222,7 +222,7 @@ internal static class OnboardingLinkedTestAcceptance
                 code is "group-provider-identity" or "group-provider-inventory-read" or "group-provider-count-read"
                     or "group-provider-contract" or "group-resume-state-read" or "group-resume-preflight"
                     or "group-resume-submission" or "group-resume-connection" or "group-resume-identity"
-                    or "group-window-timeout" ? code : null);
+                    or "group-window-timeout" or "group-catalog-read" ? code : null);
         }
         JsonElement actualSaved = Array(reply.Value, "saved", phase+"-group-contract");
         JsonElement available = Array(reply.Value, "available", phase+"-group-contract");

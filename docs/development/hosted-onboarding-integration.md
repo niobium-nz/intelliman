@@ -98,7 +98,9 @@ available. Do not infer the exact cause or repeat an uncertain pause. The
 corrected product owns one selected-account background group inventory
 operation (maximum four minutes), reports a typed pending response, and allows
 the real browser's spinner and acceptance to poll the same operation within
-245 seconds. The background path uses the dedicated longer named-slot state
+245 seconds. The saved account/catalog is re-read once after transient storage
+unavailability before the provider is touched; a second read failure is a
+typed catalog-read failure and cannot submit a session start. The background path uses the dedicated longer named-slot state
 and identity reads and a bounded start acknowledgement. The named start is
 submitted only once; an ambiguous acknowledgement or `Starting` state is
 resolved by read-only observation of the same slot for up to two minutes,
@@ -125,7 +127,7 @@ requires independently verified Stopped before restoring it. The first
 bounded groups-only successor verified real usable membership, but
 the full run returned HTTP 503 during the restored group check without a
 provider category. Both independently returned the TEST app to zero replicas.
-The corrected acceptance preserves typed state-read, preflight, submission,
+The corrected acceptance preserves typed catalog-read, state-read, preflight, submission,
 connection, identity and overall-window failure stages and records initial
 eligible count and one verified named stop only when those were actually
 observed. The full in-container operation is bounded to 14 minutes; the

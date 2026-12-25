@@ -234,6 +234,27 @@ public sealed class WhatsAppOnboardingTests
     }
 
     [TestMethod]
+    public async Task CatalogUnavailabilityIsReadOnlyAndRefusesStartUntilSavedBindingsCanBeVerified()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        RuntimeGroup group=Group("109","Community");
+        runtime.Groups[slot]=[group];
+        GroupChoice choice=(await ui.GroupsAsync("sender",Token)).Available.Single();
+        await ui.AddGroupAsync("sender","community",choice.Choice,Token);
+        await ui.PauseAsync("sender",Token);
+        store.GroupReadFailures=2;
+        await RejectedAsync(OnboardingProblem.GroupCatalogRead,()=>PollGroupResult(ui,"sender"));
+        Assert.AreEqual(0,runtime.ExistingStarts);
+        Assert.AreEqual(RuntimeState.Stopped,runtime.Accounts[slot].State);
+        store.GroupReadFailures=1;
+        GroupInventory restored=await PollGroupResult(ui,"sender");
+        Assert.IsTrue(restored.Saved.Single().Selectable);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(1,runtime.NewStarts);
+    }
+
+    [TestMethod]
     public async Task LostNamedStartResponseIsReconciledWithoutRepeatingStart()
     {
         Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
@@ -475,8 +496,16 @@ public sealed class WhatsAppOnboardingTests
             return Task.CompletedTask;
         }
 
+        internal int GroupReadFailures { get; set; }
         public Task<IReadOnlyList<GroupBinding>> GroupsAsync(string accountAlias, CancellationToken token)
-            => Task.FromResult<IReadOnlyList<GroupBinding>>(groups.Values.Where(g => g.AccountAlias == accountAlias).ToArray());
+        {
+            if (GroupReadFailures > 0)
+            {
+                GroupReadFailures--;
+                throw new OnboardingException(OnboardingProblem.Unavailable);
+            }
+            return Task.FromResult<IReadOnlyList<GroupBinding>>(groups.Values.Where(g => g.AccountAlias == accountAlias).ToArray());
+        }
 
         public Task InsertGroupAsync(GroupBinding group, CancellationToken token)
         {

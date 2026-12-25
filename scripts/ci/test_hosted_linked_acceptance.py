@@ -33,6 +33,8 @@ class LinkedAcceptanceTests(unittest.TestCase):
         self.assertIsNone(linked.receipt(line(RESULT).rstrip()))
         failure={"stage":"restored-group-http","httpStatus":503,"savedAliases":None,"eligibleGroups":None,"selectableSavedAliases":None,"providerCode":None}
         self.assertEqual({"unconfirmed":failure},linked.receipt(linked.FAILURE+json.dumps(failure).encode()+b"\n"))
+        specific={**failure,"providerCode":"group-catalog-read"}
+        self.assertEqual({"unconfirmed":specific},linked.receipt(linked.FAILURE+json.dumps(specific).encode()+b"\n"))
         specific={**failure,"providerCode":"group-provider-contract"}
         self.assertEqual({"unconfirmed":specific},linked.receipt(linked.FAILURE+json.dumps(specific).encode()+b"\n"))
         partial={**failure,"providerCode":"group-resume-submission","initialEligibleGroups":3,

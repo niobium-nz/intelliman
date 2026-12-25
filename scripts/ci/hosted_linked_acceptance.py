@@ -76,7 +76,7 @@ def receipt(data):
             and (value["httpStatus"] is None or type(value["httpStatus"]) is int and 100<=value["httpStatus"]<=599)
             and value["providerCode"] in (None,"group-provider-identity","group-provider-inventory-read","group-provider-count-read","group-provider-contract",
                 "group-resume-state-read","group-resume-preflight","group-resume-submission","group-resume-connection",
-                "group-resume-identity","group-window-timeout")
+                "group-resume-identity","group-window-timeout","group-catalog-read")
             and all(value[k] is None or type(value[k]) is int and 0<=value[k]<=2000 for k in ("savedAliases","eligibleGroups","selectableSavedAliases")),
             "linked-acceptance-receipt")
         return {"unconfirmed":value}

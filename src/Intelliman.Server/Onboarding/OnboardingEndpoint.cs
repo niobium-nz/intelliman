@@ -336,7 +336,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             or OnboardingProblem.GroupCountRead or OnboardingProblem.GroupInventoryContract
             or OnboardingProblem.GroupResumeStateRead or OnboardingProblem.GroupResumePreflight
             or OnboardingProblem.GroupResumeSubmission or OnboardingProblem.GroupResumeConnection
-            or OnboardingProblem.GroupResumeIdentity or OnboardingProblem.GroupWindowTimeout
+            or OnboardingProblem.GroupResumeIdentity or OnboardingProblem.GroupWindowTimeout or OnboardingProblem.GroupCatalogRead
             ? Results.Json(new { code = error.Problem switch
             {
                 OnboardingProblem.GroupIdentityUnavailable => "group-provider-identity",
@@ -348,6 +348,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                 OnboardingProblem.GroupResumeSubmission => "group-resume-submission",
                 OnboardingProblem.GroupResumeConnection => "group-resume-connection",
                 OnboardingProblem.GroupResumeIdentity => "group-resume-identity",
+                OnboardingProblem.GroupCatalogRead => "group-catalog-read",
                 _ => "group-window-timeout"
             } }, statusCode: 503)
         : error.Problem == OnboardingProblem.PausePending
