@@ -220,7 +220,7 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
         Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
         Assert.AreEqual(1, runtime.PauseRequests);
-        await RejectedAsync(OnboardingProblem.Conflict, () => ui.GroupsAsync("sender", Token));
+        await RejectedAsync(OnboardingProblem.PausePending, () => ui.GroupsAsync("sender", Token));
         Assert.AreEqual(RuntimeState.Working, runtime.Accounts[other].State);
 
         runtime.Accounts[slot] = runtime.Accounts[slot] with { State = RuntimeState.Stopped };
@@ -228,6 +228,75 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual("Stopped", (await ui.PauseAsync("sender", Token)).Status);
         Assert.AreEqual(1, runtime.PauseRequests);
         Assert.AreEqual(2, (await ui.ListAsync(Token)).Length);
+    }
+
+    [TestMethod]
+    public async Task SlowReadbackOutlivesUiRequestsWithoutDuplicatePauseOrFalseLinkedState()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        PauseClock clock = new();
+        WhatsAppOnboarding ui = new(store, runtime, clock);
+        string slot = await LinkAsync(ui, runtime, "sender");
+        string other = await LinkAsync(ui, runtime, "other");
+        runtime.RefusePause = true;
+        runtime.PauseStatusRead = new();
+        Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual("Pausing", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual("Pausing", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseReads);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        Assert.AreEqual("PauseUnconfirmed", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual("PauseUnconfirmed", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        Assert.AreEqual(1, runtime.PauseReads);
+        await RejectedAsync(OnboardingProblem.PausePending, () => ui.GroupsAsync("sender", Token));
+        Assert.AreEqual("Linked", (await ui.CheckAsync("other", Token)).Status);
+        runtime.Accounts[slot] = runtime.Accounts[slot] with { State = RuntimeState.Stopped };
+        runtime.PauseStatusRead.SetResult(runtime.Accounts[slot]);
+        for (int i = 0; i < 10 && (await ui.CheckAsync("sender", Token)).Status != "Stopped"; i++)
+            await Task.Yield();
+        Assert.AreEqual("Stopped", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        Assert.AreEqual(RuntimeState.Working, runtime.Accounts[other].State);
+        Assert.AreEqual(2, (await ui.ListAsync(Token)).Length);
+    }
+
+    [TestMethod]
+    public async Task NamedPauseSubmissionSurvivesBrowserCancellationAndDoesNotBlockOtherAccounts()
+    {
+        Store store = new();
+        Runtime runtime = new();
+        WhatsAppOnboarding ui = new(store, runtime);
+        string slot = await LinkAsync(ui, runtime, "sender");
+        string other = await LinkAsync(ui, runtime, "other");
+        runtime.PauseSubmissionGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource browser = new();
+        Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", browser.Token)).Status);
+        browser.Cancel();
+        Assert.IsFalse(runtime.PauseSubmissionToken.IsCancellationRequested);
+        Assert.AreEqual("Pausing", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual("Pausing", (await ui.PauseAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        Assert.AreEqual(0, runtime.PauseReads);
+        Assert.AreEqual("Linked", (await ui.CheckAsync("other", Token)).Status);
+        await RejectedAsync(OnboardingProblem.PausePending, () => ui.GroupsAsync("sender", Token));
+        runtime.PauseSubmissionGate.SetResult();
+        for (int i = 0; i < 100 && (await ui.CheckAsync("sender", Token)).Status != "Stopped"; i++)
+            await Task.Delay(10);
+        Assert.AreEqual("Stopped", (await ui.CheckAsync("sender", Token)).Status);
+        Assert.AreEqual(1, runtime.PauseRequests);
+        Assert.AreEqual(RuntimeState.Working, runtime.Accounts[other].State);
+        Assert.AreEqual(LinkState.Linked, (await store.AccountAsync("sender", Token))!.State);
+        Assert.AreEqual(RuntimeState.Stopped, runtime.Accounts[slot].State);
+    }
+
+    private sealed class PauseClock : TimeProvider
+    {
+        private long tick;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => tick;
+        internal void Advance(TimeSpan elapsed) => tick += elapsed.Ticks;
     }
 
     private static RuntimeGroup Group(string address, string name) => new(address, name, 3, 1);
@@ -303,7 +372,12 @@ public sealed class WhatsAppOnboardingTests
         internal bool RefuseStart { get; set; }
         internal bool RefusePause { get; set; }
         internal int PauseRequests { get; private set; }
+        internal int PauseReads { get; private set; }
+        internal TaskCompletionSource<RuntimeAccount>? PauseStatusRead { get; set; }
+        internal TaskCompletionSource? PauseSubmissionGate { get; set; }
+        internal CancellationToken PauseSubmissionToken { get; private set; }
         internal int ExistingStartingReads { get; set; }
+        internal byte[] QrBytes { get; set; } = [1, 2, 3];
 
         public Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token)
         {
@@ -315,6 +389,12 @@ public sealed class WhatsAppOnboardingTests
             }
 
             return Task.FromResult(current);
+        }
+
+        public Task<RuntimeAccount> ReadPauseStatusAsync(string slot, CancellationToken token)
+        {
+            PauseReads++;
+            return PauseStatusRead?.Task ?? ReadAsync(slot, token);
         }
 
         public Task StartNewAsync(string slot, CancellationToken token)
@@ -344,7 +424,7 @@ public sealed class WhatsAppOnboardingTests
             return Task.CompletedTask;
         }
 
-        public Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token)
+        public async Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token)
         {
             if (Accounts[slot].Identity != expectedIdentity)
             {
@@ -352,6 +432,8 @@ public sealed class WhatsAppOnboardingTests
             }
 
             PauseRequests++;
+            PauseSubmissionToken = token;
+            if (PauseSubmissionGate is not null) await PauseSubmissionGate.Task.WaitAsync(token);
             if (RefusePause)
             {
                 throw new OnboardingException(OnboardingProblem.Unavailable);
@@ -359,10 +441,9 @@ public sealed class WhatsAppOnboardingTests
 
             Stopped.Add(slot);
             Accounts[slot] = Accounts[slot] with { State = RuntimeState.Stopped };
-            return Task.CompletedTask;
         }
 
-        public Task<byte[]> QrAsync(string slot, CancellationToken token) => Task.FromResult<byte[]>([1, 2, 3]);
+        public Task<byte[]> QrAsync(string slot, CancellationToken token) => Task.FromResult(QrBytes);
         public Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token)
             => Task.FromResult<IReadOnlyList<RuntimeGroup>>(Groups.GetValueOrDefault(slot) ?? []);
     }

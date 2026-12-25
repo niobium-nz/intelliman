@@ -35,7 +35,7 @@ public sealed class WahaOnboardingRuntimeTests
         using var runtime = Runtime(handler);
         Func<Task>[] operations =
         [
-            () => runtime.ReadAsync(name, Token), () => runtime.StartNewAsync(name, Token),
+            () => runtime.ReadAsync(name, Token), () => runtime.ReadPauseStatusAsync(name, Token), () => runtime.StartNewAsync(name, Token),
             () => runtime.StartExistingAsync(name, Token), () => runtime.StopAsync(name, Token),
             () => runtime.QrAsync(name, Token), () => runtime.EligibleGroupsAsync(name, Token)
         ];
@@ -100,6 +100,40 @@ public sealed class WahaOnboardingRuntimeTests
         Assert.AreEqual(OnboardingProblem.Conflict,
             (await Assert.ThrowsAsync<OnboardingException>(() => runtime.StopAsync(Slot, Token))).Problem);
         handler.Complete();
+    }
+
+    [TestMethod]
+    public async Task PauseReadbackOnlyChecksPinnedProviderAndExactNamedSlot()
+    {
+        using var handler = new Fixture([
+            Version(), Session("STOPPED"),
+            Version(), Session("WORKING"), Me("123@s.whatsapp.net", "432@lid"),
+            Version(), new("GET", $"api/sessions/{Slot}", HttpStatusCode.ServiceUnavailable)
+        ]);
+        using var runtime = Runtime(handler);
+        Assert.AreEqual(new RuntimeAccount(RuntimeState.Stopped, null), await runtime.ReadPauseStatusAsync(Slot, Token));
+        Assert.AreEqual(new RuntimeAccount(RuntimeState.Working, "123@c.us"), await runtime.ReadPauseStatusAsync(Slot, Token));
+        Assert.AreEqual(OnboardingProblem.Unavailable,
+            (await Assert.ThrowsAsync<OnboardingException>(() => runtime.ReadPauseStatusAsync(Slot, Token))).Problem);
+        handler.Complete();
+    }
+
+    [TestMethod]
+    public async Task NamedPauseProviderTimeoutOrConflictUsesOneStopAndIndependentReadback()
+    {
+        foreach (HttpStatusCode error in new[] { HttpStatusCode.InternalServerError, HttpStatusCode.Conflict })
+        {
+            using var handler = new Fixture([
+                Version(), Session("WORKING"), Me("123@s.whatsapp.net", "432@lid"),
+                new("POST", $"api/sessions/{Slot}/stop", error),
+                Version(), Session("STOPPED")
+            ]);
+            using var runtime = Runtime(handler);
+            var refused = await Assert.ThrowsAsync<OnboardingException>(() => runtime.PauseLinkedAsync(Slot, "123@c.us", Token));
+            Assert.AreEqual(error == HttpStatusCode.Conflict ? OnboardingProblem.Conflict : OnboardingProblem.Unavailable, refused.Problem);
+            Assert.AreEqual(RuntimeState.Stopped, (await runtime.ReadPauseStatusAsync(Slot, Token)).State);
+            handler.Complete();
+        }
     }
 
     [TestMethod]

@@ -131,7 +131,10 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         app.MapGet(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () => Results.Json(new
             {
-                environment, role, Accounts = await Ui(http).ListAsync(token), LegacyAccounts = legacy, RoutingDrafts = routingDrafts
+                environment, role, Accounts = await Ui(http).ListAsync(token), LegacyAccounts = legacy,
+                // The real Server has no live legacy bridge. Only the explicitly
+                // opted-in local TEST proxy can advertise that independent capability.
+                LegacyGroupChecks = false, RoutingDrafts = routingDrafts
             }), token));
         app.MapPost(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () =>
@@ -327,6 +330,8 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
 
     internal static IResult Problem(OnboardingException error) => error.Problem == OnboardingProblem.Connecting
         ? Results.Json(new { code = "account-starting" }, statusCode: 503)
+        : error.Problem == OnboardingProblem.PausePending
+            ? Results.Json(new { code = "pause-not-confirmed" }, statusCode: 409)
         : Results.StatusCode(error.Problem switch
     {
         OnboardingProblem.Invalid => 400,

@@ -154,6 +154,7 @@ public sealed class OnboardingEndpointTests
         using HttpClient client = app.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using JsonDocument result = JsonDocument.Parse(await client.GetStringAsync(Accounts));
+        Assert.IsFalse(result.RootElement.GetProperty("legacyGroupChecks").GetBoolean());
         JsonElement prior = result.RootElement.GetProperty("legacyAccounts")[0];
         Assert.AreEqual("old-sender", prior.GetProperty("alias").GetString());
         Assert.AreEqual("LegacyNews", prior.GetProperty("drafts")[0].GetProperty("groupAlias").GetString());
@@ -161,6 +162,8 @@ public sealed class OnboardingEndpointTests
             (await PostAsync(client, Accounts, """{"alias":"Old-Sender"}""")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound,
             (await client.GetAsync(Accounts + "/old-sender/qr")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await client.GetAsync(Page + "/api/legacy/old-sender/groups")).StatusCode);
         Assert.AreEqual(0, runtime.NewStarts);
     }
 

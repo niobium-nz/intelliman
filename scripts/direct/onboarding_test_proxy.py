@@ -205,7 +205,18 @@ class Handler(BaseHTTPRequestHandler):
                 frame["authorization"] = None
                 self.reply(*target.request(frame))
                 return
-            self.reply(*self.server.console.request(frame))
+            status, media_type, payload = self.server.console.request(frame)
+            # The actual product Server advertises no legacy live route. Only
+            # this expressly enabled TEST bridge owns that separate capability.
+            if (method == "GET" and self.path == BASE + "/api/accounts" and status == 200
+                    and getattr(self.server, "legacy", None) is not None):
+                scope = json.loads(payload)
+                if (isinstance(scope, dict) and scope.get("environment") == "TEST"
+                        and scope.get("role") == "Sender" and isinstance(scope.get("legacyAccounts"), list)
+                        and scope.get("legacyGroupChecks") is False):
+                    scope["legacyGroupChecks"] = True
+                    payload = json.dumps(scope, separators=(",", ":")).encode("utf-8")
+            self.reply(status, media_type, payload)
         except (OSError, TimeoutError, ValueError, KeyError, TypeError):
             self.reply(503)
 

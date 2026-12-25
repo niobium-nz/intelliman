@@ -115,6 +115,23 @@ class PrivateProxyTests(unittest.TestCase):
         self.assertEqual(self.request("GET", url.replace("/groups", "/qr"), token)[0], 404)
         self.assertEqual(len(owner.calls), 2)
 
+    def test_accounts_enable_live_legacy_controls_only_with_exact_opted_in_bridge(self):
+        url = local.BASE + "/api/accounts"
+        catalog = {"environment": "TEST", "role": "Sender", "legacyAccounts": [{"alias": "old"}],
+                   "legacyGroupChecks": False}
+        self.fake.request = lambda _: (200, "application/json", local.json.dumps(catalog).encode())
+        def read():
+            self.client.request("GET", url)
+            result = self.client.getresponse()
+            self.assertEqual(result.status, 200)
+            return local.json.loads(result.read())
+        self.assertIs(read()["legacyGroupChecks"], False)
+        self.server.legacy = FakeConsole()
+        self.assertIs(read()["legacyGroupChecks"], True)
+        catalog["environment"] = "PROD"
+        self.assertIs(read()["legacyGroupChecks"], False)
+        self.assertFalse(self.server.legacy.calls)
+
     def test_rejects_other_origin_path_or_host_without_reaching_azure(self):
         self.assertEqual(self.request("GET", local.BASE, {"Host": "outside.invalid"})[0], 404)
         self.assertEqual(self.request("GET", local.BASE + "?other=prod")[0], 404)

@@ -6,7 +6,8 @@
   const labels = {
     Pending: 'Waiting to link', Linked: 'Linked', ScanQrCode: 'Ready to scan',
     Starting: 'Starting', Stopped: 'Stopped', Failed: 'Link failed',
-    Missing: 'Not started', AccountChanged: 'Different account'
+    Missing: 'Not started', AccountChanged: 'Different account',
+    Pausing: 'Waiting for pause confirmation', PauseUnconfirmed: 'Pause not confirmed'
   };
   let key = '', selected = null, legacySelected = null, accounts = [], busy = false, polling = null, qrUrl = null, senderScope = false, scopeEnvironment = null;
   const panel = () => by('workspace');
@@ -35,6 +36,11 @@
     if (!response.ok) {
       if (response.status === 503 && pathname.startsWith('/legacy/')) {
         throw new Error('The original TEST operator is unavailable for a current group check. Last verified aliases are still listed. Nothing was started.');
+      }
+      if (response.status === 409) {
+        const detail = await response.json().catch(() => null);
+        if (detail?.code === 'pause-not-confirmed')
+          throw new Error('This account has a pause awaiting confirmation. Use Check link status before checking groups.');
       }
       if (response.status === 503) {
         const detail = await response.json().catch(() => null);
@@ -200,7 +206,7 @@
     accountsView();
   }
 
-  function legacyView(items) {
+  function legacyView(items, canCheck = false) {
     const list = by('legacy-accounts');
     list.replaceChildren();
     by('legacy-panel').hidden = items.length === 0;
@@ -220,14 +226,35 @@
       const check = document.createElement('button');
       check.type = 'button';
       check.className = 'quiet';
-      check.textContent = 'Check groups';
-      check.setAttribute('aria-label', 'Check groups for ' + snapshot.alias);
-      check.addEventListener('click', () => void runAction(check, 'Checking receiving groups…', async () => {
+      check.textContent = canCheck ? 'Check groups' : 'View saved aliases';
+      check.setAttribute('aria-label', check.textContent + ' for ' + snapshot.alias);
+      check.addEventListener('click', () => void runAction(check, canCheck ? 'Checking receiving groups…' : 'Loading saved aliases…', async () => {
         setSelected(null);
         legacySelected = snapshot.alias;
         by('selected-title').textContent = snapshot.alias + ' · Receiving groups';
         by('select-empty').hidden = true;
         by('legacy-groups').hidden = false;
+        if (!canCheck) {
+          // Hosted Server does not own the original runtime or expose its live
+          // legacy route. Show the existing snapshot honestly, without an API
+          // call, route reference, edit, extra link or provider start.
+          by('legacy-group-help').textContent = 'The original runtime owns this account. Live group checks are not available in this console.';
+          by('legacy-group-status').textContent = 'Saved aliases · Last verified ' + formatter.format(new Date(snapshot.lastVerifiedAtUtc));
+          const list = by('legacy-saved');
+          list.replaceChildren();
+          for (const draft of snapshot.drafts) {
+            const item = document.createElement('li');
+            item.textContent = snapshot.alias + ' / ' + draft.groupAlias + ' · Current access not checked';
+            list.append(item);
+          }
+          if (!snapshot.drafts.length) {
+            const item = document.createElement('li');
+            item.textContent = 'No saved receiving aliases in the last verified snapshot.';
+            list.append(item);
+          }
+          return;
+        }
+        by('legacy-group-help').textContent = 'These aliases belong to the original runtime. Checking or saving an alias does not start delivery.';
         by('legacy-group-status').textContent = 'Checking the original runtime…';
         try {
           await renderLegacyGroups();
@@ -294,7 +321,7 @@
   async function reload(options = {}) {
     const snapshot = await request('/accounts');
     accounts = snapshot.accounts;
-    legacyView(snapshot.legacyAccounts ?? []);
+    legacyView(snapshot.legacyAccounts ?? [], !hosted && snapshot.legacyGroupChecks === true);
     by('account-empty').textContent = snapshot.legacyAccounts?.length
       ? 'There are no links managed by this console yet.' : 'No accounts are linked yet.';
     by('scope').textContent = snapshot.environment + ' · ' + snapshot.role;
@@ -484,14 +511,23 @@
     const result = await request(path(selected, '/status'), {body: {}});
     by('selected-status').textContent = labels[result.status] || result.status;
     if (result.status !== 'Linked') await loadSaved();
+    if (result.status === 'Pausing' || result.status === 'PauseUnconfirmed')
+      alert('The pause is not confirmed yet. Your saved link is kept. Check link status again; no second stop is needed.');
   }));
   by('pause-link').addEventListener('click', () => void runAction(by('pause-link'), 'Pausing account…', async () => {
-    let result = await request(path(selected, '/pause'), {body: {}});
+    let result;
+    try {
+      result = await request(path(selected, '/pause'), {body: {}});
+    } catch (error) {
+      if (error.httpStatus !== 503 && error.name !== 'TimeoutError' && !(error instanceof TypeError)) throw error;
+      // A lost response is not a rejected stop. Read only; never submit again.
+      result = {status: 'Pausing'};
+    }
     by('add-group').hidden = true;
     if (result.status === 'Pausing') {
-      by('selected-status').textContent = 'Pause not yet verified';
-      alert('Waiting for WhatsApp to confirm the pause. Your saved link is retained.');
-      const deadline = Date.now() + 120000;
+      by('selected-status').textContent = labels.Pausing;
+      alert('Waiting for WhatsApp to confirm the pause. This can take several minutes. Your saved link is retained.');
+      const deadline = Date.now() + 240000;
       while (!document.hidden && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 900));
         try {
@@ -501,14 +537,17 @@
           throw error;
         }
         if (result.status === 'Stopped') break;
-        if (!['Linked', 'Starting'].includes(result.status)) {
-          throw new Error('WhatsApp did not confirm a pause. Check the saved link before retrying.');
+        if (result.status === 'PauseUnconfirmed') break;
+        if (!['Pausing', 'Linked', 'Starting'].includes(result.status)) {
+          by('selected-status').textContent = labels[result.status] || result.status;
+          throw new Error('WhatsApp did not confirm a pause. Use Check link status to verify; no second stop was submitted.');
         }
       }
     }
 
     if (result.status !== 'Stopped') {
-      throw new Error('The pause was not confirmed. The saved link was kept. Check its status before retrying.');
+      by('selected-status').textContent = labels.PauseUnconfirmed;
+      throw new Error('The pause was not confirmed. The saved link was kept. Use Check link status to verify the result; no second stop was submitted.');
     }
     by('selected-status').textContent = labels.Stopped;
     await loadSaved();

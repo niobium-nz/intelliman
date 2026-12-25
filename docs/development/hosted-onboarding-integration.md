@@ -1,0 +1,65 @@
+# Hosted onboarding integration acceptance
+
+A visual spinner is not evidence that the underlying action works. Actual
+hosted TEST reported the two distinct defects: the old **Check groups** button
+under a historical linked account called the local emergency bridge route that
+the hosted product does not map, and **Pause this account** did not confirm a
+selected linked session stopped. The TEST host returned to verified zero. A
+legacy snapshot is not a live account in the new owning catalog.
+
+## Integrated verification
+
+The normal source tests exercise real mapped ASP.NET endpoints with a fictional
+catalog and provider, including the actual hosted principal/origin contract,
+logical-only group results, immutable routing draft/revision handling and
+corrupt/changed or unavailable evidence. The browser now uses the actual
+mapped product in a separate explicit hosted CI step on **both signed dependency
+profiles**. This differs from the earlier loopback fictional browser API:
+the real assets, route map, authorization, coordinator and routing services are
+exercised as one unit. Only the private test platform, persistence and WAHA
+edges are synthetic. The run fails unless the real Chrome integration marker is
+present; no operator is asked to click through these tests.
+
+The scope includes historical snapshot view (no unavailable legacy endpoint),
+managed-account list/select/status, current group discovery and alias save,
+logical route reference, one named pause with slow/uncertain provider response
+and status-only reconciliation, same saved account restore, simulated new
+account and same-slot QR/refresh/cancellation, Facebook Page and WhatsApp
+sources, direct and Queue next hops, preview/save/open/prepare draft, and
+sign-out through a synthetic platform. No real provider, account, recipient,
+route activation, credential read or QR is used. The separate exact WAHA
+HTTP adapter tests exercise the one named stop, provider failure and independent
+readback; the pinned network-disabled provider test proves unlinked session
+lifecycle only, not linked credentials.
+
+The earlier displayed legacy button assumed an opt-in local TEST proxy; the
+actual Server advertises its live legacy group capability as false. A hosted
+legacy entry offers only its last verified logical aliases and time, with
+current access unverified; an authorized original runtime is required for live
+legacy verification. The emergency local proxy explicitly advertises the
+capability only when its original TEST sender bridge is configured.
+
+The live linked named pause issue is distinct from app-level stop.
+Previously measured WAHA NOWEB credential saves took 47–58s, longer than
+the provider's own 30s manager limit ([#173](https://github.com/niobium-nz/intelliman/issues/173)).
+A named pause must keep its process-owned single operation, even if a browser
+request times out, and reconcile with bounded longer read-only state checks.
+No second stop on an uncertain result, no logout, no stopping another account,
+no false Stopped state. A pending account-specific pause fences group access
+until the actual stopped readback. The application keeps the saved binding and
+aliases; explicit group checks may resume that same independently verified link.
+
+## Actual TEST release acceptance
+
+Source/fixture success is necessary, not sufficient. Before claiming the
+current installed candidate is ready for PROD, automate one closed-window TEST
+trial against the exact checked binary and the existing authorized saved TEST
+sender account: verify hosted route/capability and read-only historical view;
+select only the saved account, validate eligible group metadata without saving
+or forwarding, submit one named pause, independently observe actual Stopped
+before any app power stop, resume the exact retained link without QR, and
+read its groups again. Record source, exact image, status/timing and aggregate
+counts only. Restore the operator host to Stopped with zero replicas, no lease,
+and no provider retry if the result is uncertain. No owner manual test or
+manual scan is needed for this existing account. The previous synthetic and
+historical provider evidence must not be mislabelled as this exact trial.

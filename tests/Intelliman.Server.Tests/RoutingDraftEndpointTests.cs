@@ -143,7 +143,7 @@ public sealed class RoutingDraftEndpointTests
         return await browser.SendAsync(request, Token);
     }
 
-    private sealed class DraftStore : IRoutingDraftStore, IRoutingRevisionStore
+    internal sealed class DraftStore : IRoutingDraftStore, IRoutingRevisionStore
     {
         private readonly Dictionary<string, RoutingDraftRecord> rows = new();
         internal int Inserts { get; private set; }
@@ -169,7 +169,7 @@ public sealed class RoutingDraftEndpointTests
         }
     }
 
-    private sealed class CatalogStore(string alias, string group) : IOnboardingStore
+    internal sealed class CatalogStore(string alias, string group) : IOnboardingStore
     {
         private AccountBinding Account => new(alias, alias == "north" ? "im-00000000000000000000000000000001" : "im-00000000000000000000000000000002", LinkState.Linked, "fixture-private@c.us");
         public Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token)

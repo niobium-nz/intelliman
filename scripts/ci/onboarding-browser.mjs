@@ -132,6 +132,9 @@ test('private onboarding UI links a second account, keeps the first, saves an al
         return reply(res, 404, {});
       }
       if (resource === 'legacy') {
+        // Product's hosted OnboardingEndpoint never maps this emergency
+        // proxy-only route. A visible hosted action must not call it.
+        if (hostedBrowser) return reply(res, 404, {});
         assert.equal(name, 'historical');
         assert.equal(action, 'groups');
         assert.equal(segments.length, 3);
@@ -152,6 +155,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       if (!name) {
         if (req.method === 'GET') return reply(res, 200, {
           environment: 'TEST', role: 'Sender', accounts: [...linked.values()], routingDrafts: true,
+          legacyGroupChecks: !hostedBrowser,
           legacyAccounts: [{alias: 'historical', lastVerifiedAtUtc: '2026-12-22T00:00:00Z',
             drafts: [{accountAlias: 'historical', groupAlias: 'Original-News'}]}]
         });
@@ -403,6 +407,13 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return document.body.dataset.operatorAccess === 'hosted' && !document.querySelector('#workspace').hidden && document.querySelector('#scope').textContent === 'TEST · Sender'"), 'synthetic hosted sign-in session');
     await idle();
     assert.equal(await run("return document.querySelector('#access').hidden && document.querySelector('#operator-key').value === '' && document.querySelector('#lock').textContent === 'Sign out'"), true);
+    const oldLegacyCalls = calls.filter(c => c.includes('/legacy/')).length;
+    assert.equal(await run("return document.querySelector('#legacy-accounts button').textContent"), 'View saved aliases');
+    await run("document.querySelector('#legacy-accounts button').click()");
+    await until(() => run("return !document.querySelector('#legacy-groups').hidden && document.querySelector('#legacy-saved').textContent.includes('Original-News') && document.querySelector('#legacy-group-status').textContent.includes('Last verified')"), 'hosted historical aliases');
+    await idle();
+    assert.equal(calls.filter(c => c.includes('/legacy/')).length, oldLegacyCalls);
+    assert.equal(await run("return document.querySelector('#notice').hidden && document.querySelector('#legacy-add-group').hidden && document.querySelector('#legacy-reference-box').hidden && document.querySelector('#legacy-saved').textContent.includes('Current access not checked')"), true);
     await run("document.querySelector('#accounts li:last-child button').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('second / news')"), 'hosted saved aliases');
     await idle();
