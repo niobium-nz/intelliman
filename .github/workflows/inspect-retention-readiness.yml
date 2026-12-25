@@ -10,6 +10,12 @@ on:
         options: [test, prod]
         required: true
         default: test
+      review:
+        description: Bounded readiness only or safe durable payload-address metadata with independent readback (no payload contents)
+        type: choice
+        options: [readiness, reference-metadata]
+        required: true
+        default: readiness
 
 permissions: {}
 concurrency:
@@ -24,7 +30,7 @@ jobs:
       (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
     environment: ${{ inputs.target_environment }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 22
     permissions:
       contents: read
       id-token: write
@@ -33,6 +39,7 @@ jobs:
       AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
       AZURE_RESOURCE_PREFIX: intelliman
       STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      RETENTION_MODE: ${{ inputs.review }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
@@ -50,7 +57,9 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
-      - name: Report bounded aggregate readiness only
+      - name: Report bounded aggregate retention metadata only
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

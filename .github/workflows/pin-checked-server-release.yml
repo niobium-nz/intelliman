@@ -16,6 +16,16 @@ on:
         options: [preview, pin]
         default: preview
         required: true
+      origin_run:
+        description: Exact originating publication run (automatically supplied when publication requests a pin)
+        type: string
+        default: ''
+        required: false
+      origin_source:
+        description: Exact originating publication source (automatically supplied together with origin run)
+        type: string
+        default: ''
+        required: false
 permissions: {}
 concurrency:
   group: intelliman-checked-release-pin
@@ -43,6 +53,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
           PIN_OPERATION: preview
+          BOUND_ORIGIN_RUN: ${{ inputs.origin_run }}
+          BOUND_ORIGIN_SOURCE: ${{ inputs.origin_source }}
+          REQUESTED_OPERATION: ${{ inputs.operation }}
         run: python3 -B -E -s scripts/ci/checked_release_pin.py
   pin:
     needs: preview
@@ -66,5 +79,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
           PIN_OPERATION: apply
+          BOUND_ORIGIN_RUN: ${{ inputs.origin_run }}
+          BOUND_ORIGIN_SOURCE: ${{ inputs.origin_source }}
+          REQUESTED_OPERATION: ${{ inputs.operation }}
           EXPECTED_RECORD_DIGEST: ${{ needs.preview.outputs.record_digest }}
         run: python3 -B -E -s scripts/ci/checked_release_pin.py

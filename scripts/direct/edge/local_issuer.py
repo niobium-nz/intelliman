@@ -164,6 +164,8 @@ def consumer(args):
         return args[1], ["-I", "-B", str(HERE / "project_identity.py"), STAGE, *args[1:]]
     if STAGE == "TEST" and args == ["health-mailbox"]:
         return "storage", ["-I", "-B", str(HERE / "edge_control_host.py"), STAGE]
+    if STAGE == "TEST" and args == ["guardian-mailbox"]:
+        return "storage", ["-I", "-B", str(HERE / "native_health_guardian_host.py"), STAGE]
     if STAGE == "TEST" and len(args) == 3 and args[0] == "signin" and args[1] in ROLES and bindings.matches("[a-f0-9]{64}", args[2]):
         return args[1], ["-B", "-E", "-s", str(ci / "check_edge_signin.py"), "TEST", *args[1:]]
     if STAGE == "TEST" and (len(args) == 2 and args[0] == "verify-storage" or len(args) == 3 and args[0] == "inspect-storage"

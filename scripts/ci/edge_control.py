@@ -88,22 +88,37 @@ def checked_health(health, stage):
     return health
 
 
-def make_receipt(request, health, observed):
+def checked_controller(controller, stage):
+    require(stage == "TEST" and isinstance(controller,dict)
+            and set(controller)=={"source","manifestSha256","filesVerified"}
+            and isinstance(controller["source"],str) and SHA.fullmatch(controller["source"])
+            and isinstance(controller["manifestSha256"],str) and re.fullmatch(r"[a-f0-9]{64}",controller["manifestSha256"])
+            and type(controller["filesVerified"]) is int and 1<=controller["filesVerified"]<=100)
+    return controller
+
+
+def make_receipt(request, health, observed, controller=None):
     stage = request["environment"]
     read_request(compact(request), stage, observed)
-    return compact({"schema": 1, "environment": stage, "requestId": request["requestId"], "run": request["run"],
-                    "source": request["source"], "observedUtc": utc_stamp(observed),
-                    "health": checked_health(health, stage)})
+    result={"schema": 1, "environment": stage, "requestId": request["requestId"], "run": request["run"],
+            "source": request["source"], "observedUtc": utc_stamp(observed),
+            "health": checked_health(health, stage)}
+    if controller is not None:
+        result["schema"]=2
+        result["controller"]=checked_controller(controller,stage)
+    return compact(result)
 
 
 def read_receipt(body, request):
     value = object_bytes(body)
     stage = request["environment"]
-    require(set(value) == {"schema", "environment", "requestId", "run", "source", "observedUtc", "health"}
-            and type(value["schema"]) is int and value["schema"] == 1 and all(value[k] == request[k]
-             for k in ("environment", "requestId", "run", "source")))
+    fields={"schema", "environment", "requestId", "run", "source", "observedUtc", "health"}
+    schema=value.get("schema")
+    require(type(schema) is int and schema in (1,2) and set(value)==fields|({"controller"} if schema==2 else set())
+            and all(value[k] == request[k] for k in ("environment", "requestId", "run", "source")))
     read_request(compact(request), stage, stamp(value["observedUtc"]))
     checked_health(value["health"], stage)
+    if schema==2:checked_controller(value["controller"],stage)
     return value
 
 
@@ -177,19 +192,23 @@ class Mailbox:
                 require(stamp(prior["expiresUtc"]) <= now)
         try:
             self.put_blob(REQUEST, body, old_etag)
+        except InterruptedError:
+            raise
         except (OSError, http.client.HTTPException):
             pass
         after = self.get_request()
         require(after is not None and after[0] == body)
         return wanted
 
-    def observe_once(self, request, health, observed):
+    def observe_once(self, request, health, observed, controller=None):
         previous = self.get_receipt(request)
         if previous is not None:
             return read_receipt(previous, request)
-        body = make_receipt(request, health, observed)
+        body = make_receipt(request, health, observed, controller)
         try:
             self.put_blob(self.receipt_path(request), body, None)
+        except InterruptedError:
+            raise
         except (OSError, http.client.HTTPException):
             pass
         after = self.get_receipt(request)

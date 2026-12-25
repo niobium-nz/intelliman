@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="Niobium.Abstractions" Version="5.0.0" />
+    <PackageReference Include="Niobium.Abstractions" Version="5.0.139" />
   </ItemGroup>
 </Project>

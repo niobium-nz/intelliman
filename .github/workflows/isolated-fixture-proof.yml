@@ -1,4 +1,5 @@
 name: Verify isolated Intelliman fixture proof
+run-name: Notice fixture (${{ github.event_name == 'workflow_dispatch' && inputs.native_operation || 'offline' }})
 
 on:
   push:
@@ -6,6 +7,12 @@ on:
     paths:
       - '.github/workflows/isolated-fixture-proof.yml'
       - 'scripts/ci/verify_notice_fixture.sh'
+      - 'scripts/ci/notice_fixture_preview.py'
+      - 'scripts/ci/test_notice_fixture_preview.py'
+      - 'scripts/ci/notice_fixture_lifecycle.py'
+      - 'scripts/ci/test_notice_fixture_lifecycle.py'
+      - 'scripts/ci/azure_notice_fixture_lifecycle.py'
+      - 'scripts/ci/test_azure_notice_fixture_lifecycle.py'
       - 'scripts/direct/notice-hosted-fixture/**'
   workflow_dispatch:
     inputs:
@@ -20,6 +27,22 @@ on:
         type: boolean
         default: false
         required: true
+      native_operation:
+        description: Offline proof, exact no-write preview, one isolated TEST run or terminal-run inspection/reconciliation
+        type: choice
+        options: [offline, preview, run, interrupt-after-readback, inspect, reconcile]
+        default: offline
+        required: true
+      fixture_run:
+        description: Exact original terminal run ID for inspect/reconcile only
+        type: string
+        default: ''
+        required: false
+      preview_native:
+        description: Compatibility flag for offline + read-only native preview only
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -30,7 +53,8 @@ jobs:
     if: >-
       github.repository == 'niobium-nz/intelliman' &&
       (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && inputs.scenario == 'notice-hosted'))
+       (github.event_name == 'workflow_dispatch' && inputs.scenario == 'notice-hosted' &&
+        inputs.native_operation != 'inspect' && inputs.native_operation != 'reconcile'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -50,6 +74,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: fixture-source/global.json
+      - name: Verify native notice lifecycle contracts against fictional ARM and private journal
+        run: |
+          cd scripts/ci
+          python3 -B -m unittest -q test_notice_fixture_preview test_notice_fixture_lifecycle test_azure_notice_fixture_lifecycle
       - name: Validate immutable source, public packages and isolated model
         run: |
           set -euo pipefail
@@ -69,3 +97,211 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+
+  notice-preview:
+    name: Preview exact isolated native TEST notice model
+    needs: notice
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.native_operation == 'preview' || (inputs.native_operation == 'offline' && inputs.preview_native)) &&
+      inputs.fixture_run == '' &&
+      inputs.scenario == 'notice-hosted' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      PREVIEW_NATIVE: 'true'
+      REAL_CLOCK: ${{ inputs.real_clock && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            scripts/direct/notice-hosted-fixture
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice-fixture-proof-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/notice-native-preview
+      - name: Confirm current protected main before TEST sign-in
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Reverify checked same-run fixture model and preview exactly four TEST creates
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/notice_fixture_preview.py "$RUNNER_TEMP/notice-native-preview"
+
+
+  notice-native:
+    name: Run one isolated synthetic notice TEST job and verify cleanup
+    needs: notice
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' && inputs.scenario == 'notice-hosted' &&
+      (inputs.native_operation == 'run' || inputs.native_operation == 'interrupt-after-readback') &&
+      !inputs.preview_native && inputs.fixture_run == '' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      NATIVE_OPERATION: ${{ inputs.native_operation }}
+      FIXTURE_RUN: ${{ inputs.fixture_run }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted exact protected source
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice-fixture-proof-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/notice-native-lifecycle
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Execute or reconcile only the exact verified fictional notice fixture
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/azure_notice_fixture_lifecycle.py "$RUNNER_TEMP/notice-native-lifecycle"
+
+
+  notice-reconcile:
+    name: Inspect or reconcile exact originating terminal notice fixture
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' && inputs.scenario == 'notice-hosted' &&
+      (inputs.native_operation == 'inspect' || inputs.native_operation == 'reconcile') &&
+      !inputs.preview_native && inputs.fixture_run != '' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      NATIVE_OPERATION: ${{ inputs.native_operation }}
+      FIXTURE_RUN: ${{ inputs.fixture_run }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted exact protected source
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Authenticate exact original terminal fixture workflow before artifact access
+        run: |
+          set -euo pipefail
+          cd scripts/ci
+          python3 -B -E -s -c 'import os; from azure_notice_fixture_lifecycle import originating; originating(os.environ["FIXTURE_RUN"])'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice-fixture-proof-${{ inputs.fixture_run }}-1
+          repository: niobium-nz/intelliman
+          run-id: ${{ inputs.fixture_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/notice-native-lifecycle
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Execute or reconcile only the exact verified fictional notice fixture
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/azure_notice_fixture_lifecycle.py "$RUNNER_TEMP/notice-native-lifecycle"

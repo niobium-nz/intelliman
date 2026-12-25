@@ -4,6 +4,7 @@ Only the exact protected TEST/PROD onboarding app is handled. This entry point
 must run from the trusted workflow with its native environment and concurrency.
 """
 from datetime import datetime, timezone
+from pathlib import Path
 import http.client
 import json
 import os
@@ -227,6 +228,16 @@ def report(value):
         summary.write("\n~~~json\n" + json.dumps(value, indent=2, sort_keys=True) + "\n~~~\n")
 
 
+def require_stopped_release(model,result,lease,*,record_path=None,parent_source=None,read_installed=installed_release):
+    from standby_candidate import publication
+    record=publication((record_path or Path(__file__).with_name("catalog-release.json")).read_bytes())
+    installed=read_installed(result.tags,model.stage)
+    require(installed is not None and installed[0]==record["image"]==model.server_image
+            and Window.stopped(result) and result.native_verified and lease is None
+            and (not parent_source or result.tags["intelliman-hosted-release-record"]==parent_source))
+    return True
+
+
 def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
@@ -234,7 +245,7 @@ def main():
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
             and (os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or
                  (os.environ["GITHUB_EVENT_NAME"] == "schedule" and stage == "TEST" and operation == "renew-certificate"))
-            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired", "renew-certificate", "verify-linked-test", "verify-linked-test-groups")
+            and stage in ("TEST", "PROD") and operation in ("inspect", "inspect-stopped", "open", "reconcile-expired", "renew-certificate", "verify-linked-test", "verify-linked-test-groups")
             and (operation not in ("verify-linked-test","verify-linked-test-groups") or (stage == "TEST"
                  and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["WINDOW_MINUTES"] == "30")))
     model = expected(require_scope(stage), stage)
@@ -242,9 +253,14 @@ def main():
     window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
                     now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=report, verify_available=runner.ready_probe,
                     authorize_recovery=runner.recovery_authorized)
-    if operation == "inspect":
+    if operation in ("inspect","inspect-stopped"):
         result = runner.inspect()
         lease = Lease.from_tags(result.tags)
+        if operation=="inspect-stopped":
+            # Independent terminal check for the same exact pinned installed
+            # release. The ordinary inspect continues to report (not fail on)
+            # an active/held window. Never stop an unrelated owner.
+            require_stopped_release(model,result,lease,parent_source=os.environ.get("EXPECTED_PARENT_SOURCE"))
         report({"environment": stage, "status": result.power, "replicas": result.replicas,
                 "nativeAuthenticationVerified": result.native_verified,
                 "ownedWindowPresent": lease is not None,

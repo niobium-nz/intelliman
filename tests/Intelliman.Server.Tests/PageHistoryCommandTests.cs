@@ -3,6 +3,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Intelliman.Contracts.Preprocessing;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Intelliman.Server.Direct;
 using Microsoft.Extensions.DependencyInjection;
@@ -124,7 +125,7 @@ public sealed partial class PagePollingTests
             direct.Register(services);
             services.AddSingleton<IHistoryCoverageStore>(history);
             services.AddSingleton<IPreprocessInputStore>(typed);
-            services.AddSingleton<IDaprQueuePublisher<PreprocessPostCommand>>(typedSink);
+            services.AddSingleton<IMessagePublisher<PreprocessPostCommand>>(typedSink);
         }
         try
         {

@@ -1,0 +1,117 @@
+name: Promote the checked stopped hosted operator
+run-name: Hosted operator promotion (${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'offline' }})
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - '.github/workflows/promote-stopped-hosted-operator.yml'
+      - 'scripts/ci/hosted_operator_promotion.py'
+      - 'scripts/ci/test_hosted_operator_promotion.py'
+      - 'scripts/ci/ci_checked_image_receipt.py'
+      - 'scripts/ci/test_ci_checked_image_receipt.py'
+      - 'scripts/ci/release_receipt.py'
+      - 'scripts/ci/test_release_receipt.py'
+      - 'scripts/ci/checked_publication_pin_handoff.py'
+      - 'scripts/ci/test_checked_publication_pin_handoff.py'
+      - 'scripts/ci/checked_release_pin.py'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preview only, install TEST and automatically verify saved-link/no-send/stop, or also promote exact stopped PROD through native gates
+        type: choice
+        options: [preview-test, test-install-and-verify, preview-prod, promote-stopped-prod, inspect-origin]
+        default: preview-test
+        required: true
+      origin_run:
+        description: Exact terminal original promotion run ID, for read-only inspect-origin only
+        type: string
+        default: ''
+        required: false
+
+permissions: {}
+
+jobs:
+  validate:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact child-dispatch provenance and one-attempt fictional regressions
+        run: |
+          set -euo pipefail
+          cd scripts/ci
+          python3 -B -m unittest -q test_hosted_operator_promotion test_hosted_operator_install test_hosted_release test_ci_checked_image_receipt test_release_receipt test_checked_publication_pin_handoff test_checked_release_pin
+  promote:
+    needs: validate
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      inputs.operation != 'inspect-origin' && inputs.origin_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 165
+    concurrency:
+      group: intelliman-hosted-operator-promotion
+      cancel-in-progress: false
+    # Same-repository dispatch only; no Azure deployment identity, secrets,
+    # repository contents write, public registry credential or other runner.
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OPERATION: ${{ inputs.operation }}
+      ORIGIN_RUN: ${{ inputs.origin_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Coordinate exactly the current pinned stopped operator
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_KIND" = github-hosted
+          python3 -B -E -s scripts/ci/hosted_operator_promotion.py
+      - name: Preserve exact known child run checkpoints, including halted operation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: hosted-operator-promotion-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/operator-promotion-checkpoint.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  inspect:
+    needs: validate
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      inputs.operation == 'inspect-origin' && inputs.origin_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OPERATION: inspect-origin
+      ORIGIN_RUN: ${{ inputs.origin_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read only the exact originating terminal checkpoint and recorded child runs
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: python3 -B -E -s scripts/ci/hosted_operator_promotion.py

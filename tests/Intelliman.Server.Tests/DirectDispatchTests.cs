@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.File;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -459,7 +460,7 @@ public sealed partial class DirectDispatchTests
         Assert.AreEqual("RETRY", await Deliver(client, Command()));
         Assert.HasCount(2, guard.Sends);
         using var scope = app.Services.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<IDaprQueueHandler<DispatchPostCommand>>();
+        var handler = scope.ServiceProvider.GetRequiredService<IMessageHandler<DispatchPostCommand>>();
         await Assert.ThrowsAsync<OperationCanceledException>(() => handler.HandleAsync(Command(), new CancellationToken(true)));
         Assert.HasCount(2, guard.Sends);
     }

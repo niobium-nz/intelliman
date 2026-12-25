@@ -1,0 +1,105 @@
+name: Verify or update native TEST health controller
+run-name: Native TEST health transition (${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'offline' }})
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - '.github/workflows/native-health-transition.yml'
+      - 'scripts/ci/azure_native_health_transition.py'
+      - 'scripts/ci/native_health_guardian_*.py'
+      - 'scripts/ci/native_health_transition_guard.py'
+      - 'scripts/ci/test_*native_health*'
+      - 'scripts/direct/edge/native_health_guardian_host.py'
+      - 'scripts/direct/edge/bootstrap_native_health_guardian.py'
+      - 'scripts/ci/test_bootstrap_native_health_guardian.py'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect existing request, preview exact compatible main source, update stopped TEST health, or restore exact previous verified source
+        type: choice
+        options: [inspect, preview, update, rollback]
+        default: inspect
+        required: true
+
+permissions: {}
+# Only protected manual operations share the existing native mailbox lock;
+# branch validation is isolated and cannot block or cancel a live request.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'intelliman-native-edge-test' || format('native-health-transition-offline-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'niobium-nz/intelliman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Source-only fictional guardian workflow tests
+        run: |
+          set -euo pipefail
+          cd scripts/ci
+          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition test_native_health_guardian_bootstrap test_bootstrap_native_health_guardian
+  transition:
+    needs: validate
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      OPERATION: ${{ inputs.operation }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact protected main and source-only fictional controller regressions
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          cd scripts/ci
+          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition test_native_health_guardian_bootstrap test_bootstrap_native_health_guardian
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Reopen exact source and private stopped-native transition evidence
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/azure_native_health_transition.py

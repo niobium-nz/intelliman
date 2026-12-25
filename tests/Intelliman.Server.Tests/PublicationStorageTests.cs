@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Net;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Azure;
@@ -16,13 +14,10 @@ using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Direct;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File;
-using Niobium.File.Blob;
-using Niobium.Identity;
 
 namespace Intelliman.Server.Tests;
 
@@ -247,45 +242,25 @@ public sealed class PublicationStorageTests
             {
                 Transport = new HttpClientTransport(client), Retry = { MaxRetries = 0 }
             });
-        // The package's internal sealed client factory has no public transport
-        // injection. Insert one unique synthetic endpoint in its actual cache,
-        // and remove it in finally. No credential chain or network can run.
-        Assembly assembly = typeof(StorageBlobOptions).Assembly;
-        Type factoryType = assembly.GetType("Niobium.File.Blob.AzureBlobClientFactory", throwOnError: true)!;
-        var cache = (ConcurrentDictionary<string, BlobServiceClient>)factoryType.GetField("clients",
-            BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        Assert.IsTrue(cache.TryAdd(endpoint, synthetic));
-        try
-        {
-            var options = Options.Create(new StorageBlobOptions { FullyQualifiedDomainName = endpoint,
-                MaxRetries = 0, MaximumDownloadBytes = MediaReference.MaximumBytes });
-            object factory = Activator.CreateInstance(factoryType, options, new ConfigurationBuilder().Build(),
-                new Lazy<IAuthenticator>(() => throw new AssertFailedException("No authentication permitted"))) !;
-            Type repoType = assembly.GetType("Niobium.File.Blob.CloudBlobRepository", throwOnError: true)!;
-            IFileService files = (IFileService)Activator.CreateInstance(repoType, factory, options)!;
-            var store = new BlobPublicationPayloadStore(files);
-            byte[] bytes = [1, 2, 3, 4];
-            string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            wire.ExpectedPath = "/intelliman-media/publication/v1/" + digest;
-            wire.LosePutResponse = true;
-            await Assert.ThrowsAsync<IOException>(() => store.PutAsync(digest, bytes, Token));
-            // A fresh process may re-submit the immutable create; exact readback
-            // is required to accept the existing bytes after the lost response.
-            await store.PutAsync(digest, bytes, Token);
-            CollectionAssert.AreEqual(bytes, await store.ReadAsync(digest, bytes.Length, Token));
-            await store.PutAsync(digest, bytes, Token);
-            Assert.AreEqual(1, wire.Writes);
-            Assert.AreEqual(3, wire.PutAttempts);
-            wire.Data![0] ^= 1;
-            await Assert.ThrowsAsync<InvalidDataException>(() => store.PutAsync(digest, bytes, Token));
-            await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(digest, bytes.Length, Token));
-            wire.Data = null;
-            await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(digest, bytes.Length, Token));
-        }
-        finally
-        {
-            Assert.IsTrue(cache.TryRemove(endpoint, out _));
-        }
+        IFileService files = SyntheticBlobFiles.Create(synthetic, endpoint);
+        var store = new BlobPublicationPayloadStore(files);
+        byte[] bytes = [1, 2, 3, 4];
+        string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        wire.ExpectedPath = "/intelliman-media/publication/v1/" + digest;
+        wire.LosePutResponse = true;
+        await Assert.ThrowsAsync<IOException>(() => store.PutAsync(digest, bytes, Token));
+        // A fresh process may re-submit the immutable create; exact readback
+        // is required to accept the existing bytes after the lost response.
+        await store.PutAsync(digest, bytes, Token);
+        CollectionAssert.AreEqual(bytes, await store.ReadAsync(digest, bytes.Length, Token));
+        await store.PutAsync(digest, bytes, Token);
+        Assert.AreEqual(1, wire.Writes);
+        Assert.AreEqual(3, wire.PutAttempts);
+        wire.Data![0] ^= 1;
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.PutAsync(digest, bytes, Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(digest, bytes.Length, Token));
+        wire.Data = null;
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(digest, bytes.Length, Token));
     }
 
     [TestMethod]

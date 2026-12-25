@@ -1,6 +1,7 @@
 using Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Invitations;
 using Intelliman.Core.Invitations;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Invitations;
@@ -18,7 +19,7 @@ internal sealed class InvitationSubscription(string component, string publisherA
 }
 internal sealed record InvitationWorkerScope(InvitationPolicy Policy,string Producer);
 internal sealed class InvitationQueueHandler(InvitationWorkerScope scope, InvitationExecution execution)
-    : IDaprQueueHandler<InviteWhatsAppGroupMemberCommand>
+    : IMessageHandler<InviteWhatsAppGroupMemberCommand>
 {
     public async Task HandleAsync(InviteWhatsAppGroupMemberCommand command,CancellationToken cancellationToken)
     {

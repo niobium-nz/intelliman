@@ -18,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.File;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -423,7 +424,7 @@ public sealed class DurableDispatchRuntimeTests
             .AddHttpMessageHandler(() => new VendorTransport(vendor));
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
-        var handler = scope.ServiceProvider.GetRequiredService<IDaprQueueHandler<DispatchPostCommand>>();
+        var handler = scope.ServiceProvider.GetRequiredService<IMessageHandler<DispatchPostCommand>>();
         Assert.IsInstanceOfType<DurableQueueDispatch>(handler);
         await handler.HandleAsync(command, default);
     }

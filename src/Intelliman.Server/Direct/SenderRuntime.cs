@@ -4,10 +4,25 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
-using Niobium.Messaging.Dapr;
+using Niobium.Messaging;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
+
+internal sealed class WahaDispatchReadiness(IWahaSender runtime) : IDispatchSenderReadiness
+{
+    public async Task<DispatchRuntimeState> GetStateAsync(CancellationToken token)
+        => await runtime.GetStatusAsync(token) switch
+        {
+            WahaSessionState.Working => DispatchRuntimeState.Working,
+            WahaSessionState.Starting => DispatchRuntimeState.Starting,
+            WahaSessionState.Stopped => DispatchRuntimeState.Stopped,
+            WahaSessionState.Unavailable => DispatchRuntimeState.Unavailable,
+            _ => DispatchRuntimeState.OperatorAttention
+        };
+
+    public Task VerifyRuntimeAsync(CancellationToken token) => runtime.VerifyRuntimeAsync(token);
+}
 
 internal static class SenderRuntime
 {
@@ -38,13 +53,10 @@ internal static class SenderRuntime
         services.AddSingleton(new SessionOperator(root["WhatsApp:AccountAlias"] ?? "", op));
         bool durable = DurableDispatchRegistration.Enabled(root);
         string? fingerprint = durable ? CatalogAccountProof.RequireFingerprint(root["WhatsApp:CatalogAccountFingerprint"]) : null;
+        services.AddWahaSocialSender(key);
         if (durable)
-        {
-            services.AddWahaReceiptSender(key);
             services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new CatalogAccountProof(fingerprint!));
-        }
-        else
-            services.AddWahaSender(key);
+        services.AddTransient<IDispatchSenderReadiness, WahaDispatchReadiness>();
         services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new GuardProof());
         services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaSender>());
         if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
@@ -68,7 +80,7 @@ internal static class SenderRuntime
             else
             {
                 services.AddScoped<DispatchFlow>();
-                services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DirectDispatch>();
+                services.AddScoped<IMessageHandler<DispatchPostCommand>, DirectDispatch>();
             }
         }
     }

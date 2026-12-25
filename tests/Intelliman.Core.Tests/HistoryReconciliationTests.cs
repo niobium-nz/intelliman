@@ -2,7 +2,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.File;
-using Niobium.SNS.Facebook;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Tests;
 
@@ -220,28 +220,30 @@ public sealed class HistoryReconciliationTests
         }
     }
 
-    private sealed class FixturePageReader(bool includeUnavailable = false) : IFacebookPageReader
+    private sealed class FixturePageReader(bool includeUnavailable = false) : ISocialFeedReader
     {
         internal int Reads;
-        public IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default)
+        public SocialChannel Channel=>SocialChannel.Facebook;
+        public SocialFeatures Features=>SocialFeatures.PublicFeed|SocialFeatures.MediaDownload;
+        public IAsyncEnumerable<SocialPublicationBatch> DiscoverAndReadAsync(string page, CancellationToken cancellationToken = default)
             => throw new AssertFailedException("No Page lookup.");
-        public async IAsyncEnumerable<FacebookPostBatch> ReadByIdAsync(string pageId,
+        public async IAsyncEnumerable<SocialPublicationBatch> ReadKnownAsync(SocialEndpoint source,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            Assert.AreEqual("123", pageId);
+            Assert.AreEqual(new SocialEndpoint(SocialChannel.Facebook,"123"),source);
             Reads++;
             await Task.Yield();
-            List<FacebookPublication> posts = [
-                new FacebookPublication("before", Start.AddSeconds(-1), "https://www.facebook.com/123/posts/1","old", [], false),
-                new FacebookPublication("live", Start, "https://www.facebook.com/123/posts/2","known", [], false),
-                new FacebookPublication("recover", Start.AddMinutes(1), "https://www.facebook.com/123/posts/3","fixture", [], false)
+            List<SocialPublication> posts = [
+                new SocialPublication(source,"before", Start.AddSeconds(-1),"old","https://www.facebook.com/123/posts/1", [], false),
+                new SocialPublication(source,"live", Start,"known","https://www.facebook.com/123/posts/2", [], false),
+                new SocialPublication(source,"recover", Start.AddMinutes(1),"fixture","https://www.facebook.com/123/posts/3", [], false)
             ];
             if (includeUnavailable)
-                posts.Add(new FacebookPublication("missing", Start.AddMinutes(2),
-                    "https://www.facebook.com/123/posts/4", "caption without original attachment", [], true));
-            yield return new FacebookPostBatch(pageId, posts, false);
+                posts.Add(new SocialPublication(source,"missing",Start.AddMinutes(2),
+                    "caption without original attachment","https://www.facebook.com/123/posts/4",[],true));
+            yield return new SocialPublicationBatch(source,posts,false,0);
         }
-        public Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default)
+        public Task<SocialMediaContent> DownloadAsync(SocialMediaReference photo, CancellationToken cancellationToken = default)
             => throw new AssertFailedException("No media download for text fixtures.");
     }
 

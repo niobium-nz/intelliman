@@ -2,14 +2,14 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Preprocessing;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
-using Niobium.Messaging.Dapr;
+using Niobium.Messaging;
 
 namespace Intelliman.Server.Preprocessing;
 
 internal sealed class PreprocessorWorker(PreprocessInputProcessor processor,PreprocessorSettings settings,
     VersionedRewrite rewrite,PublicationOutbox dispatch,IPublicationIntentStore dispatchRows,
     IPublicationPayloadStore payloads,EdgeRoutes routes,ILogger<PreprocessorWorker> logger)
-    : IDaprQueueHandler<PreprocessPostCommand>
+    : IMessageHandler<PreprocessPostCommand>
 {
     public async Task HandleAsync(PreprocessPostCommand message,CancellationToken token)
     {

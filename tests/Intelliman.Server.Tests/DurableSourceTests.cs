@@ -2,6 +2,7 @@ using System.Net;
 using Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Preprocessing;
 using Intelliman.Core.Preprocessing;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Intelliman.Core.Direct;
 using Microsoft.AspNetCore.Hosting;
@@ -89,7 +90,7 @@ public sealed partial class PagePollingTests
         {
             directStore.Register(services);
             services.AddSingleton<IPreprocessInputStore>(typed);
-            services.AddSingleton<IDaprQueuePublisher<PreprocessPostCommand>>(typedSink);
+            services.AddSingleton<IMessagePublisher<PreprocessPostCommand>>(typedSink);
         }
         using(var provider=new SwitchFixture(false))
         {
@@ -126,7 +127,7 @@ public sealed partial class PagePollingTests
         public Task<bool> TryCreateAsync(PublicationIntent input,CancellationToken token)=>Rows.TryCreateAsync(input,token);
         public Task<bool> TryReplaceAsync(string etag,PublicationIntent input,CancellationToken token)=>Rows.TryReplaceAsync(etag,input,token);
     }
-    private sealed class TypedSink:IDaprQueuePublisher<PreprocessPostCommand>
+    private sealed class TypedSink:IMessagePublisher<PreprocessPostCommand>
     {
         internal bool Fail;
         internal List<PreprocessPostCommand> Messages=[];

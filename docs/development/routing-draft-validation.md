@@ -44,3 +44,43 @@ The workflow uses the [Azure Storage Table entity GET](https://learn.microsoft.c
 The protected verification now also derives the private component inputs in memory from the verified revision. One Pages profile owns all selected Facebook sources (no duplicate polling across reader pods), and each selected linked reader account receives only its own WhatsApp sources and route projection. The same immutable routing revision and logical destination aliases tie every component to the single selected sender. Raw receiving group addresses stay in the private Dispatcher binding; reader addresses stay in their own Edge profile, not in the sender ARM parameters or public output. The existing `catalog_worker_inputs` helper can create the exact standby sender parameters from the loaded binding and existing private runtime keys. No credential is part of a saved draft or a workflow input.
 
 The existing Dispatcher environment mapping cannot encode two adjacent underscores or a trailing underscore in a receiving alias, so the UI's draft validator rejects that genuinely non-deployable selection before a revision is saved. Normal single underscores remain supported. A Queue projection records the need for the installed durable preprocessing runtime overlay; it is not an independently runnable configuration or permission to call a model. The actual stopped Dispatcher deployment, native Edge controller integration and real TEST acceptance remain separate.
+
+
+## One protected stopped Direct preparation operation (#174/#175)
+
+After choosing **Prepare selected saved draft** in the authenticated
+operator UI, the ordinary protected hosting procedure can use **Prepare
+one stopped Direct routing revision** with the owning environment and
+the opaque revision ID shown by the browser. The `preview` operation
+only reopens exact private bindings and previews the stopped sender and
+private Edge handoff. The explicitly selected `prepare-stopped` operation
+has a separate native environment-reviewed preparation job after that
+plan. It independently reopens the exact source/release and immutable
+review receipt and repeats the read-only plan; drift prevents a write.
+
+The preparation job reuses the existing stopped sender verification,
+one bounded scoped deployment if needed, independent stopped/empty
+queue readback, immutable private Edge handoff staging and binding
+readback. It records the aggregate originating stage intent and exact
+verified results, including a halted operation. A failed/unknown stage
+does not advance or repeat; inspect its originating run and the
+corresponding existing read-only native procedures before another
+operation. This is **Direct** relay preparation only: a Queue route
+requires the separately installed and verified preprocessing overlay
+and cannot be prepared by this combined path. Neither the native
+Edge staging receipt nor a selected active revision is created here,
+and no account runtime, source polling, dispatch, provider or outbound
+message is started. It retains the individual existing workflows for
+read-only inspection and recovery. The workflow never accepts any raw
+group/phone/credential or caller-supplied commands.
+
+The dedicated ordinary and optional Linux image integration also
+exercises the real mapped authenticated browser API, Azure Table SDK
+and pinned private TLS/no-network Azurite backend with fictional
+role-bound accounts sharing a logical group alias. It covers stored
+Page and WhatsApp sources, Destination and Queue projections,
+preview-without-save, one immutable draft and prepared revision,
+independent physical readback and new application reopening; no
+provider/runtime operation. Queue projection acceptance is not
+deployed AI runtime acceptance. Actual owner-selected PROD revision
+and separately authorized native preparation/activation remain distinct.
