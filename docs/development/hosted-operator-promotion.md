@@ -58,10 +58,11 @@ The single workflow offers:
 - **preview-test** or **preview-prod**: existing protected read-only
   stopped operator planning.
 - **test-install-and-verify**: TEST preview, exact stopped install, the
-  autonomous existing linked-account group metadata check, one full
-  no-send/no-new-QR saved-link pause/restore check only if the group
-  check passed, then independent exact release/stopped/no-lease
-  readback. No human acceptance test.
+  autonomous existing linked-account group metadata check and a separate
+  independent stopped/no-lease readback, one full no-send/no-new-QR
+  saved-link pause/restore check only if **both** passed, then another
+  independent exact release/stopped/no-lease readback. No human
+  acceptance test.
 - **promote-stopped-prod**: the same exact TEST acceptance, then stopped
   PROD preview, install and independent stopped readback through the
   existing separate PROD native GitHub reviews. These native approval
@@ -83,7 +84,14 @@ boundaries. The exact child source, workflow, same repository, first
 attempt, requested mode, successful named job and required steps must
 all agree before the next child is dispatched. No ordinary interrupted
 job, failed group proof, stale main, skipped gate or failed child can
-advance to PROD.
+advance to PROD. A known exact terminal non-success of either linked TEST
+window leads solely to its independent read-only stopped inspection,
+never a repeat or extra QA window. If the independent read also refuses,
+the operation remains held. An unknown/lost dispatch or unexpected
+origin is not permission to run another action. The normal child window
+still closes its own lease in finally, including test failure; the
+separate child verifies the actual stopped state rather than assuming
+cleanup worked.
 
 Each dispatch intent and exact returned child run ID is written to a
 bounded aggregate checkpoint. A lost response without an exact run ID
@@ -92,7 +100,9 @@ or a child still pending when the parent reaches its deadline leaves
 that same recorded child intact; inspect, do not start another parent
 as a substitute for resolving an existing operation. In a known
 terminal parent, inspection reopens the exact checked artifact and
-independently reads each known child attempt. A hard runner loss
+independently reads each known child attempt. Schema 2 checkpoints record
+terminal failing TEST windows and their exact separate stopped inspection;
+the original schema 1 checkpoint sequence remains readable. A hard runner loss
 without a retained checkpoint remains unconfirmed, not authorization
 to repeat. Use the child's ordinary read-only inspection/expiry
 reconciliation as appropriate. The older separate manual workflows

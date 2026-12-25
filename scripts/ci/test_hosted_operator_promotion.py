@@ -68,8 +68,34 @@ class PromotionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             check,api=self.fixture(t,"promote-stopped-prod");api.fail="test-groups"
             with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
-            self.assertEqual(["test-preview","test-install","test-groups"],api.dispatches)
+            self.assertEqual(["test-preview","test-install","test-groups","test-groups-stopped"],api.dispatches)
+            self.assertEqual("terminal-failed",check.data["stages"][-2]["status"])
+            self.assertEqual("verified",check.data["stages"][-1]["status"])
+            with self.assertRaises(ValueError):check.intent("test-linked")
+
+    def test_failed_full_only_inspects_stopped_and_never_promotes(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod");api.fail="test-linked"
+            with self.assertRaisesRegex(ValueError,"independent stopped verification succeeded"):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(list(SEQUENCES["test-install-and-verify"]),api.dispatches)
+            self.assertEqual("terminal-failed",check.data["stages"][-2]["status"])
+            self.assertEqual("verified",check.data["stages"][-1]["status"])
+            with self.assertRaises(ValueError):check.intent("prod-preview")
+
+    def test_failed_independent_group_stop_refuses_full_and_prod(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod");api.fail="test-groups-stopped"
+            with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(["test-preview","test-install","test-groups","test-groups-stopped"],api.dispatches)
             self.assertEqual("submitted",check.data["stages"][-1]["status"])
+
+    def test_abandoned_group_dispatch_stays_unconfirmed_not_stop_or_repeat(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod");api.lost="test-groups"
+            with self.assertRaises(RuntimeError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(["test-preview","test-install","test-groups"],api.dispatches)
+            self.assertEqual("dispatch-intent",check.data["stages"][-1]["status"])
 
     def test_lost_post_preserves_intent_and_never_guesses_or_repeats(self):
         with tempfile.TemporaryDirectory() as t:
@@ -120,6 +146,32 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual("success",result["observations"][0]["conclusion"])
             self.assertEqual("unconfirmed-no-returned-run-id",result["observations"][1]["status"])
             with self.assertRaises(ValueError):checkpoint_archive(raw,{**artifact,"digest":"sha256:"+"f"*64},999,SOURCE,"test-install-and-verify")
+
+    def test_checkpoint_failure_shape_and_legacy_exact_readback(self):
+        def reopen(value):
+            stream=io.BytesIO()
+            with zipfile.ZipFile(stream,"w") as z:
+                z.writestr("operator-promotion-checkpoint.json",json.dumps(value))
+            raw=stream.getvalue()
+            artifact={"size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+            return checkpoint_archive(raw,artifact,999,SOURCE,"promote-stopped-prod")
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod");api.fail="test-groups"
+            with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(check.data,reopen(check.data))
+            corrupt=json.loads(json.dumps(check.data))
+            corrupt["stages"].append({"stage":"test-linked","status":"verified","run":32,"job":33})
+            with self.assertRaises(ValueError):reopen(corrupt)
+            corrupt=json.loads(json.dumps(check.data))
+            corrupt["stages"][-2]["conclusion"]="success"
+            with self.assertRaises(ValueError):reopen(corrupt)
+            # Older receipt keeps original no-intermediate-stop sequence.
+            old=json.loads(json.dumps(check.data));old["schema"]=1
+            old["stages"]=old["stages"][:2]+[
+                {"stage":"test-groups","status":"verified","run":3,"job":103},
+                {"stage":"test-linked","status":"verified","run":4,"job":104},
+                {"stage":"test-stopped","status":"verified","run":5,"job":105}]
+            self.assertEqual(old,reopen(old))
 
     def test_strict_stopped_readback_requires_same_install_source_no_lease_and_native_auth(self):
         with tempfile.TemporaryDirectory() as t:

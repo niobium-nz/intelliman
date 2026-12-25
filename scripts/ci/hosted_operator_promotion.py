@@ -32,15 +32,21 @@ STAGES={
  "test-preview":(INSTALL,"test","preview"),
  "test-install":(INSTALL,"test","install"),
  "test-groups":(WINDOW,"test","verify-linked-test-groups"),
+ "test-groups-stopped":(WINDOW,"test","inspect-stopped"),
  "test-linked":(WINDOW,"test","verify-linked-test"),
  "test-stopped":(WINDOW,"test","inspect-stopped"),
  "prod-preview":(INSTALL,"prod","preview"),
  "prod-install":(INSTALL,"prod","install"),
  "prod-stopped":(WINDOW,"prod","inspect-stopped"),
 }
-TEST=("test-preview","test-install","test-groups","test-linked","test-stopped")
+LEGACY_TEST=("test-preview","test-install","test-groups","test-linked","test-stopped")
+TEST=("test-preview","test-install","test-groups","test-groups-stopped","test-linked","test-stopped")
 SEQUENCES={"preview-test":("test-preview",),"preview-prod":("prod-preview",),
            "test-install-and-verify":TEST,"promote-stopped-prod":TEST+("prod-preview","prod-install","prod-stopped")}
+LEGACY_SEQUENCES={**SEQUENCES,"test-install-and-verify":LEGACY_TEST,
+                  "promote-stopped-prod":LEGACY_TEST+("prod-preview","prod-install","prod-stopped")}
+FAILURE_INSPECTION={"test-groups":"test-groups-stopped","test-linked":"test-stopped"}
+TERMINAL_FAILURES=frozenset(("failure","cancelled","skipped","timed_out","action_required","neutral","stale","startup_failure"))
 SHA=re.compile(r"[a-f0-9]{40}")
 IMAGE=re.compile(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}")
 
@@ -163,7 +169,7 @@ class GitHub:
 class Checkpoint:
     def __init__(self,path,parent,source,operation,record,ci):
         self.path=Path(path);require(not self.path.exists() and not self.path.is_symlink())
-        self.data={"schema":1,"parentRun":run_id(parent),"source":sha(source),"operation":operation,
+        self.data={"schema":2,"parentRun":run_id(parent),"source":sha(source),"operation":operation,
                    "record":checked_record(record),"checkedCi":checked_ci_reference(ci,source),
                    "stages":[],"activation":False,"publicationRequested":False}
         require(operation in SEQUENCES)
@@ -181,9 +187,16 @@ class Checkpoint:
         finally:os.close(fd)
 
     def intent(self,key):
-        require(len(self.data["stages"])<len(SEQUENCES[self.data["operation"]])
-                and SEQUENCES[self.data["operation"]][len(self.data["stages"])]==key
-                and all(x["status"]=="verified" for x in self.data["stages"]))
+        stages=self.data["stages"]
+        # A completed failing TEST window licenses exactly one independent
+        # read-only stopped inspection; never another QA window or PROD.
+        all_verified=all(x["status"]=="verified" for x in stages)
+        failure_tail=(bool(stages) and stages[-1]["status"]=="terminal-failed"
+                      and FAILURE_INSPECTION.get(stages[-1]["stage"])==key
+                      and all(x["status"]=="verified" for x in stages[:-1]))
+        require(len(stages)<len(SEQUENCES[self.data["operation"]])
+                and SEQUENCES[self.data["operation"]][len(stages)]==key
+                and (all_verified or failure_tail))
         self.data["stages"].append({"stage":key,"status":"dispatch-intent","run":None})
         self.write()
 
@@ -195,13 +208,22 @@ class Checkpoint:
         s=self.data["stages"][-1];require(s=={"stage":key,"status":"submitted","run":i})
         s.update(status="verified",job=run_id(job));self.write()
 
+    def terminal_failure(self,key,i,conclusion):
+        s=self.data["stages"][-1]
+        require(s=={"stage":key,"status":"submitted","run":i} and key in FAILURE_INSPECTION
+                and conclusion in TERMINAL_FAILURES)
+        s.update(status="terminal-failed",conclusion=conclusion);self.write()
+
 
 def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:None):
     source,operation=check.data["source"],check.data["operation"]
     # A parent cannot resume by dispatching again after a partial checkpoint.
     require(not check.data["stages"])
     total_deadline=now()+150*60
+    failed_window=None
     for key in SEQUENCES[operation]:
+        if failed_window is not None:
+            require(key==FAILURE_INSPECTION[failed_window])
         require(api.main()==source and now()<total_deadline)
         spec=child_spec(key,source)
         check.intent(key);report({"stage":key,"status":"dispatch-intent","source":source})
@@ -215,6 +237,12 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
             try:
                 data=checked_run(api.run(i),i,source,spec)
                 if data["status"]=="completed":
+                    if key in FAILURE_INSPECTION and data["conclusion"] in TERMINAL_FAILURES:
+                        check.terminal_failure(key,i,data["conclusion"])
+                        failed_window=key
+                        report({"stage":key,"status":"terminal-failed","run":i,
+                                "conclusion":data["conclusion"],"independentStopRequired":True})
+                        break
                     require(data["conclusion"]=="success")
                     job=checked_job(api.jobs(i),i,source,spec)
                     check.verified(key,i,job);report({"stage":key,"status":"verified","run":i,"job":job})
@@ -226,6 +254,10 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
             sleep(30)
         else:raise RuntimeError("Exact child workflow still unconfirmed. Inspect the recorded run; never redispatch it.")
         require(api.main()==source)
+        if failed_window is not None and key==FAILURE_INSPECTION[failed_window]:
+            report({"status":"test-window-failed-stopped-inspection-verified",
+                    "failedStage":failed_window,"furtherActivation":False})
+            raise ValueError("TEST acceptance failed; independent stopped verification succeeded. No further stage dispatched.")
     return check.data
 
 
@@ -249,21 +281,30 @@ def checkpoint_archive(raw,artifact,parent,source,operation):
                 and 0<z.infolist()[0].file_size<=64*1024)
         value=json.loads(z.read("operator-promotion-checkpoint.json"),object_pairs_hook=unique)
     require(isinstance(value,dict) and set(value)=={"schema","parentRun","source","operation","record","checkedCi","stages","activation","publicationRequested"}
-            and type(value["schema"]) is int and value["schema"]==1 and value["parentRun"]==parent
+            and type(value["schema"]) is int and value["schema"] in (1,2) and value["parentRun"]==parent
             and value["source"]==source and value["operation"]==operation
             and value["activation"] is False and value["publicationRequested"] is False)
-    checked_record(value["record"]);checked_ci_reference(value["checkedCi"],source);steps=value["stages"];seq=SEQUENCES[operation]
+    checked_record(value["record"]);checked_ci_reference(value["checkedCi"],source);steps=value["stages"]
+    modern=value["schema"]==2
+    seq=(SEQUENCES if modern else LEGACY_SEQUENCES)[operation]
     require(isinstance(steps,list) and len(steps)<=len(seq))
-    seen=set()
+    seen=set();failure_stage=None
     for index,row in enumerate(steps):
-        require(isinstance(row,dict) and row.get("stage")==seq[index] and row.get("status") in ("dispatch-intent","submitted","verified"))
+        statuses=("dispatch-intent","submitted","verified","terminal-failed") if modern else ("dispatch-intent","submitted","verified")
+        require(isinstance(row,dict) and row.get("stage")==seq[index] and row.get("status") in statuses)
         status=row["status"]
-        require(index==len(steps)-1 or status=="verified")
+        if failure_stage is not None:
+            require(row["stage"]==FAILURE_INSPECTION[failure_stage] and index==len(steps)-1 and status!="terminal-failed")
+        require(index==len(steps)-1 or status in ("verified","terminal-failed"))
         if status=="dispatch-intent":require(set(row)=={"stage","status","run"} and row["run"] is None)
         else:
             child=run_id(row["run"]);require(child not in seen);seen.add(child)
             if status=="verified":
                 require(set(row)=={"stage","status","run","job"});run_id(row["job"])
+            elif status=="terminal-failed":
+                require(set(row)=={"stage","status","run","conclusion"} and row["stage"] in FAILURE_INSPECTION
+                        and row["conclusion"] in TERMINAL_FAILURES and failure_stage is None)
+                failure_stage=row["stage"]
             else:require(set(row)=={"stage","status","run"})
     return value
 
@@ -300,6 +341,7 @@ def inspect_original(api,parent,archive=read_archive):
             if found["conclusion"]=="success":
                 observed["job"]=checked_job(api.jobs(i),i,source,spec)
         if stage["status"]=="verified":require(observed.get("job")==stage["job"] and observed.get("conclusion")=="success")
+        if stage["status"]=="terminal-failed":require(found["status"]=="completed" and observed.get("conclusion")==stage["conclusion"])
         observations.append(observed)
     return {"parentRun":parent,"source":source,"operation":operation,"originalConclusion":original["conclusion"],
             "observations":observations,"newDispatch":False,"activation":False,"publicationRequested":False}
