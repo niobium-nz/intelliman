@@ -8,6 +8,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Contracts.Invitations;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Invitations;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 #endif
@@ -115,7 +116,7 @@ internal static class InvitationWorkerRegistration
         services.AddScoped<IInvitationPreflight>(sp=>sp.GetRequiredService<ExistingLinkInvitation>());
         services.AddScoped<IPrivateInvitationProvider>(sp=>sp.GetRequiredService<ExistingLinkInvitation>());
         services.AddScoped<InvitationExecution>();
-        services.AddScoped<IDaprQueueHandler<InviteWhatsAppGroupMemberCommand>,InvitationQueueHandler>();
+        services.AddScoped<IMessageHandler<InviteWhatsAppGroupMemberCommand>,InvitationQueueHandler>();
         return true;
 #endif
     }

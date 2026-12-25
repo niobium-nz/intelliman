@@ -21,6 +21,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Niobium;
 using Niobium.Database.StorageTable;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 #if INTELLIMAN_NIOBIUM_AI
 using Microsoft.Extensions.AI;
@@ -97,7 +98,7 @@ public sealed class PreprocessorRuntimeTests
         var builder=WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         QueueHandler handler=new();
-        builder.Services.AddSingleton<IDaprQueueHandler<PreprocessPostCommand>>(handler);
+        builder.Services.AddSingleton<IMessageHandler<PreprocessPostCommand>>(handler);
         await using var app=builder.Build();
         app.Use(async(context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;await next(context);});
         new PreprocessorSubscription(config).Map(app);
@@ -500,7 +501,7 @@ public sealed class PreprocessorRuntimeTests
         }
     }
 
-    private sealed class QueueHandler : IDaprQueueHandler<PreprocessPostCommand>
+    private sealed class QueueHandler : IMessageHandler<PreprocessPostCommand>
     {
         public int Calls { get; private set; }
         public PreprocessPostCommand? Message { get; private set; }
@@ -522,7 +523,7 @@ public sealed class PreprocessorRuntimeTests
         Assert.IsTrue(PreprocessorHost.Register(host, Profile()));
         Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IHostedService) &&
             x.ImplementationType == typeof(PreprocessRecoveryHostedService)));
-        Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IDaprQueueHandler<PreprocessPostCommand>) &&
+        Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IMessageHandler<PreprocessPostCommand>) &&
             x.Lifetime == ServiceLifetime.Scoped));
         using var services = host.Services.BuildServiceProvider();
         var options = services.GetRequiredService<IOptions<OpenAIOptions>>().Value;

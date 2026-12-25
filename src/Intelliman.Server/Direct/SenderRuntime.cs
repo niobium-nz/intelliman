@@ -4,6 +4,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -68,7 +69,7 @@ internal static class SenderRuntime
             else
             {
                 services.AddScoped<DispatchFlow>();
-                services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DirectDispatch>();
+                services.AddScoped<IMessageHandler<DispatchPostCommand>, DirectDispatch>();
             }
         }
     }

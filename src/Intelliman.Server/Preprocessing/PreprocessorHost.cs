@@ -12,6 +12,7 @@ using Intelliman.Server.Direct;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.Platform;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 #if INTELLIMAN_NIOBIUM_AI
 using Niobium.AI.OpenAI;
@@ -51,7 +52,7 @@ internal static class PreprocessRegistration
         services.AddScoped(sp=>new PreprocessSourceOutbox(sp.GetRequiredService<IPreprocessInputStore>(),
             sp.GetRequiredService<IPublicationPayloadStore>(),async (media,token)=>
                 { _=await sp.GetRequiredService<ImageReader>().ReadAsync(media,token); },
-            sp.GetRequiredService<IDaprQueuePublisher<PreprocessPostCommand>>().PublishAsync,
+            sp.GetRequiredService<IMessagePublisher<PreprocessPostCommand>>().PublishAsync,
             sp.GetRequiredService<TimeProvider>(),selection.Preprocess));
     }
 
@@ -170,7 +171,7 @@ internal static class PreprocessorHost
         builder.Services.AddScoped<PreprocessInputProcessor>();
         builder.Services.AddScoped<VersionedRewrite>();
         builder.Services.AddScoped<PreprocessorWorker>();
-        builder.Services.AddScoped<IDaprQueueHandler<PreprocessPostCommand>>(sp=>sp.GetRequiredService<PreprocessorWorker>());
+        builder.Services.AddScoped<IMessageHandler<PreprocessPostCommand>>(sp=>sp.GetRequiredService<PreprocessorWorker>());
         builder.Services.AddScoped<TablePreprocessScan>();
         builder.Services.AddHostedService<PreprocessRecoveryHostedService>();
         builder.Services.AddSingleton(new PreprocessorSubscription(root));

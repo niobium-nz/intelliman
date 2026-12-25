@@ -4,6 +4,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Tests;
@@ -34,7 +35,7 @@ public sealed partial class PagePollingTests
         {
             direct.Register(services);
             services.AddSingleton<IPreprocessInputStore>(inputs);
-            services.AddSingleton<IDaprQueuePublisher<PreprocessPostCommand>>(typedSink);
+            services.AddSingleton<IMessagePublisher<PreprocessPostCommand>>(typedSink);
         }
         using (var provider = new SwitchFixture(false))
         {

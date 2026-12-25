@@ -5,6 +5,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Niobium;
 using Niobium.Database.StorageTable;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.Platform;
 using Niobium.WhatsApp.Waha;
@@ -153,7 +154,7 @@ internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindi
 }
 
 internal sealed class DurableQueueDispatch(DurableDispatchCoordinator coordinator, ILogger<DurableQueueDispatch> logger)
-    : IDaprQueueHandler<DispatchPostCommand>
+    : IMessageHandler<DispatchPostCommand>
 {
     public async Task HandleAsync(DispatchPostCommand message, CancellationToken cancellationToken)
     {
@@ -216,7 +217,7 @@ internal static class DurableDispatchRegistration
         services.AddScoped<DurableDispatchCoordinator>();
         services.AddScoped<TargetRecovery>();
         services.AddScoped<AcknowledgedPublicationRecovery>();
-        services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DurableQueueDispatch>();
+        services.AddScoped<IMessageHandler<DispatchPostCommand>, DurableQueueDispatch>();
         services.AddHostedService<DurableTargetRecoveryHostedService>();
     }
 }

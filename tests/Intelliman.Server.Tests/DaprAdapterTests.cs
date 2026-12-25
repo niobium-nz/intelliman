@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.Platform;
 
@@ -52,7 +53,7 @@ public sealed class DaprAdapterTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         Capture<T> capture = new();
-        builder.Services.AddSingleton<IDaprQueueHandler<T>>(capture);
+        builder.Services.AddSingleton<IMessageHandler<T>>(capture);
         await using WebApplication receiver = builder.Build();
         DaprQueue<T> inbound = new("test-receiver");
         receiver.MapDaprQueue(inbound, "test-edge", "test-publisher");
@@ -82,7 +83,7 @@ public sealed class DaprAdapterTests
         producer.Services.AddDaprQueuePublisher(new DaprQueue<T>("test-publisher"),
             new Uri(sidecar.Urls.Single()).Port);
         await using WebApplication edge = producer.Build();
-        IDaprQueuePublisher<T> publisher = edge.Services.GetRequiredService<IDaprQueuePublisher<T>>();
+        IMessagePublisher<T> publisher = edge.Services.GetRequiredService<IMessagePublisher<T>>();
         await publisher.PublishAsync(command);
         using HttpResponseMessage callback = await client.PostAsJsonAsync(subscription.GetProperty("route").GetString(), new
         {
@@ -103,7 +104,7 @@ public sealed class DaprAdapterTests
         return (received, posted);
     }
 
-    private sealed class Capture<T> : IDaprQueueHandler<T> where T : class
+    private sealed class Capture<T> : IMessageHandler<T> where T : class
     {
         internal List<T> Messages { get; } = [];
 

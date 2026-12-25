@@ -33,16 +33,17 @@
     <ProjectReference Include="../Intelliman.Core/Intelliman.Core.csproj" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
-    <PackageReference Include="Niobium.Platform.Notification.Email.Resend" Version="5.0.94" />
+    <PackageReference Include="Niobium.Platform.Notification.Email.Resend" Version="5.0.139" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <!-- Override IdentityModel's vulnerable 10.0.2 minimum (GHSA-jhxf-6qff-p2jg). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.0" />
-    <PackageReference Include="Niobium.File.Blob" Version="5.0.106" />
-    <PackageReference Include="Niobium.Messaging.Dapr" Version="5.0.122" />
-    <PackageReference Include="Niobium.Messaging.ServiceBus" Version="5.0.122" />
-    <PackageReference Include="Niobium.Platform" Version="5.0.94" />
-    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.104" Condition="'$(NiobiumWahaAdminPackageVersion)' == ''" />
+    <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.142" />
+    <PackageReference Include="Niobium.File.Blob" Version="5.0.142" />
+    <PackageReference Include="Niobium.Messaging" Version="5.0.139" />
+    <PackageReference Include="Niobium.Messaging.Dapr" Version="5.0.139" />
+    <PackageReference Include="Niobium.Messaging.ServiceBus" Version="5.0.142" />
+    <PackageReference Include="Niobium.Platform" Version="5.0.139" />
+    <PackageReference Include="Niobium.WhatsApp.Waha" Version="5.0.144" Condition="'$(NiobiumWahaAdminPackageVersion)' == ''" />
     <PackageReference Include="Niobium.WhatsApp.Waha" Version="$(NiobiumWahaAdminPackageVersion)" Condition="'$(NiobiumWahaAdminPackageVersion)' != ''" />
   </ItemGroup>
 </Project>

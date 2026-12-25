@@ -8,6 +8,7 @@ using Intelliman.Core.Hosting;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File.Blob;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.Platform;
 
@@ -213,7 +214,7 @@ internal static class DirectComposition
         services.AddDaprQueuePublisher(new DaprQueue<DispatchPostCommand>(root["Dapr:PubSubName"] ?? ""),
             builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
         services.AddTransient<Func<DispatchPostCommand, CancellationToken, Task>>(sp =>
-            sp.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>().PublishAsync);
+            sp.GetRequiredService<IMessagePublisher<DispatchPostCommand>>().PublishAsync);
         services.AddSingleton(TimeProvider.System);
     }
 

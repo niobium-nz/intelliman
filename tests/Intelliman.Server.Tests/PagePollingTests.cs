@@ -14,6 +14,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
 using Niobium.SNS.Facebook;
 using Niobium.File;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Tests;
@@ -48,7 +49,7 @@ public sealed partial class PagePollingTests
         ["SCRAPECREATORS_API_KEY"] = "synthetic"
     };
 
-    private sealed class Sink(bool fail = false) : IDaprQueuePublisher<DispatchPostCommand>
+    private sealed class Sink(bool fail = false) : IMessagePublisher<DispatchPostCommand>
     {
         public List<DispatchPostCommand> Messages { get; } = [];
         public TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -146,7 +147,7 @@ public sealed partial class PagePollingTests
             services.AddSingleton<IFileService>(files);
             if (sink is not null)
             {
-                services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+                services.AddSingleton<IMessagePublisher<DispatchPostCommand>>(sink);
             }
 
             if (!background)

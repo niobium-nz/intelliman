@@ -1,0 +1,64 @@
+name: Generate signed dependency locks for framework adoption WIP
+on:
+  push:
+    branches: [feature/framework-signed-adoption-wip]
+permissions:
+  contents: read
+jobs:
+  locks:
+    if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/feature/framework-signed-adoption-wip'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: Rebuild exact ordinary and optional lock graphs without deployment
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/framework-packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          dotnet restore Intelliman.slnx --force-evaluate --disable-parallel -p:RestoreLockedMode=false
+          dotnet restore Intelliman.slnx --force-evaluate --disable-parallel -p:RestoreLockedMode=false \
+            -p:NiobiumAI=true -p:NiobiumWahaHistory=true -p:NiobiumWahaInvitation=true
+          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --force-evaluate --disable-parallel -p:RestoreLockedMode=false
+          dotnet restore Intelliman.slnx --locked-mode --disable-parallel
+          dotnet restore Intelliman.slnx --locked-mode --disable-parallel \
+            -p:NiobiumAI=true -p:NiobiumWahaHistory=true -p:NiobiumWahaInvitation=true
+          python3 -B - <<'PY'
+          import json,os,pathlib,subprocess
+          roots=[pathlib.Path('src'),pathlib.Path('tests'),pathlib.Path('scripts/direct/edge/storage')]
+          locks=sorted(p for root in roots for p in root.rglob('packages*.lock.json')
+                       if 'obj' not in p.parts and 'bin' not in p.parts)
+          assert len(locks)==10, locks
+          resolved=set()
+          for path in locks:
+              for target in json.loads(path.read_text())['dependencies'].values():
+                  for name,value in target.items():
+                      if name.startswith('Niobium.') and 'resolved' in value:
+                          resolved.add((name,value['resolved']))
+          packages=pathlib.Path(os.environ['NUGET_PACKAGES'])
+          for name,version in sorted(resolved):
+              lower=name.lower();p=packages/lower/version/(lower+'.'+version+'.nupkg')
+              subprocess.run(['dotnet','nuget','verify',str(p),'--all'],check=True)
+          pathlib.Path('framework-package-versions.json').write_text(json.dumps(
+              {'source':os.environ['GITHUB_SHA'],'resolved':sorted(resolved),'lockFiles':[str(p) for p in locks],
+               'allNiobiumSignaturesVerified':True,'activation':False},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abdf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-framework-lockfiles
+          path: |
+            src/**/packages*.lock.json
+            tests/**/packages*.lock.json
+            scripts/direct/edge/storage/packages.lock.json
+            framework-package-versions.json
+          if-no-files-found: error
+          retention-days: 3
