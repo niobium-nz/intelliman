@@ -149,3 +149,21 @@ provider call. An unavailable or older controller produces no verified stage
 receipt before expiry; never infer a stage succeeded. First enroll and verify
 the new controller on TEST before selecting `stage-host`; current service
 switch/rollback and actual upgrade acceptance remain separate.
+
+The local-only `change_current` primitive has a separate tested contract for
+a future health-controller upgrade. It reopens both complete checked staged
+archives and the currently installed unit bytes; a different or partial
+version, foreign pointer, changed unit, insufficient disk or unrelated
+rollback target is refused. It durably records one exact before/after intent,
+then atomically changes only the existing owner-local health source symlink.
+A lost reply may be reconciled from that exact journal and current link; an
+interrupted intent with the old link still in place is not retried. Rollback
+can only reverse the recorded transition, preserving both versions. It
+does not start a process, change a unit or activate a relay.
+
+This primitive is not yet a hosted command. A separately authenticated
+upgrade handoff, exclusive health lifecycle admission and a recovery path
+that still works if the new health controller cannot run must precede hosted
+activation. Independent next-tick source and health readback are required
+to claim the changed controller works. The inactive stage workflow remains
+the only package operation exposed to the host mailbox.
