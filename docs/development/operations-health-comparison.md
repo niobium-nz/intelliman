@@ -1,0 +1,11 @@
+# Operational metadata change reporting
+
+The `Inspect Intelliman operational metadata` GitHub workflow is the normal read-only entry point. Use the existing daily TEST observation or choose TEST/PROD and optionally the explicit stopped-standby expectation in **Run workflow**. PROD remains a native protected environment operation. No new operator account, CLI, provider key or message-data permission is needed.
+
+The first job gathers the original redacted management observation. A separate GitHub-only job authenticates the exact workflow/run/attempt/head and successful inventory steps; reopens the immutable, hash-checked current artifact and at most twelve earlier potentially comparable attempts from the same trusted main workflow. The latest matching environment and standby mode is used. Previous data from another environment, a failed/skipped attempt, future run or other workflow cannot suppress a finding. A missing, expired or corrupt potentially comparable prior receipt also prevents suppression; it never substitutes an older healthy receipt.
+
+Only newly observed finding codes or increasing dead-letter counts produce the native warning. A repeated unchanged finding remains visible in **Persistent findings** in the summary/artifact, without a new warning. Resolved findings and observed public image digest changes are reported as changes, not assertions of failure or authorized deployment. No run compares private messages, names, session data, credentials, paid source calls or raw resource responses. Unknown counts remain unknown, and a newly verified positive dead-letter count is reported. There is no external notification destination, automatic restart, replay, cleanup or activation.
+
+For investigation, use the per-run redacted original receipt and delta artifacts. They expire after 30 days; the first usable observation, or an observation with no verified comparable prior, deliberately reports all current findings as new. The inspector and comparison use separate least-privilege job roles: Azure workload identity only for the former; GitHub read-only Actions and source only for the latter.
+
+This implements bounded repeat suppression, not cost/credit collection or retention reference collection. Those require their separate verified read-only integrations under #177.
