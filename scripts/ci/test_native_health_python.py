@@ -1,10 +1,13 @@
 """Fictional, offline native host and crypto-backend parity only."""
 import json
+import os
+import tempfile
 from pathlib import Path
 import sys
 import subprocess
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -12,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 EDGE = Path(__file__).resolve().parents[1] / "direct" / "edge"
 sys.path.insert(0, str(EDGE))
 from health_issuer import crypto
-from native_edge_health import inspect
+from native_edge_health import READER_ENGINE, inspect, native_stores
 
 
 class NativeCryptoTests(unittest.TestCase):
@@ -80,6 +83,29 @@ class NativeInventoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):inspect("TEST",stores=stores,**args)
         def unavailable(args):raise subprocess.CalledProcessError(125,["fictional"])
         with self.assertRaises(subprocess.CalledProcessError):inspect("TEST",stores=(system,(unavailable,"/fictional/reader")),**args)
+
+    def test_private_reader_runroot_is_distinct_from_system_manager_runtime(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home=Path(folder).resolve()
+            runroot=home/".run";runroot.mkdir(mode=0o700)
+            reader=home/READER_ENGINE/"bin"/"podman";reader.parent.mkdir(parents=True)
+            reader.write_text("fictional wrapper");reader.chmod(0o500)
+            with patch.dict(os.environ,{"HOME":str(home),"XDG_RUNTIME_DIR":"/fixture/systemd-run"}):
+                stores=native_stores("TEST",os.getuid(),home=lambda:home)
+                with patch("native_edge_health.subprocess.run",return_value=SimpleNamespace(stdout=b"true linux amd64")) as invoke:
+                    for runner,_ in stores:runner(["info","--format","fixture"])
+                system,isolated=invoke.call_args_list
+                self.assertEqual("/fixture/systemd-run",system.kwargs["env"]["XDG_RUNTIME_DIR"])
+                self.assertEqual(str(runroot),isolated.kwargs["env"]["XDG_RUNTIME_DIR"])
+                self.assertEqual(str(reader),isolated.args[0][0])
+                self.assertEqual("/fixture/systemd-run",os.environ["XDG_RUNTIME_DIR"])
+            # Never create, chmod, follow or adopt a foreign Reader runroot.
+            runroot.chmod(0o755)
+            with self.assertRaises(ValueError):native_stores("TEST",os.getuid(),home=lambda:home)
+            runroot.chmod(0o700);runroot.rmdir()
+            with self.assertRaises(OSError):native_stores("TEST",os.getuid(),home=lambda:home)
+            target=home/"other";target.mkdir(mode=0o700);runroot.symlink_to(target,target_is_directory=True)
+            with self.assertRaises(ValueError):native_stores("TEST",os.getuid(),home=lambda:home)
 
     def test_refuses_foreign_rootless_state_unknown_or_duplicate_rows(self):
         for kwargs in ({"rootless":"false linux amd64"},{"machine":("linux","x86_64",0)}):

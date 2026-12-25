@@ -365,3 +365,7 @@ Its base service and timer Git blobs match the proposed compatible
 guardian source exactly. This establishes a feasible original prior
 archive/source path, not a current native health observation or a
 completed enrollment.
+
+### Actual pre-intent enrollment diagnosis (TEST)
+
+[Protected bootstrap preparation 51858347166](https://github.com/niobium-nz/intelliman/actions/runs/51858347166) verified both exact source archives, original unit hashes and the one-time toolkit. The first native attempt refused **before its intent journal**. Independent inspection retained the original c9501a2e source, base timer active, service inactive, no guardian enrollment/drop-in, zero running dedicated containers and at least the required disk reserve. No switch or timer operation occurred. The dedicated read-only diagnosis separately proved the installed isolated Reader wrapper requires its existing owner-private `.run` runtime directory; the ambient systemd user runtime gave exit one. The exact wrapper succeeded with its own verified runtime, returning the expected isolated graph and zero owned running/unknown/additional pods. The native health inventory now gives only the isolated Reader wrapper that verified owner-only runtime while preserving ordinary system Podman's environment. A missing, foreign, non-private or symlink runtime is refused. This is source and read-only evidence, not completed native enrollment; the first attempt is preserved and a fresh exact checked source artifact and independently admitted stopped transition are required.

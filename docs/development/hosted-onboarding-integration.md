@@ -135,3 +135,7 @@ hosted executor must have at least 18 minutes left in the 30-minute lease
 before launch, including independent cleanup. No manual owner QA or phone
 scan. A successful group-only receipt or a synthetic pass is not full
 linked acceptance.
+
+### Autonomous linked TEST acceptance completed
+
+The checked cold-resume image source [149152db](https://github.com/niobium-nz/intelliman/commit/149152db4b9c4db8f7c852c09504513e9d72949d) was published and independently verified by anonymous tag/manifest/config readback, pinned at [8e42e88d](https://github.com/niobium-nz/intelliman/commit/8e42e88d86c59530c2af70c59d777e379f00b9a0), and installed stopped in TEST. [Groups-only 51855040812](https://github.com/niobium-nz/intelliman/actions/runs/51855040812) verified nine eligible groups and one saved alias without a pause. [Full automated linked acceptance 51855493394](https://github.com/niobium-nz/intelliman/actions/runs/51855493394) passed nine initial and nine restored eligible groups, one named confirmed individual pause (140,248ms), preserved original saved link and aliases, unchanged catalog, no QR and no send. [Independent final stop 51856366519](https://github.com/niobium-nz/intelliman/actions/runs/51856366519) verified zero replicas, no owned lease/deadline and native authentication. Both previous failures and this exact pass remain recorded in [#181](https://github.com/niobium-nz/intelliman/issues/181), completed. No manual owner retest or PROD activation was needed.

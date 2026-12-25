@@ -22,7 +22,7 @@ from edge_control import Mailbox, object_bytes
 from edge_handoff import compact
 from notice_fixture_lifecycle import (ACTIVE, TERMINAL, ORDER, Spec, admission, checked_created,
     checked_identity, checked_execution, run_fixture, reconcile_fixture, normalized_guid)
-from notice_fixture_preview import (REPO, PIN, SHA, NUMBER, ROOT, checked_artifact, nonce)
+from notice_fixture_preview import (REPO, PIN, SHA, NUMBER, ROOT, checked_artifact, nonce, provider_preview, PreviewRefusal)
 from operations_health import collect, ROLES, QUEUES, COUNT_FIELDS
 from prepared_routing import require, unique
 
@@ -302,11 +302,7 @@ def preview(scope,run,source,arm,digest,model):
     trial=nonce(run,source)
     args=("--resource-group",azure.GROUP,"--name","im124h-"+trial,"--mode","Incremental",
           "--validation-level","Provider","--template-file",str(arm),"--parameters","nonce="+trial)
-    validation=azure.az("deployment","group","validate",*args)
-    require(isinstance(validation,dict) and not validation.get("error") and not validation["properties"].get("error")
-            and validation["properties"].get("provisioningState") in (None,"Succeeded"))
-    require(hashlib.sha256(arm.read_bytes()).hexdigest()==digest)
-    whatif=azure.az("deployment","group","what-if",*args,"--no-pretty-print","--no-prompt","--result-format","FullResourcePayloads")
+    whatif=provider_preview(arm,digest,args)
     return admission(scope,run,source,digest,model["variables"]["startup"],whatif)
 
 
@@ -354,5 +350,8 @@ def main():
 
 if __name__=="__main__":
     try:main()
+    except PreviewRefusal as error:
+        print(json.dumps(error.public(),sort_keys=True),flush=True)
+        sys.exit("STOP - exact isolated notice fixture admission unconfirmed. No deployment or start requested.")
     except (ValueError,KeyError,TypeError,OSError,RuntimeError,http.client.HTTPException,subprocess.SubprocessError):
         sys.exit("STOP - exact isolated notice fixture/readback/cleanup is unconfirmed. Inspect original run; no uncertain mutation was retried.")

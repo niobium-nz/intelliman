@@ -21,10 +21,14 @@ SYSTEM_PODMAN = "/usr/bin/podman"
 READER_ENGINE = "isolated-reader-engine-6.2.1-8757ea4fc631"
 
 
-def podman(args, executable=SYSTEM_PODMAN):
+def podman(args, executable=SYSTEM_PODMAN, *, runtime_dir=None):
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR") if k in os.environ}
+    if runtime_dir is not None:
+        # The separately installed, pinned Reader wrapper owns its
+        # private admission runroot, not the systemd user's runroot.
+        env["XDG_RUNTIME_DIR"] = str(runtime_dir)
     result = subprocess.run([executable, "--remote=false", *args], timeout=10, check=True,
-                            stdin=subprocess.DEVNULL, capture_output=True,
-                            env={k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR") if k in os.environ})
+                            stdin=subprocess.DEVNULL, capture_output=True, env=env)
     require(len(result.stdout) <= 512 * 1024)
     return result.stdout.decode("utf-8").strip()
 
@@ -49,8 +53,16 @@ def native_stores(stage, uid, home=Path.home):
     reader = reader_root / "bin" / "podman"
     require(reader.resolve(strict=True) == reader and reader.is_file()
             and reader.stat().st_uid == uid and stat.S_IMODE(reader.stat().st_mode) == 0o500)
+    # The exact installed Reader wrapper refuses a different runtime
+    # directory even when a systemd user bus exists. Validate only its
+    # owner-private existing directory; do not create or chmod it, and
+    # leave the system Podman's ordinary runtime environment untouched.
+    runtime = h / ".run"
+    info = runtime.lstat()
+    require(runtime.resolve(strict=True) == runtime and stat.S_ISDIR(info.st_mode)
+            and info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o700)
     return ((podman, str(h / ".local/share/containers/storage")),
-            (lambda args: podman(args, str(reader)), str(reader_root / "graph")))
+            (lambda args: podman(args, str(reader), runtime_dir=runtime), str(reader_root / "graph")))
 
 
 def inspect_graph(stage, runner, expected_root, disk):

@@ -196,3 +196,7 @@ only, not executed. The four-create static model, one Table child grant
 and exact historical zero-retry manual-job definition are checked
 locally; no real broker, Dapr, Azure, provider or external message is
 used, and this does not stand in for actual DLQ or recipient evidence.
+
+### Exact protected preview refusal and diagnostic boundary
+
+[Protected preview 51857755143](https://github.com/niobium-nz/intelliman/actions/runs/51857755143) passed the pinned offline fixture and native TEST group/storage checks but refused the exact four-create preview. No resource create, job start, role assignment or real provider action was requested. The original generic refusal could not establish the exact cause. The next preview records a fixed verification phase (scope, storage, consumption profile, provider validation/what-if, or exact four-create comparison), fixed Azure error-code categories where available, and bounded structural counts only. The same provider-validation/what-if code is now used by the eventual native run; the exact four-create and one table-scoped-grant criteria are unchanged. Do not proceed with a native run until a new exact protected preview passes. Missing or ambiguous evidence does not authorize writes.
