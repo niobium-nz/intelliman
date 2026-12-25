@@ -58,10 +58,12 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     private readonly Dictionary<string, PauseObservation> pauses = [];
     private readonly object groupGate = new();
     private readonly Dictionary<string, GroupObservation> groupReads = [];
+    private readonly HashSet<string> groupPauseFences = new(StringComparer.Ordinal);
     private sealed class GroupObservation
     {
         internal Task<GroupInventory> Work { get; set; } = null!;
         internal long? Finished { get; set; }
+        internal bool Invalidated { get; set; }
     }
     private sealed class PauseObservation(long started)
     {
@@ -146,6 +148,12 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return new AccountView(account.Alias, observed.State.ToString());
     }, token);
 
+    private void ClearPause(AccountBinding account)
+    {
+        pauses.Remove(account.Slot);
+        lock (groupGate) groupPauseFences.Remove(account.Alias);
+    }
+
     private AccountView PendingView(AccountBinding account, PauseObservation pending)
         => new(account.Alias, clock.GetElapsedTime(pending.Started) < PauseWindow ? "Pausing" : "PauseUnconfirmed");
 
@@ -158,14 +166,14 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             pending.Submission = null;
             if (result.Observed is { State: RuntimeState.Stopped })
             {
-                pauses.Remove(account.Slot);
+                ClearPause(account);
                 return new AccountView(account.Alias, "Stopped");
             }
             if (!result.InvocationStarted)
             {
                 // Preflight did not invoke a lifecycle operation. Do not
                 // claim a stop occurred or fence a different saved account.
-                pauses.Remove(account.Slot);
+                ClearPause(account);
                 return new AccountView(account.Alias,
                     result.Observed is { State: RuntimeState.Working } && result.Observed.Identity != account.Identity
                         ? "AccountChanged" : "PauseUnconfirmed");
@@ -196,7 +204,7 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         pending.LastRead = clock.GetTimestamp();
         if (observed is { State: RuntimeState.Stopped })
         {
-            pauses.Remove(account.Slot);
+            ClearPause(account);
             return new AccountView(account.Alias, "Stopped");
         }
         if (observed is { State: RuntimeState.Working } && observed.Identity != account.Identity)
@@ -298,7 +306,12 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         // It belongs to this process, not the browser's 25s request timer.
         // All other actions for this slot are fenced until verified Stopped.
         // Any previously completed, unread snapshot is not current after a pause.
-        lock (groupGate) groupReads.Remove(account.Alias);
+        lock (groupGate)
+        {
+            groupPauseFences.Add(account.Alias);
+            if (groupReads.TryGetValue(account.Alias,out GroupObservation? read))
+                read.Invalidated=true;
+        }
         pending = new PauseObservation(clock.GetTimestamp());
         pauses.Add(account.Slot, pending);
         pending.Submission = SubmitPauseAsync(account);
@@ -353,15 +366,27 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         string key = RequireAlias(alias);
         lock (groupGate)
         {
+            if (groupPauseFences.Contains(key))
+                return Task.FromException<GroupInventory>(new OnboardingException(OnboardingProblem.PausePending));
             foreach (string stale in groupReads.Where(x => x.Value.Work.IsCompleted
                          && x.Value.Finished is long done && clock.GetElapsedTime(done) > TimeSpan.FromSeconds(15))
                      .Select(x => x.Key).ToArray())
+            {
+                // Observe faults from an abandoned operation without treating
+                // a stale result as fresh membership.
+                _ = groupReads[stale].Work.Exception;
                 groupReads.Remove(stale);
+            }
             if (!groupReads.TryGetValue(key, out GroupObservation? observation))
             {
                 observation = new GroupObservation();
                 groupReads.Add(key, observation);
                 observation.Work = ObserveGroupsAsync(key, observation);
+            }
+            if (observation.Invalidated)
+            {
+                groupReads.Remove(key);
+                return Task.FromException<GroupInventory>(new OnboardingException(OnboardingProblem.PausePending));
             }
             if (!observation.Work.IsCompleted)
                 return Task.FromException<GroupInventory>(new OnboardingException(OnboardingProblem.GroupsLoading));
@@ -373,15 +398,24 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     private async Task<GroupInventory> ObserveGroupsAsync(string alias, GroupObservation observation)
     {
         using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(120));
-        try { return await LoadGroupInventoryAsync(alias, deadline.Token, background: true); }
+        try { return await LoadGroupInventoryAsync(alias, deadline.Token, background: true, observation: observation); }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         { throw new OnboardingException(OnboardingProblem.Unavailable); }
         finally { observation.Finished = clock.GetTimestamp(); }
     }
 
-    private Task<GroupInventory> LoadGroupInventoryAsync(string alias, CancellationToken token, bool background)
-        => SerializedAsync(async () =>
+    private Task<GroupInventory> LoadGroupInventoryAsync(string alias, CancellationToken token, bool background,
+        GroupObservation? observation = null) => SerializedAsync(async () =>
     {
+        if (observation is not null)
+        {
+            lock (groupGate)
+            {
+                if (observation.Invalidated || groupPauseFences.Contains(alias)
+                    || !groupReads.TryGetValue(alias,out GroupObservation? currentRead) || !ReferenceEquals(currentRead,observation))
+                    throw new OnboardingException(OnboardingProblem.PausePending);
+            }
+        }
         AccountBinding account = await RequireAccountAsync(alias, token);
         IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
         IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token, background,

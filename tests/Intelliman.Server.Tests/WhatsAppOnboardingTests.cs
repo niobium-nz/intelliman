@@ -258,6 +258,30 @@ public sealed class WhatsAppOnboardingTests
         Assert.AreEqual(4,runtime.SlowGroupReads);
     }
 
+    [TestMethod]
+    public async Task AnAbandonedGroupSnapshotCannotResumeAnAccountJustPausedByAnotherOperator()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        RuntimeGroup group=Group("109","Community");
+        runtime.Groups[slot]=[group];
+        runtime.SlowGroupRead=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await RejectedAsync(OnboardingProblem.GroupsLoading,()=>ui.PollGroupsAsync("sender",Token));
+        Task<AccountView> paused=ui.PauseAsync("sender",Token);
+        var gate=runtime.SlowGroupRead;
+        runtime.SlowGroupRead=null;
+        gate.TrySetResult([group]);
+        Assert.AreEqual("Stopped",(await paused).Status);
+        await RejectedAsync(OnboardingProblem.PausePending,()=>ui.PollGroupsAsync("sender",Token));
+        Assert.AreEqual(RuntimeState.Stopped,runtime.Accounts[slot].State);
+        Assert.AreEqual(0,runtime.ExistingStarts);
+        Assert.AreEqual(1,runtime.PauseRequests);
+        // A genuinely new explicit check may resume this selected saved link.
+        GroupInventory current=await PollGroupResult(ui,"sender");
+        Assert.AreEqual(1,current.Available.Length);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+    }
+
     private static async Task<GroupInventory> PollGroupResult(WhatsAppOnboarding ui,string alias)
     {
         using CancellationTokenSource deadline=new(TimeSpan.FromSeconds(10));

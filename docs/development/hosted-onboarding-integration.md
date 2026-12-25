@@ -101,7 +101,9 @@ the real browser's spinner to poll that same operation within 125 seconds.
 Only the group inventory read has a longer provider request budget. One
 read-only retry after transient unavailability or a cold empty saved
 membership is allowed only on the same verified Working identity. Neither a
-second start/stop nor a fabricated group permission is allowed.
+second start/stop nor a fabricated group permission is allowed. An admitted
+named pause fences pending group reads, invalidates an unread prior inventory,
+and prevents an abandoned polling request from silently resuming that account.
 
 The additional protected TEST operation **verify-linked-test-groups** uses
 the current installed image and exact managed saved account, checks native
