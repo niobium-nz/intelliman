@@ -213,6 +213,49 @@ public sealed class AzureOnboardingStoreTests
         scripts.Complete();
     }
 
+    [TestMethod]
+    public async Task PreparedRevisionUsesPrivateSenderPartitionAndChecksDigestBeforeReopening()
+    {
+        const string partition = "Test-Sender-prepared-routing-revisions";
+        string draftId = "draft-" + new string('a', 64);
+        var payload = new PreparedRoutingPayload(new("north", Slot, new string('b', 64)), [],
+            new(StringComparer.Ordinal) { ["sales"] = "987@g.us" },
+            new(StringComparer.Ordinal) { ["Routes:FacebookPage:news-relay:SourceId"] = "news" });
+        string id = PreparedRoutingWire.Id(DeploymentEnvironment.Test, draftId, payload);
+        var created = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
+        var revision = new PreparedRoutingRevision(id, draftId, DeploymentEnvironment.Test, created, payload);
+        Dictionary<string, JsonElement>? saved = null;
+        string Row() => JsonSerializer.Serialize(saved);
+        using var scripts = new TableWire([
+            Add(partition, id, body =>
+            {
+                saved = body;
+                Assert.AreEqual("Prepared", body["State"].GetString());
+                Assert.AreEqual("Test", body["Environment"].GetString());
+                Assert.AreEqual(draftId, body["DraftId"].GetString());
+                Assert.AreEqual(PreparedRoutingWire.Json(payload), body["PayloadJson"].GetString());
+                Assert.HasCount(7, body);
+            }),
+            Entity(partition, id, Row),
+            Add(partition, id, _ => { }, HttpStatusCode.Conflict),
+            Entity("Prod-Sender-prepared-routing-revisions", id, () => Error("ResourceNotFound"), HttpStatusCode.NotFound),
+            Entity(partition, id, () => Row().Replace("987@g.us", "988@g.us", StringComparison.Ordinal))
+        ]);
+        using HttpClient offline = new(scripts);
+        IRoutingRevisionStore sender = Store(offline, "Test-Sender");
+        await sender.InsertRevisionAsync(revision, Token);
+        var read = await sender.ReadRevisionAsync(id, Token);
+        Assert.IsNotNull(read);
+        Assert.AreEqual(id, read.Revision);
+        Assert.AreEqual(PreparedRoutingWire.Json(payload), PreparedRoutingWire.Json(read.Payload));
+        await Problem(OnboardingProblem.Conflict, () => sender.InsertRevisionAsync(revision, Token));
+        Assert.IsNull(await Store(offline, "Prod-Sender").ReadRevisionAsync(id, Token));
+        await Problem(OnboardingProblem.Invalid, () => Store(offline, "Test-Reader").ReadRevisionAsync(id, Token));
+        await Problem(OnboardingProblem.Invalid, () => Store(offline, "Prod-Sender").InsertRevisionAsync(revision, Token));
+        await Problem(OnboardingProblem.Unavailable, () => sender.ReadRevisionAsync(id, Token));
+        scripts.Complete();
+    }
+
     private static async Task Problem(OnboardingProblem expected, Func<Task> run)
     {
         var error = await Assert.ThrowsAsync<OnboardingException>(run);

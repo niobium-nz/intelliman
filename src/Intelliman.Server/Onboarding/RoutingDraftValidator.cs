@@ -27,11 +27,18 @@ internal sealed record RoutingDraftRewriteProfile(string ProfileId, string Versi
 internal sealed record RoutingDraftCatalog(DeploymentEnvironment Environment, IReadOnlyCollection<string> LinkedSenders,
     IReadOnlyCollection<string> LinkedReaders, IReadOnlyList<GroupBinding> SenderGroups,
     IReadOnlyList<GroupBinding> ReaderGroups, bool PreprocessingEnabled,
-    IReadOnlyCollection<RoutingDraftRewriteProfile> RewriteProfiles);
+    IReadOnlyCollection<RoutingDraftRewriteProfile> RewriteProfiles,
+    AccountBinding? SenderAccount = null, IReadOnlyList<AccountBinding>? ReaderAccounts = null);
+
+internal sealed record RoutingDraftProjection(RoutingDraftRequest Draft,
+    SortedDictionary<string, string> WorkerSettings, SortedDictionary<string, string> SenderGroups);
 
 internal static class RoutingDraftValidator
 {
     internal static RoutingDraftRequest Validate(RoutingDraftRequest input, DeploymentEnvironment environment, RoutingDraftCatalog catalog)
+        => Project(input, environment, catalog).Draft;
+
+    internal static RoutingDraftProjection Project(RoutingDraftRequest input, DeploymentEnvironment environment, RoutingDraftCatalog catalog)
     {
         if (environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod) || catalog.Environment != environment)
             throw new InvalidOperationException("Choose the owning operator environment, not a different catalog.");
@@ -85,7 +92,8 @@ internal static class RoutingDraftValidator
 
         HashSet<SourceIdentity> remaining = sourceNames.ToHashSet();
         HashSet<string> routeNames = new(StringComparer.Ordinal);
-        Dictionary<string, string> senderBindings = new(StringComparer.Ordinal);
+        SortedDictionary<string, string> senderBindings = new(StringComparer.Ordinal);
+        SortedDictionary<string, string> workerSettings = new(StringComparer.Ordinal);
         List<DirectRoute> projections = [];
         List<RoutingDraftRoute> normalizedRoutes = [];
 
@@ -142,6 +150,8 @@ internal static class RoutingDraftValidator
                 KeyValuePair.Create(alias + item.Key["Route".Length..], item.Value))).Build().GetSection(alias);
             var (projection, _) = PreprocessRouteSettings.Read(configuration, route.SourceKind, catalog.PreprocessingEnabled);
             projections.Add(projection);
+            foreach (var item in values)
+                workerSettings.Add($"Routes:{route.SourceKind}:{alias}" + item.Key["Route".Length..], item.Value!);
             normalizedRoutes.Add(route with { Alias = alias, SourceAlias = sourceAlias,
                 Destinations = normalizedDestinations.AsReadOnly() });
         }
@@ -159,6 +169,8 @@ internal static class RoutingDraftValidator
             pages.Add("Pages:Polling:BatchLimit", Number(settings.BatchLimit));
             _ = PagePolling.ReadConfiguration(new ConfigurationBuilder().AddInMemoryCollection(pages).Build().GetSection("Pages"),
                 environment, readerAccounts.Count > 0, projections);
+            foreach (var item in pages)
+                workerSettings.Add("Watchers:FacebookPage" + item.Key["Pages".Length..], item.Value!);
         }
         else if (input.PageSettings is not null)
         {
@@ -170,7 +182,10 @@ internal static class RoutingDraftValidator
             readers["Reader:Runtime:AccountAlias"] = account;
             _ = ReaderSources.Select(new ConfigurationBuilder().AddInMemoryCollection(readers).Build().GetSection("Reader"), projections);
         }
-        return new RoutingDraftRequest(sender, input.PageSettings, normalizedSources.AsReadOnly(), normalizedRoutes.AsReadOnly());
+        foreach (var item in readers.Where(item => item.Key != "Reader:Runtime:AccountAlias"))
+            workerSettings.Add("Watchers:WhatsApp" + item.Key["Reader".Length..], item.Value!);
+        return new(new RoutingDraftRequest(sender, input.PageSettings, normalizedSources.AsReadOnly(), normalizedRoutes.AsReadOnly()),
+            workerSettings, senderBindings);
     }
 
     private static GroupBinding Resolve(IReadOnlyList<GroupBinding> groups, string account, string alias)

@@ -120,13 +120,14 @@
       </section>
       <section class="panel" id="routing-panel" hidden aria-labelledby="routing-title">
         <h2 id="routing-title">Routing drafts</h2>
-        <p>Choose saved source and destination aliases, then save a draft. Nothing is published or sent here.</p>
+        <p>Choose saved source and destination aliases, then save a draft. Prepare a saved draft to create a private routing revision for deployment. Nothing is activated or sent here.</p>
         <button type="button" id="routing-open" class="quiet">Manage routing drafts</button>
         <div id="routing-workspace" hidden>
           <div class="actions">
             <label for="routing-saved">Saved drafts</label>
             <select id="routing-saved"><option value="">Choose a saved draft</option></select>
             <button type="button" id="routing-load" class="quiet">Open draft</button>
+            <button type="button" id="routing-prepare" class="quiet">Prepare selected saved draft</button>
             <button type="button" id="routing-new" class="quiet">New draft</button>
           </div>
           <form id="routing-form" class="stack">

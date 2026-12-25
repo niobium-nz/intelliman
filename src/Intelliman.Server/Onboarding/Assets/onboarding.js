@@ -765,6 +765,16 @@
   });
   by('routing-add').addEventListener('click', () => void run(async () => { await addRouteRow(); markRoutingEdited(); }));
   by('routing-load').addEventListener('click', () => void run(reopenRouting));
+  by('routing-prepare').addEventListener('click', () => void run(async () => {
+    const id = by('routing-saved').value;
+    if (!id) throw new Error('Choose a saved draft to prepare. Save current edits first if needed.');
+    const receipt = await request('/routing/drafts/' + encodeURIComponent(id) + '/prepare', {body: {}});
+    if (receipt.draftId !== id || receipt.environment?.toUpperCase() !== scopeEnvironment ||
+        receipt.state !== 'Prepared' || !/^r-[a-f0-9]{64}$/.test(receipt.revision))
+      throw new Error('Could not verify the prepared revision.');
+    by('routing-result').textContent = 'Prepared revision ' + receipt.revision +
+      '. This uses the selected saved draft, not unsaved edits. Nothing is active.';
+  }));
   by('routing-new').addEventListener('click', () => void run(async () => {
     by('routing-rows').replaceChildren();
     by('routing-backend').value = '';

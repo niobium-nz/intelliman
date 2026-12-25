@@ -103,6 +103,11 @@ test('private onboarding UI links a second account, keeps the first, saves an al
           return reply(res, 200, body);
         }
         if (name === 'drafts') {
+          if (req.method === 'POST' && action === draftId && subaction === 'prepare' && routingSaved) {
+            assert.deepEqual(body, {});
+            return reply(res, 200, {revision: 'r-' + 'a'.repeat(64), draftId, environment: 'Test',
+              createdUtc: routingSaved.createdUtc, state: 'Prepared'});
+          }
           if (req.method === 'POST') {
             assert.deepEqual(body, expectedDraft);
             assert.equal(routingSaved, null);
@@ -331,6 +336,9 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#routing-load').click()");
     await until(() => run("return document.querySelector('#routing-result').textContent.includes('Opened saved draft.') && document.querySelector('#routing-rows').children.length === 2"), 'reopened immutable logical draft');
     assert.equal(await run("return document.querySelector('#routing-rows').lastElementChild.querySelector('[data-route-field=group]').value"), 'source-news');
+    await run("document.querySelector('#routing-prepare').click()");
+    await until(() => run("return document.querySelector('#routing-result').textContent.includes('Prepared revision r-') && document.querySelector('#routing-result').textContent.includes('Nothing is active.')"), 'prepared private revision summary');
+    assert.equal(calls.filter(c => c === 'POST /routing/drafts/' + draftId + '/prepare').length, 1);
     assert.equal(calls.filter(c => c === 'POST /routing/preview').length, 1);
     assert.equal(calls.filter(c => c === 'POST /routing/drafts').length, 1);
     assert.equal(await run("return document.documentElement.scrollWidth <= innerWidth"), true);

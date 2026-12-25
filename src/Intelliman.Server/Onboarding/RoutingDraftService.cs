@@ -139,6 +139,7 @@ internal sealed class RoutingDraftCatalogReader(DeploymentEnvironment environmen
         string[] readerAliases = input.Sources.Where(s => s.Kind == SourceKind.WhatsApp)
             .Select(s => WhatsAppOnboarding.RequireAlias(s.AccountAlias)).Distinct(StringComparer.Ordinal).ToArray();
         List<GroupBinding> readerGroups = [];
+        List<AccountBinding> readerAccounts = [];
         if (readerAliases.Length > 0 && reader is null) throw new OnboardingException(OnboardingProblem.Unavailable);
         foreach (string alias in readerAliases)
         {
@@ -146,10 +147,11 @@ internal sealed class RoutingDraftCatalogReader(DeploymentEnvironment environmen
             AccountBinding? selected = await owner.AccountAsync(alias, token);
             if (selected is not { State: LinkState.Linked, Identity.Length: > 0 } || selected.Alias != alias)
                 throw new OnboardingException(OnboardingProblem.Conflict);
+            readerAccounts.Add(selected);
             readerGroups.AddRange(await owner.GroupsAsync(alias, token));
         }
         return new RoutingDraftCatalog(environment, [senderAlias], readerAliases, senderGroups, readerGroups.AsReadOnly(),
-            preprocessingEnabled, rewriteProfiles);
+            preprocessingEnabled, rewriteProfiles, active, readerAccounts.AsReadOnly());
     }
 }
 

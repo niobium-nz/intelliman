@@ -95,6 +95,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         if (routingEnabled)
         {
             builder.Services.AddSingleton<IRoutingDraftStore>(services => services.GetRequiredService<AzureOnboardingStore>());
+            builder.Services.AddSingleton<IRoutingRevisionStore>(services => services.GetRequiredService<AzureOnboardingStore>());
             builder.Services.AddSingleton<IRoutingDraftCatalogReader>(services =>
             {
                 // Optional reader-table access is explicitly installed as a separate, read-only
@@ -110,6 +111,9 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             builder.Services.AddSingleton(services => new RoutingDraftService(profile.Environment,
                 services.GetRequiredService<IRoutingDraftCatalogReader>(), services.GetRequiredService<IRoutingDraftStore>(),
                 TimeProvider.System));
+            builder.Services.AddSingleton(services => new RoutingRevisionService(profile.Environment,
+                services.GetRequiredService<RoutingDraftService>(), services.GetRequiredService<IRoutingDraftCatalogReader>(),
+                services.GetRequiredService<IRoutingRevisionStore>(), TimeProvider.System));
         }
         builder.Services.AddSingleton<IOnboardingRuntime>(_ => new WahaOnboardingRuntime(wahaKey, 3108));
         builder.Services.AddSingleton<WhatsAppOnboarding>();
@@ -216,6 +220,14 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             app.MapPost(Api + "/routing/drafts", (HttpContext http, CancellationToken token) =>
                 InvokeAsync(http, async () => Results.Json(await Routing(http).SaveAsync(await DraftBodyAsync(http.Request, token), token),
                     RoutingDraftWire.Options), token));
+            app.MapPost(Api + "/routing/drafts/{id}/prepare", (HttpContext http, string id, CancellationToken token) =>
+                InvokeAsync(http, async () =>
+                {
+                    _ = await BodyAsync(http.Request, [], token, requiredOperation: "routing-draft");
+                    return Results.Json(await Revisions(http).PrepareAsync(id, token), RoutingDraftWire.Options);
+                }, token));
+            app.MapGet(Api + "/routing/revisions/{revision}", (HttpContext http, string revision, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Revisions(http).GetAsync(revision, token), RoutingDraftWire.Options), token));
         }
         app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
@@ -227,6 +239,9 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
 
     private static RoutingDraftService Routing(HttpContext context)
         => context.RequestServices.GetRequiredService<RoutingDraftService>();
+
+    private static RoutingRevisionService Revisions(HttpContext context)
+        => context.RequestServices.GetRequiredService<RoutingRevisionService>();
 
     internal static async Task<RoutingDraftRequest> DraftBodyAsync(HttpRequest request, CancellationToken token)
     {

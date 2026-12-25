@@ -50,9 +50,11 @@ public sealed class RoutingDraftEndpointTests
             services.RemoveAll<IOnboardingRuntime>();
             services.RemoveAll<IRoutingDraftCatalogReader>();
             services.RemoveAll<IRoutingDraftStore>();
+            services.RemoveAll<IRoutingRevisionStore>();
             services.AddSingleton<IOnboardingStore>(new CatalogStore("north", "sales"));
             services.AddSingleton<IOnboardingRuntime>(runtime);
             services.AddSingleton<IRoutingDraftStore>(store);
+            services.AddSingleton<IRoutingRevisionStore>(store);
             services.AddSingleton<IRoutingDraftCatalogReader>(services => new RoutingDraftCatalogReader(
                 DeploymentEnvironment.Test, services.GetRequiredService<IOnboardingStore>(),
                 new CatalogStore("reader", "inbox"), false, []));
@@ -99,6 +101,20 @@ public sealed class RoutingDraftEndpointTests
         using var list = JsonDocument.Parse(await browser.GetStringAsync(Api + "/drafts", Token));
         Assert.AreEqual(id, list.RootElement[0].GetProperty("draftId").GetString());
         Assert.AreEqual(1, store.Inserts);
+        using (var invalidPrepare = await Post(browser, "/drafts/" + id + "/prepare", "{\"activate\":true}"))
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalidPrepare.StatusCode);
+        using (var wrongMarker = await Post(browser, "/drafts/" + id + "/prepare", "{}", operation: "onboarding"))
+            Assert.AreEqual(HttpStatusCode.BadRequest, wrongMarker.StatusCode);
+        using var prepared = await Post(browser, "/drafts/" + id + "/prepare", "{}");
+        Assert.AreEqual(HttpStatusCode.OK, prepared.StatusCode);
+        string preparedBody = await prepared.Content.ReadAsStringAsync(Token);
+        using var preparedJson = JsonDocument.Parse(preparedBody);
+        Assert.AreEqual("Prepared", preparedJson.RootElement.GetProperty("state").GetString());
+        string revision = preparedJson.RootElement.GetProperty("revision").GetString()!;
+        Assert.AreEqual(preparedBody, await browser.GetStringAsync(Api + "/revisions/" + revision, Token));
+        Assert.IsFalse(preparedBody.Contains("@g.us", StringComparison.Ordinal));
+        Assert.IsFalse(preparedBody.Contains("fixture-private", StringComparison.Ordinal));
+        Assert.AreEqual(1, store.RevisionInserts);
         Assert.AreEqual(0, runtime.NewStarts);
         Assert.IsFalse(body.Contains("fixture-private", StringComparison.Ordinal));
         Assert.IsFalse(body.Contains("@g.us", StringComparison.Ordinal));
@@ -127,10 +143,20 @@ public sealed class RoutingDraftEndpointTests
         return await browser.SendAsync(request, Token);
     }
 
-    private sealed class DraftStore : IRoutingDraftStore
+    private sealed class DraftStore : IRoutingDraftStore, IRoutingRevisionStore
     {
         private readonly Dictionary<string, RoutingDraftRecord> rows = new();
         internal int Inserts { get; private set; }
+        internal int RevisionInserts { get; private set; }
+        private readonly Dictionary<string, PreparedRoutingRevision> revisions = new();
+        public Task<PreparedRoutingRevision?> ReadRevisionAsync(string revision, CancellationToken token)
+            => Task.FromResult<PreparedRoutingRevision?>(revisions.GetValueOrDefault(revision));
+        public Task InsertRevisionAsync(PreparedRoutingRevision record, CancellationToken token)
+        {
+            RevisionInserts++;
+            revisions.Add(record.Revision, record);
+            return Task.CompletedTask;
+        }
         public Task<RoutingDraftRecord?> ReadDraftAsync(string id, CancellationToken token)
             => Task.FromResult<RoutingDraftRecord?>(rows.GetValueOrDefault(id));
         public Task<IReadOnlyList<RoutingDraftRecord>> ListDraftsAsync(CancellationToken token)
@@ -145,7 +171,7 @@ public sealed class RoutingDraftEndpointTests
 
     private sealed class CatalogStore(string alias, string group) : IOnboardingStore
     {
-        private AccountBinding Account => new(alias, "fictional-slot", LinkState.Linked, "fixture-private@c.us");
+        private AccountBinding Account => new(alias, alias == "north" ? "im-00000000000000000000000000000001" : "im-00000000000000000000000000000002", LinkState.Linked, "fixture-private@c.us");
         public Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token)
             => Task.FromResult<IReadOnlyList<AccountBinding>>([Account]);
         public Task<AccountBinding?> AccountAsync(string name, CancellationToken token)

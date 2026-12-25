@@ -6,11 +6,12 @@ namespace Intelliman.Server.Onboarding;
 
 // An existing Table in the selected environment. This store neither creates a table
 // nor reads a credential, and never uses account/group addresses as keys.
-internal sealed class AzureOnboardingStore(TableClient table, string scope) : IOnboardingStore, IRoutingDraftStore
+internal sealed class AzureOnboardingStore(TableClient table, string scope) : IOnboardingStore, IRoutingDraftStore, IRoutingRevisionStore
 {
     private const int MaximumRows = 512;
     private string Accounts => scope + "-accounts";
     private string Drafts => scope + "-routing-drafts";
+    private string Revisions => scope + "-prepared-routing-revisions";
     private string GroupPartition(string alias) => scope + "-groups-" + alias;
 
     public async Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token)
@@ -72,6 +73,36 @@ internal sealed class AzureOnboardingStore(TableClient table, string scope) : IO
             ["Environment"] = environment.ToString(),
             ["CreatedUtc"] = RoutingDraftWire.Created(record.CreatedUtc),
             ["DraftJson"] = RoutingDraftWire.Json(record.Draft)
+        };
+        return WriteAsync(() => table.AddEntityAsync(row, token));
+    }
+
+    public async Task<PreparedRoutingRevision?> ReadRevisionAsync(string revision, CancellationToken token)
+    {
+        DeploymentEnvironment environment = DraftEnvironment();
+        TableEntity? row = await ReadAsync(Revisions, PreparedRoutingWire.RequireId(revision), token);
+        if (row is null) return null;
+        if (row.PartitionKey != Revisions || row.RowKey != revision || RequireColumn(row, "State") != "Prepared"
+            || RequireColumn(row, "Environment") != environment.ToString())
+            throw new OnboardingException(OnboardingProblem.Unavailable);
+        var record = new PreparedRoutingRevision(row.RowKey, RequireColumn(row, "DraftId"), environment,
+            RoutingDraftWire.ReadCreated(RequireColumn(row, "CreatedUtc")),
+            PreparedRoutingWire.Parse(RequireColumn(row, "PayloadJson")));
+        return PreparedRoutingWire.Valid(record, environment) ? record
+            : throw new OnboardingException(OnboardingProblem.Unavailable);
+    }
+
+    public Task InsertRevisionAsync(PreparedRoutingRevision record, CancellationToken token)
+    {
+        DeploymentEnvironment environment = DraftEnvironment();
+        if (!PreparedRoutingWire.Valid(record, environment)) throw new OnboardingException(OnboardingProblem.Invalid);
+        TableEntity row = new(Revisions, record.Revision)
+        {
+            ["State"] = "Prepared",
+            ["Environment"] = environment.ToString(),
+            ["CreatedUtc"] = RoutingDraftWire.Created(record.CreatedUtc),
+            ["DraftId"] = record.DraftId,
+            ["PayloadJson"] = PreparedRoutingWire.Json(record.Payload)
         };
         return WriteAsync(() => table.AddEntityAsync(row, token));
     }
