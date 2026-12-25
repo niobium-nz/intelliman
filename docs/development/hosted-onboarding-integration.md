@@ -74,7 +74,7 @@ the fixed acceptance command against its real loopback application API, and
 always closes that lease. This uses the service's existing in-process operator
 credential; it does not impersonate an interactive Entra principal.
 
-Acceptance uses the same 25-second HTTP request, 125-second bounded group-loading and
+Acceptance uses the same 25-second HTTP request, 245-second bounded group-loading and
 four-minute named pause boundaries as the browser. A response after a browser
 timeout cannot turn a failed pause into a passing test. Independent Stopped
 readback is required before the selected same-link group check resumes it.
@@ -96,10 +96,17 @@ replicas and no lease. The previous receipt failed to distinguish initial
 inventory from post-pause restore; historical operator log collection was not
 available. Do not infer the exact cause or repeat an uncertain pause. The
 corrected product owns one selected-account background group inventory
-operation (maximum 120 seconds), reports a typed pending response, and allows
-the real browser's spinner to poll that same operation within 125 seconds.
-Only the group inventory read has a longer provider request budget. One
-read-only retry after transient unavailability or a cold empty saved
+operation (maximum four minutes), reports a typed pending response, and allows
+the real browser's spinner and acceptance to poll the same operation within
+245 seconds. The background path uses the dedicated longer named-slot state
+and identity reads and a bounded start acknowledgement. The named start is
+submitted only once; an ambiguous acknowledgement or `Starting` state is
+resolved by read-only observation of the same slot for up to two minutes,
+within the overall bound, and only a verified original Working identity can
+supply fresh groups. An uncertain intent is retained in the current process
+until the original identity is verified Working or an independent pause is
+confirmed; a subsequent group check must not submit another start merely
+because the acknowledgement was lost. One read-only retry after transient unavailability or a cold empty saved
 membership is allowed only on the same verified Working identity. Neither a
 second start/stop nor a fabricated group permission is allowed. An admitted
 named pause fences pending group reads, invalidates an unread prior inventory,
@@ -114,5 +121,15 @@ submissions and no restored-count claim. Unconfirmed groups have fixed
 initial/restored phase and bounded HTTP status/count fields (no group names,
 identities or credentials). A later full trial is admitted only after the
 groups-only evidence confirms the same saved link is usable, and again
-requires independently verified Stopped before restoring it. No manual
-owner QA or phone scan.
+requires independently verified Stopped before restoring it. The first
+bounded groups-only successor verified real usable membership, but
+the full run returned HTTP 503 during the restored group check without a
+provider category. Both independently returned the TEST app to zero replicas.
+The corrected acceptance preserves typed state-read, preflight, submission,
+connection, identity and overall-window failure stages and records initial
+eligible count and one verified named stop only when those were actually
+observed. The full in-container operation is bounded to 14 minutes; the
+hosted executor must have at least 18 minutes left in the 30-minute lease
+before launch, including independent cleanup. No manual owner QA or phone
+scan. A successful group-only receipt or a synthetic pass is not full
+linked acceptance.
