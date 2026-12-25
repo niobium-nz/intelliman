@@ -263,6 +263,20 @@ jobs:
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
       - name: Build and test the separately locked optional graph
         run: bash scripts/ci/verify.sh
+      - name: Compile the isolated storage job model for the optional image
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d "$RUNNER_TEMP/optional-storage.XXXXXXXX")
+          trap 'rm -rf -- "$root"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            --output "$root/bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $root/bicep" | sha256sum --check
+          chmod +x "$root/bicep"
+          bash scripts/ci/prepare_storage_job.sh "$RUNNER_TEMP/storage-job"
+          "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
+          test -s "$RUNNER_TEMP/storage-job/TestStorageJob.json"
       - name: Check the optional Linux image and Direct regression without networking
         env:
           IMAGE: docker.io/niobiumnz/intelliman
