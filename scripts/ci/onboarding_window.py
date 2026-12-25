@@ -192,7 +192,7 @@ class Window:
         self.retire(lease, confirmed)
         self.report({"status": "stopped", "replicas": 0, "leaseRetired": True})
 
-    def open(self, *, owner, source, minutes):
+    def open(self, *, owner, source, minutes, maintenance=None):
         lease = None
         start_attempted = False
         ready_confirmed = False
@@ -209,6 +209,10 @@ class Window:
             require(utc(self.now()) < lease.deadline and self.own(after_probe, lease)
                     and after_probe.native_verified and after_probe.power == "Running")
             ready_confirmed = True
+            if maintenance is not None:
+                self.report({"status": "maintenance-ready", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})
+                maintenance(lease)
+                return  # the same finally block immediately closes the owned window
             self.report({"status": "available", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})
             for _ in range(121):
                 if utc(self.now()) >= lease.deadline:

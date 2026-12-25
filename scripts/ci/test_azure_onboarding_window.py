@@ -107,6 +107,23 @@ class AzureWindowTests(unittest.TestCase):
                 runner.assert_called_once()
                 self.assertEqual(["gh", "api", f"/repos/{native.REPO}/actions/runs/123/attempts/1"], runner.call_args.args[0])
 
+    def test_certificate_recovery_respects_stage_and_event(self):
+        lease = Lease("123/1", START, REV, SOURCE)
+        repo = {"full_name": native.REPO, "id": 17}
+        run = {"id": 123, "run_attempt": 1, "head_sha": SOURCE, "status": "completed",
+               "head_branch": "main", "path": native.WORKFLOW,
+               "repository": repo, "head_repository": repo}
+        for stage, event, title, accepted in (
+                ("TEST", "schedule", "Onboarding operator (test / renew-certificate)", True),
+                ("TEST", "schedule", "Onboarding operator (test / open)", False),
+                ("TEST", "workflow_dispatch", "Onboarding operator (test / renew-certificate)", True),
+                ("PROD", "schedule", "Onboarding operator (prod / renew-certificate)", False),
+                ("PROD", "workflow_dispatch", "Onboarding operator (prod / renew-certificate)", True)):
+            operator = native.AzureOperator(SimpleNamespace(stage=stage, app_id=expect().app_id))
+            response = SimpleNamespace(returncode=0, stdout=json.dumps({**run, "event": event, "display_title": title}).encode())
+            with patch.object(native.subprocess, "run", return_value=response):
+                self.assertEqual(accepted, operator.recovery_authorized(lease))
+
     def test_explicit_native_conflict_reports_only_the_known_rejected_stop(self):
         with patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), patch.object(native.azure, "az", return_value="fixture"), \
                 patch.object(native.http.client, "HTTPSConnection") as connection:

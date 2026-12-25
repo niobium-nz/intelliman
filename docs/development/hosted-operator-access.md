@@ -69,3 +69,22 @@ operator stopped rather than quietly enabling an always-running worker. A bounde
 initial certificate operation and expiry/readback check are separate from an
 owner's onboarding window. Do not claim that DNS setup alone has issued a
 certificate or that a source check proves actual authenticated browser rendering.
+
+### Certificate maintenance
+
+The TEST managed domain was independently bound with SNI and a valid public TLS
+chain on 25 December 2026; its observed certificate expiry was 25 June 2027.
+**Inspect hosted operator TLS certificates** checks the two fixed public TLS
+names weekly without sending an HTTP request or starting an app. It reports the
+observed expiry (45-day renewal threshold); an unknown certificate is not a
+successful observation. The bounded **Onboarding operator** `renew-certificate`
+operation first verifies the stopped app, native authentication, same-stage SNI
+binding and current TLS expiry. A valid certificate outside the renewal threshold
+is a no-op. TEST checks are scheduled weekly; production renewal remains an
+explicit protected-environment operation. When due, the exact existing managed
+certificate configuration is resubmitted during the same owned operator lease;
+only an independently observed later valid TLS expiry proves renewal. The window
+closes the exact operator and verifies zero replicas even if renewal is not
+confirmed. The operation never links accounts, starts a relay, changes DNS or
+retries an uncertain certificate write. Future actual renewal still needs its
+own expiry readback; offline maintenance tests do not establish it.
