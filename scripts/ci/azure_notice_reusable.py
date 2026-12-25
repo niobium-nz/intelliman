@@ -159,10 +159,12 @@ def originating(run):
             and value.get("status")=="completed" and value.get("conclusion") in ("success","failure","cancelled","timed_out")
             and value.get("display_title") in ("Reusable notice fixture (run)","Reusable notice fixture (interrupt-after-readback)"))
     source=value["head_sha"];require(SHA.fullmatch(source))
-    protected=[WORKFLOW,"scripts/direct/notice-hosted-reusable","scripts/ci/notice_reusable_model.py",
+    protected=[WORKFLOW,"scripts/direct/notice-hosted-reusable/overlay.sh",
+        "scripts/direct/notice-hosted-reusable/job-start.sh","scripts/ci/notice_reusable_model.py",
         "scripts/ci/notice_reusable_lifecycle.py","scripts/ci/azure_notice_reusable.py","scripts/ci/verify_notice_reusable.sh",
         "scripts/ci/notice_fixture_foundation.py","scripts/direct/notice-fixture-foundation/foundation.json",
-        "scripts/ci/azure_test.py","scripts/ci/azure_onboarding_window.py","scripts/ci/azure_notice_fixture_lifecycle.py",
+        "scripts/ci/azure_test.py","scripts/ci/azure_onboarding_window.py","scripts/ci/hosted_operator_policy.py",
+        "scripts/ci/azure_notice_fixture_lifecycle.py",
         "scripts/ci/notice_fixture_lifecycle.py","scripts/ci/notice_fixture_preview.py","scripts/ci/edge_control.py",
         "scripts/ci/edge_handoff.py","scripts/ci/prepared_routing.py","scripts/ci/operations_health.py"]
     for args in (["git","merge-base","--is-ancestor",source,"HEAD"],

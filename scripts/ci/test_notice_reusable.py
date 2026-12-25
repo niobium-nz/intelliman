@@ -1,4 +1,6 @@
 import copy
+import json
+from types import SimpleNamespace
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import unittest
@@ -85,6 +87,9 @@ class ReusableTests(unittest.TestCase):
         self.assertEqual({"job","table"},set(value["outputs"]["cleanupIds"]["value"]))
         self.assertEqual({"nonce"},set(value["parameters"]))
         self.assertNotIn("roleAssignments",model.compact(value).decode())
+        args=value["resources"][1]["properties"]["template"]["containers"][0]["args"]
+        self.assertEqual("[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'intelliman-notice-fixture-test'), '2024-11-30').clientId]", args[-1])
+        self.assertNotIn(ID["client"],model.compact(value).decode())
         self.assertEqual(model.PRE,model.proof(SPEC.source,model.compact(value))["overlayBeforeSha256"])
         self.assertEqual(model.POST,model.proof(SPEC.source,model.compact(value))["overlayAfterSha256"])
         self.assertTrue(model.proof(SPEC.source,model.compact(value))["realClockOffline"])
@@ -196,8 +201,33 @@ class ReusableTests(unittest.TestCase):
         receipt.read_bytes.return_value=receipt_bytes.replace(model.PRE.encode(),("d"*64).encode())
         with self.assertRaises(ValueError):model.artifact(folder,SPEC.source)
 
+    def test_origin_scope_and_current_source_compatibility(self):
+        repo={"full_name":"niobium-nz/intelliman","id":123}
+        value={"repository":repo,"head_repository":repo,"id":int(SPEC.run),"run_attempt":1,
+               "head_branch":"main","event":"workflow_dispatch","path":native.WORKFLOW,
+               "status":"completed","conclusion":"cancelled","display_title":"Reusable notice fixture (run)",
+               "head_sha":SPEC.source}
+        ok=SimpleNamespace(returncode=0,stdout=b"")
+        origin=lambda v:SimpleNamespace(returncode=0,stdout=json.dumps(v).encode())
+        with patch.object(native.subprocess,"run",side_effect=[origin(value),ok,ok]) as calls:
+            self.assertEqual(SPEC.source,native.originating(SPEC.run))
+            self.assertEqual(3,calls.call_count)
+            diff=calls.call_args_list[-1].args[0]
+            self.assertIn("scripts/ci/hosted_operator_policy.py",diff)
+            self.assertIn("scripts/direct/notice-hosted-reusable/overlay.sh",diff)
+            self.assertNotIn("scripts/direct/notice-hosted-reusable/README.md",diff)
+        for wrong in ({**value,"path":".github/workflows/isolated-fixture-proof.yml"},
+                      {**value,"display_title":"Notice fixture (run)"},
+                      {**value,"run_attempt":2},{**value,"status":"in_progress"}):
+            with patch.object(native.subprocess,"run",return_value=origin(wrong)) as calls:
+                with self.assertRaises(ValueError):native.originating(SPEC.run)
+                self.assertEqual(1,calls.call_count)
+        with patch.object(native.subprocess,"run",side_effect=[origin(value),ok,SimpleNamespace(returncode=1)]):
+            with self.assertRaises(ValueError):native.originating(SPEC.run)
+
     def test_foreign_template(self):
-        item=job();item["properties"]["template"]["containers"][0]["args"][3]="intellimanstdtest"
-        with self.assertRaises(ValueError):lc.checked_job(item,SPEC,ID)
+        for index,value in ((3,"intellimanstdtest"),(5,"44444444-4444-4444-4444-444444444444")):
+            item=job();item["properties"]["template"]["containers"][0]["args"][index]=value
+            with self.assertRaises(ValueError):lc.checked_job(item,SPEC,ID)
 
 if __name__=="__main__":unittest.main()
