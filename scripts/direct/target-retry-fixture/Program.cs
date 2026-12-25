@@ -46,7 +46,7 @@ internal static class RetryProof
             using var budget=new CancellationTokenSource(TimeSpan.FromMinutes(4));
             if(args is ["--self-test"])
             {
-                using var fake=new OfflineWire();await RunAsync(fake,fake.Physical,budget.Token);
+                using var fake=new OfflineWire();await RunAsync(fake,fake.Physical,budget.Token,"synthetic");
                 Console.WriteLine("PASS offline target retry mapped callback, native SDK transport fixture; no Azure/provider");return 0;
             }
 #if FIXTURE_OFFLINE
@@ -54,7 +54,7 @@ internal static class RetryProof
 #else
             if(args is not ["--execute", "intellimanstdtest", var nonce,var id]||nonce.Length!=16||!nonce.All(char.IsAsciiHexDigitLower)||!Guid.TryParseExact(id,"D",out Guid client)||client==Guid.Empty)throw new InvalidOperationException("Exact TEST fixture scope required");
             var service=new TableServiceClient(new Uri("https://intellimanstdtest.table.core.windows.net"),new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(client.ToString("D"))),new TableClientOptions{Retry={MaxRetries=0,NetworkTimeout=TimeSpan.FromSeconds(15)},Diagnostics={IsLoggingContentEnabled=false}});
-            string physical="im116r"+nonce;await RunAsync(new FixtureFactory(service,physical),service.GetTableClient(physical),budget.Token);
+            string physical="im116r"+nonce;await RunAsync(new FixtureFactory(service,physical),service.GetTableClient(physical),budget.Token,"actual");
             Console.WriteLine("PASS actual isolated target retry custody; loopback callback and fictional transport only");return 0;
 #endif
         }
@@ -104,7 +104,7 @@ internal static class RetryProof
         await app.StartAsync(token);var address=new Uri(app.Urls.Single());Check(address.Scheme=="http"&&address.Host=="127.0.0.1"&&address.Port>0,"loopback-only callback");
         return new(app,new HttpClient(new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=address,Timeout=TimeSpan.FromSeconds(40)});
     }
-    private static async Task RunAsync(IAzureTableClientFactory factory,TableClient physical,CancellationToken token)
+    private static async Task RunAsync(IAzureTableClientFactory factory,TableClient physical,CancellationToken token,string stage)
     {
         await foreach(var _ in physical.QueryAsync<TableEntity>(maxPerPage:1,cancellationToken:token))throw new InvalidOperationException("fixture table not empty");
         var clock=new Clock();var script=new Script(clock);var initialHost=await Open(factory,script,clock,Original,token);
@@ -119,7 +119,7 @@ internal static class RetryProof
             Check(await initialHost.Callback(token)=="RETRY","immediate callback does not acknowledge");
             var early=await initialHost.Sweep(token);Check(early is {Examined:0,Jobs:0,ReachedEnd:true}&&script.Calls.Count==4&&script.GateCalls==4,"immediate scan no due claims");
             Check(Same(await Read(factory,Partial,token),initial)&&Same(await Read(factory,Sibling,token),sibling)&&await Physical(physical,initial,sibling,true,token)==manifestTag,"no state mutation before due");
-            Console.WriteLine("EVIDENCE deferred cap=2 initialBackoff=7 maxBackoff=14 attempts=1 partialReceipt=1 siblingReceipts=2 callback=RETRY sweepExamined=0 providerCalls=4 gateCalls=4 targetETagsUnchanged=true");
+            Console.WriteLine($"EVIDENCE {stage} deferred cap=2 initialBackoff=7 maxBackoff=14 attempts=1 partialReceipt=1 siblingReceipts=2 callback=RETRY sweepExamined=0 providerCalls=4 gateCalls=4 targetETagsUnchanged=true");
         }
         // Recreate HTTP host, DI, repos, immutable source authority and coordinator;
         // the actual Table is the only target custody across this restart.
@@ -134,7 +134,7 @@ internal static class RetryProof
         var stale=TargetDeliveryLedger.Admit(initial,clock.Now,"fictional-stale").State;
         Check(!await Store(factory).TryReplaceAsync(initial,stale,token)&&Same(await Read(factory,Partial,token),exhausted),"real stale ETag rejected");
         clock.Now=clock.Now.AddMinutes(10);Check(await restarted.Callback(token)=="RETRY"&&(await restarted.Sweep(token)).Examined==0&&script.Calls.Count==5&&script.GateCalls==5,"no auto attempt beyond frozen cap");
-        Console.WriteLine("EVIDENCE restarted configuredCap=5 frozenCap=2 beforeDueExamined=0 dueExamined=1 attempts=2 exhausted=true staleETagRejected=true originalPartialReceipt=true siblingETagUnchanged=true providerCalls=5 gateCalls=5");
+        Console.WriteLine($"EVIDENCE {stage} restarted configuredCap=5 frozenCap=2 beforeDueExamined=0 dueExamined=1 attempts=2 exhausted=true staleETagRejected=true originalPartialReceipt=true siblingETagUnchanged=true providerCalls=5 gateCalls=5");
         var authority=new Authority();var decoder=new DaprDispatchDeadLetterDecoder("fixture-edge","fixture-bus");
         var inspection=new DeadLetterInspection(Scope,script,decoder,new DurableDeadLetterRecoveryState(Scope,decoder,authority,authority,Store(factory),(c,p)=>c.JobId==Command.JobId&&p.PlanSha256==Plan.PlanSha256,clock),script);
         var evidence=(await inspection.InspectAsync(0,1,token)).Items.Single();var request=script.ApprovedPreview=new(evidence,RepairAction.ResumeExhausted,"fictional-explicit-approval",Partial.TargetKey);
@@ -145,7 +145,7 @@ internal static class RetryProof
         Check((await restarted.Execute(grant,token)).OperationAccepted&&await restarted.Callback(token)=="SUCCESS"&&(await restarted.Sweep(token)).Examined==0&&script.Calls.Count==6&&script.GateCalls==6,"same grant readback only and final callback succeeds");
         Check(Same(await Read(factory,Partial,token),done)&&Same(await Read(factory,Sibling,token),sibling)&&await Physical(physical,done,sibling,true,token)==manifestTag,"all final physical records and ETags exact");
         Check(script.Calls.SequenceEqual(new[]{("partial",0),("partial",1),("sibling",0),("sibling",1),("partial",1),("partial",1)}),"exact scripted attempts only");
-        Console.WriteLine("EVIDENCE repair grantedAttempt=3 sameJob=true consumed=true repeatReadbackOnly=true finalCallback=SUCCESS finalSweepExamined=0 targetRows=2 manifestRows=1 cursorRows=1 providerCalls=6 gateCalls=6 earlierReceiptsUnchanged=true siblingETagUnchanged=true");
+        Console.WriteLine($"EVIDENCE {stage} repair grantedAttempt=3 sameJob=true consumed=true repeatReadbackOnly=true finalCallback=SUCCESS finalSweepExamined=0 targetRows=2 manifestRows=1 cursorRows=1 providerCalls=6 gateCalls=6 earlierReceiptsUnchanged=true siblingETagUnchanged=true");
     }
     private static bool Same(TargetDeliveryState a,TargetDeliveryState b)=>JsonSerializer.Serialize(a,Json)==JsonSerializer.Serialize(b,Json);
     private static async Task<TargetDeliveryState> Read(IAzureTableClientFactory f,FrozenTarget t,CancellationToken token)=>await Store(f).ReadAsync(t.JobId,t.TargetKey,token)??throw new InvalidDataException("missing target");
