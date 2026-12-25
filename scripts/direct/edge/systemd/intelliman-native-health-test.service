@@ -1,0 +1,15 @@
+[Unit]
+Description=Intelliman TEST native Edge read-only health mailbox
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+EnvironmentFile=%h/.config/intelliman-native-health/host.env
+Nice=10
+IOSchedulingClass=idle
+# The package is installed from the exact checked source, not a local
+# development checkout. The owning Edge user keeps its current issuer and
+# storage identity in place. No elevated user, root unit or new secret.
+ExecStart=/usr/bin/env python3 -I -B %h/.local/share/intelliman-native-health/current/scripts/direct/edge/local_issuer.py TEST health-mailbox
+TimeoutStartSec=120

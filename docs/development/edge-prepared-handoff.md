@@ -39,3 +39,44 @@ profile digest checks, rejection of reordered/noncanonical or tampered
 records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
 account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
+
+## Public repository: outbound-only native health path
+
+The actual repository is public and has no registered runners. A persistent
+shared-host Actions runner is not the desired native boundary; see [GitHub's
+self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+The ordinary workflow stays on a GitHub-hosted runner. There is no new
+inbound listener, no runner registration, no Mac bridge in routine use, and
+no change to repository visibility.
+
+The existing protected TEST deployment identity creates one conditional,
+15-minute, inspect-only private pointer in the handoff container. A local
+timer under the existing dedicated TEST Edge user polls every five minutes,
+exchanging only a storage-role assertion from the existing local issuer.
+It reads at most one current request, rejects a different/expired scope, and
+returns only aggregate rootless engine, free-disk/memory, and stopped/running/
+unknown owned-pod metadata. This cannot start a workload, change a volume,
+read session content, or call a Page/WhatsApp/model provider. The receipt is
+created conditionally and independently reopened in `edge-control-receipts`;
+the deployment identity has Reader there, the Edge identity Contributor only
+at that container. No arbitrary command or new host credential is accepted.
+An unavailable timer is explicitly unreported after expiry, not healthy zero.
+The pending request is not overwritten until a verified receipt or expiry.
+
+The one-time install uses a checked source-only package under the existing
+Edge user, not a development checkout. The existing user-owned issuer,
+Podman path and identity root stay in place. The host-specific EnvironmentFile
+contains only the exact trusted runtime PATH and existing identity-root path,
+never secrets or assertion values. Install the provided user service/timer
+only after the exact private containers, existing-role grants, host capacity
+and one non-provider readback are verified. This is not a generic CI runner:
+it uses the existing storage identity and cannot execute a workflow script or
+caller path. The timer performs approximately 8,640 small Azure Blob list-free
+read attempts over a 30-day month at five-minute cadence, plus auth and
+receipt reads when requested (ordinary Azure storage transactions, not paid
+source polling). It runs as a low-priority oneshot. Actual host installation
+and regular timing coordination remain pending; do not change other services.
+
+The first native workflow is TEST-only and inspect-only. Separate protected
+PROD orchestration, stage and rollback commands require exact native
+acceptance and must not be silently enabled by the inspection service.

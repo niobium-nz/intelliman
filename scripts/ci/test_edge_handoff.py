@@ -34,6 +34,9 @@ class EdgeHandoffTests(unittest.TestCase):
         self.assertEqual("200@g.us", reader["settings"]["Intelliman"]["Watchers"]["WhatsApp"]["Sources"]["inbox"]["GroupId"])
         self.assertEqual("Stopped", pages["initialPower"])
         self.assertEqual("Stopped", reader["initialPower"])
+        self.assertEqual({"routingRevision": f.rev, "destinationAliases": ["same"], "senderAccountAlias": "north"},
+                         reader["routingReferences"])
+        self.assertEqual(pages["routingReferences"], reader["routingReferences"])
         self.assertEqual("Queue", reader["settings"]["Intelliman"]["Routes"]["WhatsApp"]["inbox-relay"]["NextHop"]["Kind"])
         for profile in profiles:
             raw = profile["payload"]

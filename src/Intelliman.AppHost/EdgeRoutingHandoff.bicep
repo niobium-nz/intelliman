@@ -51,3 +51,34 @@ resource deploymentWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' =
     roleDefinitionId: writer
   }
 }
+
+// Native mailbox receipts are a separate container so the existing Edge
+// storage identity can acknowledge only here; it never needs write access to
+// the deployment's private handoff/request container for normal operation.
+resource receipts 'Microsoft.Storage/storageAccounts/blobServices/containers@2024-01-01' = {
+  parent: blob
+  name: 'edge-control-receipts'
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
+resource edgeReceiptWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(receipts.id, edge.id, writer)
+  scope: receipts
+  properties: {
+    principalId: edge.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: writer
+  }
+}
+
+resource deploymentReceiptReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(receipts.id, deploymentObjectId, reader)
+  scope: receipts
+  properties: {
+    principalId: deploymentObjectId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: reader
+  }
+}

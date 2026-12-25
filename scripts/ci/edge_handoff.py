@@ -47,7 +47,8 @@ def project(verified, image):
         identifier = opaque_id(stage, revision, role, account)
         payload = {"schema": 1, "environment": stage, "routingRevision": revision, "serverImage": image,
                    "profileId": identifier, "kind": role, "readerBinding": deepcopy(reader),
-                   "settings": deepcopy(item["settings"]), "initialPower": "Stopped"}
+                   "settings": deepcopy(item["settings"]), "routingReferences": deepcopy(stopped_plan["routingReferences"]),
+                   "initialPower": "Stopped"}
         # The native host reopens the exact file with a separately verified
         # protected deployment index, never trusts a digest carried only by
         # the file itself. Verify the same envelope here before handoff.
@@ -67,9 +68,16 @@ def reopen(encoded, *, stage, revision, image, profile_id, expected_digest):
     value = json.loads(encoded, object_pairs_hook=unique)
     require(isinstance(value, dict) and compact(value) == encoded and profile_digest(value) == expected_digest)
     require(set(value) == {"schema", "environment", "routingRevision", "serverImage", "profileId", "kind", "readerBinding",
-                           "settings", "initialPower"} and type(value["schema"]) is int and value["schema"] == 1
+                           "settings", "routingReferences", "initialPower"} and type(value["schema"]) is int and value["schema"] == 1
             and (value["environment"], value["routingRevision"], value["serverImage"], value["profileId"], value["initialPower"])
             == (stage, revision, image, profile_id, "Stopped"))
+    refs = value["routingReferences"]
+    require(isinstance(refs, dict) and set(refs) == {"routingRevision", "destinationAliases", "senderAccountAlias"}
+            and refs["routingRevision"] == revision and isinstance(refs["senderAccountAlias"], str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", refs["senderAccountAlias"])
+            and isinstance(refs["destinationAliases"], list) and bool(refs["destinationAliases"])
+            and all(isinstance(item, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", item) for item in refs["destinationAliases"])
+            and refs["destinationAliases"] == sorted(set(refs["destinationAliases"])))
     kind = value["kind"]
     reader = value["readerBinding"]
     require(kind in ("pages", "reader"))

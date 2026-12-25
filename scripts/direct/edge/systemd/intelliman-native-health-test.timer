@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll the private Intelliman TEST Edge health mailbox
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=20s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
