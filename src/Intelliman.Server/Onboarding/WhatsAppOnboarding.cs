@@ -5,7 +5,7 @@ namespace Intelliman.Server.Onboarding;
 
 internal enum LinkState { Pending, Linked, Cancelled }
 internal enum RuntimeState { Missing, Stopped, Starting, ScanQrCode, Working, Failed }
-internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting, PausePending }
+internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting, PausePending, GroupsLoading, GroupIdentityUnavailable, GroupInventoryRead, GroupCountRead, GroupInventoryContract }
 
 internal sealed class OnboardingException(OnboardingProblem problem) : Exception("WhatsApp onboarding could not complete.")
 {
@@ -46,6 +46,7 @@ internal interface IOnboardingRuntime
     Task PauseLinkedAsync(string slot, string expectedIdentity, CancellationToken token);
     Task<byte[]> QrAsync(string slot, CancellationToken token);
     Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token);
+    Task<IReadOnlyList<RuntimeGroup>> ReadSlowGroupsAsync(string slot, CancellationToken token) => EligibleGroupsAsync(slot, token);
 }
 
 internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboardingRuntime runtime,
@@ -55,6 +56,13 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     private readonly SemaphoreSlim operations = new(1, 1);
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private readonly Dictionary<string, PauseObservation> pauses = [];
+    private readonly object groupGate = new();
+    private readonly Dictionary<string, GroupObservation> groupReads = [];
+    private sealed class GroupObservation
+    {
+        internal Task<GroupInventory> Work { get; set; } = null!;
+        internal long? Finished { get; set; }
+    }
     private sealed class PauseObservation(long started)
     {
         internal long Started { get; } = started;
@@ -289,6 +297,8 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         // Admit one exact named intent before starting the lifecycle call.
         // It belongs to this process, not the browser's 25s request timer.
         // All other actions for this slot are fenced until verified Stopped.
+        // Any previously completed, unread snapshot is not current after a pause.
+        lock (groupGate) groupReads.Remove(account.Alias);
         pending = new PauseObservation(clock.GetTimestamp());
         pauses.Add(account.Slot, pending);
         pending.Submission = SubmitPauseAsync(account);
@@ -330,11 +340,52 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             .Select(g => new GroupView(g.Alias, g.Label, false)).ToArray();
     }
 
-    internal Task<GroupInventory> GroupsAsync(string alias, CancellationToken token) => SerializedAsync(async () =>
+    internal Task<GroupInventory> GroupsAsync(string alias, CancellationToken token)
+        => LoadGroupInventoryAsync(alias, token, background: false);
+
+    // A UI group check may include cold saved-session connection and provider
+    // membership discovery. It owns one bounded operation independent of the
+    // browser's short HTTP request. Polls observe the same task, not another
+    // start/read. Ordinary alias save/resolve/export still revalidate freshly.
+    internal Task<GroupInventory> PollGroupsAsync(string alias, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string key = RequireAlias(alias);
+        lock (groupGate)
+        {
+            foreach (string stale in groupReads.Where(x => x.Value.Work.IsCompleted
+                         && x.Value.Finished is long done && clock.GetElapsedTime(done) > TimeSpan.FromSeconds(15))
+                     .Select(x => x.Key).ToArray())
+                groupReads.Remove(stale);
+            if (!groupReads.TryGetValue(key, out GroupObservation? observation))
+            {
+                observation = new GroupObservation();
+                groupReads.Add(key, observation);
+                observation.Work = ObserveGroupsAsync(key, observation);
+            }
+            if (!observation.Work.IsCompleted)
+                return Task.FromException<GroupInventory>(new OnboardingException(OnboardingProblem.GroupsLoading));
+            groupReads.Remove(key);
+            return observation.Work;
+        }
+    }
+
+    private async Task<GroupInventory> ObserveGroupsAsync(string alias, GroupObservation observation)
+    {
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(120));
+        try { return await LoadGroupInventoryAsync(alias, deadline.Token, background: true); }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        { throw new OnboardingException(OnboardingProblem.Unavailable); }
+        finally { observation.Finished = clock.GetTimestamp(); }
+    }
+
+    private Task<GroupInventory> LoadGroupInventoryAsync(string alias, CancellationToken token, bool background)
+        => SerializedAsync(async () =>
     {
         AccountBinding account = await RequireAccountAsync(alias, token);
         IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account.Alias, token);
-        IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token);
+        IReadOnlyList<RuntimeGroup> current = await ReadGroupsAsync(account, token, background,
+            background ? saved : null);
         Dictionary<string, RuntimeGroup> known = current.ToDictionary(x => x.Address, StringComparer.Ordinal);
         return new GroupInventory(saved.OrderBy(s => s.Alias, StringComparer.Ordinal)
                 .Select(s => new GroupView(s.Alias, known.TryGetValue(s.Address, out RuntimeGroup? group)
@@ -430,7 +481,8 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             : throw new OnboardingException(OnboardingProblem.Missing);
     }
 
-    private async Task<IReadOnlyList<RuntimeGroup>> ReadGroupsAsync(AccountBinding account, CancellationToken token)
+    private async Task<IReadOnlyList<RuntimeGroup>> ReadGroupsAsync(AccountBinding account, CancellationToken token,
+        bool background = false, IReadOnlyList<GroupBinding>? saved = null)
     {
         if (account.State != LinkState.Linked || account.Identity is null)
         {
@@ -451,7 +503,7 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 
         if (resume || current.State == RuntimeState.Starting)
         {
-            current = await AwaitConnectionAsync(account.Slot, resume, token);
+            current = await AwaitConnectionAsync(account.Slot, resume, token, background ? TimeSpan.FromSeconds(60) : null);
         }
 
         if (current is not { State: RuntimeState.Working } || current.Identity != account.Identity)
@@ -459,10 +511,40 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             throw new OnboardingException(OnboardingProblem.Unavailable);
         }
 
-        IReadOnlyList<RuntimeGroup> groups = await runtime.EligibleGroupsAsync(account.Slot, token);
-        if (await runtime.ReadAsync(account.Slot, token) != current)
+        IReadOnlyList<RuntimeGroup> groups = [];
+        for (int attempt = 0; ; attempt++)
         {
-            throw new OnboardingException(OnboardingProblem.Conflict);
+            try
+            {
+                groups = background ? await runtime.ReadSlowGroupsAsync(account.Slot, token)
+                    : await runtime.EligibleGroupsAsync(account.Slot, token);
+            }
+            catch (OnboardingException error) when (background && attempt == 0
+                && error.Problem is OnboardingProblem.Unavailable or OnboardingProblem.GroupIdentityUnavailable
+                    or OnboardingProblem.GroupInventoryRead or OnboardingProblem.GroupCountRead or OnboardingProblem.GroupInventoryContract)
+            {
+                // The selected saved session is already verified Working.
+                // Recheck its exact identity, never repeat a lifecycle action.
+                if (await runtime.ReadAsync(account.Slot, token) != current)
+                    throw new OnboardingException(OnboardingProblem.Conflict);
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+                continue;
+            }
+            if (await runtime.ReadAsync(account.Slot, token) != current)
+                throw new OnboardingException(OnboardingProblem.Conflict);
+            // A cold provider may expose an empty or partially warmed list
+            // while the saved link is Working. One bounded read-only retry
+            // gives membership metadata time to settle. A still missing
+            // alias is genuinely unverified, not silently made selectable.
+            if (background && attempt == 0 && saved is { Count: > 0 }
+                && !groups.Any(g => saved.Any(s => s.Address == g.Address)))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+                if (await runtime.ReadAsync(account.Slot, token) != current)
+                    throw new OnboardingException(OnboardingProblem.Conflict);
+                continue;
+            }
+            break;
         }
 
         // Identical presentation metadata cannot disambiguate two provider addresses.
@@ -471,9 +553,9 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             .OrderBy(g => g.Label, StringComparer.Ordinal).ThenBy(g => g.Address, StringComparer.Ordinal).ToArray();
     }
 
-    private async Task<RuntimeAccount> AwaitConnectionAsync(string slot, bool startingStopped, CancellationToken token)
+    private async Task<RuntimeAccount> AwaitConnectionAsync(string slot, bool startingStopped, CancellationToken token, TimeSpan? budget = null)
     {
-        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(14));
+        using CancellationTokenSource limit = new(budget ?? TimeSpan.FromSeconds(14));
         using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
         RuntimeState? lastObserved = null;
         try

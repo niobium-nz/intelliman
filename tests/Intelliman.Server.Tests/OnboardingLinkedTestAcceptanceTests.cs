@@ -49,6 +49,7 @@ public sealed class OnboardingLinkedTestAcceptanceTests
     {
         using Fixture handler = new([
             Get("/accounts",Listed), Get(Account+"/groups",Saved),
+            new Step("POST",Account+"/groups/check",HttpStatusCode.ServiceUnavailable,"{\"code\":\"groups-loading\"}"),
             Post(Account+"/groups/check",Groups), Status("Linked"),
             new Step("POST",Account+"/pause",HttpStatusCode.ServiceUnavailable,""),
             Status("Pausing"), Status("Pausing"), Status("Stopped"),
@@ -95,6 +96,55 @@ public sealed class OnboardingLinkedTestAcceptanceTests
         using HttpClient third = Client(browserRejected);
         await MustFail(third);
         Assert.AreEqual(0,browserRejected.Remaining);
+    }
+
+    [TestMethod]
+    public async Task GroupsOnlyDiagnosisNeverSubmitsPauseAndExportsOnlyFixedAggregate()
+    {
+        using Fixture handler = new([
+            Get("/accounts",Listed), Get(Account+"/groups",Saved),
+            new Step("POST",Account+"/groups/check",HttpStatusCode.ServiceUnavailable,"{\"code\":\"groups-loading\"}"),
+            Post(Account+"/groups/check",Groups),Status("Linked"),Get(Account+"/groups",Saved)
+        ]);
+        using HttpClient client=Client(handler);
+        var receipt=await OnboardingLinkedTestAcceptance.VerifyAsync(client,(_,_)=>Task.CompletedTask,
+            CancellationToken.None,groupsOnly:true);
+        Assert.AreEqual("groups-only",receipt.Mode);
+        Assert.AreEqual(0,receipt.PauseSubmissions);
+        Assert.IsTrue(receipt.SameSavedLinkVerified && receipt.NoSend);
+        Assert.IsFalse(receipt.ConfirmedIndividualStopped || receipt.SameSavedLinkRestored || receipt.NewQr);
+        Assert.AreEqual(0,handler.Remaining);
+    }
+
+    [TestMethod]
+    public async Task GroupFailureIdentifiesProviderPhaseAndInitialVersusRestoredWithoutPrivateData()
+    {
+        using Fixture failed = new([
+            Get("/accounts",Listed),Get(Account+"/groups",Saved),
+            new Step("POST",Account+"/groups/check",HttpStatusCode.ServiceUnavailable,
+                "{\"code\":\"group-provider-count-read\"}")
+        ]);
+        using HttpClient client=Client(failed);
+        var detail=await Assert.ThrowsAsync<OnboardingLinkedTestAcceptance.Unconfirmed>(()=>
+            OnboardingLinkedTestAcceptance.VerifyAsync(client,(_,_)=>Task.CompletedTask,CancellationToken.None,groupsOnly:true));
+        Assert.AreEqual("initial-group-http",detail.Stage);
+        Assert.AreEqual(503,detail.HttpStatus);
+        Assert.AreEqual("group-provider-count-read",detail.ProviderCode);
+        Assert.AreEqual(0,failed.Remaining);
+
+        using Fixture restored = new([
+            Get("/accounts",Listed),Get(Account+"/groups",Saved),Post(Account+"/groups/check",Groups),Status("Linked"),
+            Post(Account+"/pause","{\"alias\":\"fixture\",\"status\":\"Pausing\"}"),Status("Stopped"),
+            Post(Account+"/groups/check","{\"saved\":[{\"alias\":\"news\",\"selectable\":false}],\"available\":[]}")
+        ]);
+        using HttpClient second=Client(restored);
+        var missing=await Assert.ThrowsAsync<OnboardingLinkedTestAcceptance.Unconfirmed>(()=>
+            OnboardingLinkedTestAcceptance.VerifyAsync(second,(_,_)=>Task.CompletedTask,CancellationToken.None));
+        Assert.AreEqual("restored-group-empty",missing.Stage);
+        Assert.AreEqual(1,missing.SavedAliases);
+        Assert.AreEqual(0,missing.EligibleGroups);
+        Assert.AreEqual(0,missing.SelectableSavedAliases);
+        Assert.AreEqual(0,restored.Remaining);
     }
 
     private static async Task MustFail(HttpClient client)

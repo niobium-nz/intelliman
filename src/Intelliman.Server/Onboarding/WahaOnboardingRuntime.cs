@@ -142,22 +142,38 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         return image;
     }
 
-    public async Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token)
+    public Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token)
+        => ReadGroupInventoryAsync(slot, token, null);
+
+    public Task<IReadOnlyList<RuntimeGroup>> ReadSlowGroupsAsync(string slot, CancellationToken token)
+        => ReadGroupInventoryAsync(slot, token, TimeSpan.FromSeconds(35));
+
+    private async Task<IReadOnlyList<RuntimeGroup>> ReadGroupInventoryAsync(string slot, CancellationToken token, TimeSpan? budget)
     {
         RequireSlot(slot);
-        await VerifyAsync(token);
-        AccountIdentity before = await WorkingIdentityAsync(slot, token);
-        // The exact NOWEB pin with history storage disabled returns a complete
-        // address-keyed map without limit/offset. Independently check its count.
-        using JsonDocument groups = await JsonAsync($"api/{slot}/groups", token);
-        using JsonDocument count = await JsonAsync($"api/{slot}/groups/count", token);
-        AccountIdentity after = await WorkingIdentityAsync(slot, token);
-        if (before != after)
+        // Only the background group path exposes a coarse diagnostic category.
+        // No provider response, identity, address, or group name is included.
+        OnboardingProblem stage = OnboardingProblem.GroupIdentityUnavailable;
+        try
         {
-            throw new OnboardingException(OnboardingProblem.Conflict);
-        }
+            await VerifyAsync(token);
+            AccountIdentity before = await WorkingIdentityAsync(slot, token);
+            // The exact NOWEB pin with history storage disabled returns a complete
+            // address-keyed map without limit/offset. Independently check its count.
+            stage = OnboardingProblem.GroupInventoryRead;
+            using JsonDocument groups = await JsonAsync($"api/{slot}/groups", token, budget: budget);
+            stage = OnboardingProblem.GroupCountRead;
+            using JsonDocument count = await JsonAsync($"api/{slot}/groups/count", token, budget: budget);
+            stage = OnboardingProblem.GroupIdentityUnavailable;
+            AccountIdentity after = await WorkingIdentityAsync(slot, token);
+            if (before != after)
+                throw new OnboardingException(OnboardingProblem.Conflict);
 
-        return FilterGroups(groups.RootElement, count.RootElement, before);
+            stage = OnboardingProblem.GroupInventoryContract;
+            return FilterGroups(groups.RootElement, count.RootElement, before);
+        }
+        catch (OnboardingException error) when (budget is not null && error.Problem == OnboardingProblem.Unavailable)
+        { throw new OnboardingException(stage); }
     }
 
     private async Task VerifyAsync(CancellationToken token)
@@ -388,8 +404,8 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
     [GeneratedRegex(@"\A[0-9]{1,32}(-[0-9]{1,32})?@g\.us\z")]
     private static partial Regex GroupPattern();
 
-    private async Task<JsonDocument> JsonAsync(string path, CancellationToken token, HttpContent? post = null)
-        => Parse((await FetchAsync(path, "application/json", MaxJson, token, post)).Body);
+    private async Task<JsonDocument> JsonAsync(string path, CancellationToken token, HttpContent? post = null, TimeSpan? budget = null)
+        => Parse((await FetchAsync(path, "application/json", MaxJson, token, post, budget: budget)).Body);
 
     private static JsonDocument Parse(byte[] content)
     {

@@ -209,6 +209,67 @@ public sealed class WhatsAppOnboardingTests
     }
 
     [TestMethod]
+    public async Task ColdGroupPollingKeepsOneSavedLinkStartAndOneReadDespiteBrowserCancellation()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        RuntimeGroup group=Group("109","Community");
+        runtime.Groups[slot]=[group];
+        GroupChoice choice=(await ui.GroupsAsync("sender",Token)).Available.Single();
+        await ui.AddGroupAsync("sender","community",choice.Choice,Token);
+        await ui.PauseAsync("sender",Token);
+        runtime.SlowGroupRead=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource abandoned=new();
+        await RejectedAsync(OnboardingProblem.GroupsLoading,()=>ui.PollGroupsAsync("sender",abandoned.Token));
+        abandoned.Cancel();
+        await RejectedAsync(OnboardingProblem.GroupsLoading,()=>ui.PollGroupsAsync("sender",Token));
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(1,runtime.SlowGroupReads);
+        runtime.SlowGroupRead.TrySetResult([group]);
+        GroupInventory result=await PollGroupResult(ui,"sender");
+        Assert.IsTrue(result.Saved.Single().Selectable);
+        Assert.AreEqual(1,result.Available.Length);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(1,runtime.SlowGroupReads);
+    }
+
+    [TestMethod]
+    public async Task ColdEmptyMembershipRetriesOnlyMetadataAndDoesNotInventSavedAvailability()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        RuntimeGroup group=Group("109","Community");
+        runtime.Groups[slot]=[group];
+        GroupChoice choice=(await ui.GroupsAsync("sender",Token)).Available.Single();
+        await ui.AddGroupAsync("sender","community",choice.Choice,Token);
+        await ui.PauseAsync("sender",Token);
+        runtime.SlowGroupScript.Enqueue([]);
+        runtime.SlowGroupScript.Enqueue([group]);
+        GroupInventory recovered=await PollGroupResult(ui,"sender");
+        Assert.IsTrue(recovered.Saved.Single().Selectable);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(2,runtime.SlowGroupReads);
+        runtime.SlowGroupScript.Enqueue([]);
+        runtime.SlowGroupScript.Enqueue([]);
+        GroupInventory absent=await PollGroupResult(ui,"sender");
+        Assert.IsFalse(absent.Saved.Single().Selectable);
+        Assert.AreEqual(0,absent.Available.Length);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(4,runtime.SlowGroupReads);
+    }
+
+    private static async Task<GroupInventory> PollGroupResult(WhatsAppOnboarding ui,string alias)
+    {
+        using CancellationTokenSource deadline=new(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            try { return await ui.PollGroupsAsync(alias,deadline.Token); }
+            catch(OnboardingException error) when(error.Problem==OnboardingProblem.GroupsLoading)
+            { await Task.Delay(25,deadline.Token); }
+        }
+    }
+
+    [TestMethod]
     public async Task AmbiguousProviderPauseIsReconciledWithoutSubmittingAnotherStop()
     {
         Store store = new();
@@ -377,6 +438,9 @@ public sealed class WhatsAppOnboardingTests
         internal TaskCompletionSource? PauseSubmissionGate { get; set; }
         internal CancellationToken PauseSubmissionToken { get; private set; }
         internal int ExistingStartingReads { get; set; }
+        internal int SlowGroupReads { get; private set; }
+        internal TaskCompletionSource<IReadOnlyList<RuntimeGroup>>? SlowGroupRead { get; set; }
+        internal Queue<IReadOnlyList<RuntimeGroup>> SlowGroupScript { get; } = new();
         internal byte[] QrBytes { get; set; } = [1, 2, 3];
 
         public Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token)
@@ -446,5 +510,12 @@ public sealed class WhatsAppOnboardingTests
         public Task<byte[]> QrAsync(string slot, CancellationToken token) => Task.FromResult(QrBytes);
         public Task<IReadOnlyList<RuntimeGroup>> EligibleGroupsAsync(string slot, CancellationToken token)
             => Task.FromResult<IReadOnlyList<RuntimeGroup>>(Groups.GetValueOrDefault(slot) ?? []);
+        public Task<IReadOnlyList<RuntimeGroup>> ReadSlowGroupsAsync(string slot,CancellationToken token)
+        {
+            SlowGroupReads++;
+            if(SlowGroupRead is not null) return SlowGroupRead.Task.WaitAsync(token);
+            if(SlowGroupScript.TryDequeue(out var response))return Task.FromResult(response);
+            return EligibleGroupsAsync(slot,token);
+        }
     }
 }

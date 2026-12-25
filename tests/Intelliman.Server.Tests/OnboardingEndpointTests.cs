@@ -98,12 +98,21 @@ public sealed class OnboardingEndpointTests
         using HttpResponseMessage connecting = await PostAsync(client, account + "/groups/check", "{}");
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, connecting.StatusCode);
         using JsonDocument connectingBody = JsonDocument.Parse(await connecting.Content.ReadAsStringAsync());
-        Assert.AreEqual("account-starting", connectingBody.RootElement.GetProperty("code").GetString());
+        Assert.AreEqual("groups-loading", connectingBody.RootElement.GetProperty("code").GetString());
         Assert.AreEqual(1, runtime.ExistingStarts);
         runtime.ExistingStartingReads = 0;
-        using HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}");
+        HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}");
+        for (int i=0;inventory.StatusCode==HttpStatusCode.ServiceUnavailable && i<40;i++)
+        {
+            using JsonDocument pending=JsonDocument.Parse(await inventory.Content.ReadAsStringAsync());
+            Assert.AreEqual("groups-loading",pending.RootElement.GetProperty("code").GetString());
+            inventory.Dispose();await Task.Delay(50);
+            inventory=await PostAsync(client, account + "/groups/check", "{}");
+        }
+        Assert.AreEqual(HttpStatusCode.OK,inventory.StatusCode);
         Assert.AreEqual(1, runtime.ExistingStarts);
         string choices = await inventory.Content.ReadAsStringAsync();
+        inventory.Dispose();
         Assert.IsFalse(choices.Contains("@g.us", StringComparison.Ordinal));
         Assert.IsFalse(choices.Contains(slot, StringComparison.Ordinal));
         using JsonDocument data = JsonDocument.Parse(choices);

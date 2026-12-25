@@ -74,7 +74,7 @@ the fixed acceptance command against its real loopback application API, and
 always closes that lease. This uses the service's existing in-process operator
 credential; it does not impersonate an interactive Entra principal.
 
-Acceptance uses the same 25-second HTTP request, 90-second connecting and
+Acceptance uses the same 25-second HTTP request, 125-second bounded group-loading and
 four-minute named pause boundaries as the browser. A response after a browser
 timeout cannot turn a failed pause into a passing test. Independent Stopped
 readback is required before the selected same-link group check resumes it.
@@ -86,3 +86,31 @@ pause, unsupported capability, unavailable group, or stale release is a
 failure, never a request for the operator to test manually. QR/onboarding and
 configuration changes are tested in the synthetic real-browser lane, not
 against real account data in this automated linked-TEST operation.
+
+
+## Cold group discovery and precise real TEST diagnosis
+
+The first automated linked TEST against the checked candidate returned
+`group-access` unconfirmed and then independently verified Stopped, zero
+replicas and no lease. The previous receipt failed to distinguish initial
+inventory from post-pause restore; historical operator log collection was not
+available. Do not infer the exact cause or repeat an uncertain pause. The
+corrected product owns one selected-account background group inventory
+operation (maximum 120 seconds), reports a typed pending response, and allows
+the real browser's spinner to poll that same operation within 125 seconds.
+Only the group inventory read has a longer provider request budget. One
+read-only retry after transient unavailability or a cold empty saved
+membership is allowed only on the same verified Working identity. Neither a
+second start/stop nor a fabricated group permission is allowed.
+
+The additional protected TEST operation **verify-linked-test-groups** uses
+the current installed image and exact managed saved account, checks native
+auth and read-only group availability, verifies the unchanged saved aliases
+again and closes the host. It never submits a named pause. Its success is
+not the full linked acceptance: the receipt explicitly has zero pause
+submissions and no restored-count claim. Unconfirmed groups have fixed
+initial/restored phase and bounded HTTP status/count fields (no group names,
+identities or credentials). A later full trial is admitted only after the
+groups-only evidence confirms the same saved link is usable, and again
+requires independently verified Stopped before restoring it. No manual
+owner QA or phone scan.

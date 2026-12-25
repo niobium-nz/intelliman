@@ -198,6 +198,26 @@ public sealed class WahaOnboardingRuntimeTests
     }
 
     [TestMethod]
+    public async Task BackgroundInventoryFailureReportsOnlyCoarseProviderPhase()
+    {
+        using var handler=new Fixture([
+            new("GET","api/version",HttpStatusCode.ServiceUnavailable),
+            Version(),Session("WORKING"),Me("123@s.whatsapp.net","432@lid"),
+            new("GET",$"api/{Slot}/groups",HttpStatusCode.ServiceUnavailable),
+            Version(),Session("WORKING"),Me("123@s.whatsapp.net","432@lid"),
+            new("GET",$"api/{Slot}/groups",HttpStatusCode.OK,"{}"),
+            new("GET",$"api/{Slot}/groups/count",HttpStatusCode.ServiceUnavailable),
+            ..Inventory("{}",1),
+            ..Inventory("{}",0,"222@c.us")
+        ]);
+        using var runtime=Runtime(handler);
+        foreach(var problem in new[]{OnboardingProblem.GroupIdentityUnavailable,OnboardingProblem.GroupInventoryRead,
+            OnboardingProblem.GroupCountRead,OnboardingProblem.GroupInventoryContract,OnboardingProblem.Conflict})
+            Assert.AreEqual(problem,(await Assert.ThrowsAsync<OnboardingException>(()=>runtime.ReadSlowGroupsAsync(Slot,Token))).Problem);
+        handler.Complete();
+    }
+
+    [TestMethod]
     public async Task TransportFailuresRedirectsAndUnexpectedConfigsFailWithoutFurtherCalls()
     {
         using var handler = new Fixture([

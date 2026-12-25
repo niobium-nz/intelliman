@@ -193,12 +193,14 @@ public sealed class HostedOnboardingIntegrationTests
     private static async Task RunChrome(HttpClient product, Fixture fixture)
     {
         fixture.Runtime.PauseStatusRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Runtime.SlowGroupRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
         await using WebApplication bridge = builder.Build();
         string? address = null;
         Task? settle = null;
+        Task? groupsSettle = null;
         bridge.Run(async context =>
         {
             string path = context.Request.Path.Value ?? "";
@@ -247,6 +249,19 @@ public sealed class HostedOnboardingIntegrationTests
             fixture.Calls.Enqueue(context.Request.Method + " " + path);
             using HttpRequestMessage request = Hosted(new HttpMethod(context.Request.Method), path, body, operation);
             using HttpResponseMessage response = await product.SendAsync(request, context.RequestAborted);
+            if (path == Api + "/accounts/north/groups/check" && HttpMethods.IsPost(context.Request.Method) && groupsSettle is null)
+            {
+                // The real product responds with typed groups-loading while
+                // the provider is pending. A second browser poll must not
+                // submit another lifecycle or membership operation.
+                groupsSettle = Task.Run(async () =>
+                {
+                    await Task.Delay(2500);
+                    var gate=fixture.Runtime.SlowGroupRead!;
+                    fixture.Runtime.SlowGroupRead=null;
+                    gate.TrySetResult(fixture.Runtime.Groups[North]);
+                });
+            }
             if (path == Api + "/accounts/north/pause" && HttpMethods.IsPost(context.Request.Method) && settle is null)
             {
                 // The scripted provider returns an ambiguous stop. Keep its
@@ -287,6 +302,7 @@ public sealed class HostedOnboardingIntegrationTests
             Assert.AreEqual(0, process.ExitCode, errors);
             StringAssert.Contains(output, "PASS actual hosted browser workflow");
             if (settle is not null) await settle;
+            if (groupsSettle is not null) await groupsSettle;
         }
         finally
         {

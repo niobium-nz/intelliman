@@ -17,9 +17,9 @@ MODEL=SimpleNamespace(stage="TEST", name="intelliman-onboarding-test", server_im
                       scope="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-intelliman-test/providers/")
 LEASE=Lease("567/1",START+timedelta(minutes=30),"intelliman-onboarding-test--fixture","d"*40)
 SNAPSHOT=Snapshot("Running",1,LEASE.revision,LEASE.tags,True)
-RESULT={"schema":1,"environment":"TEST","managedLinkedAccounts":1,"historicalAccounts":1,
+RESULT={"schema":2,"mode":"full","environment":"TEST","managedLinkedAccounts":1,"historicalAccounts":1,
         "savedAliases":1,"firstEligibleGroups":3,"restoredEligibleGroups":3,"pauseElapsedMilliseconds":118000,
-        "confirmedIndividualStopped":True,"sameSavedLinkRestored":True,"noSend":True,"newQr":False,
+        "confirmedIndividualStopped":True,"sameSavedLinkRestored":True,"sameSavedLinkVerified":True,"noSend":True,"newQr":False,
         "catalogBindingsUnchanged":True,"pauseSubmissions":1}
 
 
@@ -31,7 +31,13 @@ class LinkedAcceptanceTests(unittest.TestCase):
     def test_result_is_closed_aggregate_schema_only(self):
         self.assertEqual(RESULT,linked.receipt(b"untrusted console diagnostic\r\n"+line(RESULT)))
         self.assertIsNone(linked.receipt(line(RESULT).rstrip()))
-        self.assertEqual({"unconfirmed":"pause-not-confirmed"},linked.receipt(linked.FAILURE+b"pause-not-confirmed\n"))
+        failure={"stage":"restored-group-http","httpStatus":503,"savedAliases":None,"eligibleGroups":None,"selectableSavedAliases":None,"providerCode":None}
+        self.assertEqual({"unconfirmed":failure},linked.receipt(linked.FAILURE+json.dumps(failure).encode()+b"\n"))
+        specific={**failure,"providerCode":"group-provider-contract"}
+        self.assertEqual({"unconfirmed":specific},linked.receipt(linked.FAILURE+json.dumps(specific).encode()+b"\n"))
+        groups={**RESULT,"mode":"groups-only","confirmedIndividualStopped":False,"sameSavedLinkRestored":False,
+                "restoredEligibleGroups":0,"pauseElapsedMilliseconds":0,"pauseSubmissions":0}
+        self.assertEqual(groups,linked.receipt(line(groups)))
         for value in ({**RESULT,"accountAlias":"fictional"},{**RESULT,"newQr":True},{**RESULT,"pauseSubmissions":2},
                       {**RESULT,"firstEligibleGroups":0},{**RESULT,"confirmedIndividualStopped":False},
                       {**RESULT,"environment":"PROD"},{**RESULT,"schema":True},{**RESULT,"noSend":False},
@@ -50,7 +56,7 @@ class LinkedAcceptanceTests(unittest.TestCase):
             execute=Mock(return_value=RESULT)
             report=Mock()
             linked.run(MODEL,LEASE,lambda: SNAPSHOT,report,record_path=record,now=lambda:START,execute=execute)
-            execute.assert_called_once_with("11111111-1111-4111-8111-111111111111",750)
+            execute.assert_called_once_with("11111111-1111-4111-8111-111111111111",750,False)
             report.assert_called_once_with({"status":"linked-acceptance-passed","image":IMAGE,
                                             "imageSource":RECORD["source"],"receipt":RESULT})
     
@@ -73,11 +79,27 @@ class LinkedAcceptanceTests(unittest.TestCase):
                                    now=lambda:now,execute=execute)
             execute.assert_not_called()
 
+    def test_groups_only_can_never_claim_full_acceptance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record=Path(folder)/"record.json";record.write_text(json.dumps(RECORD))
+            groups={**RESULT,"mode":"groups-only","confirmedIndividualStopped":False,"sameSavedLinkRestored":False,
+                    "restoredEligibleGroups":0,"pauseElapsedMilliseconds":0,"pauseSubmissions":0}
+            execute=Mock(return_value=groups);report=Mock()
+            linked.run(MODEL,LEASE,lambda:SNAPSHOT,report,record_path=record,now=lambda:START,
+                       execute=execute,groups_only=True)
+            execute.assert_called_once_with("11111111-1111-4111-8111-111111111111",300,True)
+            self.assertEqual("linked-groups-diagnosis-passed",report.call_args.args[0]["status"])
+            report=Mock()
+            with self.assertRaises(ValueError):
+                linked.run(MODEL,LEASE,lambda:SNAPSHOT,report,record_path=record,now=lambda:START,
+                           execute=Mock(return_value=groups))
+            report.assert_not_called()
+
     def test_uncertain_command_never_repeats_and_never_reports_pass(self):
         with tempfile.TemporaryDirectory() as folder:
             record=Path(folder)/"record.json"
             record.write_text(json.dumps(RECORD))
-            for value in (None,{"unconfirmed":"pause-not-confirmed"}):
+            for value in (None,{"unconfirmed":{"stage":"pause-not-confirmed","httpStatus":None,"savedAliases":None,"eligibleGroups":None,"selectableSavedAliases":None,"providerCode":None}}):
                 execute=Mock(return_value=value)
                 report=Mock()
                 with self.assertRaises(ValueError):

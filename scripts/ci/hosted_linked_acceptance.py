@@ -18,13 +18,15 @@ import tty
 from onboarding_window import Window
 
 COMMAND = "dotnet /app/Intelliman.Server.dll --onboarding-linked-test-acceptance"
+GROUPS_COMMAND = "dotnet /app/Intelliman.Server.dll --onboarding-linked-test-groups"
 PREFIX = b"INTELLIMAN_LINKED_TEST_RECEIPT "
 FAILURE = b"INTELLIMAN_LINKED_TEST_UNCONFIRMED "
 LIMIT = 64 * 1024
-SUCCESS = {"confirmedIndividualStopped", "sameSavedLinkRestored", "noSend", "catalogBindingsUnchanged"}
+SUCCESS = {"sameSavedLinkVerified", "noSend", "catalogBindingsUnchanged"}
+MODE_FLAGS = {"confirmedIndividualStopped", "sameSavedLinkRestored"}
 COUNTS = {"managedLinkedAccounts", "historicalAccounts", "savedAliases", "firstEligibleGroups",
           "restoredEligibleGroups", "pauseElapsedMilliseconds", "pauseSubmissions"}
-FIELDS = SUCCESS | COUNTS | {"schema", "environment", "newQr"}
+FIELDS = SUCCESS | MODE_FLAGS | COUNTS | {"schema", "mode", "environment", "newQr"}
 STAGES = {"profile", "transport-or-contract", "response-size", "hosted-catalog-capability",
           "managed-account-selection", "saved-aliases", "group-access", "status",
           "saved-link-connection", "saved-link-identity", "pause-request", "pause-state",
@@ -56,30 +58,46 @@ def receipt(data):
     line = matches[0]
     require(len(line) <= 4096, "linked-acceptance-receipt")
     if line.startswith(FAILURE):
-        stage = line[len(FAILURE):].decode("ascii", errors="replace")
-        require(stage in STAGES, "linked-acceptance-receipt")
-        return {"unconfirmed": stage}
+        try:
+            value = json.loads(line[len(FAILURE):],object_pairs_hook=unique)
+        except (ValueError, UnicodeError, RecursionError) as error:
+            raise ValueError("linked-acceptance-receipt") from error
+        require(isinstance(value,dict) and set(value)=={"stage","httpStatus","savedAliases","eligibleGroups","selectableSavedAliases","providerCode"}
+            and isinstance(value["stage"],str)
+            and (value["stage"] in STAGES or re.fullmatch(r"(initial|restored)-group-(transport|load-timeout|connection|http|contract|aliases|empty|saved-unavailable|identity)",value["stage"]))
+            and (value["httpStatus"] is None or type(value["httpStatus"]) is int and 100<=value["httpStatus"]<=599)
+            and value["providerCode"] in (None,"group-provider-identity","group-provider-inventory-read","group-provider-count-read","group-provider-contract")
+            and all(value[k] is None or type(value[k]) is int and 0<=value[k]<=2000 for k in ("savedAliases","eligibleGroups","selectableSavedAliases")),
+            "linked-acceptance-receipt")
+        return {"unconfirmed":value}
     try:
         value = json.loads(line[len(PREFIX):], object_pairs_hook=unique)
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ValueError("linked-acceptance-receipt") from error
     require(isinstance(value, dict) and set(value) == FIELDS and type(value["schema"]) is int
-            and value["schema"] == 1 and value["environment"] == "TEST"
+            and value["schema"] == 2 and value["environment"] == "TEST" and value["mode"] in ("full","groups-only")
             and value["newQr"] is False and all(value[key] is True for key in SUCCESS)
             and all(type(value[key]) is int for key in COUNTS)
-            and value["managedLinkedAccounts"] == value["pauseSubmissions"] == 1
+            and value["managedLinkedAccounts"] == 1
             and 0 <= value["historicalAccounts"] <= 2000
-            and all(0 < value[key] <= 2000 for key in ("savedAliases", "firstEligibleGroups", "restoredEligibleGroups"))
-            and 0 <= value["pauseElapsedMilliseconds"] <= 240000, "linked-acceptance-receipt")
+            and all(0 < value[key] <= 2000 for key in ("savedAliases", "firstEligibleGroups")), "linked-acceptance-receipt")
+    if value["mode"]=="full":
+        require(all(value[key] is True for key in MODE_FLAGS) and value["pauseSubmissions"]==1
+                and 0<value["restoredEligibleGroups"]<=2000 and 0<=value["pauseElapsedMilliseconds"]<=240000,
+                "linked-acceptance-receipt")
+    else:
+        require(all(value[key] is False for key in MODE_FLAGS) and value["pauseSubmissions"]==0
+                and value["restoredEligibleGroups"]==0 and value["pauseElapsedMilliseconds"]==0,
+                "linked-acceptance-receipt")
     return value
 
 
-def capture(subscription, seconds):
+def capture(subscription, seconds, groups_only=False):
     require(isinstance(subscription, str) and re.fullmatch(r"[a-fA-F0-9-]{36}", subscription)
             and type(seconds) is int and 1 <= seconds <= 750)
     argv = ["az", "containerapp", "exec", "--subscription", subscription, "-g", "rg-intelliman-test",
             "-n", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
-            "--command", COMMAND]
+            "--command", GROUPS_COMMAND if groups_only else COMMAND]
     fd, slave = pty.openpty()
     child = None
     buffer = bytearray()
@@ -146,17 +164,18 @@ def verify_release(model, record_path=None):
     return record
 
 
-def run(model, lease, inspect, report, *, record_path=None, now=lambda: datetime.now(timezone.utc), execute=capture):
+def run(model, lease, inspect, report, *, record_path=None, now=lambda: datetime.now(timezone.utc), execute=capture, groups_only=False):
     record = verify_release(model, record_path)
     remaining = verify_window(model, lease, inspect(), now())
     # Require a full 12-minute in-container bound, console connection overhead,
     # and separate close/readback time. Never launch on an almost-expired lease.
     require(remaining >= 930, "linked-acceptance-deadline")
-    result = execute(model.scope.split("/")[2], 750)
+    result = execute(model.scope.split("/")[2], 300 if groups_only else 750, groups_only)
     verify_window(model, lease, inspect(), now())
     if result is None or "unconfirmed" in result:
-        reason = result["unconfirmed"] if result is not None else "no-terminal-receipt"
-        report({"status": "linked-acceptance-unconfirmed", "stage": reason, "noAutomaticRetry": True})
+        evidence = result["unconfirmed"] if result is not None else {"stage":"no-terminal-receipt"}
+        report({"status": "linked-acceptance-unconfirmed", **evidence, "mode":"groups-only" if groups_only else "full", "noAutomaticRetry": True})
         raise ValueError("linked-acceptance-unconfirmed")
-    report({"status": "linked-acceptance-passed", "image": record["image"], "imageSource": record["source"],
+    require(result.get("mode")==("groups-only" if groups_only else "full"),"linked-acceptance-receipt")
+    report({"status": "linked-groups-diagnosis-passed" if groups_only else "linked-acceptance-passed", "image": record["image"], "imageSource": record["source"],
             "receipt": result})

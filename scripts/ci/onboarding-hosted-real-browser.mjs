@@ -62,6 +62,8 @@ try {
   await contains('#saved','north / news');
   await idle();
   await click('load-groups');
+  await contains('#notice','Checking this saved account');
+  await until(()=>run("return !document.querySelector('#operation-status').hidden && document.querySelector('#load-groups').disabled"),'real group loading spinner');
   await until(()=>run("return !document.querySelector('#add-group').hidden"),'actual group availability');
   await idle();
   await run("document.querySelector('#group-choice').selectedIndex=1; document.querySelector('#group-alias').value='news-copy'; document.querySelector('#add-group').requestSubmit()");

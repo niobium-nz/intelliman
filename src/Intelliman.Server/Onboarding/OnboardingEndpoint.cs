@@ -182,7 +182,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             InvokeAsync(http, async () =>
             {
                 _ = await BodyAsync(http.Request, [], token);
-                return Results.Json(await Ui(http).GroupsAsync(alias, token));
+                return Results.Json(await Ui(http).PollGroupsAsync(alias, token));
             }, token));
         app.MapPost(Api + "/accounts/{alias}/groups/{groupAlias}/reference", (HttpContext http, string alias,
             string groupAlias, CancellationToken token) =>
@@ -330,6 +330,17 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
 
     internal static IResult Problem(OnboardingException error) => error.Problem == OnboardingProblem.Connecting
         ? Results.Json(new { code = "account-starting" }, statusCode: 503)
+        : error.Problem == OnboardingProblem.GroupsLoading
+            ? Results.Json(new { code = "groups-loading" }, statusCode: 503)
+        : error.Problem is OnboardingProblem.GroupIdentityUnavailable or OnboardingProblem.GroupInventoryRead
+            or OnboardingProblem.GroupCountRead or OnboardingProblem.GroupInventoryContract
+            ? Results.Json(new { code = error.Problem switch
+            {
+                OnboardingProblem.GroupIdentityUnavailable => "group-provider-identity",
+                OnboardingProblem.GroupInventoryRead => "group-provider-inventory-read",
+                OnboardingProblem.GroupCountRead => "group-provider-count-read",
+                _ => "group-provider-contract"
+            } }, statusCode: 503)
         : error.Problem == OnboardingProblem.PausePending
             ? Results.Json(new { code = "pause-not-confirmed" }, statusCode: 409)
         : Results.StatusCode(error.Problem switch

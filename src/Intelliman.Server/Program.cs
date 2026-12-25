@@ -80,10 +80,12 @@ if (args.Any(arg => arg.StartsWith(DashboardConsoleBridge.Command, StringCompari
 }
 
 // Automated linked TEST acceptance uses only the existing isolated operator.
-if (args.Any(arg => arg.StartsWith(OnboardingLinkedTestAcceptance.Command, StringComparison.OrdinalIgnoreCase)))
+if (args.Any(arg => arg.StartsWith(OnboardingLinkedTestAcceptance.Command, StringComparison.OrdinalIgnoreCase)
+    || arg.StartsWith(OnboardingLinkedTestAcceptance.GroupsCommand,StringComparison.OrdinalIgnoreCase)))
 {
-    Environment.ExitCode = args.Length == 1 && args[0] == OnboardingLinkedTestAcceptance.Command
-        ? await OnboardingLinkedTestAcceptance.RunAsync(Console.Out, CancellationToken.None) : 2;
+    Environment.ExitCode = args.Length == 1 && args[0] is OnboardingLinkedTestAcceptance.Command or OnboardingLinkedTestAcceptance.GroupsCommand
+        ? await OnboardingLinkedTestAcceptance.RunAsync(Console.Out, CancellationToken.None,
+            groupsOnly: args[0] == OnboardingLinkedTestAcceptance.GroupsCommand) : 2;
     return;
 }
 
