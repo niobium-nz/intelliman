@@ -58,6 +58,8 @@ jobs:
           path: preprocessor-fixture-work/management
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/preprocessor-pinned-dotnet
         with:
           dotnet-version: 10.0.405
       - name: Check source, actual offline-only product composition, and exact historical model

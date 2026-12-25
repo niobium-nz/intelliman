@@ -2,11 +2,14 @@
 # Reopen the exact retained #26 public source harness and model. Compile the
 # native harness; run only its fictional no-provider self-test with networking
 # disabled. No Azure credentials, deployment, Dapr sidecar or --execute.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Historical preprocessing workflow refused at checked helper line $LINENO." >&2' ERR
 umask 077
 work="$(realpath "${1:?exact disposable fixture source checkouts}")"
 output="$(realpath "${2:?empty receipt directory}")"
-test "$(dotnet --version)" = 10.0.405
+sdk="$(dotnet --version)"
+echo "Resolved fixture SDK: $sdk"
+test "$sdk" = 10.0.405
 test -d "$output" && test "$(find "$output" -mindepth 1 -maxdepth 1 | wc -l)" = 0
 app=98a56b0ebbae2a4775deabe4314bb3c6357fb493
 framework=97a5384e5ebee254d0b79418cc7a8bad0aa54234
@@ -15,9 +18,14 @@ model=3e0404e4e077648c978f3e55bf32cce9df0f6f54
 management=751f04aa5dfaefeff1289f3bfa24af244de3aff1
 check_pin(){
   local dir="$1" head="$2" tree="$3"
-  test "$(git -C "$dir" rev-parse HEAD)" = "$head"
-  test "$(git -C "$dir" rev-parse 'HEAD^{tree}')" = "$tree"
-  test -z "$(git -C "$dir" status --porcelain --untracked-files=normal)"
+  local observed_head observed_tree status
+  observed_head="$(git -C "$dir" rev-parse HEAD)"
+  observed_tree="$(git -C "$dir" rev-parse 'HEAD^{tree}')"
+  status="$(git -C "$dir" status --porcelain --untracked-files=normal)"
+  echo "Source checkout $(basename "$dir"): head=$observed_head tree=$observed_tree clean=$([[ -z "$status" ]] && echo true || echo false)"
+  test "$observed_head" = "$head"
+  test "$observed_tree" = "$tree"
+  test -z "$status"
 }
 check_pin "$work/app" "$app" 7dacbdbe34a2e935e14287cf3d588e474684fb5b
 check_pin "$work/framework" "$framework" d88e992e1f1c9898330d5f7f718196e9b58668cb
@@ -29,7 +37,7 @@ modeldir="$work/model/scripts/direct/preprocess-fixture"
 managed="$work/management/scripts/direct/preprocess-fixture"
 (
   cd "$fixture"
-  sha256sum --check --strict --status <<'SUMS'
+  sha256sum --check --strict <<'SUMS'
 c0b7cb8ce16fe0704ccb9563b32101fd95140a9670811db9d78afbb24c80b905  packages.sha256
 2af8c53ef2b2fff14ea42e30bf26f721a18e471b1496c51fd0ec469953344990  app-sources.sha256
 99537554d81a05aeac0bc6fde90bbac2be7e07a5f0a3f2595b95ff5ae65f49d4  framework-sources.sha256
@@ -38,6 +46,7 @@ c0b7cb8ce16fe0704ccb9563b32101fd95140a9670811db9d78afbb24c80b905  packages.sha25
 f2b577b011ca10d2afae6f47ce90c50307a9bb732595e3c1dec298a8c0916815  restore-build.sh
 SUMS
 )
+echo "Source inventory lines app=$(wc -l < "$fixture/app-sources.sha256") shared=$(wc -l < "$fixture/framework-sources.sha256") AI=$(wc -l < "$fixture/ai-sources.sha256")"
 test "$(wc -l < "$fixture/app-sources.sha256")" = 156
 test "$(wc -l < "$fixture/framework-sources.sha256")" = 140
 test "$(wc -l < "$fixture/ai-sources.sha256")" = 44
