@@ -199,6 +199,7 @@ public sealed class DeadLetterOperatorEndpointTests
         }
         Assert.AreEqual(HttpStatusCode.Created,admitted.StatusCode);
         using var result = JsonDocument.Parse(await admitted.Content.ReadAsStringAsync());
+        Assert.AreEqual(id.ToString("N"),result.RootElement.GetProperty("repairId").GetString());
         Assert.IsFalse(result.RootElement.GetProperty("executionAvailable").GetBoolean());
         Assert.IsTrue(result.RootElement.GetProperty("originalNotSettledByOperator").GetBoolean());
         Assert.AreEqual(Tenant,f.Intent!.ActorTenant);

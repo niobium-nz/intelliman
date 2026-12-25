@@ -35,7 +35,7 @@ function sync(){
   $('target').disabled=working||action()!==3||!eligible.length;
   $('inspect').disabled=working||!signed||!countValid;
   $('next').disabled=working||!signed||!opaque(nextContinuation)||!countValid;
-  $('preview').disabled=working||!signed||!e||!validReason()||(!e.jobId?action()!==1:![2,3].includes(action()));
+  $('preview').disabled=working||!signed||!e||!hex(e.bodySha256)||!validReason()||(!e.jobId?action()!==1:![2,3].includes(action()));
   $('admit').disabled=working||!signed||!preview;
   $('status').disabled=busy||!signed||!receipt;
 }
@@ -65,7 +65,7 @@ async function scan(continuation){
     ||new Set(v.items.map(e=>e.evidenceId)).size!==v.items.length)throw Error();
   items=v.items;nextContinuation=v.continuation??null;
   const kinds=['Unknown','Malformed','Delivery limit','Expired'];
-  for(let i=0;i<items.length;i++){const e=items[i];option('evidence',String(i),'Evidence '+e.evidenceId+' · '+kinds[Number(e.kind)]+' · attempts '+e.deliveryCount+(e.jobId?' · job '+e.jobId:' · no verified job'));}
+  for(let i=0;i<items.length;i++){const e=items[i];option('evidence',String(i),'Evidence '+e.evidenceId+' · '+kinds[Number(e.kind)]+' · attempts '+e.deliveryCount+(e.jobId?' · job '+e.jobId:' · no verified job')+(e.bodySha256===null?' · body omitted; inspection only (no preview)':''));}
   if(items.length)$('evidence').value='0';$('listing').textContent=items.length+' item(s) in this bounded page. Empty does not prove permanent absence.';choose();
 }
 bind('inspect','Inspecting first page…',()=>scan(null));
@@ -91,7 +91,12 @@ bind('preview','Checking exact repair evidence…',async()=>{
   preview={repairId:id,reason:why,request:v.request,expectedOwnershipSha256:p.ownershipSha256,evidence:e};
   $('preview-result').textContent='Verified preview · receipt '+id+'. Record applies only to this exact evidence and selected target. It does not execute delivery.';
 });
-function show(v){if(!receipt||v.repairId!==receipt.repairId||v.jobId!==receipt.evidence.jobId||v.recorded!==true||v.executionAvailable!==false||v.originalNotSettledByOperator!==true)throw Error();
+function show(v){
+  // The durable row returns Guid N format, whereas crypto.randomUUID and
+  // the requested JSON Guid use D format. Compare the exact canonical ID
+  // without altering the retained request/receipt or allowing another ID.
+  if(!receipt||!v||typeof v.repairId!=='string'||!/^([a-f0-9]{32})$/.test(v.repairId)
+    ||v.repairId!==receipt.repairId.replaceAll('-','')||v.jobId!==receipt.evidence.jobId||v.recorded!==true||v.executionAvailable!==false||v.originalNotSettledByOperator!==true)throw Error();
   if(v.targetKey!==receiptTarget||v.executableGrant!==Boolean(receiptTarget))throw Error();
   $('receipt').textContent='Recorded '+v.repairId+' · '+(v.executableGrant?'One exact target grant; execution separate.':'Reconciliation intent only.')+' Original dead-letter not settled by this console.';uncertain=false;
 }

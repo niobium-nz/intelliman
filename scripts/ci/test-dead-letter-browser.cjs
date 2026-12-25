@@ -34,7 +34,7 @@ function fixture(){
   async function load(e=evidence){await change('key','fixture');reply('inspect',{continuation:null,maximumMessages:'5'},{items:[e],nextSequence:null,continuation:'opaque-next-fixture'});await click('inspect');await change('reason','fixture review');}
   const req=(e=evidence,a=3,t=null)=>({evidence:e,action:a,receiptReference:'1234567890.'+'f'.repeat(64),targetKey:t});
   function preview(e=evidence,a=3,t=null){const r=req(e,a,t);return {request:r,preview:{evidence:e,action:a,frozenJobId:e.jobId,ownershipSha256:e.jobId?owner:null,eligibleTargets:a===3?[{targetKey:target,operationIndex:'0',version:'9007199254740995',attempts:'3'}]:null},executionAvailable:false};}
-  const verified={repairId:id,jobId:job,recorded:true,targetKey:target,executableGrant:true,executionAvailable:false,originalNotSettledByOperator:true};
+  const verified={repairId:id.replaceAll('-',''),jobId:job,recorded:true,targetKey:target,executableGrant:true,executionAvailable:false,originalNotSettledByOperator:true};
   return {$,requests,responses,confirms,failures,reply,change,click,load,req,preview,verified};
 }
 test('preserves opaque evidence and exact durable version, demands selected target preview, and reconciles ambiguous recording without execution',async()=>{
@@ -66,4 +66,26 @@ test('next page passes the opaque continuation exactly and rejects a repeated or
     {items:[{...evidence,evidenceReference:''}],nextSequence:null,continuation:'opaque-next-fixture'});
   await f.click('inspect');assert.ok(f.$('preview').disabled);assert.match(f.$('error').textContent,/No repeat/);
   assert.deepEqual(f.failures,[]);assert.equal(f.responses.length,0);
+});
+
+test('omitted body evidence is labelled unavailable and cannot request preview or record',async()=>{
+  const f=fixture();await f.load({...evidence,bodySha256:null,jobId:null,kind:1});
+  assert.match(f.$('evidence').children[0].textContent,/body omitted/);
+  assert.ok(f.$('preview').disabled);assert.ok(f.$('admit').disabled);
+  await f.click('preview');assert.equal(f.requests.length,1);
+  assert.deepEqual(f.failures,[]);assert.equal(f.responses.length,0);
+});
+
+test('different canonical recorded repair id keeps the uncertain fence',async()=>{
+  const f=fixture();await f.load();
+  await f.change('target',target,'change');
+  // First preview is what establishes the eligible target selection.
+  await f.change('target','','change');
+  f.reply('preview',{evidence,action:3,repairId:id,reason:'fixture review',targetKey:null},f.preview());await f.click('preview');
+  await f.change('target',target,'change');f.reply('preview',{evidence,action:3,repairId:id,reason:'fixture review',targetKey:target},f.preview(evidence,3,target));await f.click('preview');
+  f.confirms.push(true);f.reply('admit',{repairId:id,reason:'fixture review',request:f.req(evidence,3,target),expectedOwnershipSha256:owner,confirm:true},
+    {...f.verified,repairId:'2'.repeat(32)});await f.click('admit');
+  assert.ok(f.$('inspect').disabled);assert.match(f.$('receipt').textContent,/Outcome unconfirmed/);
+  f.reply('status',{repairId:id,evidence,expectedOwnershipSha256:owner},f.verified);await f.click('status');
+  assert.equal(f.$('inspect').disabled,false);assert.deepEqual(f.failures,[]);
 });
