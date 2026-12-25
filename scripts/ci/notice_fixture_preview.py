@@ -6,6 +6,7 @@ account or provider operation is implemented here.
 """
 from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -103,21 +104,106 @@ def preview_shape(value,scope,trial):
     return facts
 
 
-def provider_preview(arm,digest,args):
-    with preview_phase("provider-validation"):
-        validation=azure.az("deployment","group","validate",*args)
-        props=validation.get("properties") if isinstance(validation,dict) else None
-        facts={"responseObject":isinstance(validation,dict),"propertiesObject":isinstance(props,dict),
-               "topErrorPresent":isinstance(validation,dict) and bool(validation.get("error")),
-               "nestedErrorPresent":isinstance(props,dict) and bool(props.get("error")),
-               "provisioningStateAccepted":isinstance(props,dict) and props.get("provisioningState") in (None,"Succeeded")}
-        if not (facts["responseObject"] and facts["propertiesObject"] and not facts["topErrorPresent"]
-                and not facts["nestedErrorPresent"] and facts["provisioningStateAccepted"]):
-            errors=[x.get("error") for x in (validation,props) if isinstance(x,dict)]
-            facts["azureCodes"]=sorted({x["code"] for x in errors if isinstance(x,dict)
-                                        and isinstance(x.get("code"),str) and x["code"] in KNOWN_CODES})
-            raise PreviewRefusal("provider-validation",facts)
-        require(hashlib.sha256(arm.read_bytes()).hexdigest()==digest)
+# Direct ARM Validate is read-only (Microsoft.Resources/deployments/validate,
+# API 2025-04-01). Use it only as a diagnostic after the existing stricter
+# CLI Provider validation refuses. Its result can never admit a deployment.
+ARM_VALIDATE_API="2025-04-01"
+ARM_ERROR_LIMIT=1024*1024
+ERROR_CODE_PREFIXES=("Invalid","ContainerApp","ManagedEnvironment","RoleAssignment","Authorization","LinkedAuthorization",
+                     "Resource","Storage","Table","Principal","Identity","Operation","Quota","Subscription",
+                     "Deployment","RequestDisallowed","NoRegisteredProvider","MissingSubscription","NotFound",
+                     "BadRequest","Forbidden","Conflict")
+ERROR_HINTS={"image-pull":("image pull","pull image","pull the image","image could not","image not found"),
+             "registry":("registry","registries"),"container-app-environment":("container app environment","managed environment","environmentid"),
+             "workload-profile":("workload profile","workloadprofilename"),"identity":("managed identity","user assigned identity","user-assigned identity","principalid","principal id"),
+             "role-assignment":("role assignment","roleassignment"),"permission":("not authorized","authorization","permission","privilege","access denied"),
+             "missing-resource":("does not exist","cannot be found","could not be found","not found"),
+             "storage-table":("table service","storage account","storage table"),"capacity":("quota","capacity","limit exceeded"),
+             "cpu-memory":("cpu","memory"),"api-version":("api version","api-version","apiversion"),
+             "name":("invalid name","resource name","job name","naming convention"),"location":("location","region"),
+             "invalid-parameter":("invalid parameter","invalid value","parameter is invalid"),
+             "dependency":("dependency","depends on","parent resource"),"policy":("policy","denied by"),
+             "job-template":("job template","job configuration","container template"),"already-exists":("already exists","alreadyexist")}
+ERROR_TARGETS={"environmentId","managedEnvironmentId","workloadProfileName","configuration","template","containers",
+               "image","resources","cpu","memory","identity","principalId","roleDefinitionId","scope","tableName","name","location",
+               "registries","job","triggerType","replicaTimeout","replicaRetryLimit","manualTriggerConfig"}
+
+
+def error_shape(value):
+    stack=[(value,0)];codes=set();targets=set();hints=set();unknown=0;visited=0
+    while stack and visited<64:
+        node,depth=stack.pop();visited+=1
+        if not isinstance(node,dict) or depth>6:continue
+        code=node.get("code")
+        if isinstance(code,str):
+            if code in KNOWN_CODES or (re.fullmatch(r"[A-Z][A-Za-z0-9]{2,60}",code) and code.startswith(ERROR_CODE_PREFIXES)):
+                codes.add(code)
+            else:unknown+=1
+        target=node.get("target")
+        if isinstance(target,str):targets.update(x for x in ERROR_TARGETS if re.search(r"\b"+x+r"\b",target,re.IGNORECASE))
+        message=node.get("message")
+        if isinstance(message,str):
+            low=message[:8192].casefold()
+            for label,needles in ERROR_HINTS.items():
+                if any(n in low for n in needles):hints.add(label)
+        for key in ("error","properties"):
+            if isinstance(node.get(key),dict):stack.append((node[key],depth+1))
+        details=node.get("details")
+        if isinstance(details,list):stack.extend((item,depth+1) for item in details[:32] if isinstance(item,dict))
+    return {"codes":sorted(codes),"unknownCodes":unknown,"targetFields":sorted(targets),
+            "messageCategories":sorted(hints),"errorNodesInspected":visited}
+
+
+def structured_validation_diagnostic(scope,trial,arm,digest,*,connect=http.client.HTTPSConnection):
+    scope_paths(scope,trial)
+    raw=arm.read_bytes()
+    require(0<len(raw)<=1024*1024 and hashlib.sha256(raw).hexdigest()==digest)
+    model=json.loads(raw,object_pairs_hook=unique);require(isinstance(model,dict))
+    subscription=scope.split("/")[2]
+    token=azure.az("account","get-access-token","--resource","https://management.azure.com/",
+                   "--subscription",subscription,"--query","accessToken")
+    require(isinstance(token,str) and bool(token))
+    path=scope+"Microsoft.Resources/deployments/im124h-"+trial+"/validate?api-version="+ARM_VALIDATE_API
+    body=json.dumps({"properties":{"mode":"Incremental","validationLevel":"Provider","template":model,
+                                  "parameters":{"nonce":{"value":trial}}}},separators=(",",":")).encode()
+    require(len(body)<=ARM_ERROR_LIMIT)
+    conn=connect("management.azure.com",timeout=25)
+    try:
+        conn.request("POST",path,body,{"Authorization":"Bearer "+token,"Accept":"application/json","Content-Type":"application/json"})
+        with conn.getresponse() as response:
+            raw=response.read(ARM_ERROR_LIMIT+1);require(len(raw)<=ARM_ERROR_LIMIT)
+            status=response.status
+        # 202 means validation pending, not a completed diagnostic, and
+        # never passes the original failed CLI gate. No follow-on write.
+        if status==202:return {"status":"validation-pending","httpStatus":status}
+        value=json.loads(raw,object_pairs_hook=unique) if raw else {}
+        require(isinstance(value,dict))
+        return {"status":"diagnostic-only","httpStatus":status,**error_shape(value)}
+    finally:conn.close()
+
+
+def provider_preview(arm,digest,args,*,scope=None,trial=None):
+    try:
+        with preview_phase("provider-validation"):
+            validation=azure.az("deployment","group","validate",*args)
+            props=validation.get("properties") if isinstance(validation,dict) else None
+            facts={"responseObject":isinstance(validation,dict),"propertiesObject":isinstance(props,dict),
+                   "topErrorPresent":isinstance(validation,dict) and bool(validation.get("error")),
+                   "nestedErrorPresent":isinstance(props,dict) and bool(props.get("error")),
+                   "provisioningStateAccepted":isinstance(props,dict) and props.get("provisioningState") in (None,"Succeeded")}
+            if not (facts["responseObject"] and facts["propertiesObject"] and not facts["topErrorPresent"]
+                    and not facts["nestedErrorPresent"] and facts["provisioningStateAccepted"]):
+                errors=[x.get("error") for x in (validation,props) if isinstance(x,dict)]
+                facts["azureCodes"]=sorted({x["code"] for x in errors if isinstance(x,dict)
+                                            and isinstance(x.get("code"),str) and x["code"] in KNOWN_CODES})
+                raise PreviewRefusal("provider-validation",facts)
+            require(hashlib.sha256(arm.read_bytes()).hexdigest()==digest)
+    except PreviewRefusal as failure:
+        if failure.phase=="provider-validation" and scope is not None and trial is not None:
+            try:failure.facts["structuredValidation"]=structured_validation_diagnostic(scope,trial,arm,digest)
+            except (ValueError,KeyError,TypeError,OSError,RuntimeError,http.client.HTTPException,subprocess.SubprocessError):
+                failure.facts["structuredValidation"]={"status":"unavailable"}
+        raise
     with preview_phase("provider-what-if"):
         return azure.az("deployment","group","what-if",*args,"--no-pretty-print","--no-prompt","--result-format","FullResourcePayloads")
 
@@ -209,7 +295,7 @@ def main():
     # what-if still use the exact same-run artifact and unique nonce.
     args=("--resource-group",azure.GROUP,"--name","im124h-"+trial,"--mode","Incremental",
           "--validation-level","Provider","--template-file",str(arm),"--parameters","nonce="+trial)
-    whatif=provider_preview(arm,digest,args)
+    whatif=provider_preview(arm,digest,args,scope=scope,trial=trial)
     receipt={"scenario":"notice-hosted","source":source,"pinnedFixtureSource":PIN,"run":run,
              "compiledArmSha256":digest,"preview":checked_preview(whatif,scope,trial),
              "requestedServiceSecondsBound":600,"requestedVcpuSecondsBound":600,"requestedGiBSecondsBound":1200}

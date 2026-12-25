@@ -302,7 +302,7 @@ def preview(scope,run,source,arm,digest,model):
     trial=nonce(run,source)
     args=("--resource-group",azure.GROUP,"--name","im124h-"+trial,"--mode","Incremental",
           "--validation-level","Provider","--template-file",str(arm),"--parameters","nonce="+trial)
-    whatif=provider_preview(arm,digest,args)
+    whatif=provider_preview(arm,digest,args,scope=scope,trial=trial)
     return admission(scope,run,source,digest,model["variables"]["startup"],whatif)
 
 

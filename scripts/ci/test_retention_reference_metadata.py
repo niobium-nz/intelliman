@@ -134,6 +134,31 @@ class Wire:
     def close(self):pass
 
 class ProjectionTransportTests(unittest.TestCase):
+    def test_storage_unavailability_reports_only_bounded_status_and_known_codes(self):
+        class Denied(WireResponse):
+            status=403
+            def getheader(self,name):return "AuthorizationPermissionMismatch" if name=="x-ms-error-code" else None
+            def read(self,_):raise AssertionError("denied response body must not be read")
+        class DeniedWire(Wire):
+            def connect(self,host,timeout):
+                if host not in ("intellimanstdtest.table.core.windows.net","intellimanstdtest.blob.core.windows.net") or timeout!=25:
+                    raise AssertionError("foreign endpoint")
+                return self
+            def getresponse(self):return Denied()
+        wire=DeniedWire();s=Storage("TEST","fictional-token",connect=wire.connect)
+        self.assertEqual((403,None,False),s.table("PublicationIntents"))
+        self.assertEqual((403,None,None),s.projection("PublicationIntents",None))
+        self.assertEqual((403,None),s.blobs(""))
+        for name in ("table-presence","table-projection","blob-list"):
+            self.assertEqual({"forbidden":1},s.read_observations[name]["statusCounts"])
+            self.assertEqual({"AuthorizationPermissionMismatch":1},s.read_observations[name]["serviceCodeCounts"])
+        s.record("table-projection",403,"private-identifier")
+        self.assertEqual(1,s.read_observations["table-projection"]["serviceCodeCounts"]["other"])
+        self.assertNotIn("private-identifier",json.dumps(s.read_observations))
+        self.assertNotIn("PublicationIntents",json.dumps(s.read_observations))
+        self.assertNotIn("fictional-token",json.dumps(s.read_observations))
+        self.assertTrue(all(method=="GET" for method,_ in wire.calls))
+
     def test_fixed_get_projection_and_bounded_opaque_continuation_encoding(self):
         wire=Wire();s=Storage("TEST","fictional-token",connect=wire.connect)
         code,body,marker=s.projection("PublicationIntents",None)

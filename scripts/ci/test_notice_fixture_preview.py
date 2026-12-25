@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from notice_fixture_preview import (PIN,TREE,checked_artifact,checked_preview,nonce,scope_paths,
-                                    check_environment,provider_preview,PreviewRefusal,preview_phase)
+                                    check_environment,provider_preview,PreviewRefusal,preview_phase,
+                                    structured_validation_diagnostic,error_shape)
 
 SCOPE="/subscriptions/12345678-0000-0000-0000-123456789abc/resourceGroups/rg-intelliman-test/providers/"
 SOURCE="a"*40
@@ -88,6 +89,55 @@ class NoticePreviewTests(unittest.TestCase):
                                  [x.args[:3] for x in call.call_args_list])
             with patch("notice_fixture_preview.azure.az",side_effect=[valid,self.preview()]):
                 self.assertEqual(self.preview(),provider_preview(arm,digest,args))
+
+    def test_direct_validate_diagnostic_exact_scope_and_never_admits_failed_cli(self):
+        class Response:
+            status=400
+            def __enter__(self):return self
+            def __exit__(self,*_):pass
+            def read(self,limit):
+                return json.dumps({"error":{"code":"InvalidTemplateDeployment","message":"private-fictional",
+                    "details":[{"code":"ContainerAppJobInvalidConfiguration","target":"private/path/environmentId",
+                                "message":"Container App environment does not exist. private-fictional"},
+                               {"code":"SecretPrivateName","message":"irrelevant private name"}]}}).encode()
+        class Connection:
+            def __init__(self):self.calls=[];self.closed=False
+            def request(self,*args):self.calls.append(args)
+            def getresponse(self):return Response()
+            def close(self):self.closed=True
+        conn=Connection()
+        def connect(host,timeout):
+            self.assertEqual(("management.azure.com",25),(host,timeout));return conn
+        with tempfile.TemporaryDirectory() as folder:
+            arm=Path(folder)/"compiled-arm.json";arm.write_text(json.dumps({"resources":[]}))
+            digest=hashlib.sha256(arm.read_bytes()).hexdigest()
+            with patch("notice_fixture_preview.azure.az",return_value="fictional-token"):
+                data=structured_validation_diagnostic(SCOPE,NONCE,arm,digest,connect=connect)
+            self.assertEqual(400,data["httpStatus"])
+            self.assertEqual(["ContainerAppJobInvalidConfiguration","InvalidTemplateDeployment"],data["codes"])
+            self.assertEqual(1,data["unknownCodes"])
+            self.assertEqual(["container-app-environment","missing-resource"],data["messageCategories"])
+            self.assertEqual(["environmentId"],data["targetFields"])
+            self.assertNotIn("private-fi",json.dumps(data))
+            self.assertNotIn("SecretPrivateName",json.dumps(data))
+            self.assertTrue(conn.closed)
+            self.assertEqual(1,len(conn.calls))
+            method,path,payload,headers=conn.calls[0]
+            self.assertEqual("POST",method)
+            self.assertEqual(SCOPE+"Microsoft.Resources/deployments/im124h-"+NONCE+"/validate?api-version=2025-04-01",path)
+            self.assertEqual({"properties":{"mode":"Incremental","validationLevel":"Provider","template":{"resources":[]},
+                                           "parameters":{"nonce":{"value":NONCE}}}},json.loads(payload))
+            with patch("notice_fixture_preview.azure.az",side_effect=RuntimeError("Azure CLI failed during deployment (InvalidTemplateDeployment).")) as cli:
+                with patch("notice_fixture_preview.structured_validation_diagnostic",return_value={"status":"diagnostic-only","httpStatus":200}):
+                    with self.assertRaises(PreviewRefusal) as stopped:
+                        provider_preview(arm,digest,(),scope=SCOPE,trial=NONCE)
+                self.assertEqual(200,stopped.exception.public()["structuredValidation"]["httpStatus"])
+                self.assertEqual(1,cli.call_count)
+                self.assertFalse(stopped.exception.public()["deploymentSubmitted"])
+            with patch("notice_fixture_preview.azure.az") as cli:
+                with self.assertRaises(ValueError):structured_validation_diagnostic(SCOPE.replace("-test","-prod"),NONCE,arm,digest)
+                with self.assertRaises(ValueError):structured_validation_diagnostic(SCOPE,NONCE,arm,"a"*64)
+                cli.assert_not_called()
 
     def test_nonce_cannot_be_supplied_as_free_form_or_omit_project_scope(self):
         self.assertNotEqual(nonce("1235",SOURCE),NONCE)

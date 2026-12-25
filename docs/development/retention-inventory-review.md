@@ -160,3 +160,7 @@ gathering of safe metadata without replacing the exact authoritative
 private graph proof required before any separately selected cleanup.
 The fictional source/transport checks and repeat-readback regressions
 do not imply an actual cloud retention inspection.
+
+### Actual stopped TEST metadata observation
+
+[Protected reference-metadata 51860588675](https://github.com/niobium-nz/intelliman/actions/runs/51860588675) independently verified stable stopped cloud/empty broker and stable metadata readback. All listed reference families and blob metadata were unavailable, native custody was unverified, eight roots unresolved; therefore no unreferenced report was produced and zero deletions authorized, zero payload bodies read. These are unknown/unavailable observations, not evidence of zero stored data. The next metadata-only receipt includes bounded response-status and known storage-service-code counts per fixed table-presence/table-projection/blob-list operation, preserving the same GET-only projection, never reading denied response bodies or exposing keys, blob names or credentials. Do not broaden storage roles or change retention based on missing evidence.
