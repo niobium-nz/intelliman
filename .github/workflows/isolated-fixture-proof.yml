@@ -1,0 +1,71 @@
+name: Verify isolated Intelliman fixture proof
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - '.github/workflows/isolated-fixture-proof.yml'
+      - 'scripts/ci/verify_notice_fixture.sh'
+      - 'scripts/direct/notice-hosted-fixture/**'
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Select a retained isolated fixture, not a live provider or environment
+        type: choice
+        options: [notice-hosted]
+        default: notice-hosted
+        required: true
+      real_clock:
+        description: Also run the real one-minute clock against the simulated transport (no Azure)
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  notice:
+    name: Reproduce pinned offline hosted notice and exact native model
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.scenario == 'notice-hosted'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      REAL_CLOCK: ${{ github.event_name == 'workflow_dispatch' && inputs.real_clock && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Load the exact reviewed historical source and fixture bytes
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: niobium-nz/intelliman
+          ref: 877519124673b841866806610d5dc0b76f76b5df
+          path: fixture-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: fixture-source/global.json
+      - name: Validate immutable source, public packages and isolated model
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/notice-fixture-proof"
+          bash scripts/ci/verify_notice_fixture.sh fixture-source "$RUNNER_TEMP/notice-fixture-proof" "$REAL_CLOCK"
+          echo 'Historical pinned notice fixture and exact four-create model verified; no real Azure/provider execution.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/notice-fixture-proof/fixture-proof.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '~~~' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain aggregate proof and verified model
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: notice-fixture-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/notice-fixture-proof/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
