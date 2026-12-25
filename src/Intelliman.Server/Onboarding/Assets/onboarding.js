@@ -59,11 +59,52 @@
     return qr ? response.blob() : response.json();
   }
 
-  async function run(action, report = true) {
-    if (busy) return;
+  const actionControls = 'button, #routing-sender, select[data-route-field="reader"]';
+  let manualProgress = false;
+
+  function beginProgress(control, label) {
+    manualProgress = true;
+    const status = by('operation-status');
+    status.hidden = false;
+    by('operation-label').textContent = label;
+    if (control?.matches('button')) control.dataset.loading = 'true';
+    // Only disable controls enabled at entry (and newly rendered controls).
+    // Do not override a fieldset's own disabled state or discard form values.
+    const held = new Set();
+    function hold() {
+      for (const item of document.querySelectorAll(actionControls)) {
+        if (!item.matches(':disabled')) { item.disabled = true; held.add(item); }
+      }
+    }
+    hold();
+    const observer = new MutationObserver(hold);
+    observer.observe(document.querySelector('main'), {childList: true, subtree: true});
+    return () => {
+      observer.disconnect();
+      for (const item of held) item.disabled = false;
+      if (control) delete control.dataset.loading;
+      status.hidden = true;
+      by('operation-label').textContent = '';
+      manualProgress = false;
+      if (control?.isConnected && document.activeElement === document.body &&
+          !control.matches(':disabled') && !control.closest('[hidden]')) control.focus({preventScroll: true});
+    };
+  }
+
+  const runAction = (control, label, action) => run(action, true, {control, label});
+  const submitControl = event => event.submitter || event.currentTarget.querySelector('button[type="submit"]');
+
+  async function run(action, report = true, progress = null) {
+    if (busy) {
+      // A QR polling response can briefly own the operation. Do not silently queue a
+      // user action that could become stale, or add a flashing indicator for polling.
+      if (progress && !manualProgress) alert('A link status check is in progress. Please try again when it finishes.');
+      return;
+    }
     busy = true;
     document.querySelector('main').setAttribute('aria-busy', 'true');
     if (report) alert('');
+    const finish = progress ? beginProgress(progress.control, progress.label) : null;
     try {
       await action();
     } catch (error) {
@@ -78,6 +119,7 @@
     } finally {
       busy = false;
       document.querySelector('main').removeAttribute('aria-busy');
+      finish?.();
     }
   }
 
@@ -119,7 +161,7 @@
       const status = document.createElement('span');
       status.textContent = account.status === 'Linked' ? 'Linked · saved' : labels[account.status] || account.status;
       button.append(name, status);
-      button.addEventListener('click', () => void run(async () => {
+      button.addEventListener('click', () => void runAction(button, 'Loading account…', async () => {
         setSelected(account.alias);
         if (account.status === 'Pending' && await checkLink()) scheduleCheck();
         if (account.status === 'Linked') await loadSaved();
@@ -180,7 +222,7 @@
       check.className = 'quiet';
       check.textContent = 'Check groups';
       check.setAttribute('aria-label', 'Check groups for ' + snapshot.alias);
-      check.addEventListener('click', () => void run(async () => {
+      check.addEventListener('click', () => void runAction(check, 'Checking receiving groups…', async () => {
         setSelected(null);
         legacySelected = snapshot.alias;
         by('selected-title').textContent = snapshot.alias + ' · Receiving groups';
@@ -220,7 +262,7 @@
         check.type = 'button';
         check.className = 'quiet';
         check.textContent = 'Show route reference';
-        check.addEventListener('click', () => void run(async () => {
+        check.addEventListener('click', () => void runAction(check, 'Verifying route reference…', async () => {
           by('legacy-reference-box').hidden = true;
           by('legacy-reference').value = '';
           const latest = await request(legacyPath(legacySelected));
@@ -336,7 +378,7 @@
         reference.type = 'button';
         reference.className = 'quiet';
         reference.textContent = 'Show route reference';
-        reference.addEventListener('click', () => void run(async () => {
+        reference.addEventListener('click', () => void runAction(reference, 'Verifying route reference…', async () => {
           clearReference();
           const value = await request(path(selected, '/groups/' + encodeURIComponent(group.alias) + '/reference'), {body: {}});
           by('reference').value = JSON.stringify({AccountAlias: value.accountAlias, GroupAlias: value.groupAlias}, null, 2);
@@ -386,7 +428,7 @@
 
   by('unlock').addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
+    void runAction(submitControl(event), 'Opening console…', async () => {
       key = by('operator-key').value;
       by('operator-key').value = '';
       try {
@@ -400,10 +442,10 @@
       by('account-alias').focus();
     });
   });
-  by('refresh').addEventListener('click', () => void run(() => reload()));
+  by('refresh').addEventListener('click', () => void runAction(by('refresh'), 'Refreshing accounts…', () => reload()));
   by('add-account').addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
+    void runAction(submitControl(event), 'Preparing account link…', async () => {
       const alias = by('account-alias').value.toLowerCase();
       try {
         await request('/accounts', {body: {alias}});
@@ -415,18 +457,18 @@
       await reload({alias});
     });
   });
-  by('check-link').addEventListener('click', () => void run(async () => {
+  by('check-link').addEventListener('click', () => void runAction(by('check-link'), 'Checking link status…', async () => {
     clearQr();
     if (await checkLink()) scheduleCheck();
   }));
-  by('refresh-link').addEventListener('click', () => void run(async () => {
+  by('refresh-link').addEventListener('click', () => void runAction(by('refresh-link'), 'Preparing a fresh code…', async () => {
     if (selectedAccount()?.status !== 'Pending') return;
     stopPoll();
     clearQr();
     await request(path(selected, '/refresh'), {body: {}});
     if (await checkLink()) scheduleCheck();
   }));
-  by('cancel-link').addEventListener('click', () => void run(async () => {
+  by('cancel-link').addEventListener('click', () => void runAction(by('cancel-link'), 'Cancelling linking…', async () => {
     stopPoll();
     try {
       await request(path(selected, '/cancel'), {body: {}});
@@ -438,12 +480,12 @@
     alert('Linking cancelled. Other accounts were not changed.');
     by('account-alias').focus();
   }));
-  by('check-saved-link').addEventListener('click', () => void run(async () => {
+  by('check-saved-link').addEventListener('click', () => void runAction(by('check-saved-link'), 'Checking link status…', async () => {
     const result = await request(path(selected, '/status'), {body: {}});
     by('selected-status').textContent = labels[result.status] || result.status;
     if (result.status !== 'Linked') await loadSaved();
   }));
-  by('pause-link').addEventListener('click', () => void run(async () => {
+  by('pause-link').addEventListener('click', () => void runAction(by('pause-link'), 'Pausing account…', async () => {
     let result = await request(path(selected, '/pause'), {body: {}});
     by('add-group').hidden = true;
     if (result.status === 'Pausing') {
@@ -472,7 +514,7 @@
     await loadSaved();
     alert('Account paused. Its saved link was kept.');
   }));
-  by('export-bindings').addEventListener('click', () => void run(async () => {
+  by('export-bindings').addEventListener('click', () => void runAction(by('export-bindings'), 'Preparing private bindings…', async () => {
     const aliases = Array.from(by('saved').querySelectorAll('.binding-choice:checked'), box => box.value);
     if (hosted || !senderScope || aliases.length === 0) throw new Error('Select at least one verified receiving alias.');
     const value = await request(path(selected, '/groups/export'), {body: {aliases: aliases.join(',')}});
@@ -489,10 +531,10 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     alert('Exported private bindings for the selected aliases. No route was started. Keep the file private.');
   }));
-  by('load-groups').addEventListener('click', () => void run(displayGroups));
+  by('load-groups').addEventListener('click', () => void runAction(by('load-groups'), 'Checking receiving groups…', displayGroups));
   by('add-group').addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
+    void runAction(submitControl(event), 'Saving receiving alias…', async () => {
       const saved = await request(path(selected, '/groups'), {
         body: {alias: by('group-alias').value, choice: by('group-choice').value}
       });
@@ -504,7 +546,7 @@
   });
   by('legacy-add-group').addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
+    void runAction(submitControl(event), 'Saving receiving alias…', async () => {
       if (!legacySelected) return;
       const alias = legacySelected;
       const form = by('legacy-add-group');
@@ -673,7 +715,7 @@
     reader.addEventListener('change', () => {
       options(routingField(row, 'group'), [], 'Choose saved source alias');
       markRoutingEdited();
-      void run(async () => { await readReaderGroups(row); });
+      void runAction(reader, 'Loading source aliases…', async () => { await readReaderGroups(row); });
     });
     remove.addEventListener('click', () => { row.remove(); updatePageSettings(); markRoutingEdited(); });
     by('routing-rows').append(row);
@@ -685,6 +727,7 @@
     if (!by('routing-form').reportValidity() || routingRows().length === 0)
       throw new Error('Choose a linked sender, then complete at least one source and route.');
     const sender = by('routing-sender').value;
+    if (!sender) throw new Error('Choose a linked sender.');
     const sources = [], routes = [];
     for (const row of routingRows()) {
       const field = name => routingField(row, name).value;
@@ -698,6 +741,7 @@
       } else {
         source.accountAlias = field('reader');
         source.groupAlias = field('group');
+        if (!source.accountAlias || !source.groupAlias) throw new Error('Choose a linked reader and saved source group.');
       }
       const route = {alias: field('route'), sourceKind: source.kind, sourceAlias: source.alias,
         nextHop: field('hop'), destinations: Array.from(routingField(row, 'destinations').selectedOptions,
@@ -753,7 +797,7 @@
     }
     showDraft(draft, 'Opened saved draft. Editing and saving creates a new draft, not a live revision.');
   }
-  by('routing-open').addEventListener('click', () => void run(async () => {
+  by('routing-open').addEventListener('click', () => void runAction(by('routing-open'), 'Loading routing drafts…', async () => {
     if (by('routing-workspace').hidden) await openRouting();
     else by('routing-sender').focus();
   }));
@@ -761,11 +805,11 @@
     routingDestinations = [];
     for (const row of routingRows()) options(routingField(row, 'destinations'), [], null);
     markRoutingEdited();
-    void run(readDestinations);
+    void runAction(by('routing-sender'), 'Loading destination aliases…', readDestinations);
   });
-  by('routing-add').addEventListener('click', () => void run(async () => { await addRouteRow(); markRoutingEdited(); }));
-  by('routing-load').addEventListener('click', () => void run(reopenRouting));
-  by('routing-prepare').addEventListener('click', () => void run(async () => {
+  by('routing-add').addEventListener('click', () => void runAction(by('routing-add'), 'Adding source and route…', async () => { await addRouteRow(); markRoutingEdited(); }));
+  by('routing-load').addEventListener('click', () => void runAction(by('routing-load'), 'Opening saved draft…', reopenRouting));
+  by('routing-prepare').addEventListener('click', () => void runAction(by('routing-prepare'), 'Preparing saved revision…', async () => {
     const id = by('routing-saved').value;
     if (!id) throw new Error('Choose a saved draft to prepare. Save current edits first if needed.');
     const receipt = await request('/routing/drafts/' + encodeURIComponent(id) + '/prepare', {body: {}});
@@ -775,7 +819,7 @@
     by('routing-result').textContent = 'Prepared revision ' + receipt.revision +
       '. This uses the selected saved draft, not unsaved edits. Nothing is active.';
   }));
-  by('routing-new').addEventListener('click', () => void run(async () => {
+  by('routing-new').addEventListener('click', () => void runAction(by('routing-new'), 'Preparing new draft…', async () => {
     by('routing-rows').replaceChildren();
     by('routing-backend').value = '';
     by('routing-period').value = '1800';
@@ -786,15 +830,19 @@
     await addRouteRow();
   }));
   by('routing-form').addEventListener('input', markRoutingEdited);
-  by('routing-preview').addEventListener('click', () => void run(async () => {
-    const edit = routingEdit;
-    const draft = await request('/routing/preview', {body: draftInput()});
-    if (edit === routingEdit) showDraft(draft, 'Draft is valid against saved aliases. No route is active.');
-    else by('routing-result').textContent = 'The earlier draft was valid. Your current edits have not been validated.';
-  }));
+  by('routing-preview').addEventListener('click', () => {
+    // Validate controls before the loading lock temporarily disables the async selectors.
+    if (!by('routing-form').reportValidity()) return;
+    void runAction(by('routing-preview'), 'Validating draft…', async () => {
+      const edit = routingEdit;
+      const draft = await request('/routing/preview', {body: draftInput()});
+      if (edit === routingEdit) showDraft(draft, 'Draft is valid against saved aliases. No route is active.');
+      else by('routing-result').textContent = 'The earlier draft was valid. Your current edits have not been validated.';
+    });
+  });
   by('routing-form').addEventListener('submit', event => {
     event.preventDefault();
-    void run(async () => {
+    void runAction(submitControl(event), 'Saving draft…', async () => {
       const edit = routingEdit;
       const record = await request('/routing/drafts', {body: draftInput()});
       if (edit === routingEdit) showDraft(record.draft, 'Draft saved. No route is active.');
@@ -841,7 +889,7 @@
   if (hosted) {
     by('access').hidden = true;
     by('lock').textContent = 'Sign out';
-    void run(async () => {
+    void runAction(null, 'Loading accounts…', async () => {
       await reload();
       panel().hidden = false;
     });

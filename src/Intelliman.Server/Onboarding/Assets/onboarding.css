@@ -32,6 +32,17 @@ input.binding-choice { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; pad
 button { background: var(--accent); color: white; border-color: var(--accent); cursor: pointer; font-weight: 650; }
 button:hover { background: var(--accent-hover); }
 button:disabled { opacity: .65; cursor: not-allowed; }
+.operation-status { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: .65rem;
+  max-width: 76rem; margin: 0 auto; padding: .65rem clamp(1rem, 4vw, 3rem); color: #154b3e;
+  background: var(--soft); border-bottom: 1px solid #aacbc1; font-weight: 650; }
+.spinner, button[data-loading="true"]::before { display: inline-block; flex: none; width: 1.05rem; height: 1.05rem;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: intelliman-spin .85s linear infinite; }
+button[data-loading="true"]::before { content: ''; vertical-align: -.15rem; margin-inline-end: .45rem; }
+button[data-loading="true"] { opacity: 1; cursor: progress; }
+@keyframes intelliman-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner, button[data-loading="true"]::before { animation: none; } }
+
 button.quiet, .accounts button { background: var(--paper); color: var(--ink); border-color: var(--line); }
 button.quiet:hover, .accounts button:hover, .accounts button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }

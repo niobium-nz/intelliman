@@ -53,6 +53,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
   const aliases = new Map();
   let routingSaved = null, hostedBrowser = false;
   const hostedStatusOrigins = [];
+  let groupWait = null, statusWait = null, rejectGroup = false;
   const draftId = 'draft-' + 'b'.repeat(64);
   const expectedDraft = {
     senderAccountAlias: 'second',
@@ -169,6 +170,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       if (action === 'status') {
         assert.equal(req.method, 'POST');
+        if (hostedBrowser && statusWait) { const wait = statusWait; statusWait = null; await wait; }
         if (pausePending && name === 'second') {
           return reply(res, 200, {alias: name, status: ++pauseChecks === 1 ? 'Linked' : 'Stopped'});
         }
@@ -207,6 +209,8 @@ test('private onboarding UI links a second account, keeps the first, saves an al
           accountFingerprint: 'a'.repeat(64), destinationGroups: {news: '123456789@g.us'}});
       }
       if (subaction === 'check') {
+        if (groupWait) { const wait = groupWait; groupWait = null; await wait; }
+        if (rejectGroup) return reply(res, 403, {});
         if (groupConnecting) {
           groupConnecting = false;
           return reply(res, 503, {code: 'account-starting'});
@@ -259,31 +263,44 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     }}}, 35000); // A cold hosted Chrome launch has a separate budget; fixture assertions are unchanged.
     const prefix = '/session/' + response.sessionId;
     const run = (script, args = []) => rpc('POST', prefix + '/execute/sync', {script, args});
+    const idle = () => until(() => run("return document.querySelector('#operation-status').hidden && !document.querySelector('main').hasAttribute('aria-busy')"), 'manual operation settled');
+    async function progress(id, label) {
+      await until(() => run("return !document.querySelector('#operation-status').hidden && document.querySelector('#operation-label').textContent === arguments[1] && document.getElementById(arguments[0]).disabled && document.getElementById(arguments[0]).dataset.loading === 'true'", [id, label]), label);
+      assert.equal(await run("return document.querySelector('#refresh').disabled && document.querySelector('main').getAttribute('aria-busy') === 'true' && document.querySelector('#operation-status').getAttribute('role') === 'status' && getComputedStyle(document.querySelector('#operation-status .spinner')).display !== 'none'"), true);
+    }
     await rpc('POST', prefix + '/url', {url: app + base});
     await until(() => run("return !!document.querySelector('#unlock')"), 'operator page');
     await run("document.querySelector('#operator-key').value = arguments[0]; document.querySelector('#unlock').requestSubmit()", [key]);
     await until(() => run("return document.querySelector('#scope').textContent === 'TEST · Sender'"), 'authenticated scope');
+    await idle();
     assert.equal(await run("return document.querySelector('#legacy-accounts').textContent.includes('Original-News')"), true);
     assert.equal(calls.filter(c => c.includes('/legacy/')).length, 0);
     await run("document.querySelector('#legacy-accounts button').click()");
     await until(() => run("return document.querySelector('#notice').textContent.includes('original TEST operator is unavailable')"), 'historical only while owner unavailable');
+    await idle();
     assert.equal(await run("return document.querySelector('#legacy-add-group').hidden"), true);
     legacyAvailable = true;
     await run("document.querySelector('#legacy-accounts button').click()");
     await until(() => run("return !document.querySelector('#legacy-add-group').hidden && document.querySelector('#legacy-saved').textContent.includes('Original-News')"), 'live legacy groups');
+    await idle();
     await run("document.querySelector('#legacy-group-choice').selectedIndex = 1; document.querySelector('#legacy-group-alias').value = 'more-news'; document.querySelector('#legacy-add-group').requestSubmit()");
     await until(() => run("return document.querySelector('#legacy-saved').textContent.includes('more-news') && document.querySelector('#notice').textContent.includes('historical / more-news')"), 'saved legacy alias');
+    await idle();
     assert.equal(calls.filter(c => c === 'POST /legacy/historical/groups').length, 1);
     await run("document.querySelector('#legacy-saved li:last-child button').click()");
     await until(() => run("return !document.querySelector('#legacy-reference-box').hidden && JSON.parse(document.querySelector('#legacy-reference').value).GroupAlias === 'more-news'"), 'verified original runtime route reference');
+    await idle();
     await run("document.querySelector('#account-alias').value = 'second'; document.querySelector('#add-account').requestSubmit()");
     await until(() => run("return !document.querySelector('#pairing').hidden && document.querySelector('#pairing-status').textContent === 'Stopped'"), 'pending slot is stopped');
+    await idle();
     await run("document.querySelector('#refresh-link').click()");
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth > 0"), 'private QR on the same pending slot');
+    await idle();
     rotateCode = true;
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth === 2"), 'provider rotation while status stays ready');
     qrConflict = true;
     await until(() => run("return document.querySelector('#qr-box').hidden && !document.querySelector('#qr').hasAttribute('src')"), 'old code hidden on status/read race');
+    assert.equal(await run("return document.querySelector('#operation-status').hidden"), true, 'background QR polling does not show a manual spinner');
     qrConflict = false;
     await until(() => run("return !document.querySelector('#qr-box').hidden && document.querySelector('#qr').naturalWidth === 2"), 'same slot resumes displaying the current code');
     assert.equal(calls.filter(c => c === 'POST /accounts/second/refresh').length, 1);
@@ -291,19 +308,34 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     scanned = true;
     await run("document.querySelector('#check-link').click()");
     await until(() => run("return !document.querySelector('#group-panel').hidden && document.querySelector('#accounts').textContent.includes('existing')"), 'linked account');
+    await idle();
+    await idle();
+    let releaseGroup;
+    groupWait = new Promise(resolve => { releaseGroup = resolve; });
     await run("document.querySelector('#load-groups').click()");
+    await progress('load-groups', 'Checking receiving groups…');
+    await until(() => calls.filter(c => c === 'POST /accounts/second/groups/check').length === 1, 'deliberately delayed group request');
+    await run("document.querySelector('#load-groups').click(); document.querySelector('#refresh').click()");
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/check').length, 1);
+    releaseGroup();
     await until(() => run("return !document.querySelector('#add-group').hidden"), 'group picker after the saved account connects');
+    await idle();
+    assert.equal(await run("return !document.querySelector('#load-groups').disabled && !document.querySelector('#refresh').disabled && !document.querySelector('#load-groups').hasAttribute('data-loading')"), true);
     assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/check').length, 2);
     await run("document.querySelector('#group-choice').selectedIndex = 1; document.querySelector('#group-alias').value = 'news'; document.querySelector('#add-group').requestSubmit()");
     await until(() => run("return document.querySelector('#notice').textContent.includes('Saved and verified second / news')"), 'saved alias');
+    await idle();
     assert.equal(await run("return document.querySelector('#saved').textContent.includes('<Example group>')"), true);
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return !!document.querySelector('#saved button')"), 'verified route selection');
+    await idle();
     await run("document.querySelector('#saved button').click()");
     await until(() => run("return !document.querySelector('#reference-box').hidden && JSON.parse(document.querySelector('#reference').value).AccountAlias === 'second'"), 'scoped route reference');
+    await idle();
     // Capture the fictional download in-memory; no actual private browser file or ID in the page.
     await run("const create = URL.createObjectURL; URL.createObjectURL = function(blob) { URL.createObjectURL = create; blob.text().then(value => window.fixtureBindingFile = JSON.parse(value)); return create.call(this, blob); }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function() { HTMLAnchorElement.prototype.click = click; window.fixtureBindingName = this.download; }; document.querySelector('.binding-choice').checked = true; document.querySelector('#export-bindings').click()");
     await until(() => run("return window.fixtureBindingName === 'intelliman-private-sender-bindings.json' && window.fixtureBindingFile?.destinationGroups?.news === '123456789@g.us'"), 'explicit private selected-binding download');
+    await idle();
     assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/export').length, 1);
     assert.equal(await run("return document.body.textContent.includes('123456789@g.us')"), false);
     if (process.env.IM171_FIXTURE_ARTIFACT) {
@@ -314,13 +346,16 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     active = false;
     await run("document.querySelector('#load-groups').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('Access not verified')"), 'changed access');
+    await idle();
     await run("document.querySelector('#pause-link').click()");
     await until(() => run("return document.querySelector('#notice').textContent.includes('Account paused.')"), 'paused account after readback');
+    await idle();
     assert.equal(calls.filter(c => c === 'POST /accounts/second/pause').length, 1);
     assert.equal(pauseChecks, 2);
     // Both source kinds, per-Page polling, separate reader aliases, direct and Queue next hops.
     await run("document.querySelector('#routing-open').click()");
     await until(() => run("return !document.querySelector('#routing-workspace').hidden && document.querySelector('#routing-sender').value === 'second' && document.querySelector('#routing-rows').children.length === 1"), 'routing editor');
+    await idle();
     await run(`const row = document.querySelector('#routing-rows').firstElementChild;
       const f = n => row.querySelector('[data-route-field="' + n + '"]');
       f('source').value='page'; f('pageId').value='123'; f('watch').value='2026-12-25T00:00:00'; f('interval').value='1200';
@@ -328,6 +363,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       document.querySelector('#routing-backend').value='LurkApiPublic';
       document.querySelector('#routing-add').click();`);
     await until(() => run("return document.querySelector('#routing-rows').children.length === 2"), 'second source row');
+    await idle();
     await run(`const row = document.querySelector('#routing-rows').lastElementChild;
       const f = n => row.querySelector('[data-route-field="' + n + '"]');
       f('kind').value='WhatsApp'; f('kind').dispatchEvent(new Event('change'));
@@ -335,18 +371,23 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       f('route').value='reader-route'; f('hop').value='Queue'; f('hop').dispatchEvent(new Event('change'));
       f('profile').value='0'; f('destinations').value='news';`);
     await until(() => run("return !!document.querySelector('#routing-rows fieldset:last-child select[data-route-field=group] option[value=source-news]') || !!document.querySelector('select[data-route-field=group] option[value=source-news]')"), 'reader scoped group alias');
+    await idle();
     await run(`const row=document.querySelector('#routing-rows').lastElementChild;
       row.querySelector('[data-route-field=group]').value='source-news'; document.querySelector('#routing-preview').click();`);
     await until(() => run("return document.querySelector('#routing-result').textContent.includes('Draft is valid') && document.querySelector('#routing-summary').textContent.includes('Queue (brief / v1)')"), 'validated logical draft');
+    await idle();
     assert.equal(routingSaved, null);
     await run("document.querySelector('#routing-form').requestSubmit()");
     await until(() => run("return document.querySelector('#routing-result').textContent.includes('Draft saved.') && document.querySelector('#routing-saved').value.startsWith('draft-')"), 'saved draft receipt');
+    await idle();
     assert.deepEqual(routingSaved.draft, expectedDraft);
     await run("document.querySelector('#routing-load').click()");
     await until(() => run("return document.querySelector('#routing-result').textContent.includes('Opened saved draft.') && document.querySelector('#routing-rows').children.length === 2"), 'reopened immutable logical draft');
+    await idle();
     assert.equal(await run("return document.querySelector('#routing-rows').lastElementChild.querySelector('[data-route-field=group]').value"), 'source-news');
     await run("document.querySelector('#routing-prepare').click()");
     await until(() => run("return document.querySelector('#routing-result').textContent.includes('Prepared revision r-') && document.querySelector('#routing-result').textContent.includes('Nothing is active.')"), 'prepared private revision summary');
+    await idle();
     assert.equal(calls.filter(c => c === 'POST /routing/drafts/' + draftId + '/prepare').length, 1);
     assert.equal(calls.filter(c => c === 'POST /routing/preview').length, 1);
     assert.equal(calls.filter(c => c === 'POST /routing/drafts').length, 1);
@@ -360,16 +401,38 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     hostedBrowser = true;
     await rpc('POST', prefix + '/url', {url: app + base});
     await until(() => run("return document.body.dataset.operatorAccess === 'hosted' && !document.querySelector('#workspace').hidden && document.querySelector('#scope').textContent === 'TEST · Sender'"), 'synthetic hosted sign-in session');
+    await idle();
     assert.equal(await run("return document.querySelector('#access').hidden && document.querySelector('#operator-key').value === '' && document.querySelector('#lock').textContent === 'Sign out'"), true);
     await run("document.querySelector('#accounts li:last-child button').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('second / news')"), 'hosted saved aliases');
+    await idle();
     assert.equal(await run("return document.querySelector('#export-panel').hidden"), true);
     // Regress the actual hosted saved-account status button, not just read-only list/render.
+    await idle();
+    let releaseStatus;
+    statusWait = new Promise(resolve => { releaseStatus = resolve; });
     await run("document.querySelector('#check-saved-link').click()");
+    await progress('check-saved-link', 'Checking link status…');
     await until(() => hostedStatusOrigins.length === 1, 'hosted saved-account status POST observed');
     assert.equal(hostedStatusOrigins[0], app, 'browser must send exact origin for hosted status POST with no-referrer page policy');
+    await run("document.querySelector('#check-saved-link').click()");
+    assert.equal(hostedStatusOrigins.length, 1);
+    releaseStatus();
     await until(() => run("return document.querySelector('#selected-status').textContent === 'Stopped'"), 'hosted saved-account status success');
+    await idle();
     assert.equal(await run("return document.querySelector('#notice').hidden"), true);
+    // A delayed hosted rejection must clear progress and restore buttons, without another request.
+    rejectGroup = true;
+    const beforeRejected = calls.filter(c => c === 'POST /accounts/second/groups/check').length;
+    groupWait = new Promise(resolve => { releaseGroup = resolve; });
+    await run("document.querySelector('#load-groups').click()");
+    await progress('load-groups', 'Checking receiving groups…');
+    await until(() => calls.filter(c => c === 'POST /accounts/second/groups/check').length === beforeRejected + 1, 'delayed hosted rejection request');
+    releaseGroup();
+    await until(() => run("return document.querySelector('#notice').textContent.includes('not authorized')"), 'hosted error shown');
+    await idle();
+    assert.equal(calls.filter(c => c === 'POST /accounts/second/groups/check').length, beforeRejected + 1);
+    assert.equal(await run("return !document.querySelector('#load-groups').disabled && !document.querySelector('#lock').disabled"), true);
     await run("document.querySelector('#lock').click()");
     await until(() => run("return location.pathname === '/.auth/logout'"), 'native sign-out');
     assert.equal(hostedBrowser, false);

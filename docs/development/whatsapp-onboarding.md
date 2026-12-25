@@ -171,3 +171,15 @@ WAHA NOWEB provider timeout, separate from stopping the isolated TEST host. No p
 live restored WhatsApp login.
 
 [Acceptance criteria and owner decisions](https://github.com/niobium-nz/intelliman/issues/171).
+
+### Waiting for an operator action
+
+Manual account, group and routing actions show their specific pending operation in
+a visible status bar and on the triggering button. Conflicting action controls are
+temporarily disabled; the current form values and saved account or group remain
+in place. A completion, rejection or request timeout restores the controls. The
+status is available to screen readers and the spinner honors reduced motion.
+Automatic QR polling keeps its own pairing status and does not flash a manual
+loading bar. A manual action attempted during a background status request is not
+queued or automatically repeated. Existing identity and route boundaries, and
+uncertain-result handling, are unchanged.
