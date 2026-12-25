@@ -186,3 +186,35 @@ invalidating a retained compatible older manifest after adding a new source
 file. A host that cannot understand a future expanded package still needs a
 separately checked bootstrap; the inactive stage operation does not broaden
 its accepted package members or switch a running controller.
+
+### Stable transition guardian contract (source-only)
+
+A version update must not rely on the newly selected controller being able
+to start. The new fictional/in-memory guardian contract binds an expiring
+TEST-only request to the exact already verified prior and candidate archive
+and manifest hashes. Its stable host boundary (not included in either of
+the replaceable version directories) must verify its own enrollment and
+hold exclusive health lifecycle custody while reopening both manifests and
+independently observing both stopped native graphs, no additional pods, and
+the disk floor. It writes immutable one-use switch intent before calling the
+existing atomic transition, then independently reads the exact durable
+transition evidence and current source. A previously recorded but
+unconfirmed switch is never repeated.
+
+A fresh, exact read-only candidate self-check identifies the verified
+version, reports a known process exit and source, and proves no provider
+contact or runtime mutation. Known candidate failure permits only a
+reverse transition linked to that exact original switch, followed by an
+independent prior-version self-check. Unknown or nonterminal checks,
+expired request, foreign or incomplete archive/link, lost rollback response
+without independent evidence, low capacity or unexpected pod state hold
+without another change. Inspection writes nothing; the same exact terminal
+evidence can be reopened without a second switch or rollback. Both versions
+and all transition receipts remain retained.
+
+This state machine and its simulated regression tests are source-only.
+The stable owner-local launcher, immutable authenticated enrollment and
+unit/lock integration, source-bound hosted request adapter and independent
+actual native candidate/recovery proof are not implemented by this
+contract. Do not register it as a general native execution runner, replace
+the existing timer or promote a release without those separate checks.
