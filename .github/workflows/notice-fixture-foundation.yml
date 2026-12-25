@@ -1,0 +1,72 @@
+name: Dedicated TEST notice fixture foundation
+run-name: Notice fixture foundation (${{ inputs.operation }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read-only preview/inspect, one owner-authorized install, or read-only grant receipt
+        type: choice
+        options: [preview, inspect, install, verify-grant]
+        default: preview
+        required: true
+
+permissions: {}
+
+jobs:
+  foundation:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      OPERATION: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            scripts/direct/notice-fixture-foundation
+      - name: Verify current protected main and test source before Azure sign-in
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          cd scripts/ci
+          python3 -B -E -s -m unittest -q test_notice_fixture_foundation
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Inspect or install only the two dedicated TEST foundation resources
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/notice_fixture_foundation.py | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,199 @@
+"""Dedicated synthetic TEST fixture foundation: no role assignment or data operations."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from types import SimpleNamespace
+
+import azure_test as azure
+from azure_onboarding_window import require_scope
+from azure_notice_fixture_lifecycle import stable_baseline
+from prepared_routing import unique
+
+STORAGE = "Microsoft.Storage/storageAccounts/intellimanfixturetest"
+IDENTITY = "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-notice-fixture-test"
+PURPOSE = "intelliman-notice-fixture-test"
+NAME = "intelliman-test-notice-fixture-foundation"
+ROLE = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
+GUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+MODEL = Path(__file__).resolve().parents[1] / "direct/notice-fixture-foundation/foundation.json"
+SETTINGS = {"supportsHttpsTrafficOnly": True, "minimumTlsVersion": "TLS1_2",
+            "allowSharedKeyAccess": False, "allowBlobPublicAccess": False,
+            "defaultToOAuthAuthentication": True, "accessTier": "Hot", "publicNetworkAccess": "Enabled"}
+OPS = ("preview", "install", "inspect", "verify-grant")
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("Dedicated TEST foundation verification refused.")
+
+
+def guid(value):
+    require(isinstance(value, str) and GUID.fullmatch(value.lower()))
+    return value.lower()
+
+
+def paths(scope):
+    require(re.fullmatch(r"/subscriptions/[a-fA-F0-9-]{36}/resourceGroups/rg-intelliman-test/providers/", scope))
+    return {"storage": scope + STORAGE, "identity": scope + IDENTITY}
+
+
+def model(path):
+    # Exact source model, no parameter acceptance or arbitrary resources.
+    expected = {"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                "contentVersion":"1.0.0.0","resources":[
+                    {"type":"Microsoft.Storage/storageAccounts","apiVersion":"2024-01-01",
+                     "name":"intellimanfixturetest","location":"westus2","kind":"StorageV2",
+                     "sku":{"name":"Standard_LRS"},"tags":{"purpose":PURPOSE},"properties":SETTINGS},
+                    {"type":"Microsoft.ManagedIdentity/userAssignedIdentities","apiVersion":"2024-11-30",
+                     "name":PURPOSE,"location":"westus2","tags":{"purpose":PURPOSE}}]}
+    require(not path.is_symlink() and json.loads(path.read_text(),object_pairs_hook=unique) == expected)
+
+
+def inventory(scope):
+    ids = paths(scope)
+    all_ids = azure.inventory()
+    require(all(i.startswith(scope.lower()) for i in all_ids))
+    present = {key for key,identity in ids.items() if identity.lower() in all_ids}
+    require(present in (set(), set(ids)))
+    return bool(present)
+
+
+def readback(scope):
+    ids = paths(scope)
+    storage = azure.read_resource(ids["storage"], "2024-01-01")
+    identity = azure.read_resource(ids["identity"], "2024-11-30")
+    for row, expected in ((storage, ids["storage"]), (identity, ids["identity"])):
+        require(row["id"].lower() == expected.lower() and row["location"].lower().replace(" ", "") == "westus2"
+                and row.get("tags") == {"purpose": PURPOSE})
+    props = storage["properties"]
+    require(storage["kind"] == "StorageV2" and storage["sku"]["name"] == "Standard_LRS"
+            and props["provisioningState"] == "Succeeded"
+            and all(props.get(key) == value for key, value in SETTINGS.items())
+            and not props.get("isHnsEnabled") and not props.get("isSftpEnabled") and not props.get("isNfsV3Enabled")
+            and not storage.get("identity"))
+    ip = identity["properties"]
+    require(guid(ip["tenantId"]) == guid(os.environ["EXPECTED_TENANT"]))
+    require(guid(ip["principalId"]) != guid(ip["clientId"]))
+    # This identity exists solely for hosted fixture compute; never federate it.
+    credential_path = ids["identity"] + "/federatedIdentityCredentials"
+    require(azure.get_list(credential_path, "2023-01-31") == [])
+    return guid(ip["principalId"])
+
+
+def check_grants(scope, principal, require_one):
+    ids = paths(scope)
+    account = ids["storage"].lower()
+    subscription = scope.split("/")[2].lower()
+    role = "/subscriptions/" + subscription + "/providers/microsoft.authorization/roledefinitions/" + ROLE
+    base = ("role", "assignment", "list", "--all", "--fill-principal-name", "false",
+            "--fill-role-definition-name", "false")
+    # All directly visible grants at the fixture account/descendants and all directly
+    # visible grants for the fixed UAMI in current subscription and its parent scopes.
+    # Pre-existing inherited management roles of other principals are not modified.
+    account_rows = azure.az(*base, "--scope", ids["storage"], "--include-inherited")
+    own_rows = azure.az(*base, "--assignee-object-id", principal, "--scope",
+                        "/subscriptions/" + subscription, "--include-inherited")
+    def exact(rows, direct_account):
+        require(isinstance(rows,list) and len(rows)<=10000)
+        found=set()
+        for r in rows:
+            assignment=r["id"].lower(); location=r["scope"].rstrip("/").lower()
+            who=guid(r["principalId"])
+            relevant=(location == account or location.startswith(account+"/")) if direct_account else who==principal
+            if direct_account and who==principal: relevant=True
+            if not direct_account: require(who==principal)
+            if not relevant: continue
+            require(location==account and who==principal and r["roleDefinitionId"].lower()==role
+                    and r.get("principalType")=="ServicePrincipal" and not r.get("condition")
+                    and not r.get("conditionVersion") and not r.get("delegatedManagedIdentityResourceId")
+                    and assignment.startswith(account+"/providers/microsoft.authorization/roleassignments/")
+                    and GUID.fullmatch(assignment.rsplit("/",1)[-1]) and assignment not in found)
+            found.add(assignment)
+        require(len(found)<=1)
+        return found
+    first, second = exact(account_rows, True), exact(own_rows, False)
+    require(first == second and (not require_one or len(first)==1))
+    return len(first)
+
+
+def available():
+    result=azure.az("storage","account","check-name","--name","intellimanfixturetest")
+    require(result.get("nameAvailable") is True)
+
+
+def check_preview(scope, result):
+    expected={x.lower() for x in paths(scope).values()}
+    require(result.get("status")=="Succeeded" and not result.get("error"))
+    seen=set(); created=set()
+    for row in result["changes"]:
+        rid=row["resourceId"].lower(); kind=row["changeType"]
+        require(rid.startswith(scope.lower()) and rid not in seen)
+        seen.add(rid)
+        if kind=="Create":
+            require(rid in expected)
+            created.add(rid)
+        else:
+            require(kind in ("Ignore","NoChange") and rid not in expected)
+    require(created==expected)
+
+
+def baseline(scope):
+    # Reuse historical fixture's stopped-cloud, queue-empty, inventory and
+    # existing-role fingerprint; exclude precisely our permanent resources,
+    # not the historical nonce fixture or arbitrary prefixes.
+    return stable_baseline(scope, SimpleNamespace(ids={**paths(scope), "assignment": ""},name=NAME))
+
+
+def run(operation, path=MODEL):
+    require(operation in OPS and os.environ.get("GITHUB_RUN_ATTEMPT")=="1")
+    model(path)
+    scope=require_scope("TEST")
+    before=baseline(scope)
+    present=inventory(scope)
+    if present:
+        principal=readback(scope)
+        grants=check_grants(scope,principal,operation=="verify-grant")
+        require(baseline(scope)==before and inventory(scope))
+        print(json.dumps({"status":"verified-existing","foundationResources":2,"exactFixtureGrantCount":grants,
+                          "created":0,"roleAssignmentsChanged":0,"jobsStarted":0}))
+        return
+    require(operation in ("preview","install"))
+    available()
+    args=("--resource-group",azure.GROUP,"--name",NAME,"--mode","Incremental","--validation-level","Provider",
+          "--template-file",str(path))
+    validation=azure.az("deployment","group","validate",*args)
+    props=validation.get("properties")
+    require(isinstance(props,dict) and not validation.get("error") and not props.get("error")
+            and props.get("provisioningState") in (None,"Succeeded"))
+    check_preview(scope,azure.az("deployment","group","what-if",*args,"--no-pretty-print","--no-prompt",
+                                 "--result-format","FullResourcePayloads"))
+    require(baseline(scope)==before and not inventory(scope))
+    if operation=="preview":
+        print(json.dumps({"status":"preview-verified","expectedCreates":2,"created":0,
+                          "roleAssignmentsChanged":0,"jobsStarted":0}))
+        return
+    # No rerun after a submitted or uncertain deployment; check existing history.
+    require(azure.az("deployment","group","list","--resource-group",azure.GROUP,
+                     "--query","[?name=='"+NAME+"'].name")==[])
+    model(path);available()
+    require(baseline(scope)==before and not inventory(scope))
+    try:
+        result=azure.az("deployment","group","create",*args,"--no-prompt")
+        require(result["properties"]["provisioningState"]=="Succeeded")
+        require(inventory(scope))
+        principal=readback(scope)
+        require(check_grants(scope,principal,False)==0)
+        require(baseline(scope)==before)
+    except Exception:
+        raise RuntimeError("Foundation installation unconfirmed. Inspect; do not retry a write.") from None
+    print(json.dumps({"status":"installed-verified","foundationResources":2,"created":2,
+                      "exactFixtureGrantCount":0,"roleAssignmentsChanged":0,"jobsStarted":0}))
+
+
+if __name__=="__main__":
+    try:
+        run(os.environ["OPERATION"])
+    except Exception:
+        sys.exit("STOP - dedicated TEST foundation unconfirmed. Inspect; do not retry a write.")
