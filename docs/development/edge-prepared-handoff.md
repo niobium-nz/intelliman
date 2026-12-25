@@ -302,3 +302,44 @@ guardian bootstrap and new protected workflow's actual native
 normal/failure/rollback/readback remain to be demonstrated on TEST after
 source integration. No active account, relay, production resource or unit
 has been changed by this branch.
+
+
+### One-time incompatible historical controller bootstrap (source qualification)
+
+The first enrolled native package predates embedding its own packaging
+declaration, so the one-time bootstrap must reopen its exact original
+checked archive plus the independently authenticated historical raw
+packaging definition from the same immutable source. The definition is
+parsed as literal data, never executed. Its path set must be a reviewed
+subset of the expanded compatible package; every old installed owner-only
+file and actual canonical manifest must match. This is a dedicated
+bootstrap-only historical verification path, not a broader ordinary
+inactive version acceptance.
+
+The fixed one-time local entry point admits only the dedicated TEST
+Linux operator's own existing health service/timer and exact compatible
+archives, independently checked by the release operator. It stages the
+new inactive and stable guardian copies, retains both archives, stops
+only the existing health timer, waits for its exact service to be quiet,
+records one intent, atomically changes only the owned current source
+link, and observes the candidate's no-provider local self-check. Only a
+known passed candidate creates the exact owner-private enrollment and
+single fixed guardian drop-in, reloads the user service manager and
+restarts the same timer. Known failure restores the exact old pointer and
+baselines; any created exact enrollment/drop-in is retired to the
+bootstrap journal, not deleted without evidence. A separate explicit
+restore of a locally completed bootstrap is supported only after
+independent stopped health and exact owned timer/service readback.
+Unconfirmed process or pointer ownership holds; no second attempt is
+authorized by expiry or a lost reply. Read-only inspection never changes
+the link, unit, timer or journal. Both prior and new source remain retained.
+
+The native entry point is for the one-time authorized setup, not an
+operator's normal update procedure and not a general remote execution
+agent. File-backed integration tests verify old/no-definition archive,
+known local failure, intentional restoration, lost timer response and
+unknown proof with fictional systemd/metadata. No actual native bootstrap
+or guardian installation has taken place. Independently authenticated
+release preparation, real one-time native enrollment and fresh ordinary
+hosted health receipt are still required before the protected update and
+rollback workflow can be accepted.

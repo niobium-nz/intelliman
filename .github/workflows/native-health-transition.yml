@@ -11,6 +11,8 @@ on:
       - 'scripts/ci/native_health_transition_guard.py'
       - 'scripts/ci/test_*native_health*'
       - 'scripts/direct/edge/native_health_guardian_host.py'
+      - 'scripts/direct/edge/bootstrap_native_health_guardian.py'
+      - 'scripts/ci/test_bootstrap_native_health_guardian.py'
   workflow_dispatch:
     inputs:
       operation:
@@ -43,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           cd scripts/ci
-          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition
+          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition test_native_health_guardian_bootstrap test_bootstrap_native_health_guardian
   transition:
     needs: validate
     if: >-
@@ -87,7 +89,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           cd scripts/ci
-          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition
+          python3 -B -m unittest -q test_native_health_transition_guard test_native_health_guardian_local test_native_health_guardian_mailbox test_native_health_guardian_enrollment test_azure_native_health_transition test_native_health_guardian_bootstrap test_bootstrap_native_health_guardian
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
