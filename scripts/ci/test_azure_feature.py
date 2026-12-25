@@ -1,4 +1,4 @@
-"""IM-111. Feature verification reads management metadata only."""
+"""IM-111. CI-triggered verification reads management metadata only."""
 from contextlib import redirect_stdout
 from io import StringIO
 import os
@@ -16,7 +16,7 @@ class FeatureTests(unittest.TestCase):
         self.tenant = "11111111-1111-1111-1111-111111111111"
         self.client = "22222222-2222-2222-2222-222222222222"
         self.enterContext(patch.dict(os.environ, GITHUB_REPOSITORY="niobium-nz/intelliman",
-            GITHUB_EVENT_NAME="workflow_run", GITHUB_SHA="a"*40, FEATURE_SHA="b"*40,
+            GITHUB_EVENT_NAME="workflow_run", GITHUB_SHA="a"*40, VERIFIED_SHA="b"*40, VERIFIED_LANE="feature",
             GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true", EXPECTED_TENANT=self.tenant,
             EXPECTED_SUBSCRIPTION="test", RESOURCE_GROUP=host.GROUP, LOCATION=host.REGION,
             AZURE_RESOURCE_PREFIX="intelliman"))
@@ -76,10 +76,17 @@ class FeatureTests(unittest.TestCase):
         for value in (self.tenant, self.client, "test.westus2", SCOPE):
             self.assertNotIn(value, output)
 
+    def test_current_main_inventory_uses_the_same_read_only_path(self):
+        with patch.dict(os.environ, VERIFIED_SHA="a"*40, VERIFIED_LANE="main"):
+            feature.run()
+        self.assertEqual(self.visited, self.items.keys() | self.collections.keys())
+        self.assertIn("Verified main commit", self.log.getvalue())
+
     def test_reject_wrong_context_before_cli(self):
         for key, value in [("GITHUB_REF", "refs/heads/feature/test"), ("GITHUB_REF_PROTECTED", "false"),
                 ("GITHUB_REPOSITORY", "fork/intelliman"), ("GITHUB_EVENT_NAME", "pull_request"),
-                ("GITHUB_SHA", "short"), ("FEATURE_SHA", "b"*40+"\n")]:
+                ("GITHUB_SHA", "short"), ("VERIFIED_SHA", "b"*40+"\n"), ("VERIFIED_LANE", "pull_request"),
+                ("VERIFIED_LANE", "main")]:
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(RuntimeError):
                 feature.run()
         self.cli.assert_not_called()

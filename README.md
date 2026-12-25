@@ -64,6 +64,8 @@ The documentation distinguishes approved product decisions, externally documente
 
 The [original issue index](docs/backlog/ISSUE_INDEX.md) records the planning keys and dependencies. Its issue numbers have changed. Use the planning key to find each current GitHub issue.
 
+See the [operational automation review](docs/development/operational-automation-review.md) for workflow-based platform operations and open maintainability work.
+
 ## Roadmap
 
 | Stage | Work items | Outcome |
