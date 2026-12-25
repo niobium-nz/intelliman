@@ -117,6 +117,9 @@ class AzureWindowTests(unittest.TestCase):
                 ("TEST", "schedule", "Onboarding operator (test / renew-certificate)", True),
                 ("TEST", "schedule", "Onboarding operator (test / open)", False),
                 ("TEST", "workflow_dispatch", "Onboarding operator (test / renew-certificate)", True),
+                ("TEST", "workflow_dispatch", "Onboarding operator (test / verify-linked-test)", True),
+                ("TEST", "schedule", "Onboarding operator (test / verify-linked-test)", False),
+                ("PROD", "workflow_dispatch", "Onboarding operator (prod / verify-linked-test)", False),
                 ("PROD", "schedule", "Onboarding operator (prod / renew-certificate)", False),
                 ("PROD", "workflow_dispatch", "Onboarding operator (prod / renew-certificate)", True)):
             operator = native.AzureOperator(SimpleNamespace(stage=stage, app_id=expect().app_id))

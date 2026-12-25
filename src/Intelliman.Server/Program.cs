@@ -79,6 +79,14 @@ if (args.Any(arg => arg.StartsWith(DashboardConsoleBridge.Command, StringCompari
     return;
 }
 
+// Automated linked TEST acceptance uses only the existing isolated operator.
+if (args.Any(arg => arg.StartsWith(OnboardingLinkedTestAcceptance.Command, StringComparison.OrdinalIgnoreCase)))
+{
+    Environment.ExitCode = args.Length == 1 && args[0] == OnboardingLinkedTestAcceptance.Command
+        ? await OnboardingLinkedTestAcceptance.RunAsync(Console.Out, CancellationToken.None) : 2;
+    return;
+}
+
 // A private role-local terminal bridge for the isolated TEST console.
 if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or OnboardingConsoleBridge.LegacyCommand)
 {

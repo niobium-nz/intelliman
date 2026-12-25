@@ -19,6 +19,7 @@ from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_i
 from hosted_release import installed_release
 from hosted_certificate_renewal import Renewal
 from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
+from hosted_linked_acceptance import run as verify_linked_test, verify_release as verify_linked_release
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/onboarding-operator-window.yml"
@@ -210,7 +211,8 @@ class AzureOperator:
                     and run.get("head_branch") == "main" and run.get("path") == WORKFLOW
                     and ((run.get("event") == "workflow_dispatch" and run.get("display_title") in (
                           f"Onboarding operator ({self.model.stage.lower()} / open)",
-                          f"Onboarding operator ({self.model.stage.lower()} / renew-certificate)"))
+                          f"Onboarding operator ({self.model.stage.lower()} / renew-certificate)",
+                          *(("Onboarding operator (test / verify-linked-test)",) if self.model.stage == "TEST" else ())))
                          or (self.model.stage == "TEST" and run.get("event") == "schedule" and
                              run.get("display_title") == "Onboarding operator (test / renew-certificate)"))
                     and all(repo.get("full_name") == REPO and type(repo.get("id")) is int and repo["id"] > 0 for repo in repos)
@@ -232,7 +234,9 @@ def main():
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
             and (os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or
                  (os.environ["GITHUB_EVENT_NAME"] == "schedule" and stage == "TEST" and operation == "renew-certificate"))
-            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired", "renew-certificate"))
+            and stage in ("TEST", "PROD") and operation in ("inspect", "open", "reconcile-expired", "renew-certificate", "verify-linked-test")
+            and (operation != "verify-linked-test" or (stage == "TEST"
+                 and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["WINDOW_MINUTES"] == "30")))
     model = expected(require_scope(stage), stage)
     runner = AzureOperator(model)
     window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
@@ -264,6 +268,17 @@ def main():
         if prior is None:
             return
         maintenance = lambda lease: renew.renew(lease, prior)
+    if operation == "verify-linked-test":
+        # Exact immutable installed image and stable TLS/Entra policy were
+        # verified independently, with a native release receipt (no legacy
+        # pin fallback for this TEST-only action).
+        previous = runner.inspect()
+        require(previous.native_verified and Window.stopped(previous)
+                and Lease.from_tags(previous.tags) is None
+                and installed_release(previous.tags, stage) is not None
+                and runner.host == "test.intelliman.niobium.co.nz")
+        verify_linked_release(model)
+        maintenance = lambda lease: verify_linked_test(model, lease, runner.inspect, report)
     window.open(owner=os.environ["GITHUB_RUN_ID"] + "/1", source=os.environ["GITHUB_SHA"],
                 minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance)
 
