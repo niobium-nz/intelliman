@@ -1,0 +1,80 @@
+name: Install stopped hosted onboarding operator
+run-name: Hosted operator installation (${{ inputs.target_environment }} / ${{ inputs.operation }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Existing isolated operator environment
+        type: choice
+        options: [test, prod]
+        default: test
+        required: true
+      operation:
+        description: Preview or install only the checked stopped operator upgrade
+        type: choice
+        options: [preview, install]
+        default: preview
+        required: true
+
+permissions: {}
+concurrency:
+  group: ${{ inputs.target_environment == 'prod' && 'intelliman-prod-foundation' || 'intelliman-test-services' }}
+  cancel-in-progress: false
+
+jobs:
+  install:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
+    name: Install or verify exact stopped hosted operator
+    environment: ${{ inputs.target_environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      OPERATION: ${{ inputs.operation }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      ONBOARDING_ENTRA_CLIENT_ID: ${{ secrets.ONBOARDING_ENTRA_CLIENT_ID }}
+      ONBOARDING_OPERATOR_OBJECT_ID: ${{ secrets.ONBOARDING_OPERATOR_OBJECT_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify existing checked public image and one-time identity configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$OPERATION" in preview|install) ;; *) exit 1 ;; esac
+          bash scripts/ci/check_release.sh catalog
+          if [[ -z "$ONBOARDING_ENTRA_CLIENT_ID" || -z "$ONBOARDING_OPERATOR_OBJECT_ID" ]]; then
+            echo 'One-time native operator identity configuration is not complete. Run the read-only prerequisite workflow; no Azure sign-in attempted.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Apply only exact stopped operator upgrade
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/hosted_operator_install.py

@@ -1,0 +1,104 @@
+import copy
+import unittest
+
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG
+from test_hosted_operator_install_plan import legacy, upgrade
+from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
+
+
+RECEIPT = {RELEASE_TAG: "a" * 40, RUN_TAG: "1234/1", VENDOR_TAG: "b" * 64}
+
+
+class Fake:
+    def __init__(self, *, secret=True, installed=False, wakes=False):
+        self.model, self.app, self.auth, self.revisions, self.environment = upgrade() if installed else legacy()
+        self.tag_values = {"existing-unrelated-tag": "retain"}
+        self.actions = []
+        self.wakes = wakes
+        self.fail = None
+        if not installed and secret:
+            self.app["properties"]["configuration"]["secrets"].append({"name": "onboarding-entra-client"})
+
+    def inspect(self):
+        return Observed(copy.deepcopy(self.app), copy.deepcopy(self.auth), copy.deepcopy(self.revisions),
+                        copy.deepcopy(self.environment), dict(self.tag_values))
+
+    def auth_put(self, body):
+        self.actions.append("auth")
+        self.auth = {"id": self.model.app_id + "/authConfigs/current", **body}
+        if self.fail == "auth":
+            raise RuntimeError("unconfirmed fixture auth")
+
+    def patch(self, body):
+        self.actions.append("patch")
+        if self.fail == "patch":
+            raise RuntimeError("unconfirmed fixture patch")
+        p = self.app["properties"]
+        p["configuration"]["ingress"] = {**body["properties"]["configuration"]["ingress"],
+             "fqdn": self.model.name + ".fixture.westus2.azurecontainerapps.io"}
+        p["template"].update(body["properties"]["template"])
+        name = self.model.name + "--newfixture"
+        self.revisions = [{"name": name, "id": self.model.app_id + "/revisions/" + name,
+            "properties": {"active": True, "replicas": 0}}]
+        if self.wakes:
+            p["runningStatus"] = "Running"
+
+    def stop(self):
+        self.actions.append("stop")
+        self.app["properties"]["runningStatus"] = "Stopped"
+
+    def tags(self, receipt):
+        self.actions.append("tags")
+        self.tag_values.update(receipt)
+
+    def controller(self):
+        return Controller(self.model, BOOTSTRAP, True, self.inspect, self.auth_put, self.patch, self.stop,
+                          self.tags, sleep=lambda _: None)
+
+
+class NativeInstallTests(unittest.TestCase):
+    def test_preview_and_missing_secret_leave_everything_unchanged(self):
+        fake = Fake(secret=False)
+        info = fake.controller().run("preview", RECEIPT)
+        self.assertTrue(info["requiresClientSecretSetup"])
+        self.assertEqual([], fake.actions)
+        with self.assertRaises(PermissionError):
+            fake.controller().run("install", RECEIPT)
+        self.assertEqual([], fake.actions)
+
+    def test_auth_is_verified_before_exact_patch_and_final_stopped_receipt(self):
+        for wakes in (False, True):
+            fake = Fake(wakes=wakes)
+            result = fake.controller().run("install", RECEIPT)
+            self.assertEqual(["auth", "patch", "stop", "tags"] if wakes else ["auth", "patch", "tags"], fake.actions)
+            self.assertTrue(result["verifiedStopped"])
+            self.assertEqual(0, result["replicas"])
+            self.assertFalse(result["activation"])
+            self.assertEqual("retain", fake.tag_values["existing-unrelated-tag"])
+            self.assertNotIn(PRINCIPAL, repr(result))
+            self.assertNotIn("args", repr(result))
+
+    def test_existing_exact_host_and_receipt_does_not_repeat_any_write(self):
+        fake = Fake(installed=True)
+        fake.tag_values.update(RECEIPT)
+        result = fake.controller().run("install", RECEIPT)
+        self.assertTrue(result["verifiedStopped"])
+        self.assertEqual([], fake.actions)
+
+    def test_uncertain_native_failure_does_not_retry_or_enable_ingress_without_verified_auth(self):
+        fake = Fake()
+        fake.fail = "auth"
+        with self.assertRaises(RuntimeError):
+            fake.controller().run("install", RECEIPT)
+        self.assertIsNone(fake.app["properties"]["configuration"]["ingress"])
+        self.assertEqual(["auth"], fake.actions)
+        fake = Fake()
+        fake.fail = "patch"
+        with self.assertRaises(RuntimeError):
+            fake.controller().run("install", RECEIPT)
+        self.assertEqual(["auth", "patch"], fake.actions)
+        self.assertNotIn(RELEASE_TAG, fake.tag_values)
+
+
+if __name__ == "__main__":
+    unittest.main()

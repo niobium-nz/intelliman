@@ -54,8 +54,9 @@ jobs:
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
-      # Set by the environment's verified hosted-operator installation, not
-      # per-window operator inputs. Identity values stay masked in public logs.
+      # Legacy manually pinned hosting compatibility only. New installs retain
+      # an independently verified native release receipt, so no per-release
+      # Environment variable edits are needed. Identity values stay masked.
       ONBOARDING_HOSTED_IMAGE: ${{ vars.ONBOARDING_HOSTED_IMAGE }}
       ONBOARDING_VENDOR_BOOTSTRAP_SHA256: ${{ vars.ONBOARDING_VENDOR_BOOTSTRAP_SHA256 }}
       ONBOARDING_ENTRA_CLIENT_ID: ${{ secrets.ONBOARDING_ENTRA_CLIENT_ID }}
@@ -72,7 +73,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           case "$OPERATION" in inspect|open|reconcile-expired) ;; *) exit 1 ;; esac
           case "$WINDOW_MINUTES" in 10|20|30) ;; *) exit 1 ;; esac
-          if [[ -z "$ONBOARDING_HOSTED_IMAGE" || -z "$ONBOARDING_VENDOR_BOOTSTRAP_SHA256" || -z "$ONBOARDING_ENTRA_CLIENT_ID" || -z "$ONBOARDING_OPERATOR_OBJECT_ID" ]]; then
+          if [[ -z "$ONBOARDING_ENTRA_CLIENT_ID" || -z "$ONBOARDING_OPERATOR_OBJECT_ID" ]]; then
             echo 'The hosted-operator installation/pinned identity configuration is not present. No start, stop, or cloud sign-in attempted.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

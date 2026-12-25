@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, validate
+from hosted_release import installed_release
 from onboarding_window import KEYS, Lease, Snapshot, Window
 
 REPO = "niobium-nz/intelliman"
@@ -46,9 +47,17 @@ def require_scope(stage):
 def expected(scope, stage):
     identity_id = scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + stage.lower() + "-identity"
     identity = azure.read_resource(identity_id, "2024-11-30")
-    return Expected(scope, stage, os.environ["ONBOARDING_HOSTED_IMAGE"], guid(os.environ["EXPECTED_TENANT"]),
+    tag_path = scope + "Microsoft.App/containerApps/intelliman-onboarding-" + stage.lower() + "/providers/Microsoft.Resources/tags/default"
+    tags = azure.read_resource(tag_path, TAG_API)["properties"].get("tags")
+    installed = installed_release({} if tags is None else tags, stage)
+    # Compatibility for a previously explicitly pinned hosted setup. Once an
+    # installed receipt exists, incomplete or unverified provenance never falls
+    # back to an unrelated/latest image.
+    image, vendor = installed if installed is not None else (
+        os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
+    return Expected(scope, stage, image, guid(os.environ["EXPECTED_TENANT"]),
                     guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), guid(os.environ["ONBOARDING_OPERATOR_OBJECT_ID"]),
-                    guid(identity["properties"]["clientId"]), os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
+                    guid(identity["properties"]["clientId"]), vendor)
 
 
 def once(method, path, version, body=None):
