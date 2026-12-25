@@ -5,12 +5,15 @@ on:
     branches: [main, 'feature/**']
   pull_request:
     branches: [main]
+  repository_dispatch:
+    types: [checked-release-pin]
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name != 'repository_dispatch' || (github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.event.client_payload.sha == github.sha)
     name: Verify Intelliman
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -258,6 +261,7 @@ jobs:
           retention-days: 14
 
   verify-optional:
+    if: github.event_name != 'repository_dispatch' || (github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.event.client_payload.sha == github.sha)
     name: Verify signed optional adapter graph
     runs-on: ubuntu-24.04
     timeout-minutes: 20

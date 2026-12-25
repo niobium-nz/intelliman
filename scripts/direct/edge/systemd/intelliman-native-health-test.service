@@ -5,6 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 UMask=0077
+WorkingDirectory=%h
 EnvironmentFile=%h/.config/intelliman-native-health/host.env
 Nice=10
 IOSchedulingClass=idle
