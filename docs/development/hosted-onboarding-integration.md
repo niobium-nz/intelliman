@@ -63,3 +63,26 @@ counts only. Restore the operator host to Stopped with zero replicas, no lease,
 and no provider retry if the result is uncertain. No owner manual test or
 manual scan is needed for this existing account. The previous synthetic and
 historical provider evidence must not be mislabelled as this exact trial.
+
+The protected [onboarding operator workflow](../../.github/workflows/onboarding-operator-window.yml)
+provides the fixed **verify-linked-test** operation: choose TEST and a 30-minute
+maximum. No account or group input, access key, development machine, or
+operator script is required. It verifies the current installed immutable
+release record (not a legacy image override) and exact stable TLS/Entra
+redirect policy, claims one otherwise stopped TEST operator revision, runs
+the fixed acceptance command against its real loopback application API, and
+always closes that lease. This uses the service's existing in-process operator
+credential; it does not impersonate an interactive Entra principal.
+
+Acceptance uses the same 25-second HTTP request, 90-second connecting and
+four-minute named pause boundaries as the browser. A response after a browser
+timeout cannot turn a failed pause into a passing test. Independent Stopped
+readback is required before the selected same-link group check resumes it.
+The console's raw output is not logged or published. Only a fixed, validated
+aggregate receipt, with source and digest, is accepted; the job is successful
+only after its own window is independently verified Stopped, zero replicas,
+and no lease. An absent/ambiguous/multiple-account selection, uncertain
+pause, unsupported capability, unavailable group, or stale release is a
+failure, never a request for the operator to test manually. QR/onboarding and
+configuration changes are tested in the synthetic real-browser lane, not
+against real account data in this automated linked-TEST operation.

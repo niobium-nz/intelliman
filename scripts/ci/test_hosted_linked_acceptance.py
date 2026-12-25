@@ -34,7 +34,8 @@ class LinkedAcceptanceTests(unittest.TestCase):
         self.assertEqual({"unconfirmed":"pause-not-confirmed"},linked.receipt(linked.FAILURE+b"pause-not-confirmed\n"))
         for value in ({**RESULT,"accountAlias":"fictional"},{**RESULT,"newQr":True},{**RESULT,"pauseSubmissions":2},
                       {**RESULT,"firstEligibleGroups":0},{**RESULT,"confirmedIndividualStopped":False},
-                      {**RESULT,"environment":"PROD"},{**RESULT,"schema":True},{**RESULT,"noSend":False}):
+                      {**RESULT,"environment":"PROD"},{**RESULT,"schema":True},{**RESULT,"noSend":False},
+                      {**RESULT,"pauseElapsedMilliseconds":240001}):
             with self.assertRaises(ValueError):
                 linked.receipt(line(value))
         for raw in (line(RESULT)*2,linked.FAILURE+b"fictional detailed diagnostic\n",

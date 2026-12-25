@@ -51,7 +51,7 @@ public sealed class OnboardingLinkedTestAcceptanceTests
             Get("/accounts",Listed), Get(Account+"/groups",Saved),
             Post(Account+"/groups/check",Groups), Status("Linked"),
             new Step("POST",Account+"/pause",HttpStatusCode.ServiceUnavailable,""),
-            Status("Pausing"), Status("PauseUnconfirmed"), Status("Stopped"),
+            Status("Pausing"), Status("Pausing"), Status("Stopped"),
             new Step("POST",Account+"/groups/check",HttpStatusCode.ServiceUnavailable,"{\"code\":\"account-starting\"}"),
             Status("Starting"), Status("Linked"), Post(Account+"/groups/check",Groups),Status("Linked"),
             Get(Account+"/groups",Saved)
@@ -82,11 +82,19 @@ public sealed class OnboardingLinkedTestAcceptanceTests
         using Fixture unresolved = new([
             Get("/accounts",Listed), Get(Account+"/groups",Saved), Post(Account+"/groups/check",Groups),
             Status("Linked"), Post(Account+"/pause","{\"alias\":\"fixture\",\"status\":\"Pausing\"}"),
-            ..Enumerable.Repeat(Status("Pausing"),60)
+            ..Enumerable.Repeat(Status("Pausing"),48)
         ]);
         using HttpClient second = Client(unresolved);
         await MustFail(second);
         Assert.AreEqual(0,unresolved.Remaining);
+        using Fixture browserRejected = new([
+            Get("/accounts",Listed), Get(Account+"/groups",Saved), Post(Account+"/groups/check",Groups),
+            Status("Linked"), Post(Account+"/pause","{\"alias\":\"fixture\",\"status\":\"Pausing\"}"),
+            Status("PauseUnconfirmed")
+        ]);
+        using HttpClient third = Client(browserRejected);
+        await MustFail(third);
+        Assert.AreEqual(0,browserRejected.Remaining);
     }
 
     private static async Task MustFail(HttpClient client)

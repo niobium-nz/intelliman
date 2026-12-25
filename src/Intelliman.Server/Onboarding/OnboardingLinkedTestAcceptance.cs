@@ -158,7 +158,8 @@ internal static class OnboardingLinkedTestAcceptance
             // Do not repeat the potentially starting request. Read status
             // until the same saved account is linked, then one group read.
             bool connected = false;
-            for (int i = 0; i < 24; i++)
+            long started = Stopwatch.GetTimestamp();
+            for (int i = 0; i < 18 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(90); i++)
             {
                 string status = await Status(client, account, path, token);
                 if (status == "Linked") { connected = true; break; }
@@ -207,15 +208,18 @@ internal static class OnboardingLinkedTestAcceptance
             pause.Status == HttpStatusCode.OK && Text(pause.Value,"alias") == account
                 && Text(pause.Value,"status") is "Pausing" or "Stopped", "pause-request");
         bool stopped = false;
-        for (int i = 0; i < 60; i++)
+        // Use the actual browser's four-minute acceptance boundary, not a
+        // more generous diagnostic window that could hide another UI failure.
+        for (int i = 0; i < 48 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromMinutes(4); i++)
         {
             string current = await Status(client,account,path,token);
             if (current == "Stopped") { stopped = true; break; }
-            Require(current is "Pausing" or "PauseUnconfirmed" or "Linked" or "Starting" or "Unavailable", "pause-state");
+            if (current == "PauseUnconfirmed") throw new Unconfirmed("pause-not-confirmed");
+            Require(current is "Pausing" or "Linked" or "Starting" or "Unavailable", "pause-state");
             await delay(TimeSpan.FromSeconds(5),token);
         }
-        Require(stopped, "pause-not-confirmed");
         long elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        Require(stopped && elapsed <= 240000, "pause-not-confirmed");
         int restored = await CheckGroups(client,account,path,saved,delay,token);
         Reply after = await Read(client,HttpMethod.Get,path + "/groups",token);
         Require(after.Status == HttpStatusCode.OK && Aliases(after.Value,"saved-aliases").SequenceEqual(saved), "saved-aliases");

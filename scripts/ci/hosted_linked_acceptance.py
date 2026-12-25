@@ -70,7 +70,7 @@ def receipt(data):
             and value["managedLinkedAccounts"] == value["pauseSubmissions"] == 1
             and 0 <= value["historicalAccounts"] <= 2000
             and all(0 < value[key] <= 2000 for key in ("savedAliases", "firstEligibleGroups", "restoredEligibleGroups"))
-            and 0 <= value["pauseElapsedMilliseconds"] <= 720000, "linked-acceptance-receipt")
+            and 0 <= value["pauseElapsedMilliseconds"] <= 240000, "linked-acceptance-receipt")
     return value
 
 
