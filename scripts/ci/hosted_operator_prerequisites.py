@@ -12,7 +12,7 @@ import sys
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
-from hosted_operator_policy import APP_API, AUTH_API, guid
+from hosted_operator_policy import APP_API, AUTH_API, guid, same_name, westus2
 
 TABLE_READER = "76199698-9eea-4c19-bc75-cec21354c6b6"
 TABLE_CONTRIBUTOR = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
@@ -54,10 +54,10 @@ def host_state(scope, stage, app, environment, identity, revisions):
     identity_id = scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + stage.lower() + "-identity"
     p = app["properties"]
     assigned = app["identity"]["userAssignedIdentities"]
-    require(app["id"].lower() == app_id.lower() and app["name"] == name and app["location"].lower() == "westus2",
+    require(app["id"].lower() == app_id.lower() and same_name(app["name"], name) and westus2(app["location"]),
             "OperatorScopeMismatch")
     require(p["environmentId"].lower() == env_id.lower() and environment["id"].lower() == env_id.lower()
-            and environment["location"].lower() == "westus2" and p["workloadProfileName"] == "Consumption",
+            and westus2(environment["location"]) and p["workloadProfileName"] == "Consumption",
             "OperatorEnvironmentMismatch")
     require(app["identity"]["type"] == "UserAssigned" and len(assigned) == 1
             and next(iter(assigned)).lower() == identity_id.lower() and identity["id"].lower() == identity_id.lower()
@@ -145,6 +145,10 @@ def run(stage):
     print(json.dumps({"phase": "OperatorMetadataRead",
         "powerKnown": p.get("runningStatus") in ("Stopped", "Running", "Progressing"),
         "isStopped": p.get("runningStatus") == "Stopped",
+        "appIdMatches": str(app.get("id", "")).lower() == app_id.lower(),
+        "appNameMatches": same_name(app.get("name"), "intelliman-onboarding-" + short),
+        "appRegionMatches": westus2(app.get("location")),
+        "environmentRegionMatches": westus2(environment.get("location")),
         "hasEnvironmentId": isinstance(p.get("environmentId"), str),
         "consumption": p.get("workloadProfileName") == "Consumption",
         "hasManagedDomain": isinstance((environment.get("properties") or {}).get("defaultDomain"), str),

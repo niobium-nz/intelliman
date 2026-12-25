@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 import azure_test as azure
-from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, validate
+from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, same_name, validate, westus2
 from hosted_release import installed_release
 from onboarding_window import KEYS, Lease, Snapshot, Window
 
@@ -89,8 +89,8 @@ def power(app, revisions, model):
     p = app.get("properties", {})
     own = app.get("identity", {})
     assigned = own.get("userAssignedIdentities", {})
-    require(app.get("id", "").lower() == model.app_id.lower() and app.get("name") == model.name
-            and app.get("location", "").lower() == "westus2"
+    require(app.get("id", "").lower() == model.app_id.lower() and same_name(app.get("name"), model.name)
+            and westus2(app.get("location"))
             and p.get("environmentId", "").lower() == model.environment_id.lower()
             and own.get("type") == "UserAssigned" and isinstance(assigned, dict) and len(assigned) == 1
             and all(key.lower() == model.identity_id.lower() for key in assigned)

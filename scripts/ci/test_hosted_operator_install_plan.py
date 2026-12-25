@@ -43,6 +43,8 @@ class InstallPlanTests(unittest.TestCase):
     def test_patch_only_owned_operator_listener_image_and_exact_guard_not_shared_storage_or_secrets(self):
         for stage in ("TEST", "PROD"):
             model, app, auth, rev, env = legacy(stage)
+            app['location'] = 'West US 2'
+            env['location'] = 'West US 2'
             original = copy.deepcopy(app)
             result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
             self.assertEqual(original, app)

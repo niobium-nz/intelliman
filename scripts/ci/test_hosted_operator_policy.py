@@ -100,6 +100,16 @@ class HostedPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(*meta(expect("TEST")), expect("PROD"), stopped=True)
 
+    def test_arm_display_region_and_resource_name_casing_are_same_scope(self):
+        expected = expect()
+        app, auth, revisions = meta(expected)
+        app["name"] = app["name"].upper()
+        app["location"] = "West US 2"
+        self.assertEqual(0, validate(app, auth, revisions, expected, stopped=True)["replicas"])
+        app["location"] = "West US 2 EUAP"
+        with self.assertRaises(ValueError):
+            validate(app, auth, revisions, expected, stopped=True)
+
     def test_native_access_refuses_any_missing_or_broader_policy(self):
         expected = expect()
         app, auth, revisions = meta(expected)

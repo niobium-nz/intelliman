@@ -18,6 +18,16 @@ def require(condition):
         raise ValueError("Hosted operator metadata or native authentication is not verified.")
 
 
+def westus2(location):
+    # ARM can return the canonical region identifier or its display name.
+    # Spaces/case are representation only, not permission to use another region.
+    return isinstance(location, str) and location.casefold().replace(" ", "") == "westus2"
+
+
+def same_name(observed, expected):
+    return isinstance(observed, str) and observed.casefold() == expected.casefold()
+
+
 def guid(value):
     try:
         require(isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value))
@@ -141,7 +151,7 @@ def validate(app, auth, revisions, expected, *, stopped):
 def checked_metadata(app, auth, revisions, expected, *, stopped):
     require(type(stopped) is bool)
     require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
-            and app.get("name") == expected.name and app.get("location", "").lower() == "westus2")
+            and same_name(app.get("name"), expected.name) and westus2(app.get("location")))
     p = props(app)
     require(isinstance(p.get("environmentId"), str) and p["environmentId"].lower() == expected.environment_id.lower()
             and p.get("provisioningState") == "Succeeded" and p.get("workloadProfileName") == "Consumption")

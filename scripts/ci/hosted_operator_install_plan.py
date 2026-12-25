@@ -11,7 +11,7 @@ import hashlib
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, exact_env, native_policy, require, secret, validate, value
+from hosted_operator_policy import VENDOR_IMAGE, exact_env, native_policy, require, secret, validate, value, westus2
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
@@ -61,7 +61,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             and template["scale"]["minReplicas"] == 0 and template["scale"]["maxReplicas"] == 1
             and template["scale"].get("rules") in ([], None))
     require(managed_environment.get("id", "").lower() == model.environment_id.lower()
-            and managed_environment.get("location", "").lower() == "westus2")
+            and westus2(managed_environment.get("location")))
     domain = managed_environment.get("properties", {}).get("defaultDomain")
     require(isinstance(domain, str))
     host = model.name + "." + domain

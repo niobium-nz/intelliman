@@ -14,6 +14,9 @@ class PrerequisiteTests(unittest.TestCase):
             environment = {"id": model.environment_id, "location": "westus2",
                            "properties": {"defaultDomain": "fixture.westus2.azurecontainerapps.io"}}
             identity = {"id": model.identity_id, "properties": {"clientId": MANAGED}}
+            app["location"] = "West US 2"
+            app["name"] = app["name"].upper()
+            environment["location"] = "West US 2"
             observed = host_state(model.scope, stage, app, environment, identity, rev)
             self.assertTrue(observed["stopped"])
             self.assertEqual(0, observed["replicas"])
