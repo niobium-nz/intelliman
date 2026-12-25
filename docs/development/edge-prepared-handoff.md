@@ -231,3 +231,17 @@ Do not register it as a general native execution runner, replace the
 existing timer or promote a release without those separate checks. A
 separately verified one-time bootstrap must enroll the compatible version
 with this fixed self-check before it can be relied on for exact rollback.
+
+The separate guardian mailbox contract uses one fixed TEST pointer and
+bounded exact per-request status/terminal receipts. Unlike inactive staging,
+an expired request alone cannot authorize replacement: the immutable
+terminal receipt must establish the exact new or restored version, or
+independently prove the original request expired before any attempt and
+the prior version still owns the current link. An unconfirmed switch,
+failed/unknown candidate or unconfirmed restoration preserves that
+original pointer. A successor must expect the terminal verified version.
+The simulated conditional storage transport covers lost response, stale
+pointer, held expiry, terminal collision and never-started expiry.
+The real protected dispatcher and stable guardian enrollment still must
+bind this mailbox to authenticated checked archives and a fresh native
+health challenge, rather than permitting arbitrary host commands.
