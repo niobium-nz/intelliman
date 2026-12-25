@@ -78,7 +78,8 @@ guest=$(docker create "${common[@]}" --interactive --network "container:$storage
     "$image" /input/album-guest.sh)
 if ! printf '%s' "$provider" | docker start --attach --interactive "$guest" >"$work/result" 2>/dev/null; then
     echo 'Album verification did not complete.'
-    grep -Ex 'Stage (storage|scan|transfer|readback|dispatch|routing-storage (isolation|table-create|role-seed|hosted-mapped-endpoints|independent-table-read|reopened-host|final-readback|unknown))' "$work/result" || true
+    grep -Ex 'Stage (storage|scan|transfer|readback|dispatch|routing-storage (isolation|table-create|role-seed|hosted-mapped-endpoints|reader-groups|unknown-reader|preview|preview-bytes|preview-readback|save|save-receipt|duplicate-save|prepare|prepare-receipt|independent-table-read|reopened-host|final-readback|unknown))' "$work/result" || true
+    grep -Ex 'Routing HTTP status [1-5][0-9]{2} expected [1-5][0-9]{2}' "$work/result" || true
     exit 1
 fi
 unset provider

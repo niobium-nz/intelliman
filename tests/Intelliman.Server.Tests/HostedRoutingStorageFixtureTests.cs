@@ -86,6 +86,8 @@ public sealed class HostedRoutingStorageFixtureTests
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         }
         using HttpResponseMessage response = await client.SendAsync(request, Token);
+        if (expected != response.StatusCode)
+            await File.WriteAllTextAsync("/tmp/routing-storage-http", $"{(int)response.StatusCode} expected {(int)expected}", Token);
         Assert.AreEqual(expected, response.StatusCode, suffix);
         return await response.Content.ReadAsStringAsync(Token);
     }
@@ -154,17 +156,27 @@ public sealed class HostedRoutingStorageFixtureTests
         await using (var app = App(origin, sender, reader, runtime))
         using (HttpClient client = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://" + Host) }))
         {
+            await Stage("reader-groups");
             Assert.AreEqual("[\"same\"]", await Exchange(client, HttpMethod.Get, "/readers/shared/groups"));
+            await Stage("unknown-reader");
             await Exchange(client, HttpMethod.Get, "/readers/unknown/groups", expected: HttpStatusCode.Conflict);
+            await Stage("preview");
             string preview = await Exchange(client, HttpMethod.Post, "/preview", json);
+            await Stage("preview-bytes");
             Assert.AreEqual(json, preview);
             NoPrivateProjection(preview);
+            await Stage("preview-readback");
             Assert.AreEqual(2, await Count(senderTable));
+            await Stage("save");
             saved = await Exchange(client, HttpMethod.Post, "/drafts", json);
+            await Stage("save-receipt");
             draftId = ReadProperty(saved, "draftId");
+            await Stage("duplicate-save");
             Assert.AreEqual(saved, await Exchange(client, HttpMethod.Post, "/drafts", json));
             NoPrivateProjection(saved);
+            await Stage("prepare");
             prepared = await Exchange(client, HttpMethod.Post, $"/drafts/{draftId}/prepare", "{}");
+            await Stage("prepare-receipt");
             revision = ReadProperty(prepared, "revision");
             Assert.AreEqual("Prepared", ReadProperty(prepared, "state"));
             NoPrivateProjection(prepared);
