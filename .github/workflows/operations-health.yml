@@ -78,7 +78,6 @@ jobs:
           printf '## Operational inventory (%s)\n\nResult: **%s**\n\n' "$STAGE" "$status" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$status" == attention ]]; then
             jq -r '.findings[] | "- " + .' "$RUNNER_TEMP/operations-health.json" >> "$GITHUB_STEP_SUMMARY"
-            echo '::warning::Operational metadata has findings or incomplete observations. See the redacted summary; no change was made.'
           fi
           printf '\nNo account, provider, queue message, deployment, restart, cleanup, replay or activation was requested.\n\n%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/operations-health.json" >> "$GITHUB_STEP_SUMMARY"
@@ -88,6 +87,49 @@ jobs:
         with:
           name: operational-metadata-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/operations-health.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+
+  compare:
+    name: Compare redacted observation without cloud credentials
+    needs: inspect
+    if: needs.inspect.result == 'success' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      EXPECT_STANDBY: ${{ github.event_name == 'workflow_dispatch' && inputs.expect_standby && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Compare authenticated exact current and prior aggregate receipts
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -E -s scripts/ci/operations_health_delta.py > "$RUNNER_TEMP/operations-health-delta.json"
+          printf '## Changes since the previous comparable observation\n\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r 'if .previousRun then "Compared with prior run " + (.previousRun|tostring) + "." else "No verified comparable prior observation. Current findings are not suppressed." end' "$RUNNER_TEMP/operations-health-delta.json" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$(jq -er 'if .newAttention then "yes" else "no" end' "$RUNNER_TEMP/operations-health-delta.json")" == yes ]]; then
+            echo '::warning::Operational metadata has newly observed findings or increased dead letters. See the redacted change summary; no action was taken.'
+          fi
+          printf '\n%s\n' '~~~json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/operations-health-delta.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '~~~' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the redacted comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: operational-metadata-delta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/operations-health-delta.json
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
