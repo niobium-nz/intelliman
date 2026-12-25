@@ -7,7 +7,7 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
-    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.124</NiobiumWahaAdminPackageVersion>
+    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.144</NiobiumWahaAdminPackageVersion>
     <!-- AI is a separately selected build graph; ordinary Direct images do not acquire the provider dependency. -->
     <NiobiumAIPackageVersion Condition="'$(NiobiumAIPackageVersion)' == '' And '$(NiobiumAI)' == 'true' And '$(NiobiumAISourceRoot)' == ''">1.0.0-preview.1</NiobiumAIPackageVersion>
   </PropertyGroup>

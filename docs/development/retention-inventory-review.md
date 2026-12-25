@@ -121,3 +121,42 @@ acceptance; #18 and selected candidate upgrade/lifecycle proof remain separate.
 The **Inspect stopped retention readiness** workflow now reports a bounded prerequisite observation for the selected existing environment. It checks the exact cloud app/queue inventory and only probes storage when that cloud fleet is verified stopped. It reads at most one key-only row per known durable table, and at most four pages (1,024 objects) of immutable media-container Blob version metadata. These are ordinary bounded Azure storage metadata reads, not source/provider/model calls or reads of message bodies, credential/session stores, or payload contents. Missing access, unknown table history, nonempty records with unresolved references, unexpected queues, partial pages and duplicate/unknown object versions remain unavailable rather than implying zero. No raw storage key, blob name, group/account ID or object/version reference is output; only aggregate counts and hold reasons.
 
 Use this readiness result to distinguish the scope that can actually be examined from references still requiring authoritative private traversal. The collector intentionally does **not** claim a complete retention graph: cloud standby alone does not establish all native Edge custody; nonempty Table records and payload/evidence objects require exact outgoing reference traversal under the existing review boundary. The existing offline validator therefore suppresses all unreferenced-review suggestions until the missing custody/coverage is actually proved. No stop, delete, purge, lifecycle configuration, retention horizon or credential export is performed. Details: [Table entity queries](https://learn.microsoft.com/rest/api/storageservices/query-entities), [Blob listing with versions and snapshots](https://learn.microsoft.com/rest/api/storageservices/list-blobs), [Entra storage authorization](https://learn.microsoft.com/rest/api/storageservices/authorize-with-azure-active-directory).
+
+
+### Optional durable reference metadata readback
+
+The same **Inspect stopped retention readiness** workflow has a
+`reference-metadata` review choice in addition to the default readiness
+check. It is an on-demand stopped metadata review, not a periodic
+provider poll. It reads only explicitly selected primitive Table
+metadata from PublicationIntents and RewriteResults: the current
+schema, source/job custody keys, immutable payload SHA256 and length,
+and bounded publication transition state/timing fields. The existing
+source/other family key-only presence checks stay unchanged.
+IntentJson, PlanJson, StateJson, message bodies, captions, credentials,
+session stores and provider content are not requested or decoded.
+
+Two bounded independent metadata snapshots use exact opaque continuation
+keys and compare projected rows and all Blob version metadata; an
+independent control-plane observation also rechecks the same stopped
+fleet and empty configured queue inventory. Each valid durable payload
+address is matched privately to every possible version in the owning
+media container; an absent object, invalid transition metadata,
+conflicting length or multiple versions stays unresolved. Shared
+references are counted once by opaque version identity. Drift, partial
+pagination, cloud restart, unexpected queue or unavailable read prevents
+a mixed-snapshot reference claim. Only aggregate counts (known *possible*
+address versions, missing addresses, invalid metadata, conflicting
+lengths and held reasons) are returned. No raw key, object path, provider
+ID or message is emitted.
+
+These observations cannot independently prove actual payload bytes,
+outgoing attachment/evidence references, every frozen downstream
+target or retained native/evidence custody. Therefore nonempty
+unresolved families are still held and review-only unreferenced
+suggestions remain suppressed. No deletion, purge, lifetime change,
+account or runtime action is authorized. The new mode reduces manual
+gathering of safe metadata without replacing the exact authoritative
+private graph proof required before any separately selected cleanup.
+The fictional source/transport checks and repeat-readback regressions
+do not imply an actual cloud retention inspection.

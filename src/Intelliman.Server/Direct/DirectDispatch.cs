@@ -2,6 +2,7 @@ using System.Net;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Server.Preprocessing;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Direct;
@@ -96,7 +97,7 @@ internal sealed class GuardProof : DelegatingHandler
 }
 
 internal sealed class DirectDispatch(DispatchSubscription subscription, DispatchFlow flow, ILogger<DirectDispatch> logger)
-    : IDaprQueueHandler<DispatchPostCommand>
+    : IMessageHandler<DispatchPostCommand>
 {
     public async Task HandleAsync(DispatchPostCommand message, CancellationToken cancellationToken)
     {

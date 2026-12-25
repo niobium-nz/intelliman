@@ -3,6 +3,7 @@ using System.Text;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Niobium.SNS;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
@@ -40,7 +41,7 @@ internal sealed class ReaderCapture
         builder.Services.AddSingleton(settings);
         builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
-        builder.Services.AddWahaReader(apiKey, watcher.GetValue("Waha:Port", 3000));
+        builder.Services.AddWahaSocialReader(apiKey, watcher.GetValue("Waha:Port", 3000));
 #if INTELLIMAN_WAHA_HISTORY
         if (builder.Configuration.GetValue<bool>("Intelliman:Relay:HistoryRecovery:WhatsAppEnabled"))
             WhatsAppHistoryRegistration.Register(builder,watcher,selection,apiKey);
@@ -55,8 +56,8 @@ internal sealed class ReaderCapture
         app.MapPost("/events/whatsapp/reader", AcceptAsync);
     }
 
-    private async Task<IResult> AcceptAsync(HttpContext context, ReaderFlow flow,
-        ILogger<ReaderCapture> logger, CancellationToken token)
+    private async Task<IResult> AcceptAsync(HttpContext context, ReaderFlow flow, ISocialInboundReader reader,
+        IWahaReader owningRuntime, ILogger<ReaderCapture> logger, CancellationToken token)
     {
         HttpRequest request = context.Request;
         bool local = SessionOperator.PrivatePeer(context);
@@ -83,7 +84,20 @@ internal sealed class ReaderCapture
 
         try
         {
-            await flow.CaptureAsync(envelope, sources, token);
+            if (reader.Channel != SocialChannel.WhatsApp
+                || (reader.Features & (SocialFeatures.InboundEvent | SocialFeatures.MediaDownload))
+                    != (SocialFeatures.InboundEvent | SocialFeatures.MediaDownload))
+                throw new InvalidOperationException("Expected the selected inbound reader capability.");
+            // Only this native ingress sees webhook bytes. The same instance
+            // that maps the publication owns every transient media reference.
+            foreach ((string group,SourceIdentity source) in sources)
+            {
+                SocialEndpoint expectedSource=new(SocialChannel.WhatsApp,group);
+                SocialPublication? publication=reader.ReadEvent(envelope,expectedSource);
+                if(publication is null)continue;
+                await flow.CaptureAsync(publication,expectedSource,source,reader,owningRuntime.VerifyRuntimeAsync,token);
+                break;
+            }
             if (flow.PublicationPending)
                 logger.LogWarning("Reader durably captured a post with unresolved publication.");
             return Results.NoContent();

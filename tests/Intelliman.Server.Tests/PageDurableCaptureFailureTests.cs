@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Reflection;
 using System.Text.Json.Nodes;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
@@ -13,12 +12,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File;
-using Niobium.File.Blob;
-using Niobium.Identity;
 
 namespace Intelliman.Server.Tests;
 
@@ -162,7 +158,6 @@ public sealed partial class PagePollingTests
     private sealed class PageCloudFailureFixture : IDisposable
     {
         private readonly HttpClient blobHttp;
-        private readonly ConcurrentDictionary<string,BlobServiceClient> cache;
         private readonly string endpoint="https://page-capture-"+Guid.NewGuid().ToString("N")+".fixtures.invalid";
         internal readonly PageFaultTable Table;
         internal readonly PageFaultBlob Blob;
@@ -173,18 +168,7 @@ public sealed partial class PagePollingTests
             Table=new(fault);Blob=new(fault);blobHttp=new(Blob,false);
             var client=new BlobServiceClient(new Uri(endpoint),new StorageSharedKeyCredential("fixture",
                 Convert.ToBase64String(new byte[32])),new BlobClientOptions{Transport=new HttpClientTransport(blobHttp),Retry={MaxRetries=0}});
-            // Same narrowly isolated synthetic cache injection used by the
-            // actual package adapter test in PublicationStorageTests.
-            var assembly=typeof(StorageBlobOptions).Assembly;
-            Type factoryType=assembly.GetType("Niobium.File.Blob.AzureBlobClientFactory",throwOnError:true)!;
-            cache=(ConcurrentDictionary<string,BlobServiceClient>)factoryType.GetField("clients",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
-            Assert.IsTrue(cache.TryAdd(endpoint,client));
-            var options=Options.Create(new StorageBlobOptions{FullyQualifiedDomainName=endpoint,MaxRetries=0,
-                MaximumDownloadBytes=MediaReference.MaximumBytes});
-            object factory=Activator.CreateInstance(factoryType,options,new ConfigurationBuilder().Build(),
-                new Lazy<IAuthenticator>(()=>throw new AssertFailedException("No authentication permitted")))!;
-            var repoType=assembly.GetType("Niobium.File.Blob.CloudBlobRepository",throwOnError:true)!;
-            Files=(IFileService)Activator.CreateInstance(repoType,factory,options)!;
+            Files = SyntheticBlobFiles.Create(client, endpoint);
         }
         internal void Configure(IServiceCollection services)
         {
@@ -192,7 +176,7 @@ public sealed partial class PagePollingTests
             services.RemoveAll<TimeProvider>();services.AddSingleton<TimeProvider>(Clock);
         }
         public void Dispose()
-        {Assert.IsTrue(cache.TryRemove(endpoint,out _));blobHttp.Dispose();Blob.Dispose();Table.Dispose();}
+        {blobHttp.Dispose();Blob.Dispose();Table.Dispose();}
     }
 
     private static Dictionary<string,string?> DurablePageSettings()

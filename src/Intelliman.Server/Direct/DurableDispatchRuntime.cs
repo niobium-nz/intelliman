@@ -5,8 +5,9 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Niobium;
 using Niobium.Database.StorageTable;
-using Niobium.Messaging.Dapr;
+using Niobium.Messaging;
 using Niobium.Platform;
+using Niobium.SNS;
 using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
@@ -91,7 +92,7 @@ internal sealed class CatalogDispatchBindings(EdgeRoutes routes, SenderDestinati
 // Exactly one physical API call after validating the frozen target and media.
 // The actual Niobium receipt methods validate provider group + self + message key.
 internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindings,
-    ImageReader images, IWahaReceiptSender sender, TimeProvider clock) : IDurableDispatchTransport
+    ImageReader images, ISocialSender sender, TimeProvider clock) : IDurableDispatchTransport
 {
     public async Task<DispatchSubmissionResult> SubmitAsync(DispatchSubmissionRequest request, CancellationToken token)
     {
@@ -126,7 +127,10 @@ internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindi
             string group = binding.Addresses[selected];
             TargetOperation operation = request.Target.Operations[request.OperationIndex];
             // Fetch and verify exact frozen content before any provider send.
-            WahaImage? image = null;
+            SocialMediaContent? image = null;
+            SocialFeatures needed = operation.Kind == TargetOperationKind.Image ? SocialFeatures.SendImage : SocialFeatures.SendText;
+            if (sender.Channel != SocialChannel.WhatsApp || !sender.Features.HasFlag(needed))
+                throw new InvalidOperationException("Selected sender cannot submit the frozen operation.");
             if (operation.Kind == TargetOperationKind.Image)
             {
                 MediaReference reference = request.Command.Post.Media[request.OperationIndex];
@@ -139,9 +143,10 @@ internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindi
             // After invoking the sender, even a synchronous exception or lost
             // response is uncertain, never “proven before submission”.
             submitted = true;
-            WahaSendReceipt result = image is null
-                ? await sender.SendTextWithReceiptAsync(group, request.Command.Post.Text, token)
-                : await sender.SendImageWithReceiptAsync(group, image, request.OperationIndex == 0 ? request.Command.Post.Text : "", token);
+            SocialEndpoint destination = new(SocialChannel.WhatsApp, group);
+            SocialSendReceipt result = image is null
+                ? await sender.SendTextAsync(destination, request.Command.Post.Text, token)
+                : await sender.SendImageAsync(destination, image, request.OperationIndex == 0 ? request.Command.Post.Text : "", token);
             return new(DispatchSubmissionOutcome.ProviderAccepted, request.Target.BindingSha256,
                 result.ProviderIdentitySha256);
         }
@@ -153,7 +158,7 @@ internal sealed class WahaDurableDispatchTransport(CatalogDispatchBindings bindi
 }
 
 internal sealed class DurableQueueDispatch(DurableDispatchCoordinator coordinator, ILogger<DurableQueueDispatch> logger)
-    : IDaprQueueHandler<DispatchPostCommand>
+    : IMessageHandler<DispatchPostCommand>
 {
     public async Task HandleAsync(DispatchPostCommand message, CancellationToken cancellationToken)
     {
@@ -216,7 +221,7 @@ internal static class DurableDispatchRegistration
         services.AddScoped<DurableDispatchCoordinator>();
         services.AddScoped<TargetRecovery>();
         services.AddScoped<AcknowledgedPublicationRecovery>();
-        services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DurableQueueDispatch>();
+        services.AddScoped<IMessageHandler<DispatchPostCommand>, DurableQueueDispatch>();
         services.AddHostedService<DurableTargetRecoveryHostedService>();
     }
 }

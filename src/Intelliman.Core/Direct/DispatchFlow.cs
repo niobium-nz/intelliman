@@ -1,5 +1,5 @@
 using Intelliman.Contracts.Direct;
-using Niobium.WhatsApp.Waha;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Direct;
 
@@ -12,7 +12,18 @@ public enum DispatchStage
     Photo
 }
 
-public sealed class DispatchFlow(SenderDestinations destinations, ImageReader images, IWahaSender sender, TimeProvider clock)
+// The owning host selects and proves the exact account independently of the
+// neutral sending capability. Do not infer ownership from a destination address.
+public enum DispatchRuntimeState { Working, Starting, Stopped, Unavailable, OperatorAttention }
+
+public interface IDispatchSenderReadiness
+{
+    Task<DispatchRuntimeState> GetStateAsync(CancellationToken token);
+    Task VerifyRuntimeAsync(CancellationToken token);
+}
+
+public sealed class DispatchFlow(SenderDestinations destinations, ImageReader images,
+    ISocialSender sender, IDispatchSenderReadiness readiness, TimeProvider clock)
 {
     public DispatchStage Stage { get; private set; }
 
@@ -28,6 +39,9 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
         }
 
         IReadOnlyList<string> groups = destinations.Resolve(message);
+        SocialFeatures needed = message.Post.Media.Count == 0 ? SocialFeatures.SendText : SocialFeatures.SendImage;
+        if (sender.Channel != SocialChannel.WhatsApp || !sender.Features.HasFlag(needed))
+            throw new InvalidOperationException("Selected sender does not support the requested operation.");
         Stage = DispatchStage.Startup;
         await WaitAsync(cancellationToken);
         foreach (string group in groups)
@@ -36,7 +50,7 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
             {
                 Stage = DispatchStage.Text;
                 await RequireWorkingAsync(cancellationToken);
-                await sender.SendTextAsync(group, message.Post.Text, cancellationToken);
+                await sender.SendTextAsync(new(SocialChannel.WhatsApp, group), message.Post.Text, cancellationToken);
             }
 
             for (int i = 0; i < message.Post.Media.Count; i++)
@@ -44,10 +58,10 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
                 Stage = DispatchStage.Media;
                 MediaReference reference = message.Post.Media[i];
                 byte[] bytes = await images.ReadAsync(reference, cancellationToken);
-                WahaImage image = new(reference.ContentType, bytes);
+                SocialMediaContent image = new(reference.ContentType, bytes);
                 Stage = DispatchStage.Photo;
                 await RequireWorkingAsync(cancellationToken);
-                await sender.SendImageAsync(group, image, i == 0 ? message.Post.Text : "", cancellationToken);
+                await sender.SendImageAsync(new(SocialChannel.WhatsApp, group), image, i == 0 ? message.Post.Text : "", cancellationToken);
             }
         }
 
@@ -57,8 +71,8 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
     private async Task RequireWorkingAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        WahaSessionState state = await sender.GetStatusAsync(token);
-        if (state != WahaSessionState.Working)
+        DispatchRuntimeState state = await readiness.GetStateAsync(token);
+        if (state != DispatchRuntimeState.Working)
         {
             throw new InvalidOperationException("Sender is unavailable.");
         }
@@ -72,10 +86,10 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
         while (true)
         {
             deadline.Token.ThrowIfCancellationRequested();
-            WahaSessionState state = await sender.GetStatusAsync(deadline.Token);
-            if (state == WahaSessionState.Working)
+            DispatchRuntimeState state = await readiness.GetStateAsync(deadline.Token);
+            if (state == DispatchRuntimeState.Working)
             {
-                await sender.VerifyRuntimeAsync(deadline.Token);
+                await readiness.VerifyRuntimeAsync(deadline.Token);
                 deadline.Token.ThrowIfCancellationRequested();
                 TimeSpan elapsed = clock.GetElapsedTime(start);
                 if (elapsed >= Startup)
@@ -86,7 +100,7 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
                 return;
             }
 
-            if (state is not (WahaSessionState.Starting or WahaSessionState.Stopped or WahaSessionState.Unavailable))
+            if (state is not (DispatchRuntimeState.Starting or DispatchRuntimeState.Stopped or DispatchRuntimeState.Unavailable))
             {
                 throw new InvalidOperationException("Sender needs operator attention.");
             }

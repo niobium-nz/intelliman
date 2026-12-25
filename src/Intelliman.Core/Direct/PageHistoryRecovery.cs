@@ -1,13 +1,13 @@
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Preprocessing;
-using Niobium.SNS.Facebook;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Direct;
 
 // Explicit, bounded Page gap recovery; no automatic extra paid polling or
 // direct provider submission. Captured originals use the same publication
 // outbox and source key as the live reader, and cloud recovery owns handoff.
-public sealed class PageHistoryRecovery(IFacebookPageReader reader, ImageWriter images, SourceTracking tracking,
+public sealed class PageHistoryRecovery(ISocialFeedReader reader, ImageWriter images, SourceTracking tracking,
     EdgeRoutes routes, PublicationOutbox outbox, HistoryCoveragePersistence coverage, TimeProvider clock,
     PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {

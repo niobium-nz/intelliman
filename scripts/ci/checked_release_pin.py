@@ -159,7 +159,22 @@ def main():
     require(exec_checked(["git", "rev-parse", "HEAD"]).decode().strip() == head)
     native = Native()
     require(native.current_head() == head)
+    origin_run = os.environ.get("BOUND_ORIGIN_RUN", "")
+    origin_source = os.environ.get("BOUND_ORIGIN_SOURCE", "")
+    require(bool(origin_run) == bool(origin_source))
+    if origin_run:
+        from checked_publication_pin_handoff import verify_bound_origin
+        from release_receipt import identifier
+        require(origin_source == head and os.environ["REQUESTED_OPERATION"] == "pin")
+        # The originating server-image publication submits this exact child
+        # before its own run is terminal. Wait read-only; failure, lost
+        # response or another child identity cannot authorize a pin.
+        verify_bound_origin(native, identifier(origin_run), head, os.environ["PROFILE"],
+                            identifier(os.environ["GITHUB_RUN_ID"]))
     plan = choose(os.environ["PROFILE"], head, native)
+    if origin_run:
+        require(plan["record"]["run"] == int(origin_run) and plan["record"]["source"] == head
+                and plan["record"]["attempt"] == 1)
     operation = os.environ["PIN_OPERATION"]
     require(operation in ("preview", "apply"))
     if operation == "preview":

@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.SNS.Facebook;
+using Niobium.SNS;
 using Niobium.Platform;
 using static Intelliman.EdgeStorageCheck.StorageCheck;
 
@@ -46,7 +47,7 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
         services.AddDomain<PollDomain, FacebookPollProgress>();
         services.AddTransient<SourceTracking>();
-        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
+        services.AddFacebookSocialFeed(FacebookPageProvider.ScrapeCreators, "synthetic");
         services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
             .AddHttpMessageHandler(sp => sp.GetRequiredService<Fixture>());
 
@@ -59,7 +60,7 @@ internal sealed class HostedPage(TableServiceClient tables, BlobContainerClient 
             Stage = pass == 1 ? "page capture" : "page repeat";
             services.Replace(ServiceDescriptor.Singleton(fixture));
             await using var host = services.BuildServiceProvider();
-            var poller = new PagePoller(host.GetRequiredService<IFacebookPageReader>(), routes,
+            var poller = new PagePoller(host.GetRequiredService<ISocialFeedReader>(), routes,
                 new ImageWriter(album), host.GetRequiredService<SourceTracking>(), (command, _) =>
                 {
                     captured.Add(JsonSerializer.SerializeToUtf8Bytes(command));

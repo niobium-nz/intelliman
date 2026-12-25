@@ -37,13 +37,15 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
         string id = repair.RepairId.ToString("N");
         // Competing operator IDs cannot own the same DLQ evidence and target
         // snapshot. A different snapshot requires a fresh explicit approval.
-        string ownershipKey = OwnershipKey(repair.Request.Evidence,repair.ExpectedOwnershipSha256);
+        long custodySequence = inspection.CustodySequence(repair.Request.Evidence);
+        string ownershipKey = OwnershipKey(repair.Request.Evidence,custodySequence,repair.ExpectedOwnershipSha256);
         var intent = new DeadLetterRepairIntent
         {
             ScopeKey = scopeKey, OwnershipKey = ownershipKey, RepairId = id, Fingerprint = Hash(repair), JobId = preview.FrozenJobId,
             OwnershipSha256 = repair.ExpectedOwnershipSha256, RecordedAt = clock.GetUtcNow(),
             ActorTenant = repair.ActorTenant, ActorSubject = repair.ActorSubject, Reason = repair.Reason,
-            Action = (int)repair.Request.Action, SequenceNumber = repair.Request.Evidence.SequenceNumber,
+            Action = (int)repair.Request.Action, SequenceNumber = custodySequence,
+            EvidenceId = repair.Request.Evidence.EvidenceId, EvidenceReference = repair.Request.Evidence.EvidenceReference,
             BrokerMessageIdSha256 = repair.Request.Evidence.BrokerMessageIdSha256!, BodySha256 = repair.Request.Evidence.BodySha256!,
             PublicationSource = selected?.PublicationSource, PublicationPost = selected?.PublicationPost,
             PublicationETag = selected?.PublicationETag, PlanSha256 = selected?.PlanSha256,
@@ -54,6 +56,11 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
         var current = await store.ReadAsync(scopeKey, ownershipKey, token);
         if (current == null)
         {
+            // After adoption, new production intents always persist the exact
+            // opaque reference. Legacy representation is readback-only for
+            // existing keys; it cannot create another native-only grant.
+            if (inspection.SupportsOpaqueEvidence && intent.EvidenceReference == null)
+                throw new InvalidOperationException("Reinspect using opaque evidence before recording a new intent.");
             try { _ = await store.TryCreateAsync(intent, token); }
             catch (Exception) when (!token.IsCancellationRequested) { /* exact readback only */ }
             current = await store.ReadAsync(scopeKey, ownershipKey, token);
@@ -63,6 +70,7 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
             || current.JobId != intent.JobId || current.OwnershipSha256 != intent.OwnershipSha256
             || current.ActorTenant != intent.ActorTenant || current.ActorSubject != intent.ActorSubject
             || current.Reason != intent.Reason || current.Action != intent.Action || current.SequenceNumber != intent.SequenceNumber
+            || current.EvidenceId != intent.EvidenceId || current.EvidenceReference != intent.EvidenceReference
             || current.BrokerMessageIdSha256 != intent.BrokerMessageIdSha256 || current.BodySha256 != intent.BodySha256
             || current.PublicationSource != intent.PublicationSource || current.PublicationPost != intent.PublicationPost
             || current.PublicationETag != intent.PublicationETag || current.PlanSha256 != intent.PlanSha256
@@ -78,22 +86,24 @@ public sealed class DeadLetterRepairAdmission(DeadLetterInspection inspection,
         Guid repairId, Guid actorTenant, Guid actorSubject, CancellationToken token)
     {
         if (repairId == Guid.Empty || actorTenant == Guid.Empty || actorSubject == Guid.Empty
-            || evidence.SequenceNumber < 0 || !Digest(evidence.BrokerMessageIdSha256!) || !Digest(evidence.BodySha256!)
+            || !Digest(evidence.BrokerMessageIdSha256!) || !Digest(evidence.BodySha256!)
             || !Digest(ownershipSha256))
             throw new ArgumentException("Invalid repair readback.");
-        string scopeKey = ScopeKey(evidence.Scope), ownershipKey = OwnershipKey(evidence,ownershipSha256);
+        long custodySequence = inspection.CustodySequence(evidence);
+        string scopeKey = ScopeKey(evidence.Scope), ownershipKey = OwnershipKey(evidence,custodySequence,ownershipSha256);
         var row = await store.ReadAsync(scopeKey,ownershipKey,token);
         if (row == null || row.ScopeKey != scopeKey || row.OwnershipKey != ownershipKey
             || row.RepairId != repairId.ToString("N") || row.ActorTenant != actorTenant || row.ActorSubject != actorSubject
-            || row.JobId != evidence.JobId || row.SequenceNumber != evidence.SequenceNumber
+            || row.JobId != evidence.JobId || row.SequenceNumber != custodySequence
+            || row.EvidenceId != evidence.EvidenceId || row.EvidenceReference != evidence.EvidenceReference
             || row.BrokerMessageIdSha256 != evidence.BrokerMessageIdSha256 || row.BodySha256 != evidence.BodySha256
             || row.OwnershipSha256 != ownershipSha256 || string.IsNullOrWhiteSpace(row.ETag) || row.ETag == "*")
             return null;
         return row;
     }
 
-    private static string OwnershipKey(DeadLetterEvidence evidence,string ownershipSha256)
-        => Hash(new { evidence.SequenceNumber, evidence.BrokerMessageIdSha256, evidence.BodySha256, ExpectedOwnershipSha256 = ownershipSha256 });
+    private static string OwnershipKey(DeadLetterEvidence evidence,long custodySequence,string ownershipSha256)
+        => Hash(new { SequenceNumber = custodySequence, evidence.BrokerMessageIdSha256, evidence.BodySha256, ExpectedOwnershipSha256 = ownershipSha256 });
 
     public static string ScopeKey(DeadLetterScope scope) => Hash(scope);
 

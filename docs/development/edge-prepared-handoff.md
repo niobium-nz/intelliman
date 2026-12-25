@@ -149,3 +149,219 @@ provider call. An unavailable or older controller produces no verified stage
 receipt before expiry; never infer a stage succeeded. First enroll and verify
 the new controller on TEST before selecting `stage-host`; current service
 switch/rollback and actual upgrade acceptance remain separate.
+
+The local-only `change_current` primitive has a separate tested contract for
+a future health-controller upgrade. It reopens both complete checked staged
+archives and the currently installed unit bytes; a different or partial
+version, foreign pointer, changed unit, insufficient disk or unrelated
+rollback target is refused. It durably records one exact before/after intent,
+then atomically changes only the existing owner-local health source symlink.
+A lost reply may be reconciled from that exact journal and current link; an
+interrupted intent with the old link still in place is not retried. Rollback
+can only reverse the recorded transition, preserving both versions. It
+does not start a process, change a unit or activate a relay.
+
+This primitive is not yet a hosted command. A separately authenticated
+upgrade handoff, exclusive health lifecycle admission and a recovery path
+that still works if the new health controller cannot run must precede hosted
+activation. Independent next-tick source and health readback are required
+to claim the changed controller works. The inactive stage workflow remains
+the only package operation exposed to the host mailbox.
+
+
+### Exact historical-controller readback
+
+A later protected workflow reconstructs the installed controller's manifest
+from that controller's actual trusted main-ancestor source, not the
+requester's newer package file list. The package declaration must be a
+literal unique subset of the current reviewed source-only allowlist,
+including the historical packaging file. It is parsed as data, never
+imported or executed. Raw historical Git blobs are bounded and every file's
+length and digest reconstructed; the actual owner-local manifest hash and
+count must agree. Removed/unknown paths, dynamic declarations, an
+unverified source or altered custody fail closed. Older schema-one
+receipts are still health observations without installed-source proof.
+This avoids silently treating a newer requester as the installed version or
+invalidating a retained compatible older manifest after adding a new source
+file. A host that cannot understand a future expanded package still needs a
+separately checked bootstrap; the inactive stage operation does not broaden
+its accepted package members or switch a running controller.
+
+### Stable transition guardian contract (source-only)
+
+A version update must not rely on the newly selected controller being able
+to start. The new fictional/in-memory guardian contract binds an expiring
+TEST-only request to the exact already verified prior and candidate archive
+and manifest hashes. Its stable host boundary (not included in either of
+the replaceable version directories) must verify its own enrollment and
+hold exclusive health lifecycle custody while reopening both manifests and
+independently observing both stopped native graphs, no additional pods, and
+the disk floor. It writes immutable one-use switch intent before calling the
+existing atomic transition, then independently reads the exact durable
+transition evidence and current source. A previously recorded but
+unconfirmed switch is never repeated.
+
+A fresh, exact read-only candidate self-check identifies the verified
+version, reports a known process exit and source, and proves no provider
+contact or runtime mutation. Known candidate failure permits only a
+reverse transition linked to that exact original switch, followed by an
+independent prior-version self-check. Unknown or nonterminal checks,
+expired request, foreign or incomplete archive/link, lost rollback response
+without independent evidence, low capacity or unexpected pod state hold
+without another change. Inspection writes nothing; the same exact terminal
+evidence can be reopened without a second switch or rollback. Both versions
+and all transition receipts remain retained.
+
+A fixed local adapter now implements the owner-mode append-only transition
+journal, independently reopens the existing atomic pointer-change journal,
+and executes only the verified current version's fixed, bounded TEST
+health self-check. The self-check exercises actual version manifest and
+dual-graph metadata without assertion exchange, storage/mailbox request,
+provider contact or account/relay operation. The wrapper validates the
+exact exit/result, source, manifest and stopped evidence before recording a
+pass. File-backed integration tests use actual staged source archives,
+atomic current/rollback links and owner-only immutable receipts in an
+isolated temporary sandbox; subprocess and health results remain fictional.
+
+The stable source-only launcher now derives a single fixed owner-local
+systemd pre-start drop-in from the enrolled guardian source hash. It
+requires the independent stable archive and staged source, exact initial
+version, owner-mode enrollment, byte-identical existing base service and
+timer, exact sole drop-in, matching live systemd pre-start invocation and
+an exclusive owner-local file lock. The stable TEST-only issuer sends its
+existing storage assertion privately to the fixed guardian mailbox consumer;
+that process obtains only the existing storage token. Both compatible
+version packages are independently reopened, and only the separately
+verified active source runs the narrow read-only self-check. No general
+remote execution agent, provider access or credential copying is added.
+A terminal pointer never suppresses ordinary health observation just
+because the existing workload is deliberately running or low on disk.
+
+These changes remain source-only. The actual one-time authenticated
+enrollment (including the exact checked archive, initial compatible active
+version, stable copy and fixed drop-in), source-bound hosted request
+adapter, independent actual native candidate/recovery and next ordinary
+hosted health receipt remain unverified. No existing unit/timer or host
+has been changed. This expanded package has a new literal file list;
+the old enrolled package cannot accept it through its narrower stage
+protocol. A separately verified one-time bootstrap, including exact
+stopped rollback of the old initial source, is required. Subsequent
+compatible host transitions do not replace the guardian or its drop-in.
+
+The separate guardian mailbox contract uses one fixed TEST pointer and
+bounded exact per-request status/terminal receipts. Unlike inactive staging,
+an expired request alone cannot authorize replacement: the immutable
+terminal receipt must establish the exact new or restored version, or
+independently prove the original request expired before any attempt and
+the prior version still owns the current link. An unconfirmed switch,
+failed/unknown candidate or unconfirmed restoration preserves that
+original pointer. A successor must expect the terminal verified version.
+The simulated conditional storage transport covers lost response, stale
+pointer, held expiry, terminal collision and never-started expiry.
+The stable launcher now binds this mailbox to the checked local enrollment,
+exact archive and pointer readback. The protected hosted dispatcher and
+actual guardian enrollment/health challenge remain to be verified rather
+than permitting arbitrary host commands.
+
+### Protected compatible guardian updates (source qualification)
+
+The planned **Verify or update native TEST health controller** workflow
+has four fixed options: inspect (read existing private pointer and bounded
+status receipts only), preview (authenticate the exact current-main checked
+source archive; issue a fresh metadata-only stopped native health challenge
+and verify the currently enrolled source and its independently read private
+archive), and update. Preview does not stage a package or request a link
+change. Update first stages the exact checked candidate in private storage
+and the inactive native source version through the existing stage operation,
+then independently repeats the stopped cloud/native and exact active-source
+checks. It requests only the expiring fixed guardian transition, waits for
+its exact terminal receipt, and requires an independent ordinary selected
+controller's subsequent verified health receipt with the same source/manifest
+and unchanged cloud standby before reporting success. Rollback selects only
+the exact prior retained version from the existing terminal, independently
+verified successful ordinary switch: it reopens both archives and fresh
+stopped observations, verifies the original local and private transition
+receipts, and reverses that exact recorded link change. A manual rollback
+whose target self-check fails is held, not silently reversed a second time.
+A known ordinary update candidate failure may only restore the exact prior version within that transition;
+the result reports restored rather than candidate updated. An uncertain or
+expired update is inspected, never redispatched as a new attempt.
+
+The two native/storage workflows serialize through their existing native
+and TEST service concurrency groups; ordinary branch tests cannot acquire
+or cancel those operational windows. No operator enters shell commands,
+copies an assertion, selects an account or supplies an arbitrary source or
+path. A stable one-time bootstrap emits an immutable source-specific initial
+enrollment receipt only after independently verifying its exact active
+initial version, then the ordinary health challenge proves the actual
+active source; subsequent verified transition receipts carry the current
+fingerprint. Unknown predecessor ownership suppresses any new request.
+The fixture-only tests verify those source, current-main, stopped,
+archive, terminal-receipt and read-only paths. The initial compatible
+guardian bootstrap and new protected workflow's actual native
+normal/failure/rollback/readback remain to be demonstrated on TEST after
+source integration. No active account, relay, production resource or unit
+has been changed by this branch.
+
+
+### One-time incompatible historical controller bootstrap (source qualification)
+
+The first enrolled native package predates embedding its own packaging
+declaration, so the one-time bootstrap must reopen its exact original
+checked archive plus the independently authenticated historical raw
+packaging definition from the same immutable source. The definition is
+parsed as literal data, never executed. Its path set must be a reviewed
+subset of the expanded compatible package; every old installed owner-only
+file and actual canonical manifest must match. This is a dedicated
+bootstrap-only historical verification path, not a broader ordinary
+inactive version acceptance.
+
+The fixed one-time local entry point admits only the dedicated TEST
+Linux operator's own existing health service/timer and exact compatible
+archives, independently checked by the release operator. It stages the
+new inactive and stable guardian copies, retains both archives, stops
+only the existing health timer, waits for its exact service to be quiet,
+records one intent, atomically changes only the owned current source
+link, and observes the candidate's no-provider local self-check. Only a
+known passed candidate creates the exact owner-private enrollment and
+single fixed guardian drop-in, reloads the user service manager and
+restarts the same timer. Known failure restores the exact old pointer and
+baselines; any created exact enrollment/drop-in is retired to the
+bootstrap journal, not deleted without evidence. A separate explicit
+restore of a locally completed bootstrap is supported only after
+independent stopped health and exact owned timer/service readback.
+Unconfirmed process or pointer ownership holds; no second attempt is
+authorized by expiry or a lost reply. Read-only inspection never changes
+the link, unit, timer or journal. Both prior and new source remain retained.
+
+The native entry point is for the one-time authorized setup, not an
+operator's normal update procedure and not a general remote execution
+agent. File-backed integration tests verify old/no-definition archive,
+known local failure, intentional restoration, lost timer response and
+unknown proof with fictional systemd/metadata. No actual native bootstrap
+or guardian installation has taken place. Independently authenticated
+release preparation, real one-time native enrollment and fresh ordinary
+hosted health receipt are still required before the protected update and
+rollback workflow can be accepted.
+
+The separate **Prepare one-time native TEST health guardian enrollment**
+workflow is source-only and needs no Azure identity. Its sole manual
+parameter is the already independently identified historical installed
+source commit. It selects both exact protected-main first-attempt
+successful source-package runs and the original ZIP checksums, reads the
+historical declaration and all prior/current package members directly
+from those immutable Git commits, verifies the base service/timer bytes
+are identical, and bundles only public source, the two exact compressed
+archives, the fixed one-time toolkit and an exact aggregate proof/SHA256
+inventory. The operator-side authorized one-time installation uses this
+artifact; no raw local host config, issuer, credentials, messages or
+session files are bundled. Ordinary updates and rollback use the hosted
+guardian workflow, not this one-time tool.
+
+The original c950 health source package's historical artifact is still
+available from the successful source run
+[51779152137](https://github.com/niobium-nz/intelliman/actions/runs/51779152137).
+Its base service and timer Git blobs match the proposed compatible
+guardian source exactly. This establishes a feasible original prior
+archive/source path, not a current native health observation or a
+completed enrollment.

@@ -16,6 +16,11 @@ on:
         options: [preview, install]
         default: preview
         required: true
+      expected_source:
+        description: Exact optional orchestration source SHA; mismatch never installs
+        type: string
+        default: ''
+        required: false
 
 permissions: {}
 concurrency:
@@ -27,7 +32,8 @@ jobs:
     if: >-
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == 1 &&
-      (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
+      (inputs.target_environment == 'test' || inputs.target_environment == 'prod') &&
+      (inputs.expected_source == '' || inputs.expected_source == github.sha)
     name: Install or verify exact stopped hosted operator
     environment: ${{ inputs.target_environment }}
     runs-on: ubuntu-24.04
@@ -42,6 +48,7 @@ jobs:
       AZURE_RESOURCE_PREFIX: intelliman
       STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
       OPERATION: ${{ inputs.operation }}
+      EXPECTED_PARENT_SOURCE: ${{ inputs.expected_source }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
@@ -61,6 +68,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ -n "$EXPECTED_PARENT_SOURCE" ]]; then
+            test "$EXPECTED_PARENT_SOURCE" = "$GITHUB_SHA"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
           case "$OPERATION" in preview|install) ;; *) exit 1 ;; esac
           bash scripts/ci/check_release.sh catalog
           if [[ -z "$ONBOARDING_ENTRA_CLIENT_ID" || -z "$ONBOARDING_OPERATOR_OBJECT_IDS" ]]; then

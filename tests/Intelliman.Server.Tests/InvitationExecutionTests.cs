@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 #if INTELLIMAN_WAHA_INVITATION
 using Niobium.WhatsApp.Waha;
@@ -196,7 +197,7 @@ public sealed class InvitationExecutionTests
     {
         var f=Fixture();var builder=WebApplication.CreateSlimBuilder();
         builder.Services.AddSingleton(f.Runner);builder.Services.AddSingleton(new InvitationWorkerScope(Policy,"producer"));
-        builder.Services.AddScoped<IDaprQueueHandler<InviteWhatsAppGroupMemberCommand>,InvitationQueueHandler>();
+        builder.Services.AddScoped<IMessageHandler<InviteWhatsAppGroupMemberCommand>,InvitationQueueHandler>();
         await using var app=builder.Build();
         new InvitationSubscription("invitation-bus","producer-app","producer-invitations").Map(app);
         var endpoint=((IEndpointRouteBuilder)app).DataSources.SelectMany(d=>d.Endpoints).OfType<RouteEndpoint>().Single(e=>e.RoutePattern.RawText=="/dapr/receive");

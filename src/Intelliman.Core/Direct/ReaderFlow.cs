@@ -1,6 +1,6 @@
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Preprocessing;
-using Niobium.WhatsApp.Waha;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Direct;
 
@@ -15,59 +15,54 @@ public enum CaptureStage
     Observation
 }
 
-// One flow per request. Keep the message and download on the same client instance.
-public sealed class ReaderFlow(IWahaReader reader, EdgeRoutes routes, ImageWriter images,
+// One flow per request. Native ingress and account authority remain at the host edge.
+public sealed class ReaderFlow(EdgeRoutes routes, ImageWriter images,
     SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
     PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {
     public CaptureStage Stage { get; private set; }
     public bool PublicationPending { get; private set; }
 
-    public async Task CaptureAsync(ReadOnlyMemory<byte> envelope, IReadOnlyDictionary<string, SourceIdentity> sources,
+    public async Task CaptureAsync(SocialPublication publication, SocialEndpoint expectedSource,
+        SourceIdentity source, ISocialMediaReader originatingReader, Func<CancellationToken,Task> verifyRuntime,
         CancellationToken token)
     {
         Stage = CaptureStage.Payload;
-        foreach ((string group, SourceIdentity source) in sources)
-        {
-            WahaMessage? message = reader.ReadMessage(envelope, group);
-            if (message == null)
-            {
-                continue;
-            }
+        if (expectedSource.Channel != SocialChannel.WhatsApp || publication.Source != expectedSource
+            || source.Provider != SourceKind.WhatsApp || publication.UnsupportedMedia)
+            throw new InvalidDataException("Unexpected or unsupported selected inbound publication.");
 
-            Stage = CaptureStage.Lookup;
-            bool observed = await tracking.WasObservedAsync(source, message.MessageId, token);
-            if (observed)
-            {
-                return;
-            }
-
-            Stage = CaptureStage.Runtime;
-            await reader.VerifyRuntimeAsync(token);
-            List<MediaReference> media = [];
-            if (message.ImageContentType != null)
-            {
-                Stage = CaptureStage.Image;
-                WahaImage image = await reader.DownloadImageAsync(message, token);
-                media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
-            }
-
-            Stage = CaptureStage.Route;
-            RelayPost post = new(source, message.MessageId, message.Timestamp, clock.GetUtcNow(), message.Text, media);
-            DispatchPostCommand command = routes.Route(post);
-            Stage = CaptureStage.Publication;
-            if (durable is null && selection?.IsSelected(command) != true)
-            {
-                await publish(command, token);
-                Stage = CaptureStage.Observation;
-                await tracking.RecordAsync(post, token);
-            }
-            else
-            {
-                PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes,
-                    durable, publish, token, selection, preprocess) == SourcePublicationOutcome.PersistedPending;
-            }
+        Stage = CaptureStage.Lookup;
+        bool observed = await tracking.WasObservedAsync(source, publication.Id, token);
+        if (observed)
             return;
+
+        // Runtime/account proof is the explicit owning host's native action,
+        // performed after deduplication and before any media/publication.
+        Stage = CaptureStage.Runtime;
+        await verifyRuntime(token);
+        List<MediaReference> media = [];
+        foreach (SocialMediaReference reference in publication.Media)
+        {
+            Stage = CaptureStage.Image;
+            SocialMediaContent image = await originatingReader.DownloadAsync(reference, token);
+            media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
+        }
+
+        Stage = CaptureStage.Route;
+        RelayPost post = new(source, publication.Id, publication.PublishedAt, clock.GetUtcNow(), publication.Text, media);
+        DispatchPostCommand command = routes.Route(post);
+        Stage = CaptureStage.Publication;
+        if (durable is null && selection?.IsSelected(command) != true)
+        {
+            await publish(command, token);
+            Stage = CaptureStage.Observation;
+            await tracking.RecordAsync(post, token);
+        }
+        else
+        {
+            PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes,
+                durable, publish, token, selection, preprocess) == SourcePublicationOutcome.PersistedPending;
         }
     }
 }

@@ -12,8 +12,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
+using Niobium.SNS;
 using Niobium.SNS.Facebook;
 using Niobium.File;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Intelliman.Server.Tests;
@@ -48,7 +50,7 @@ public sealed partial class PagePollingTests
         ["SCRAPECREATORS_API_KEY"] = "synthetic"
     };
 
-    private sealed class Sink(bool fail = false) : IDaprQueuePublisher<DispatchPostCommand>
+    private sealed class Sink(bool fail = false) : IMessagePublisher<DispatchPostCommand>
     {
         public List<DispatchPostCommand> Messages { get; } = [];
         public TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -146,7 +148,7 @@ public sealed partial class PagePollingTests
             services.AddSingleton<IFileService>(files);
             if (sink is not null)
             {
-                services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+                services.AddSingleton<IMessagePublisher<DispatchPostCommand>>(sink);
             }
 
             if (!background)
@@ -399,7 +401,7 @@ public sealed partial class PagePollingTests
             var incoming = failure == "wrong-page" ? new FacebookPostBatch("125", [candidate], false)
                 : new FacebookPostBatch("125", [candidate, candidate], false);
             var window = new Window(sample, incoming);
-            poller = new PagePoller(window, scope.ServiceProvider.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+            poller = new PagePoller(new FixtureFeed(window), scope.ServiceProvider.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
                 scope.ServiceProvider.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
         }
 
@@ -476,13 +478,13 @@ public sealed partial class PagePollingTests
         {
             var liveReader = app.Services.GetRequiredService<IFacebookPageReader>();
             var mismatch = new Window(new Sample(liveReader, []), new FacebookPostBatch("125", [], false));
-            poller = new PagePoller(mismatch, app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+            poller = new PagePoller(new FixtureFeed(mismatch), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
                 app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
         }
         Task<PagePollResult> Poll() => poller.PollAsync(page, failure == "limit" ? 1 : 2, default);
         if (failure == "album")
         {
-            await Assert.ThrowsAsync<FacebookReadException>(Poll);
+            await Assert.ThrowsAsync<SocialException>(Poll);
         }
         else if (failure == "publish")
         {
@@ -966,7 +968,7 @@ public sealed partial class PagePollingTests
         await using ScaffoldServerFactory factory = new("Staging", Settings());
         await using var app = Create(factory, null, table, files, null, configure: services =>
         {
-            services.AddSingleton<IFacebookPageReader>(window);
+            services.AddSingleton<ISocialFeedReader>(new FixtureFeed(window));
             services.AddSingleton<IHttpClientFactory>(sidecar);
         });
         await using var scope = app.Services.CreateAsyncScope();
@@ -1003,6 +1005,36 @@ public sealed partial class PagePollingTests
             var segments = request.RequestUri.Segments;
             Messages.Add(new Publication(segments[^2].TrimEnd('/'), segments[^1], data));
             return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+
+    private sealed class FixtureFeed(IFacebookPageReader fixture) : ISocialFeedReader
+    {
+        private sealed class Photo(FixtureFeed owner,FacebookPhoto native) : SocialMediaReference
+        {
+            internal FixtureFeed Owner=>owner;
+            internal FacebookPhoto Native=>native;
+        }
+        public SocialChannel Channel=>SocialChannel.Facebook;
+        public SocialFeatures Features=>SocialFeatures.PublicFeed|SocialFeatures.MediaDownload;
+        public IAsyncEnumerable<SocialPublicationBatch> DiscoverAndReadAsync(string reference,CancellationToken token=default)
+            => throw new AssertFailedException("Application must use a pinned Page ID.");
+        public async IAsyncEnumerable<SocialPublicationBatch> ReadKnownAsync(SocialEndpoint source,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token=default)
+        {
+            await foreach(var batch in fixture.ReadByIdAsync(source.Id,token))
+            {
+                SocialEndpoint endpoint=new(SocialChannel.Facebook,batch.PageId);
+                yield return new(endpoint,batch.Posts.Select(p=>new SocialPublication(endpoint,p.Id,p.PublishedAt,
+                    p.Text,p.Permalink,p.Photos.Select(photo=>(SocialMediaReference)new Photo(this,photo)).ToArray(),
+                    p.UnsupportedMedia)).ToArray(),batch.HasMore,batch.UnverifiedTimes);
+            }
+        }
+        public async Task<SocialMediaContent> DownloadAsync(SocialMediaReference reference,CancellationToken token=default)
+        {
+            if(reference is not Photo photo || photo.Owner!=this)throw new AssertFailedException("Wrong fixture origin.");
+            FacebookImage result=await fixture.DownloadAsync(photo.Native,token);
+            return new(result.ContentType,result.Bytes);
         }
     }
 
@@ -1130,7 +1162,7 @@ public sealed partial class PagePollingTests
         FacebookPublication old = new("old", Selection.WatchStartUtc.AddSeconds(-1), Page, "past", [], false);
         FacebookPublication current = new("new", Selection.WatchStartUtc.AddHours(1), Page, "current", [], false);
         PagePoller Poller(params FacebookPublication[] posts)
-            => new(new Timeline(posts), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
+            => new(new FixtureFeed(new Timeline(posts)), app.Services.GetRequiredService<EdgeRoutes>(), new ImageWriter(files),
                 app.Services.GetRequiredService<SourceTracking>(), sink.PublishAsync, TimeProvider.System);
         PagePollResult first = await Poller(video, old).PollAsync(Selection, 2, default);
         Assert.AreEqual(new PagePollResult(2, 0, 0, 1, 0), first);

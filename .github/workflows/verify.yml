@@ -17,6 +17,9 @@ jobs:
     name: Verify Intelliman
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      checked_image: ${{ steps.image.outputs.image_id }}
+      checked_archive: ${{ steps.archive-evidence.outputs.sha256 }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       ASPIRE_CLI_TELEMETRY_OPTOUT: '1'
@@ -260,6 +263,13 @@ jobs:
           CHECK_STORAGE_JOB: "true"
           TAG: verify-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/ci/ci_image.sh
+      - name: Hash the tested ordinary archive
+        id: archive-evidence
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$RUNNER_TEMP/server.tar" | cut -d' ' -f1)
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
       - name: Retain test and coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -274,6 +284,9 @@ jobs:
     name: Verify signed optional adapter graph
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      checked_image: ${{ steps.image.outputs.image_id }}
+      checked_archive: ${{ steps.archive-evidence.outputs.sha256 }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       ASPIRE_CLI_TELEMETRY_OPTOUT: '1'
@@ -319,11 +332,19 @@ jobs:
           "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
           test -s "$RUNNER_TEMP/storage-job/TestStorageJob.json"
       - name: Check the optional Linux image and Direct regression without networking
+        id: image
         env:
           IMAGE: docker.io/niobiumnz/intelliman
           CHECK_STORAGE_JOB: "true"
           TAG: verify-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/ci/ci_image.sh
+      - name: Hash the tested optional archive
+        id: archive-evidence
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$RUNNER_TEMP/server.tar" | cut -d' ' -f1)
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
       - name: Retain optional test and coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -332,6 +353,49 @@ jobs:
           path: artifacts/verification/
           if-no-files-found: error
           retention-days: 14
+
+  checked-ci-receipt:
+    name: Retain checked CI image receipt
+    needs: [verify, verify-optional]
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      (github.event_name == 'push' || (github.event_name == 'repository_dispatch' &&
+       github.event.action == 'checked-release-pin' && github.event.client_payload.sha == github.sha)) &&
+      needs.verify.result == 'success' && needs.verify-optional.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Compose exact main CI image receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORDINARY_IMAGE: ${{ needs.verify.outputs.checked_image }}
+          ORDINARY_ARCHIVE: ${{ needs.verify.outputs.checked_archive }}
+          OPTIONAL_IMAGE: ${{ needs.verify-optional.outputs.checked_image }}
+          OPTIONAL_ARCHIVE: ${{ needs.verify-optional.outputs.checked_archive }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          unset GH_TOKEN
+          python3 -B -E -s scripts/ci/ci_checked_image_receipt.py emit > "$RUNNER_TEMP/checked-image-ci-receipt.json"
+          echo 'Both locally tested image IDs and archive SHA256s retained; no image/archive publication or activation.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain only the checked CI image metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: checked-image-ci-receipt-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checked-image-ci-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
 
   post-pin-inventory:
     name: Verify TEST metadata after exact checked release pin

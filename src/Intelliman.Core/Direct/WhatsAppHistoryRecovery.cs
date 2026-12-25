@@ -1,7 +1,6 @@
 #if INTELLIMAN_WAHA_HISTORY
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Preprocessing;
-using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Core.Direct;
 
@@ -26,10 +25,26 @@ public sealed class WhatsAppHistorySelections
         throw new InvalidOperationException("History source is not selected for this reader.");
 }
 
+// Retained history is an explicit optional account-bound host capability,
+// not promised by ordinary SNS inbound event readers. These application
+// records express what can and cannot be recovered, not native WAHA DTOs.
+public enum RetainedInboundKind { Text, MediaUnavailable, Unsupported, Unverified }
+public sealed record RetainedInboundEntry(string? ProviderMessageId, DateTimeOffset? Timestamp,
+    string? Text, RetainedInboundKind Kind)
+{
+    public override string ToString() => nameof(RetainedInboundEntry);
+}
+public sealed record RetainedInboundPage(int Offset, int RequestedLimit, IReadOnlyList<RetainedInboundEntry> Entries);
+public interface IRetainedWhatsAppHistory
+{
+    Task<RetainedInboundPage> ReadAsync(WhatsAppHistorySelection selection, DateTimeOffset from, DateTimeOffset through,
+        int offset, int limit, CancellationToken token);
+}
+
 // The GET is retained memory only. Offset moves by the requested raw page
 // size, never response count: provider conversion can drop rows. Short/empty
 // pages do not prove exhaustion. Each deliberate scan begins at offset zero.
-public sealed class WhatsAppHistoryReader(IWahaRetainedReaderHistory reader,
+public sealed class WhatsAppHistoryReader(IRetainedWhatsAppHistory reader,
     Func<RelayPost,CancellationToken,Task> persist,TimeProvider clock)
 {
     public static void Validate(WhatsAppHistorySelection selection, HistoryWindow window)
@@ -47,7 +62,7 @@ public sealed class WhatsAppHistoryReader(IWahaRetainedReaderHistory reader,
         for(int page=0;page<window.MaxPages&&returned<window.MaxItems&&offset<200;page++)
         {
             int limit=Math.Min(25,Math.Min(200-offset,window.MaxItems-returned));
-            var retained=await reader.ReadInboundAsync(selection.GroupAddress,selection.AccountFingerprint,
+            var retained=await reader.ReadAsync(selection,
                 window.FromUtc,window.ThroughUtc,offset,limit,token);
             if(retained.Offset!=offset||retained.RequestedLimit!=limit||retained.Entries.Count>limit)
                 throw new InvalidDataException("Retained history page bounds changed.");
@@ -58,11 +73,11 @@ public sealed class WhatsAppHistoryReader(IWahaRetainedReaderHistory reader,
             offset+=limit;returned+=retained.Entries.Count;
         }
     }
-    private async Task<HistoryRecovery> RecoverAsync(WhatsAppHistorySelection selected,WahaRetainedEntry entry,CancellationToken token)
+    private async Task<HistoryRecovery> RecoverAsync(WhatsAppHistorySelection selected,RetainedInboundEntry entry,CancellationToken token)
     {
-        if(entry.Kind==WahaRetainedKind.MediaUnavailable)return HistoryRecovery.MissingMedia;
-        if(entry.Kind==WahaRetainedKind.Unsupported)return HistoryRecovery.SkippedUnsupported;
-        if(entry.Kind!=WahaRetainedKind.Text||string.IsNullOrWhiteSpace(entry.Text)||string.IsNullOrWhiteSpace(entry.ProviderMessageId)
+        if(entry.Kind==RetainedInboundKind.MediaUnavailable)return HistoryRecovery.MissingMedia;
+        if(entry.Kind==RetainedInboundKind.Unsupported)return HistoryRecovery.SkippedUnsupported;
+        if(entry.Kind!=RetainedInboundKind.Text||string.IsNullOrWhiteSpace(entry.Text)||string.IsNullOrWhiteSpace(entry.ProviderMessageId)
             ||entry.Timestamp is not {} time)return HistoryRecovery.Unverified;
         // No send, no fake webhook, no media reconstruction, no legacy
         // observation ahead of durable outbox custody.
@@ -73,7 +88,7 @@ public sealed class WhatsAppHistoryReader(IWahaRetainedReaderHistory reader,
 
 // Explicit caller only. Same source/post identity, route and durable
 // preprocessing/direct outbox as Page recovery; no background timer.
-public sealed class WhatsAppHistoryRecovery(WhatsAppHistorySelections selections,IWahaRetainedReaderHistory reader,
+public sealed class WhatsAppHistoryRecovery(WhatsAppHistorySelections selections,IRetainedWhatsAppHistory reader,
     SourceTracking tracking,EdgeRoutes routes,PublicationOutbox outbox,HistoryCoveragePersistence coverage,
     TimeProvider clock,PreprocessRoutes? selection=null,PreprocessSourceOutbox? preprocess=null)
 {

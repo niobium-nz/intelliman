@@ -13,6 +13,7 @@ using Niobium.SNS.Facebook;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
 using Niobium.File;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Niobium.WhatsApp.Waha;
 
@@ -49,7 +50,7 @@ public sealed partial class ReaderCaptureTests
         ["WHATSAPP_READER_OPERATOR_KEY"] = Operator
     };
 
-    private sealed class Sink : IDaprQueuePublisher<DispatchPostCommand>
+    private sealed class Sink : IMessagePublisher<DispatchPostCommand>
     {
         public bool Uncertain { get; init; }
         public List<DispatchPostCommand> Messages { get; } = [];
@@ -106,7 +107,7 @@ public sealed partial class ReaderCaptureTests
             services.AddSingleton<IFileService>(files);
             if (sink is not null)
             {
-                services.AddSingleton<IDaprQueuePublisher<DispatchPostCommand>>(sink);
+                services.AddSingleton<IMessagePublisher<DispatchPostCommand>>(sink);
             }
 
             services.AddSingleton<IStartupFilter>(new PeerAddress(local ? IPAddress.Loopback : IPAddress.Parse("192.0.2.7")));
@@ -278,7 +279,7 @@ public sealed partial class ReaderCaptureTests
         await using ScaffoldServerFactory factory = new("Staging", settings);
         using HttpClient client = factory.CreateClient();
         Assert.IsNull(factory.Services.GetService<IWahaReader>());
-        Assert.IsNull(factory.Services.GetService<IDaprQueuePublisher<DispatchPostCommand>>());
+        Assert.IsNull(factory.Services.GetService<IMessagePublisher<DispatchPostCommand>>());
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "status")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event())).StatusCode);
     }
@@ -341,7 +342,7 @@ public sealed partial class ReaderCaptureTests
         using HttpClient client = app.CreateClient();
         using var scope = app.Services.CreateScope();
         var services = scope.ServiceProvider;
-        Assert.HasCount(1, services.GetServices<IDaprQueuePublisher<DispatchPostCommand>>().ToList());
+        Assert.HasCount(1, services.GetServices<IMessagePublisher<DispatchPostCommand>>().ToList());
         Assert.IsNotNull(services.GetRequiredService<IWahaReader>());
         Assert.IsNotNull(services.GetRequiredService<IFacebookPageReader>());
         Assert.IsNull(services.GetService<IWahaSender>());

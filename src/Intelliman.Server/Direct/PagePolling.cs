@@ -17,7 +17,7 @@ internal static class PagePolling
             profile.WhatsAppWatcherConfigured, routes);
         IServiceCollection services = builder.Services;
         services.AddSingleton(schedule);
-        services.AddFacebookPageReader(provider, builder.Configuration[keyName] ?? "");
+        services.AddFacebookSocialFeed(provider, builder.Configuration[keyName] ?? "");
         services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }
