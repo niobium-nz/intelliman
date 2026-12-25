@@ -86,6 +86,14 @@ def host_state(scope, stage, app, environment, identity, revisions):
             "nativeSecretPresent": any(item.get("name") == "onboarding-entra-client" for item in secrets)}
 
 
+def scoped_role_assignments(table, principal, read=None):
+    # Azure CLI rejects --all together with an explicit resource scope.
+    # --include-inherited on the exact scope retains parent-scope grants.
+    read = azure.az if read is None else read
+    return read("role", "assignment", "list", "--scope", table, "--assignee-object-id", guid(principal),
+                "--include-inherited", "--fill-principal-name", "false", "--fill-role-definition-name", "false")
+
+
 def known_read(rows, principal, table_scope):
     require(isinstance(rows, list))
     for row in rows:
@@ -202,8 +210,7 @@ def run(stage):
         if oid:
             try:
                 azure.read_resource(table, "2024-01-01")
-                assignments = azure.az("role", "assignment", "list", "--scope", table, "--assignee-object-id", oid,
-                    "--all", "--include-inherited", "--fill-principal-name", "false", "--fill-role-definition-name", "false")
+                assignments = scoped_role_assignments(table, oid)
                 status = known_read(assignments, oid, table)
             except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 pass

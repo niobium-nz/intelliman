@@ -2,11 +2,22 @@ from base64 import urlsafe_b64encode
 import json
 import unittest
 
-from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status, read_step, PrerequisiteFailure
+from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status, read_step, scoped_role_assignments, PrerequisiteFailure
 from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, TENANT, expect, meta
 
 
 class PrerequisiteTests(unittest.TestCase):
+    def test_exact_scope_does_not_use_incompatible_all_flag(self):
+        model = expect()
+        table = model.scope + "Microsoft.Storage/storageAccounts/fictional/tableServices/default/tables/Reader"
+        calls = []
+        def read(*args):
+            calls.append(args)
+            return []
+        self.assertEqual([], scoped_role_assignments(table, MANAGED, read=read))
+        self.assertEqual([("role", "assignment", "list", "--scope", table, "--assignee-object-id", MANAGED,
+                           "--include-inherited", "--fill-principal-name", "false", "--fill-role-definition-name", "false")], calls)
+
     def test_current_host_scope_and_stopped_counts_are_independently_verified(self):
         for stage in ("TEST", "PROD"):
             model = expect(stage)

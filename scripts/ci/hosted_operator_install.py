@@ -211,13 +211,12 @@ def main():
     # Read only the existing exact role assignments for the operator's reader
     # capability. Existing scoped/inherited reader permissions satisfy this;
     # missing/unverified access is reported instead of widening any role.
-    from hosted_operator_prerequisites import known_read
+    from hosted_operator_prerequisites import known_read, scoped_role_assignments
     table = scope + "Microsoft.Storage/storageAccounts/intellimanstd" + short + "/tableServices/default/tables/WhatsAppReaderOnboarding"
     reader_catalog = False
     try:
         azure.read_resource(table, "2024-01-01")
-        assignments = azure.az("role", "assignment", "list", "--scope", table, "--assignee-object-id", guid(mid["principalId"]),
-                               "--all", "--include-inherited", "--fill-principal-name", "false", "--fill-role-definition-name", "false")
+        assignments = scoped_role_assignments(table, mid["principalId"])
         reader_catalog = known_read(assignments, guid(mid["principalId"]), table) == "KnownReadGrant"
     except (KeyError, ValueError, RuntimeError, TypeError, AttributeError):
         # A Page-only operator can still be prepared. This readback does not
