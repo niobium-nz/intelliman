@@ -142,3 +142,10 @@ otherwise use the bounded TEST procedure above on the selected release, and
 record final retention policy, immutable versions and verified standby. No
 additional production decision, recipient, provider call or paid activation
 was made for this checkpoint.
+
+
+## Cost data readiness (#177)
+
+**Inspect project cost data availability** is a bounded on-demand read-only workflow using the existing exact TEST/PROD resource-group deployment identity. It queries seven complete UTC usage days older than 48 hours using the [Cost Management Query API](https://learn.microsoft.com/rest/api/cost-management/query/usage?view=rest-cost-management-2025-03-01). This is a data query, not a budget, export or resource change. [Cost Management for Azure is provided without additional charge](https://azure.microsoft.com/en-us/pricing/details/cost-management/); the existing subscription offer and permissions determine availability. Microsoft's documented [billing-data delay and rerating](https://learn.microsoft.com/azure/cost-management-billing/costs/understand-cost-mgt-data) mean even these older usage days remain provisional, not a final invoice.
+
+The public repository's Action reports only observed coverage/freshness (available, partial, unavailable), never billing amounts, currency or private rows. Missing days are not treated as zero and amounts in different currencies are never added. The same exact query returns private daily values in memory for a future authenticated dashboard; use the existing private Azure Cost Analysis for authorized actual amounts until that integration is installed. Provider credits are not queried using copied keys, no paid Page/model calls are made, and no threshold or automated budget change is introduced. This is a free metadata readiness step and not yet the full private cost dashboard.
