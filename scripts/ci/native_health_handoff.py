@@ -5,7 +5,6 @@ is one conditional immutable Blob in the existing owning TEST handoff
 container. No runtime, account, graph, issuer or service action is available.
 """
 import base64
-from email.utils import formatdate
 import http.client
 import io
 import json
@@ -14,6 +13,7 @@ import zipfile
 
 from package_native_health import MANIFEST, MAX_TOTAL, checked_files, digest, require, verify
 from prepared_routing import unique
+from native_health_package_store import PackageReader,key
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/edge-staging.yml"
@@ -120,33 +120,8 @@ def verify_source_files(api,body,receipt):
     return receipt
 
 
-def key(source,package_digest):
-    sha(source)
-    require(isinstance(package_digest,str) and re.fullmatch(r"[a-f0-9]{64}",package_digest))
-    return "/routing-edge-handoffs/native-health-packages/"+source+"/"+package_digest+".tar.gz"
-
-
-class PackageStore:
+class PackageStore(PackageReader):
     """Existing TEST storage identity only, narrow immutable binary path."""
-    def __init__(self,token,connect=http.client.HTTPSConnection):
-        require(isinstance(token,str) and bool(token))
-        self.token=token;self.connect=connect
-
-    def headers(self):
-        return {"Authorization":"Bearer "+self.token,"x-ms-version":"2021-12-02","x-ms-date":formatdate(usegmt=True)}
-
-    def get(self,source,package_digest):
-        conn=self.connect("intellimanstdtest.blob.core.windows.net",timeout=25)
-        try:
-            conn.request("GET",key(source,package_digest),headers=self.headers())
-            with conn.getresponse() as response:
-                if response.status==404 and response.getheader("x-ms-error-code")=="BlobNotFound":return None
-                require(response.status==200)
-                body=response.read(MAX_TOTAL+1)
-                verify(body,source,package_digest)
-                return body
-        finally:conn.close()
-
     def put(self,source,package_digest,body):
         verify(body,source,package_digest)
         conn=self.connect("intellimanstdtest.blob.core.windows.net",timeout=25)

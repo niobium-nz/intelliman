@@ -21,6 +21,8 @@ sys.path.insert(0, str(CI))
 sys.path.insert(0, str(HERE))
 from native_edge_health import SYSTEM_PODMAN, inspect as inspect_native
 from edge_control import Mailbox, checked_health, read_request, read_receipt, stamp
+from native_health_package_store import PackageReader
+from native_health_stage_control import StageMailbox, tick as tick_stage
 from hosted_operator_policy import guid
 from prepared_routing import require, unique
 
@@ -93,8 +95,15 @@ def main():
     raw = sys.stdin.buffer.read(32769)
     require(0 < len(raw) <= 32768)
     stage = "TEST"
-    store = Mailbox(stage, exchange(stage, raw))
-    print("Native TEST health mailbox: " + tick(store, stage, lambda: datetime.now(timezone.utc), inspect))
+    # Same single storage assertion exchange. The extra path reads one fixed
+    # private package-stage pointer; it cannot run a package or switch current.
+    token=exchange(stage,raw)
+    now=lambda:datetime.now(timezone.utc)
+    print("Native TEST health mailbox: " + tick(Mailbox(stage,token),stage,now,inspect),flush=True)
+    home=Path.home()
+    require(home==Path("/home/intelliman-test"))
+    print("Native TEST inactive package mailbox: " + tick_stage(StageMailbox(token),PackageReader(token),
+          home/".local/share/intelliman-native-health",now,inspect),flush=True)
 
 
 if __name__ == "__main__":

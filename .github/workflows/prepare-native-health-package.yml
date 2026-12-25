@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Verify exact current-main checked artifact, or privately stage its immutable source package for the dedicated host
+        description: Verify exact current-main artifact, stage its private immutable package, or ask the enrolled host to stage an inactive version
         type: choice
-        options: [preview, stage]
+        options: [preview, stage, stage-host]
         default: preview
         required: true
 
@@ -45,12 +45,12 @@ jobs:
 
   stage:
     needs: prepare
-    if: inputs.operation == 'stage' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    if: (inputs.operation == 'stage' || inputs.operation == 'stage-host') && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
     environment:
       name: test
       deployment: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 22
     permissions:
       contents: read
       actions: read

@@ -133,7 +133,19 @@ one immutable gzip package under the owning TEST handoff container's dedicated
 native-health-packages prefix. An independent exact readback is mandatory;
 an existing exact package is a no-op, a lost reply is not re-sent, and unknown
 content is not replaced or deleted. No additional credential/role, private
-session material or arbitrary source input enters Actions. The native
-controller has no new command/activation capability from this workflow; the
-delivered package is inert until the separate host version-staging and stopped
-switch/rollback contract is explicitly implemented and verified.
+session material or arbitrary source input enters Actions.
+
+The checked controller candidate also supports the workflow's `stage-host`
+choice: after that identical private package is independently verified, a fixed
+15-minute source-stage request is written to its separate mailbox, and the
+enrolled TEST health controller reads the exact content-addressed bytes using
+the existing storage-only token. It admits only its own two verified stopped
+graphs and the disk reserve; it calls the bounded inactive version stager and
+returns a source/digest/file-count receipt which the workflow independently
+reopens. No caller-controlled command, path, current symlink, service unit,
+session, issuer or workload action is accepted. The low-priority local timer
+does one additional small Blob metadata read each five-minute tick; no paid
+provider call. An unavailable or older controller produces no verified stage
+receipt before expiry; never infer a stage succeeded. First enroll and verify
+the new controller on TEST before selecting `stage-host`; current service
+switch/rollback and actual upgrade acceptance remain separate.

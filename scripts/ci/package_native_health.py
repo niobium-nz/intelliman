@@ -27,6 +27,7 @@ FILES = (
     "scripts/ci/check_worker_parameters.py", "scripts/ci/hosted_operator_policy.py",
     "scripts/ci/direct-release.json", "scripts/ci/catalog-release.json",
     "scripts/ci/package_native_health.py",  # bounded verifier/stager; never executes a package
+    "scripts/ci/native_health_package_store.py", "scripts/ci/native_health_stage_control.py",
 )
 MANIFEST = "native-health-package.json"
 MAX_FILE = 128 * 1024
