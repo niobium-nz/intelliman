@@ -118,6 +118,46 @@
           </form>
         </section>
       </section>
+      <section class="panel" id="routing-panel" hidden aria-labelledby="routing-title">
+        <h2 id="routing-title">Routing drafts</h2>
+        <p>Choose saved source and destination aliases, then save a draft. Nothing is published or sent here.</p>
+        <button type="button" id="routing-open" class="quiet">Manage routing drafts</button>
+        <div id="routing-workspace" hidden>
+          <div class="actions">
+            <label for="routing-saved">Saved drafts</label>
+            <select id="routing-saved"><option value="">Choose a saved draft</option></select>
+            <button type="button" id="routing-load" class="quiet">Open draft</button>
+            <button type="button" id="routing-new" class="quiet">New draft</button>
+          </div>
+          <form id="routing-form" class="stack">
+            <label for="routing-sender">Sending WhatsApp account</label>
+            <select id="routing-sender" required></select>
+            <fieldset id="routing-pages" class="stack" hidden>
+              <legend>Facebook Page settings</legend>
+              <label for="routing-backend">Page provider</label>
+              <select id="routing-backend" required></select>
+              <label for="routing-period">Default polling interval (seconds)</label>
+              <input id="routing-period" type="number" min="1" max="86400" value="1800" required>
+              <p class="field-help">A source can override this interval. The provider's key stays in the service.</p>
+              <details>
+                <summary>Additional Page settings</summary>
+                <label for="routing-timeout">Timeout (seconds)</label>
+                <input id="routing-timeout" type="number" min="1" value="90" required>
+                <label for="routing-batch">Batch limit</label>
+                <input id="routing-batch" type="number" min="1" value="4" required>
+              </details>
+            </fieldset>
+            <div id="routing-rows" class="stack"></div>
+            <div class="actions">
+              <button type="button" id="routing-add" class="quiet">Add source and route</button>
+              <button type="button" id="routing-preview" class="quiet">Validate draft</button>
+              <button type="submit">Save draft</button>
+            </div>
+          </form>
+          <p id="routing-result" role="status" aria-live="polite"></p>
+          <ul id="routing-summary" class="groups"></ul>
+        </div>
+      </section>
       <footer><button type="button" id="lock" class="quiet">Lock console</button></footer>
     </div>
   </main>

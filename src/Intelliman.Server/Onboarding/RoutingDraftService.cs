@@ -28,7 +28,13 @@ internal static class RoutingDraftWire
     internal static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 16,
+        Converters =
+        {
+            new JsonStringEnumConverter<SourceKind>(allowIntegerValues: false),
+            new JsonStringEnumConverter<DeploymentEnvironment>(allowIntegerValues: false)
+        }
     };
 
     internal static string Json(RoutingDraftRequest draft)
@@ -80,9 +86,13 @@ internal static class RoutingDraftWire
             ? time : throw new OnboardingException(OnboardingProblem.Unavailable);
 }
 
+internal sealed record RoutingDraftChoices(IReadOnlyList<string> LinkedReaders, IReadOnlyList<string> PageBackends,
+    IReadOnlyList<RoutingDraftRewriteProfile> RewriteProfiles);
 internal interface IRoutingDraftCatalogReader
 {
     Task<RoutingDraftCatalog> ReadAsync(RoutingDraftRequest input, CancellationToken token);
+    Task<RoutingDraftChoices> ChoicesAsync(CancellationToken token);
+    Task<IReadOnlyList<string>> ReaderGroupsAsync(string alias, CancellationToken token);
 }
 
 // This reader is attached to existing role-specific catalogs by the owning
@@ -91,6 +101,31 @@ internal sealed class RoutingDraftCatalogReader(DeploymentEnvironment environmen
     IOnboardingStore? reader, bool preprocessingEnabled, IReadOnlyCollection<RoutingDraftRewriteProfile> rewriteProfiles)
     : IRoutingDraftCatalogReader
 {
+    public async Task<RoutingDraftChoices> ChoicesAsync(CancellationToken token)
+    {
+        IReadOnlyList<AccountBinding> accounts = reader is null ? [] : await reader.AccountsAsync(token);
+        var linked = accounts.Where(a => a is { State: LinkState.Linked, Identity.Length: > 0 })
+            .Select(a => a.Alias).OrderBy(a => a, StringComparer.Ordinal).ToArray();
+        return new RoutingDraftChoices(linked, ["ScrapeCreatorsPublic", "LurkApiPublic"],
+            preprocessingEnabled ? rewriteProfiles.OrderBy(p => p.ProfileId, StringComparer.Ordinal)
+                .ThenBy(p => p.Version, StringComparer.Ordinal).ToArray() : []);
+    }
+
+    public async Task<IReadOnlyList<string>> ReaderGroupsAsync(string alias, CancellationToken token)
+    {
+        string selected = WhatsAppOnboarding.RequireAlias(alias);
+        IOnboardingStore owner = reader ?? throw new OnboardingException(OnboardingProblem.Unavailable);
+        if (await owner.AccountAsync(selected, token) is not { State: LinkState.Linked, Identity.Length: > 0 } account
+            || account.Alias != selected)
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        return (await owner.GroupsAsync(selected, token)).Select(g =>
+        {
+            if (g.AccountAlias != selected || WhatsAppOnboarding.RequireAlias(g.Alias) != g.Alias)
+                throw new OnboardingException(OnboardingProblem.Unavailable);
+            return g.Alias;
+        }).OrderBy(a => a, StringComparer.Ordinal).ToArray();
+    }
+
     public async Task<RoutingDraftCatalog> ReadAsync(RoutingDraftRequest input, CancellationToken token)
     {
         if (input.Sources is not { Count: > 0 } || input.Sources.Any(x => x is null || x.Kind is not (SourceKind.FacebookPage or SourceKind.WhatsApp))
@@ -121,6 +156,9 @@ internal sealed class RoutingDraftCatalogReader(DeploymentEnvironment environmen
 internal sealed class RoutingDraftService(DeploymentEnvironment environment, IRoutingDraftCatalogReader catalog,
     IRoutingDraftStore store, TimeProvider clock)
 {
+    internal Task<RoutingDraftChoices> ChoicesAsync(CancellationToken token) => catalog.ChoicesAsync(token);
+    internal Task<IReadOnlyList<string>> ReaderGroupsAsync(string alias, CancellationToken token) => catalog.ReaderGroupsAsync(alias, token);
+
     internal async Task<RoutingDraftRequest> PreviewAsync(RoutingDraftRequest input, CancellationToken token)
     {
         _ = RoutingDraftWire.Json(input);

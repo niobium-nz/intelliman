@@ -23,7 +23,7 @@
     const headers = {Authorization: 'Bearer ' + key};
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
-      headers['X-Intelliman-Operation'] = 'onboarding';
+      headers['X-Intelliman-Operation'] = pathname.startsWith('/routing/') ? 'routing-draft' : 'onboarding';
     }
     const response = await fetch(api + pathname, {
       method: body === undefined ? 'GET' : 'POST',
@@ -43,7 +43,8 @@
         }
       }
       const errors = {
-        400: 'Check the alias and group selection, then try again.',
+        400: pathname.startsWith('/routing/') ? 'Check the source, next hop, and saved group choices or polling settings.'
+          : 'Check the alias and group selection, then try again.',
         401: 'That operator key was not accepted.',
         404: 'This account or group is not available. Refresh and try again.',
         409: 'The alias is already in use, or the account or group changed. Refresh to verify the current state.',
@@ -255,6 +256,8 @@
     by('scope').textContent = snapshot.environment + ' · ' + snapshot.role;
     senderScope = snapshot.role === 'Sender';
     scopeEnvironment = snapshot.environment;
+    by('routing-panel').hidden = !senderScope || snapshot.routingDrafts !== true;
+    if (by('routing-panel').hidden) clearRouting();
     const next = options.alias ?? selected;
     setSelected(accounts.some(account => account.alias === next) ? next : null);
     if (selectedAccount()?.status === 'Pending' && options.check !== false && await checkLink()) scheduleCheck();
@@ -512,12 +515,290 @@
       alert('Saved and verified ' + alias + ' / ' + saved.alias + '. No route was started.');
     });
   });
+  // Route drafts are logical, immutable saved input. No browser path here publishes a revision,
+  // starts a provider or exposes a raw deployment binding.
+  let routingChoices = null, routingCounter = 0, routingDestinations = [], routingEdit = 0;
+  const routingRows = () => Array.from(by('routing-rows').children);
+  const routingField = (row, name) => row.querySelector('[data-route-field="' + name + '"]');
+
+  function options(select, choices, placeholder, selectedValues = []) {
+    select.replaceChildren();
+    if (placeholder !== null) select.add(new Option(placeholder, ''));
+    for (const choice of choices) {
+      const option = new Option(choice.label, choice.value);
+      option.selected = selectedValues.includes(choice.value);
+      select.add(option);
+    }
+  }
+  function aliases(values) { return values.map(value => ({label: value, value})); }
+  function clearRouting() {
+    routingChoices = null;
+    routingDestinations = [];
+    by('routing-workspace').hidden = true;
+    by('routing-rows').replaceChildren();
+    by('routing-summary').replaceChildren();
+    by('routing-result').textContent = '';
+    by('routing-sender').replaceChildren();
+    by('routing-backend').replaceChildren();
+    by('routing-saved').replaceChildren(new Option('Choose a saved draft', ''));
+    by('routing-period').value = '1800';
+    by('routing-timeout').value = '90';
+    by('routing-batch').value = '4';
+  }
+  function updatePageSettings() {
+    const hasPage = routingRows().some(row => routingField(row, 'kind').value === 'FacebookPage');
+    by('routing-pages').hidden = !hasPage;
+    by('routing-pages').disabled = !hasPage;
+  }
+  function markRoutingEdited() {
+    routingEdit++;
+    by('routing-result').textContent = '';
+    by('routing-summary').replaceChildren();
+  }
+  async function readDestinations() {
+    const sender = by('routing-sender').value;
+    routingDestinations = [];
+    for (const row of routingRows()) options(routingField(row, 'destinations'), [], null);
+    const groups = sender ? (await request(path(sender, '/groups'))).map(item => item.alias) : [];
+    if (by('routing-sender').value !== sender) throw new Error('Sending account changed. Select it again to load its own destination aliases.');
+    routingDestinations = groups;
+    for (const row of routingRows()) options(routingField(row, 'destinations'), aliases(routingDestinations), null);
+  }
+  async function readReaderGroups(row, selectedGroup = '') {
+    const reader = routingField(row, 'reader').value;
+    options(routingField(row, 'group'), [], 'Choose saved source alias');
+    const groups = reader ? await request('/routing/readers/' + encodeURIComponent(reader) + '/groups') : [];
+    if (routingField(row, 'reader').value !== reader) throw new Error('Reading account changed. Select it again to load its own source aliases.');
+    options(routingField(row, 'group'), aliases(groups), 'Choose saved source alias', [selectedGroup]);
+  }
+  async function listRoutingDrafts(selectedId = '') {
+    const list = await request('/routing/drafts');
+    options(by('routing-saved'), list.map(item => ({value: item.draftId,
+      label: item.senderAccountAlias + ' · ' + item.sourceCount + ' sources · ' + new Date(item.createdUtc).toLocaleString()})),
+      'Choose a saved draft', [selectedId]);
+  }
+  async function openRouting() {
+    routingChoices = await request('/routing/choices');
+    options(by('routing-sender'), aliases(accounts.filter(account => account.status === 'Linked').map(account => account.alias)),
+      'Choose linked sender', selectedAccount()?.status === 'Linked' ? [selected] : []);
+    options(by('routing-backend'), routingChoices.pageBackends.map(value => ({
+      value, label: value === 'LurkApiPublic' ? 'LurkAPI' : 'ScrapeCreators'
+    })), 'Choose Page provider');
+    await readDestinations();
+    await listRoutingDrafts();
+    by('routing-workspace').hidden = false;
+    if (routingRows().length === 0) await addRouteRow();
+  }
+
+  function routeControl(row, parent, name, title, type = 'text', required = true) {
+    const id = 'routing-row-' + routingCounter + '-' + name;
+    const label = document.createElement('label');
+    label.htmlFor = id;
+    label.textContent = title;
+    const input = document.createElement(type === 'select' || type === 'multi' ? 'select' : 'input');
+    input.id = id;
+    input.dataset.routeField = name;
+    input.required = required;
+    if (type === 'multi') { input.multiple = true; input.size = 4; }
+    else if (type !== 'select') input.type = type;
+    if (type === 'text') { input.maxLength = 64; input.autocomplete = 'off'; input.spellcheck = false; }
+    parent.append(label, input);
+    return input;
+  }
+  async function addRouteRow(source = null, route = null) {
+    if (routingRows().length >= 20) throw new Error('Save a smaller draft first. This form supports up to 20 sources.');
+    routingCounter++;
+    const row = document.createElement('fieldset');
+    row.className = 'stack';
+    const legend = document.createElement('legend');
+    legend.textContent = 'Source and route';
+    row.append(legend);
+    const kind = routeControl(row, row, 'kind', 'Source kind', 'select');
+    options(kind, [{label: 'Facebook Page', value: 'FacebookPage'}, {label: 'WhatsApp group', value: 'WhatsApp'}], null,
+      [source?.kind || 'FacebookPage']);
+    const sourceAlias = routeControl(row, row, 'source', 'Source alias');
+    sourceAlias.value = source?.alias || '';
+    const page = document.createElement('fieldset');
+    page.className = 'stack';
+    const pageId = routeControl(row, page, 'pageId', 'Numeric Facebook Page ID');
+    pageId.inputMode = 'numeric'; pageId.pattern = '[0-9]+';
+    pageId.value = source?.pageId || '';
+    const url = routeControl(row, page, 'pageUrl', 'Facebook Page URL (optional)', 'url', false);
+    url.value = source?.pageUrl || '';
+    const watch = routeControl(row, page, 'watch', 'Watch starting at (UTC)', 'datetime-local');
+    watch.step = '1';
+    watch.value = source?.watchStartUtc ? new Date(source.watchStartUtc).toISOString().slice(0, 19) : new Date().toISOString().slice(0, 19);
+    const interval = routeControl(row, page, 'interval', 'Override polling interval (seconds, optional)', 'number', false);
+    interval.min = '1'; interval.max = '86400'; interval.value = source?.intervalSeconds ?? '';
+    const whatsapp = document.createElement('fieldset');
+    whatsapp.className = 'stack';
+    const reader = routeControl(row, whatsapp, 'reader', 'Reading WhatsApp account', 'select');
+    options(reader, aliases(routingChoices.linkedReaders), 'Choose linked reader', [source?.accountAlias]);
+    const sourceGroup = routeControl(row, whatsapp, 'group', 'Source group alias', 'select');
+    options(sourceGroup, [], 'Choose saved source alias');
+    row.append(page, whatsapp);
+    const routeAlias = routeControl(row, row, 'route', 'Route alias');
+    routeAlias.value = route?.alias || '';
+    const hop = routeControl(row, row, 'hop', 'Next hop', 'select');
+    const hops = [{label: 'Destination (direct)', value: 'Destination'}];
+    if (routingChoices.rewriteProfiles.length) hops.push({label: 'Queue (AI preprocessing)', value: 'Queue'});
+    options(hop, hops, 'Choose next hop', [route?.nextHop || 'Destination']);
+    const rewrite = document.createElement('fieldset');
+    rewrite.className = 'stack';
+    const profile = routeControl(row, rewrite, 'profile', 'Rewrite profile revision', 'select');
+    const profileIndex = routingChoices.rewriteProfiles.findIndex(item => item.profileId === route?.rewriteProfileId &&
+      item.version === route?.rewriteProfileVersion);
+    options(profile, routingChoices.rewriteProfiles.map((item, index) => ({
+      label: item.profileId + ' / ' + item.version, value: String(index)
+    })), 'Choose an available profile', [String(profileIndex)]);
+    row.append(rewrite);
+    const destinations = routeControl(row, row, 'destinations', 'Destination group aliases (select one or more)', 'multi');
+    options(destinations, aliases(routingDestinations), null, route?.destinations.map(item => item.groupAlias) || []);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'quiet';
+    remove.textContent = 'Remove this source and route';
+    row.append(remove);
+    function visibility() {
+      const isPage = kind.value === 'FacebookPage', isQueue = hop.value === 'Queue';
+      page.hidden = !isPage; page.disabled = !isPage;
+      whatsapp.hidden = isPage; whatsapp.disabled = isPage;
+      rewrite.hidden = !isQueue; rewrite.disabled = !isQueue;
+      updatePageSettings();
+    }
+    kind.addEventListener('change', () => { visibility(); markRoutingEdited(); });
+    hop.addEventListener('change', () => { visibility(); markRoutingEdited(); });
+    reader.addEventListener('change', () => {
+      options(routingField(row, 'group'), [], 'Choose saved source alias');
+      markRoutingEdited();
+      void run(async () => { await readReaderGroups(row); });
+    });
+    remove.addEventListener('click', () => { row.remove(); updatePageSettings(); markRoutingEdited(); });
+    by('routing-rows').append(row);
+    visibility();
+    if (reader.value) await readReaderGroups(row, source?.groupAlias);
+  }
+
+  function draftInput() {
+    if (!by('routing-form').reportValidity() || routingRows().length === 0)
+      throw new Error('Choose a linked sender, then complete at least one source and route.');
+    const sender = by('routing-sender').value;
+    const sources = [], routes = [];
+    for (const row of routingRows()) {
+      const field = name => routingField(row, name).value;
+      const source = {kind: field('kind'), alias: field('source')};
+      if (source.kind === 'FacebookPage') {
+        source.pageId = field('pageId');
+        if (field('pageUrl')) source.pageUrl = field('pageUrl');
+        const watch = field('watch');
+        source.watchStartUtc = watch + (watch.length === 16 ? ':00Z' : 'Z');
+        if (field('interval')) source.intervalSeconds = Number(field('interval'));
+      } else {
+        source.accountAlias = field('reader');
+        source.groupAlias = field('group');
+      }
+      const route = {alias: field('route'), sourceKind: source.kind, sourceAlias: source.alias,
+        nextHop: field('hop'), destinations: Array.from(routingField(row, 'destinations').selectedOptions,
+          option => ({accountAlias: sender, groupAlias: option.value}))};
+      if (route.nextHop === 'Queue') {
+        const profile = routingChoices.rewriteProfiles[Number(field('profile'))];
+        if (!profile) throw new Error('Choose an available rewrite profile.');
+        route.rewriteProfileId = profile.profileId;
+        route.rewriteProfileVersion = profile.version;
+      }
+      sources.push(source); routes.push(route);
+    }
+    const pageSettings = sources.some(source => source.kind === 'FacebookPage') ? {
+      backend: by('routing-backend').value, intervalSeconds: Number(by('routing-period').value),
+      timeoutSeconds: Number(by('routing-timeout').value), batchLimit: Number(by('routing-batch').value)
+    } : null;
+    return {senderAccountAlias: sender, pageSettings, sources, routes};
+  }
+
+  function showDraft(draft, message) {
+    by('routing-result').textContent = message;
+    const list = by('routing-summary');
+    list.replaceChildren();
+    for (const route of draft.routes) {
+      const item = document.createElement('li');
+      item.textContent = route.sourceKind + ' / ' + route.sourceAlias + ' → ' +
+        (route.nextHop === 'Queue' ? 'Queue (' + route.rewriteProfileId + ' / ' + route.rewriteProfileVersion + ') → ' : '') +
+        route.destinations.map(destination => destination.accountAlias + ' / ' + destination.groupAlias).join(', ');
+      list.append(item);
+    }
+  }
+  async function reopenRouting() {
+    const id = by('routing-saved').value;
+    if (!id) throw new Error('Choose a saved draft.');
+    const record = await request('/routing/drafts/' + encodeURIComponent(id));
+    if (record.draftId !== id || record.environment?.toUpperCase() !== scopeEnvironment)
+      throw new Error('That draft belongs to a different environment.');
+    const draft = record.draft;
+    if (!accounts.some(account => account.alias === draft.senderAccountAlias && account.status === 'Linked'))
+      throw new Error('The saved draft is retained but its sender is not currently linked.');
+    by('routing-sender').value = draft.senderAccountAlias;
+    by('routing-rows').replaceChildren();
+    await readDestinations();
+    if (draft.pageSettings) {
+      by('routing-backend').value = draft.pageSettings.backend;
+      by('routing-period').value = String(draft.pageSettings.intervalSeconds);
+      by('routing-timeout').value = String(draft.pageSettings.timeoutSeconds);
+      by('routing-batch').value = String(draft.pageSettings.batchLimit);
+    }
+    for (const source of draft.sources) {
+      const route = draft.routes.find(item => item.sourceKind === source.kind && item.sourceAlias === source.alias);
+      await addRouteRow(source, route);
+    }
+    showDraft(draft, 'Opened saved draft. Editing and saving creates a new draft, not a live revision.');
+  }
+  by('routing-open').addEventListener('click', () => void run(async () => {
+    if (by('routing-workspace').hidden) await openRouting();
+    else by('routing-sender').focus();
+  }));
+  by('routing-sender').addEventListener('change', () => {
+    routingDestinations = [];
+    for (const row of routingRows()) options(routingField(row, 'destinations'), [], null);
+    markRoutingEdited();
+    void run(readDestinations);
+  });
+  by('routing-add').addEventListener('click', () => void run(async () => { await addRouteRow(); markRoutingEdited(); }));
+  by('routing-load').addEventListener('click', () => void run(reopenRouting));
+  by('routing-new').addEventListener('click', () => void run(async () => {
+    by('routing-rows').replaceChildren();
+    by('routing-backend').value = '';
+    by('routing-period').value = '1800';
+    by('routing-timeout').value = '90';
+    by('routing-batch').value = '4';
+    by('routing-saved').value = '';
+    markRoutingEdited();
+    await addRouteRow();
+  }));
+  by('routing-form').addEventListener('input', markRoutingEdited);
+  by('routing-preview').addEventListener('click', () => void run(async () => {
+    const edit = routingEdit;
+    const draft = await request('/routing/preview', {body: draftInput()});
+    if (edit === routingEdit) showDraft(draft, 'Draft is valid against saved aliases. No route is active.');
+    else by('routing-result').textContent = 'The earlier draft was valid. Your current edits have not been validated.';
+  }));
+  by('routing-form').addEventListener('submit', event => {
+    event.preventDefault();
+    void run(async () => {
+      const edit = routingEdit;
+      const record = await request('/routing/drafts', {body: draftInput()});
+      if (edit === routingEdit) showDraft(record.draft, 'Draft saved. No route is active.');
+      else by('routing-result').textContent = 'The earlier draft was saved. Your current edits have not been saved.';
+      await listRoutingDrafts(record.draftId);
+    });
+  });
+
   by('lock').addEventListener('click', () => {
     if (busy) return;
     key = '';
     accounts = [];
     senderScope = false;
     scopeEnvironment = null;
+    clearRouting();
+    by('routing-panel').hidden = true;
     legacyView([]);
     setSelected(null);
     panel().hidden = true;
@@ -533,6 +814,7 @@
     accounts = [];
     senderScope = false;
     scopeEnvironment = null;
+    clearRouting();
     selected = null;
     legacySelected = null;
   });

@@ -50,6 +50,22 @@ test('private onboarding UI links a second account, keeps the first, saves an al
   const calls = [];
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
+  let routingSaved = null;
+  const draftId = 'draft-' + 'b'.repeat(64);
+  const expectedDraft = {
+    senderAccountAlias: 'second',
+    pageSettings: {backend: 'LurkApiPublic', intervalSeconds: 1800, timeoutSeconds: 90, batchLimit: 4},
+    sources: [
+      {kind: 'FacebookPage', alias: 'page', pageId: '123', watchStartUtc: '2026-12-25T00:00:00Z', intervalSeconds: 1200},
+      {kind: 'WhatsApp', alias: 'inbox', accountAlias: 'reader-a', groupAlias: 'source-news'}
+    ],
+    routes: [
+      {alias: 'page-route', sourceKind: 'FacebookPage', sourceAlias: 'page', nextHop: 'Destination',
+        destinations: [{accountAlias: 'second', groupAlias: 'news'}]},
+      {alias: 'reader-route', sourceKind: 'WhatsApp', sourceAlias: 'inbox', nextHop: 'Queue',
+        destinations: [{accountAlias: 'second', groupAlias: 'news'}], rewriteProfileId: 'brief', rewriteProfileVersion: 'v1'}
+    ]
+  };
   const fixture = createServer(async (req, res) => {
     try {
       const file = files.get(req.url);
@@ -60,13 +76,38 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       calls.push(req.method + ' ' + req.url.slice(boundary.length));
       let body = {};
       if (req.method === 'POST') {
-        assert.equal(req.headers['x-intelliman-operation'], 'onboarding');
+        assert.equal(req.headers['x-intelliman-operation'], req.url.startsWith(boundary + '/routing/') ? 'routing-draft' : 'onboarding');
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       }
       const segments = req.url.slice(boundary.length + 1).split('/');
       const [resource, name, action, subaction] = segments;
+      if (resource === 'routing') {
+        if (name === 'choices' && req.method === 'GET') return reply(res, 200, {
+          linkedReaders: ['reader-a'], pageBackends: ['ScrapeCreatorsPublic', 'LurkApiPublic'],
+          rewriteProfiles: [{profileId: 'brief', version: 'v1'}]
+        });
+        if (name === 'readers' && action === 'reader-a' && subaction === 'groups' && req.method === 'GET')
+          return reply(res, 200, ['source-news']);
+        if (name === 'preview' && req.method === 'POST') {
+          assert.deepEqual(body, expectedDraft);
+          return reply(res, 200, body);
+        }
+        if (name === 'drafts') {
+          if (req.method === 'POST') {
+            assert.deepEqual(body, expectedDraft);
+            assert.equal(routingSaved, null);
+            routingSaved = {draftId, environment: 'Test', createdUtc: '2026-12-25T00:00:00Z', draft: body};
+            return reply(res, 200, routingSaved);
+          }
+          if (action === draftId && routingSaved) return reply(res, 200, routingSaved);
+          if (!action) return reply(res, 200, routingSaved ? [{
+            draftId, senderAccountAlias: 'second', sourceCount: 2, routeCount: 2, createdUtc: routingSaved.createdUtc
+          }] : []);
+        }
+        return reply(res, 404, {});
+      }
       if (resource === 'legacy') {
         assert.equal(name, 'historical');
         assert.equal(action, 'groups');
@@ -87,7 +128,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       const saved = aliases.get(name);
       if (!name) {
         if (req.method === 'GET') return reply(res, 200, {
-          environment: 'TEST', role: 'Sender', accounts: [...linked.values()],
+          environment: 'TEST', role: 'Sender', accounts: [...linked.values()], routingDrafts: true,
           legacyAccounts: [{alias: 'historical', lastVerifiedAtUtc: '2026-12-22T00:00:00Z',
             drafts: [{accountAlias: 'historical', groupAlias: 'Original-News'}]}]
         });
@@ -255,10 +296,39 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await until(() => run("return document.querySelector('#notice').textContent.includes('Account paused.')"), 'paused account after readback');
     assert.equal(calls.filter(c => c === 'POST /accounts/second/pause').length, 1);
     assert.equal(pauseChecks, 2);
+    // Both source kinds, per-Page polling, separate reader aliases, direct and Queue next hops.
+    await run("document.querySelector('#routing-open').click()");
+    await until(() => run("return !document.querySelector('#routing-workspace').hidden && document.querySelector('#routing-sender').value === 'second' && document.querySelector('#routing-rows').children.length === 1"), 'routing editor');
+    await run(`const row = document.querySelector('#routing-rows').firstElementChild;
+      const f = n => row.querySelector('[data-route-field="' + n + '"]');
+      f('source').value='page'; f('pageId').value='123'; f('watch').value='2026-12-25T00:00:00'; f('interval').value='1200';
+      f('route').value='page-route'; f('destinations').value='news';
+      document.querySelector('#routing-backend').value='LurkApiPublic';
+      document.querySelector('#routing-add').click();`);
+    await until(() => run("return document.querySelector('#routing-rows').children.length === 2"), 'second source row');
+    await run(`const row = document.querySelector('#routing-rows').lastElementChild;
+      const f = n => row.querySelector('[data-route-field="' + n + '"]');
+      f('kind').value='WhatsApp'; f('kind').dispatchEvent(new Event('change'));
+      f('source').value='inbox'; f('reader').value='reader-a'; f('reader').dispatchEvent(new Event('change'));
+      f('route').value='reader-route'; f('hop').value='Queue'; f('hop').dispatchEvent(new Event('change'));
+      f('profile').value='0'; f('destinations').value='news';`);
+    await until(() => run("return !!document.querySelector('#routing-rows fieldset:last-child select[data-route-field=group] option[value=source-news]') || !!document.querySelector('select[data-route-field=group] option[value=source-news]')"), 'reader scoped group alias');
+    await run(`const row=document.querySelector('#routing-rows').lastElementChild;
+      row.querySelector('[data-route-field=group]').value='source-news'; document.querySelector('#routing-preview').click();`);
+    await until(() => run("return document.querySelector('#routing-result').textContent.includes('Draft is valid') && document.querySelector('#routing-summary').textContent.includes('Queue (brief / v1)')"), 'validated logical draft');
+    assert.equal(routingSaved, null);
+    await run("document.querySelector('#routing-form').requestSubmit()");
+    await until(() => run("return document.querySelector('#routing-result').textContent.includes('Draft saved.') && document.querySelector('#routing-saved').value.startsWith('draft-')"), 'saved draft receipt');
+    assert.deepEqual(routingSaved.draft, expectedDraft);
+    await run("document.querySelector('#routing-load').click()");
+    await until(() => run("return document.querySelector('#routing-result').textContent.includes('Opened saved draft.') && document.querySelector('#routing-rows').children.length === 2"), 'reopened immutable logical draft');
+    assert.equal(await run("return document.querySelector('#routing-rows').lastElementChild.querySelector('[data-route-field=group]').value"), 'source-news');
+    assert.equal(calls.filter(c => c === 'POST /routing/preview').length, 1);
+    assert.equal(calls.filter(c => c === 'POST /routing/drafts').length, 1);
     assert.equal(await run("return document.documentElement.scrollWidth <= innerWidth"), true);
     await run("document.querySelector('#lock').click()");
     await until(() => run("return document.querySelector('#workspace').hidden && !document.querySelector('#access').hidden"), 'locked console');
-    assert.equal(await run("return document.querySelector('#operator-key').value === '' && localStorage.length === 0 && sessionStorage.length === 0"), true);
+    assert.equal(await run("return document.querySelector('#operator-key').value === '' && localStorage.length === 0 && sessionStorage.length === 0 && document.querySelector('#routing-rows').children.length === 0 && document.querySelector('#routing-summary').children.length === 0"), true);
     assert.equal(calls.filter(c => c === 'POST /accounts/second/groups').length, 1);
     assert.ok(calls.every(c => !/send|messages|history/.test(c)));
     await rpc('DELETE', prefix);

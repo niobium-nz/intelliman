@@ -12,7 +12,8 @@ using Intelliman.Server.Direct;
 
 namespace Intelliman.Server.Onboarding;
 
-internal sealed partial class OnboardingEndpoint(string key, string environment, string role, IReadOnlyList<LegacyLinkView> legacy)
+internal sealed partial class OnboardingEndpoint(string key, string environment, string role, IReadOnlyList<LegacyLinkView> legacy,
+    bool routingDrafts = false)
 {
     internal const string Page = "/operator/whatsapp/onboarding";
     private const string Api = Page + "/api";
@@ -64,8 +65,19 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
 
         IReadOnlyList<LegacyLinkView> snapshots = LegacyOnboardingSettings.Read(target, profile.Environment,
             profile.Role, DateTimeOffset.UtcNow);
-        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots));
-        builder.Services.AddSingleton<IOnboardingStore>(_ =>
+        IConfigurationSection drafts = target.GetSection("RoutingDrafts");
+        bool routingEnabled = drafts.GetValue<bool>("Enabled");
+        bool readerCatalog = drafts.GetValue<bool>("ReaderCatalogEnabled");
+        bool preprocessingEnabled = drafts.GetValue<bool>("PreprocessingEnabled");
+        RoutingDraftRewriteProfile[] profiles = drafts.GetSection("RewriteProfiles").GetChildren().Select(item =>
+            new RoutingDraftRewriteProfile(Intelliman.Contracts.Direct.SourceIdentity.RequireAlias(item["ProfileId"] ?? ""),
+                Intelliman.Contracts.Direct.SourceIdentity.RequireAlias(item["Version"] ?? ""))).ToArray();
+        if (routingEnabled && reader || !routingEnabled && (readerCatalog || preprocessingEnabled || profiles.Length > 0)
+            || preprocessingEnabled != (profiles.Length > 0) || profiles.Distinct().Count() != profiles.Length)
+            throw new InvalidOperationException("Configure routing drafts only on the stopped sender operator with explicit catalog and rewrite capability.");
+
+        builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots, routingEnabled));
+        builder.Services.AddSingleton<AzureOnboardingStore>(_ =>
         {
             TokenCredential credential = reader
                 ? new WorkloadIdentityCredential(new WorkloadIdentityCredentialOptions
@@ -78,6 +90,26 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             return new AzureOnboardingStore(new TableClient(new Uri(storage), CatalogTable(reader), credential, client),
                 stage + "-" + role);
         });
+        builder.Services.AddSingleton<IOnboardingStore>(services => services.GetRequiredService<AzureOnboardingStore>());
+        if (routingEnabled)
+        {
+            builder.Services.AddSingleton<IRoutingDraftStore>(services => services.GetRequiredService<AzureOnboardingStore>());
+            builder.Services.AddSingleton<IRoutingDraftCatalogReader>(services =>
+            {
+                // Optional reader-table access is explicitly installed as a separate, read-only
+                // role in this same environment. This app never owns a reader runtime.
+                IOnboardingStore? readCatalog = readerCatalog
+                    ? new AzureOnboardingStore(new TableClient(new Uri(storage), CatalogTable(true),
+                        new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId)),
+                        new TableClientOptions { Diagnostics = { IsLoggingContentEnabled = false } }), stage + "-Reader")
+                    : null;
+                return new RoutingDraftCatalogReader(profile.Environment,
+                    services.GetRequiredService<IOnboardingStore>(), readCatalog, preprocessingEnabled, profiles);
+            });
+            builder.Services.AddSingleton(services => new RoutingDraftService(profile.Environment,
+                services.GetRequiredService<IRoutingDraftCatalogReader>(), services.GetRequiredService<IRoutingDraftStore>(),
+                TimeProvider.System));
+        }
         builder.Services.AddSingleton<IOnboardingRuntime>(_ => new WahaOnboardingRuntime(wahaKey, 3108));
         builder.Services.AddSingleton<WhatsAppOnboarding>();
         return true;
@@ -94,7 +126,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         app.MapGet(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () => Results.Json(new
             {
-                environment, role, Accounts = await Ui(http).ListAsync(token), LegacyAccounts = legacy
+                environment, role, Accounts = await Ui(http).ListAsync(token), LegacyAccounts = legacy, RoutingDrafts = routingDrafts
             }), token));
         app.MapPost(Api + "/accounts", (HttpContext http, CancellationToken token) =>
             InvokeAsync(http, async () =>
@@ -165,12 +197,57 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
                         binding.AccountFingerprint, binding.DestinationGroups });
                 }, token));
         }
+        if (routingDrafts)
+        {
+            app.MapGet(Api + "/routing/choices", (HttpContext http, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).ChoicesAsync(token), RoutingDraftWire.Options), token));
+            app.MapGet(Api + "/routing/readers/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).ReaderGroupsAsync(alias, token), RoutingDraftWire.Options), token));
+            app.MapGet(Api + "/routing/drafts", (HttpContext http, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).ListAsync(token), RoutingDraftWire.Options), token));
+            app.MapGet(Api + "/routing/drafts/{id}", (HttpContext http, string id, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).GetAsync(id, token), RoutingDraftWire.Options), token));
+            app.MapPost(Api + "/routing/preview", (HttpContext http, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).PreviewAsync(await DraftBodyAsync(http.Request, token), token),
+                    RoutingDraftWire.Options), token));
+            app.MapPost(Api + "/routing/drafts", (HttpContext http, CancellationToken token) =>
+                InvokeAsync(http, async () => Results.Json(await Routing(http).SaveAsync(await DraftBodyAsync(http.Request, token), token),
+                    RoutingDraftWire.Options), token));
+        }
         app.MapPost(Api + "/accounts/{alias}/groups", (HttpContext http, string alias, CancellationToken token) =>
             InvokeAsync(http, async () =>
             {
                 Dictionary<string, string> body = await BodyAsync(http.Request, ["alias", "choice"], token);
                 return Results.Json(await Ui(http).AddGroupAsync(alias, body["alias"], body["choice"], token));
             }, token));
+    }
+
+    private static RoutingDraftService Routing(HttpContext context)
+        => context.RequestServices.GetRequiredService<RoutingDraftService>();
+
+    internal static async Task<RoutingDraftRequest> DraftBodyAsync(HttpRequest request, CancellationToken token)
+    {
+        if (!request.HasJsonContentType() || request.ContentLength is not (>= 2 and <= RoutingDraftWire.MaximumJsonLength)
+            || request.Headers["X-Intelliman-Operation"].ToString() != "routing-draft")
+            throw new OnboardingException(OnboardingProblem.Invalid);
+        try
+        {
+            using JsonDocument json = await JsonDocument.ParseAsync(request.Body,
+                new JsonDocumentOptions { MaxDepth = 16 }, token);
+            if (json.RootElement.ValueKind != JsonValueKind.Object || !UniqueProperties(json.RootElement))
+                throw new OnboardingException(OnboardingProblem.Invalid);
+            return json.RootElement.Deserialize<RoutingDraftRequest>(RoutingDraftWire.Options)
+                ?? throw new OnboardingException(OnboardingProblem.Invalid);
+        }
+        catch (JsonException) { throw new OnboardingException(OnboardingProblem.Invalid); }
+    }
+
+    private static bool UniqueProperties(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Array) return value.EnumerateArray().All(UniqueProperties);
+        if (value.ValueKind != JsonValueKind.Object) return true;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        return value.EnumerateObject().All(item => seen.Add(item.Name) && UniqueProperties(item.Value));
     }
 
     private static WhatsAppOnboarding Ui(HttpContext context)

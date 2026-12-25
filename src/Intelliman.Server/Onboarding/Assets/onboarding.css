@@ -48,6 +48,11 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; margin-bottom
 .notice[data-error="true"] { border-color: #d69086; background: #fff2f0; }
 .qr-box { max-width: 100%; width: fit-content; padding: .55rem; background: #fff; border: 1px solid var(--line); border-radius: .6rem; }
 .qr-box img { display: block; max-width: 100%; height: auto; }
-footer { grid-column: 1 / -1; }
+#routing-panel, footer { grid-column: 1 / -1; min-width: 0; }
+#routing-panel fieldset { min-width: 0; border: 1px solid var(--line); border-radius: .65rem; padding: .85rem; }
+#routing-panel legend { padding: 0 .35rem; font-weight: 650; }
+#routing-panel select[multiple] { min-height: 6rem; }
+#routing-summary li { display: block; }
+
 [hidden] { display: none !important; }
 @media (max-width: 48rem) { .grid { grid-template-columns: minmax(0, 1fr); } }

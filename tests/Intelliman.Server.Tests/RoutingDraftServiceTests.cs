@@ -142,6 +142,26 @@ public sealed class RoutingDraftServiceTests
         await Problem(OnboardingProblem.Conflict, () => adapter.ReadAsync(WhatsAppRequest(), Token));
     }
 
+    [TestMethod]
+    public async Task ChoicesAndGroupListsExposeOnlyLinkedLogicalReaderAliases()
+    {
+        CatalogStore sender = new("north", "100@c.us", "sales");
+        CatalogStore reader = new("reader", "200@c.us", "same");
+        var adapter = new RoutingDraftCatalogReader(Env, sender, reader, true, [new("brief", "v1")]);
+        var choices = await adapter.ChoicesAsync(Token);
+        CollectionAssert.AreEqual(new[] { "reader" }, choices.LinkedReaders.ToArray());
+        Assert.HasCount(2, choices.PageBackends);
+        Assert.AreEqual("brief", choices.RewriteProfiles.Single().ProfileId);
+        CollectionAssert.AreEqual(new[] { "same" }, (await adapter.ReaderGroupsAsync("Reader", Token)).ToArray());
+        CollectionAssert.AreEqual(new[] { "accounts", "account:reader", "groups:reader" }, reader.Calls.ToArray());
+        Assert.HasCount(0, sender.Calls);
+        reader.Linked = false;
+        Assert.HasCount(0, (await adapter.ChoicesAsync(Token)).LinkedReaders);
+        await Problem(OnboardingProblem.Conflict, () => adapter.ReaderGroupsAsync("reader", Token));
+        Assert.HasCount(0, (await new RoutingDraftCatalogReader(Env, sender, null, false, [])
+            .ChoicesAsync(Token)).LinkedReaders);
+    }
+
     private static async Task Problem(OnboardingProblem expected, Func<Task> action)
     {
         var error = await Assert.ThrowsAsync<OnboardingException>(action);
@@ -156,6 +176,10 @@ public sealed class RoutingDraftServiceTests
     private sealed class CatalogReader : IRoutingDraftCatalogReader
     {
         public Task<RoutingDraftCatalog> ReadAsync(RoutingDraftRequest input, CancellationToken token) => Task.FromResult(Catalog);
+        public Task<RoutingDraftChoices> ChoicesAsync(CancellationToken token)
+            => Task.FromResult(new RoutingDraftChoices(["reader"], ["LurkApiPublic"], []));
+        public Task<IReadOnlyList<string>> ReaderGroupsAsync(string alias, CancellationToken token)
+            => Task.FromResult<IReadOnlyList<string>>(["same"]);
     }
 
     private sealed class Store : IRoutingDraftStore
@@ -190,7 +214,12 @@ public sealed class RoutingDraftServiceTests
         internal List<string> Calls { get; } = [];
         internal bool Linked { get; set; } = true;
 
-        public Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token) => throw new InvalidOperationException("Not a selected account read.");
+        public Task<IReadOnlyList<AccountBinding>> AccountsAsync(CancellationToken token)
+        {
+            Calls.Add("accounts");
+            return Task.FromResult<IReadOnlyList<AccountBinding>>([new(alias, "fictional-slot", Linked ? LinkState.Linked : LinkState.Pending,
+                Linked ? identity : null)]);
+        }
         public Task InsertAccountAsync(AccountBinding account, CancellationToken token) => throw new InvalidOperationException("Unexpected write.");
         public Task UpdateAccountAsync(AccountBinding current, AccountBinding next, CancellationToken token) => throw new InvalidOperationException("Unexpected write.");
         public Task InsertGroupAsync(GroupBinding binding, CancellationToken token) => throw new InvalidOperationException("Unexpected write.");
