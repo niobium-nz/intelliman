@@ -42,7 +42,8 @@ def main():
         if result is not None:
             reply = read_receipt(result, request)
             report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"verified",
-                    "host":reply["health"], "observedUtc":reply["observedUtc"], "activation":False})
+                    "host":reply["health"], "observedUtc":reply["observedUtc"],
+                    "controller":reply.get("controller"), "activation":False})
             return
         time.sleep(30)
     report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"not-reported-before-expiry",

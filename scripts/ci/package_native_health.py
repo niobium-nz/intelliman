@@ -203,6 +203,36 @@ def _active(root,uid):
     return target.name
 
 
+def current_controller(root,running_version):
+    """Verify the exact executing source and all owner-only installed files.
+
+    The request's workflow SHA identifies the requester, not the installed
+    controller. This readback never trusts that remote SHA as local custody.
+    """
+    root,running_version=Path(root),Path(running_version)
+    uid=os.getuid();require(uid>0);private_dir(root,uid)
+    source=_active(root,uid)
+    target=root/source
+    require(running_version==target)
+    raw=_owner_bytes(target/MANIFEST,uid,MAX_FILE);manifest=json.loads(raw)
+    require(isinstance(manifest,dict) and set(manifest)=={"schema","source","files"}
+            and type(manifest["schema"]) is int and manifest["schema"]==1 and manifest["source"]==source
+            and isinstance(manifest["files"],dict) and set(manifest["files"])==set(FILES)
+            and canonical(manifest)==raw)
+    files={MANIFEST:raw}
+    for name,check in manifest["files"].items():
+        require(isinstance(check,dict) and set(check)=={"length","sha256"} and type(check["length"]) is int
+                and 0<check["length"]<=MAX_FILE and isinstance(check["sha256"],str)
+                and re.fullmatch(r"[a-f0-9]{64}",check["sha256"]))
+        data=_owner_bytes(target/name,uid,MAX_FILE)
+        require(len(data)==check["length"] and digest(data)==check["sha256"])
+        files[name]=data
+    require(sum(map(len,files.values()))<=MAX_TOTAL)
+    read_staged(target,files,uid)
+    require(_active(root,uid)==source)
+    return {"source":source,"manifestSha256":digest(raw),"filesVerified":len(files)}
+
+
 def transition_id(plan):
     return "t-"+digest(b"intelliman/native-health-current/v1\n"+canonical(plan))
 

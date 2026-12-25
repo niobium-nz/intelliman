@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 from native_edge_health import SYSTEM_PODMAN, inspect as inspect_native
 from edge_control import Mailbox, checked_health, read_request, read_receipt, stamp
 from native_health_package_store import PackageReader
+from package_native_health import current_controller
 from native_health_stage_control import StageMailbox, tick as tick_stage
 from hosted_operator_policy import guid
 from prepared_routing import require, unique
@@ -69,7 +70,7 @@ def inspect(stage):
     return checked_health(inspect_native(stage), stage)
 
 
-def tick(store, stage, now, observer):
+def tick(store, stage, now, observer, controller=None):
     current = store.get_request()
     if current is None:
         return "no-request"
@@ -82,11 +83,15 @@ def tick(store, stage, now, observer):
         read_receipt(receipt, request)
         return "already-verified"
     health = observer(stage)
-    # Reconcile exact still-current unexpired request before writing only
-    # its immutable aggregate receipt; no command is interpreted/executed.
+    custody = controller() if controller is not None else None
+    # Reconcile exact still-current unexpired request after local inspection;
+    # write only its immutable aggregate receipt, never a command.
     fresh = store.get_request()
     require(fresh is not None and fresh[0] == current[0])
-    store.observe_once(request, health, now())
+    observed=now()
+    read_request(fresh[0],stage,observed)
+    if custody is None:store.observe_once(request, health, observed)
+    else:store.observe_once(request, health, observed, custody)
     return "receipt-verified"
 
 
@@ -99,11 +104,13 @@ def main():
     # private package-stage pointer; it cannot run a package or switch current.
     token=exchange(stage,raw)
     now=lambda:datetime.now(timezone.utc)
-    print("Native TEST health mailbox: " + tick(Mailbox(stage,token),stage,now,inspect),flush=True)
     home=Path.home()
     require(home==Path("/home/intelliman-test"))
+    root=home/".local/share/intelliman-native-health"
+    print("Native TEST health mailbox: " + tick(Mailbox(stage,token),stage,now,inspect,
+          lambda:current_controller(root,HERE.parents[2])),flush=True)
     print("Native TEST inactive package mailbox: " + tick_stage(StageMailbox(token),PackageReader(token),
-          home/".local/share/intelliman-native-health",now,inspect),flush=True)
+          root,now,inspect),flush=True)
 
 
 if __name__ == "__main__":
