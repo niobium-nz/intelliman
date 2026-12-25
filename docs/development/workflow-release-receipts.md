@@ -40,3 +40,18 @@ to request source verification for exactly that main SHA. This does not itself
 prove the verification run passed, publish an image, perform Azure login or
 deploy/activate any installation. Check the exact verification outcome before
 using the separate authorized stopped-install workflow.
+
+Actual checked-pin workflow [51782907555](https://github.com/niobium-nz/intelliman/actions/runs/51782907555)
+successfully previewed and advanced only the optional release record to exact
+main `d9487cf50d5ed662c114385e4cc102a213671d5d`; the
+[repository-dispatch verification 51782972393](https://github.com/niobium-nz/intelliman/actions/runs/51782972393)
+passed both complete profiles. No subsequent inventory workflow-run event was
+observed for this token-created verification, unlike ordinary human/connector
+pushes. GitHub documents the
+[GITHUB_TOKEN recursion boundary and dispatch exception](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs).
+Keep the exact metadata-only TEST inventory as a third job of the protected
+checked-pin verification, after both real profiles succeeded and the same
+main SHA remains current. Ordinary feature/main push inventories use their
+original separate workflow. No added token, extra cloud role, mutable
+publication, provider call, or deployment. Actual direct post-pin readback
+requires a future eligible verified dispatch.

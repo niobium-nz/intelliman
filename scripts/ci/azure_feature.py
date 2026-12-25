@@ -14,8 +14,10 @@ def run():
     main = os.environ["GITHUB_SHA"]
     verified = os.environ["VERIFIED_SHA"]
     lane = os.environ["VERIFIED_LANE"]
+    event = os.environ["GITHUB_EVENT_NAME"]
     require(os.environ["GITHUB_REPOSITORY"] == "niobium-nz/intelliman"
-            and os.environ["GITHUB_EVENT_NAME"] == "workflow_run"
+            and (event == "workflow_run" or (event == "repository_dispatch" and lane == "main"
+                 and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"))
             and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_REF_PROTECTED"] == "true"
             and lane in ("main", "feature")
