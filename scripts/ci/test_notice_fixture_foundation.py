@@ -80,7 +80,7 @@ class FoundationTests(unittest.TestCase):
         with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"1"}),patch.object(f,"require_scope",return_value=SCOPE), \
              patch.object(f,"baseline",return_value="same"),patch.object(f,"inventory",side_effect=[False,False,False,True]), \
              patch.object(f,"available"),patch.object(f,"readback",return_value=PRINCIPAL), \
-             patch.object(f,"check_grants",return_value=0),patch.object(f.azure,"az",side_effect=result) as azure:
+             patch.object(f,"check_grants",return_value=0),patch.object(f,"child_inventory",return_value=0),patch.object(f.azure,"az",side_effect=result) as azure:
             f.run("install")
             self.assertEqual(1,sum(c.args[:3]==("deployment","group","create") for c in azure.call_args_list))
         with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"2"}),patch.object(f.azure,"az") as azure:
@@ -101,6 +101,21 @@ class FoundationTests(unittest.TestCase):
             with self.assertRaises(ValueError): f.run("install")
             self.assertFalse(any(c.args[:3]==("deployment","group","create") for c in azure.call_args_list))
 
+    def test_child_inventory_requires_empty_or_exact_owned_table(self):
+        table=ACCOUNT+"/tableServices/default/tables/im124h0123456789abcdef"
+        row={"id":table,"name":"im124h0123456789abcdef","type":"Microsoft.Storage/storageAccounts/tableServices/tables"}
+        with patch.object(f.azure,"get_list",side_effect=[[],[],[],[]]) as read:
+            self.assertEqual(0,f.child_inventory(SCOPE))
+            self.assertEqual(4,read.call_count)
+        with patch.object(f.azure,"get_list",side_effect=[[row],[],[],[]]):
+            self.assertEqual(1,f.child_inventory(SCOPE,table))
+        with patch.object(f.azure,"get_list",return_value=[row]):
+            with self.assertRaises(ValueError): f.child_inventory(SCOPE)
+        with patch.object(f.azure,"get_list",side_effect=[[{**row,"id":table+"x"}],[],[],[]]):
+            with self.assertRaises(ValueError): f.child_inventory(SCOPE,table)
+        with patch.object(f.azure,"get_list",side_effect=[[],[{}]]):
+            with self.assertRaises(ValueError): f.child_inventory(SCOPE)
+
     def test_readback_rejects_insecure_or_federated_identity(self):
         storage={"id":ACCOUNT,"kind":"StorageV2","sku":{"name":"Standard_LRS"},"location":"westus2",
                  "tags":{"purpose":f.PURPOSE},"properties":{**f.SETTINGS,"provisioningState":"Succeeded"}}
@@ -117,7 +132,7 @@ class FoundationTests(unittest.TestCase):
     def test_existing_never_creates(self):
         with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"1"}),patch.object(f,"require_scope",return_value=SCOPE), \
              patch.object(f,"baseline",return_value="same"),patch.object(f,"inventory",return_value=True), \
-             patch.object(f,"readback",return_value=PRINCIPAL),patch.object(f,"check_grants",return_value=1), \
+             patch.object(f,"readback",return_value=PRINCIPAL),patch.object(f,"check_grants",return_value=1),patch.object(f,"child_inventory",return_value=0), \
              patch.object(f.azure,"az") as azure:
             f.run("verify-grant")
             azure.assert_not_called()

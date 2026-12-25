@@ -35,7 +35,7 @@ def guid(value):
 
 
 def paths(scope):
-    require(re.fullmatch(r"/subscriptions/[a-fA-F0-9-]{36}/resourceGroups/rg-intelliman-test/providers/", scope))
+    require(isinstance(scope,str) and re.fullmatch(r"/subscriptions/"+GUID.pattern+r"/resourceGroups/rg-intelliman-test/providers/",scope,re.IGNORECASE))
     return {"storage": scope + STORAGE, "identity": scope + IDENTITY}
 
 
@@ -58,6 +58,24 @@ def inventory(scope):
     present = {key for key,identity in ids.items() if identity.lower() in all_ids}
     require(present in (set(), set(ids)))
     return bool(present)
+
+
+def child_inventory(scope,allowed_table=None):
+    # ARM management-plane child-resource lists only. Never list blobs,
+    # queue messages or table entities, and never read payload or keys.
+    account=paths(scope)["storage"]
+    tables=account+"/tableServices/default/tables"
+    if allowed_table is not None:
+        require(isinstance(allowed_table,str) and re.fullmatch(re.escape(tables)+r"/im124h[a-f0-9]{16}",allowed_table))
+    rows=azure.get_list(tables,"2024-01-01")
+    require(isinstance(rows,list) and len(rows)<=1)
+    for row in rows:
+        require(allowed_table is not None and row["id"].lower()==allowed_table.lower()
+                and row["name"].split("/")[-1]==allowed_table.rsplit("/",1)[-1]
+                and row["type"].lower()=="microsoft.storage/storageaccounts/tableservices/tables")
+    for relative in ("/blobServices/default/containers","/queueServices/default/queues","/fileServices/default/shares"):
+        require(azure.get_list(account+relative,"2024-01-01")==[])
+    return len(rows)
 
 
 def readback(scope):
@@ -155,6 +173,7 @@ def run(operation, path=MODEL):
     if present:
         principal=readback(scope)
         grants=check_grants(scope,principal,operation=="verify-grant")
+        require(child_inventory(scope)==0)
         require(baseline(scope)==before and inventory(scope))
         print(json.dumps({"status":"verified-existing","foundationResources":2,"exactFixtureGrantCount":grants,
                           "created":0,"roleAssignmentsChanged":0,"jobsStarted":0}))
@@ -184,7 +203,7 @@ def run(operation, path=MODEL):
         require(result["properties"]["provisioningState"]=="Succeeded")
         require(inventory(scope))
         principal=readback(scope)
-        require(check_grants(scope,principal,False)==0)
+        require(check_grants(scope,principal,False)==0 and child_inventory(scope)==0)
         require(baseline(scope)==before)
     except Exception:
         raise RuntimeError("Foundation installation unconfirmed. Inspect; do not retry a write.") from None
