@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/isolated-fixture-proof.yml'
       - 'scripts/ci/verify_notice_fixture.sh'
+      - 'scripts/ci/notice_fixture_preview.py'
+      - 'scripts/ci/test_notice_fixture_preview.py'
       - 'scripts/direct/notice-hosted-fixture/**'
   workflow_dispatch:
     inputs:
@@ -17,6 +19,11 @@ on:
         required: true
       real_clock:
         description: Also run the real one-minute clock against the simulated transport (no Azure)
+        type: boolean
+        default: false
+        required: true
+      preview_native:
+        description: Also preview only the four isolated TEST Azure resources; no deployment or job start
         type: boolean
         default: false
         required: true
@@ -69,3 +76,65 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+
+  notice-preview:
+    name: Preview exact isolated native TEST notice model
+    needs: notice
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' && inputs.preview_native &&
+      inputs.scenario == 'notice-hosted' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      RUNNER_KIND: ${{ runner.environment }}
+      PREVIEW_NATIVE: 'true'
+      REAL_CLOCK: ${{ inputs.real_clock && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            scripts/direct/notice-hosted-fixture
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice-fixture-proof-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/notice-native-preview
+      - name: Confirm current protected main before TEST sign-in
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Reverify checked same-run fixture model and preview exactly four TEST creates
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/notice_fixture_preview.py "$RUNNER_TEMP/notice-native-preview"
