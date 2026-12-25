@@ -7,6 +7,7 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
+    <NiobiumWahaAdminPackageVersion Condition="'$(NiobiumWahaAdminPackageVersion)' == ''">5.0.122</NiobiumWahaAdminPackageVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(NiobiumWahaHistory)' == 'true' And ('$(NiobiumReliabilitySourceRoot)' != '' Or '$(NiobiumWahaAdminPackageVersion)' != '')">
     <DefineConstants>$(DefineConstants);INTELLIMAN_WAHA_HISTORY</DefineConstants>
