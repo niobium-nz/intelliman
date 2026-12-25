@@ -11,13 +11,14 @@ import hashlib
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, selected_host, validate, value, westus2
+from hosted_operator_policy import PERMANENT_HOSTS, VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, selected_host, validate, value, westus2
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
 
 
-def policy(model):
+def policy(model, host):
+    require(isinstance(host, str) and (host == PERMANENT_HOSTS[model.stage] or model.valid_host.fullmatch(host)))
     return {"properties": {
         "platform": {"enabled": True},
         "globalValidation": {"unauthenticatedClientAction": "RedirectToLoginPage",
@@ -29,7 +30,7 @@ def policy(model):
                 "openIdIssuer": f"https://login.microsoftonline.com/{model.tenant}/v2.0"},
             "validation": {"allowedAudiences": [model.application_client],
                 "defaultAuthorizationPolicy": {"allowedPrincipals": {"identities": list(model.operator_principals)}}}}},
-        "login": {"tokenStore": {"enabled": False}},
+        "login": {"tokenStore": {"enabled": False}, "allowedExternalRedirectUrls": ["https://" + host]},
     }}
 
 
@@ -83,6 +84,14 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
                 and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
                 and current_ingress.get("additionalPortMappings") in (None, []))
         host = selected_host(current_ingress, model)
+    # A same-stage canonical origin is required by native cookie-backed writes.
+    # Permit only absent or the previously selected same-stage origin during this
+    # one-time stopped migration; do not silently override unrelated redirects.
+    current_exact = False
+    if current_native:
+        redirects = auth["properties"].get("login", {}).get("allowedExternalRedirectUrls")
+        require(redirects in (None, [], ["https://" + default_host], ["https://" + PERMANENT_HOSTS[model.stage]]))
+        current_exact = redirects == ["https://" + host]
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
             and len({x["name"] for x in names}) == len(names))
@@ -137,12 +146,12 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require(not any(name.startswith(prefix + "RoutingDrafts__RewriteProfiles__") for name in old_env))
     # Idempotence is based on the actual installed model, not a previous
     # command response. Already installed stopped hosted state needs no patch.
-    if current_native and not needs_secret and current_ingress is not None:
+    if current_exact and not needs_secret and current_ingress is not None:
         try:
             validate(app, auth, revisions, model, stopped=True)
             if value(old_env, prefix + "RoutingDrafts__Enabled") == "true" and value(
                     old_env, prefix + "RoutingDrafts__ReaderCatalogEnabled") == values[prefix + "RoutingDrafts__ReaderCatalogEnabled"]:
-                return Plan({}, policy(model), host, previous, False, False)
+                return Plan({}, policy(model, host), host, previous, False, False)
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     operator_new = {"name": "operator", "image": model.server_image,
@@ -169,7 +178,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     patch = {"properties": {"configuration": {"ingress": ingress},
         "template": {"containers": [operator_new, vendor_new],
                      "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
-    desired = policy(model)
+    desired = policy(model, host)
     # Independently pass the same native window admission checks on the planned
     # model, not a second set of relaxed checks. The actual installer must pass
     # them again on real ARM readback before allowing the window to open.
@@ -178,4 +187,4 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     after["properties"]["template"].update(patch["properties"]["template"])
     after["properties"]["configuration"]["secrets"] = [{"name": name} for name in sorted(present | {CLIENT_SECRET})]
     validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, revisions, model, stopped=True)
-    return Plan(patch, desired, host, previous, needs_secret, not current_native)
+    return Plan(patch, desired, host, previous, needs_secret, not current_exact)

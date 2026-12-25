@@ -75,7 +75,7 @@ def meta(expected, *, stopped=True):
                     "openIdIssuer": f"https://login.microsoftonline.com/{TENANT}/v2.0"},
                 "validation": {"allowedAudiences": [CLIENT], "defaultAuthorizationPolicy": {
                     "allowedPrincipals": {"identities": list(expected.operator_principals)}}}}},
-            "login": {"tokenStore": {"enabled": False}},
+            "login": {"tokenStore": {"enabled": False}, "allowedExternalRedirectUrls": ["https://" + host]},
         }
     }
     revision = expected.name + "--fixture"
@@ -146,6 +146,9 @@ class HostedPolicyTests(unittest.TestCase):
             lambda p: p["identityProviders"]["azureActiveDirectory"]["validation"].update(allowedAudiences=[CLIENT, MANAGED]),
             lambda p: p["identityProviders"]["azureActiveDirectory"]["validation"]["defaultAuthorizationPolicy"]["allowedPrincipals"].update(identities=[PRINCIPAL, MANAGED]),
             lambda p: p["login"]["tokenStore"].update(enabled=True),
+            lambda p: p["login"].update(allowedExternalRedirectUrls=[]),
+            lambda p: p["login"].update(allowedExternalRedirectUrls=["https://unrelated.invalid"]),
+            lambda p: p["login"]["allowedExternalRedirectUrls"].append("https://unrelated.invalid"),
         ):
             changed = copy.deepcopy(auth)
             change(changed["properties"])
@@ -195,6 +198,10 @@ class HostedPolicyTests(unittest.TestCase):
             env = app["properties"]["template"]["containers"][0]["env"]
             next(row for row in env if row["name"] == "AllowedHosts")["value"] = "localhost;127.0.0.1;[::1];" + alias
             next(row for row in env if row["name"].endswith("HostedAccess__Host"))["value"] = alias
+            # Correct application host alone is not native-cookie origin admission.
+            with self.assertRaises(ValueError):
+                validate(app, auth, revisions, expected, stopped=True)
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + alias]
             result = validate(app, auth, revisions, expected, stopped=True)
             self.assertEqual(alias, result["privateHost"])
             self.assertNotIn(alias, repr(public_receipt(result)))

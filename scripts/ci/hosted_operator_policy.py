@@ -154,7 +154,7 @@ def selected_host(ingress, expected):
     return alias
 
 
-def native_policy(auth, expected):
+def native_policy(auth, expected, host=None):
     require(isinstance(auth, dict) and isinstance(auth.get("id"), str)
             and auth["id"].lower() == (expected.app_id + "/authConfigs/current").lower())
     p = props(auth)
@@ -187,6 +187,9 @@ def native_policy(auth, expected):
             and exact_operator_ids(allowed["identities"]) == expected.operator_principals and allowed.get("groups") in (None, [])
             and policy.get("allowedApplications") in (None, [], [expected.application_client])
             and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
+    if host is not None:
+        require(isinstance(host, str) and (host == PERMANENT_HOSTS[expected.stage] or expected.valid_host.fullmatch(host))
+                and p.get("login", {}).get("allowedExternalRedirectUrls") == ["https://" + host])
 
 
 def validate(app, auth, revisions, expected, *, stopped):
@@ -268,7 +271,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
             and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
             and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
             and not mounts[0].get("subPath"))
-    native_policy(auth, expected)
+    native_policy(auth, expected, host)
     require(isinstance(revisions, list) and revisions)
     known = []
     for item in revisions:

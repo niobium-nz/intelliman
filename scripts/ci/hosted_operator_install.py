@@ -87,14 +87,14 @@ class Controller:
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
                     self.model, self.bootstrap, reader_catalog=self.reader_catalog)
 
-    def wait_auth(self, previous):
+    def wait_auth(self, previous, host):
         for _ in range(24):
             state = self.inspect()
             power_state, replicas, revision = power(state.app, state.revisions, self.model)
             require(power_state == "Stopped" and replicas == 0 and revision == previous
                     and not any(key.startswith("intelliman-operator-") for key in state.tags))
             try:
-                native_policy(state.auth, self.model)
+                native_policy(state.auth, self.model, host)
                 return state
             except (ValueError, KeyError, TypeError, AttributeError):
                 self.sleep(5)
@@ -143,7 +143,7 @@ class Controller:
             raise PermissionError("The existing ACA native client-secret reference is not prepared.")
         if first.needs_native_policy:
             self.auth_put(first.policy)  # one native PUT, independently read back
-            current = self.wait_auth(first.previous_revision)
+            current = self.wait_auth(first.previous_revision, first.host)
         else:
             current = self.inspect()
         second = self.planned(current)

@@ -107,6 +107,8 @@ class InstallPlanTests(unittest.TestCase):
             ingress["customDomains"] = [binding]
             result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
             self.assertEqual(alias, result.host)
+            self.assertTrue(result.needs_native_policy)
+            self.assertEqual(["https://" + alias], result.policy["properties"]["login"]["allowedExternalRedirectUrls"])
             self.assertEqual([binding], result.patch["properties"]["configuration"]["ingress"]["customDomains"])
             values = {row["name"]: row.get("value") for row in result.patch["properties"]["template"]["containers"][0]["env"]}
             self.assertEqual("localhost;127.0.0.1;[::1];" + alias, values["AllowedHosts"])
@@ -114,7 +116,25 @@ class InstallPlanTests(unittest.TestCase):
             p = app["properties"]
             p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": default}
             p["template"].update(result.patch["properties"]["template"])
-            self.assertEqual({}, plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True).patch)
+            repaired = {"id": model.app_id + "/authConfigs/current", **result.policy}
+            self.assertEqual({}, plan(app, repaired, rev, env, {}, model, BOOTSTRAP, reader_catalog=True).patch)
+
+    def test_missing_same_stage_cookie_origin_is_a_stopped_auth_only_repair(self):
+        model, app, auth, rev, env = upgrade()
+        existing = copy.deepcopy(app)
+        auth["properties"]["login"].pop("allowedExternalRedirectUrls")
+        wanted = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        self.assertTrue(wanted.needs_native_policy)
+        self.assertEqual(existing, app)
+        self.assertEqual(["https://" + wanted.host], wanted.policy["properties"]["login"]["allowedExternalRedirectUrls"])
+        repaired = {"id": model.app_id + "/authConfigs/current", **wanted.policy}
+        after = plan(app, repaired, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        self.assertEqual({}, after.patch)
+        self.assertFalse(after.needs_native_policy)
+        for value in (["https://intelliman.niobium.co.nz"], ["https://foreign.invalid"], ["*"]):
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = value
+            with self.assertRaises(ValueError):
+                plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
 
     def test_already_installed_stopped_is_noop_not_repeat_patch(self):
         model, app, auth, rev, env = upgrade()
