@@ -99,7 +99,7 @@ class PublicationSelectionTests(unittest.TestCase):
                         event="workflow_dispatch", path=WORKFLOW, status="completed", conclusion="success")
         def job(name, steps):
             return dict(name=name, status="completed", conclusion="success", run_id=123,
-                        run_attempt=2, head_sha="a"*40",
+                        run_attempt=2, head_sha="a"*40,
                         steps=[dict(name=step, conclusion="success") for step in steps])
         self.jobs = dict(total_count=2, jobs=[
             job("Build and check all three roles", ["Build the release archive and check the exact image",
