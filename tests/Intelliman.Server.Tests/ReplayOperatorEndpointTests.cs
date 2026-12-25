@@ -24,7 +24,7 @@ using Niobium.Database.StorageTable;
 namespace Intelliman.Server.Tests;
 
 [TestClass]
-public sealed class ReplayOperatorEndpointTests
+public sealed partial class ReplayOperatorEndpointTests
 {
     private static readonly DateTimeOffset Now=new(2026,12,25,0,0,0,TimeSpan.Zero);
     private static readonly RecoveryActor Actor=new(Guid.NewGuid(),Guid.NewGuid());
