@@ -138,6 +138,11 @@ internal static class RoutingDraftValidator
                     ?? throw new InvalidOperationException("A destination is required.");
                 string account = WhatsAppOnboarding.RequireAlias(destination.AccountAlias);
                 string group = WhatsAppOnboarding.RequireAlias(destination.GroupAlias);
+                // The actual CatalogWorker ARM model encodes receiving aliases in
+                // double-underscore configuration keys. Avoid saving a route the
+                // worker cannot reconstruct from its environment variables.
+                if (group.Contains("__", StringComparison.Ordinal) || group.EndsWith('_'))
+                    throw new InvalidOperationException("Receiving group aliases cannot contain two adjacent underscores or end with an underscore.");
                 if (account != sender) throw new InvalidOperationException("The destination is not owned by the selected sender.");
                 GroupBinding binding = Resolve(catalog.SenderGroups, account, group);
                 senderBindings[group] = binding.Address;

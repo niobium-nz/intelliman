@@ -173,6 +173,21 @@ public sealed class RoutingDraftValidatorTests
     }
 
     [TestMethod]
+    public void ReceiverAliasMustRoundTripThroughWorkerEnvironmentConfiguration()
+    {
+        var source = Page();
+        foreach (string alias in new[] { "a__b", "a_" })
+        {
+            var catalog = Catalog() with { SenderGroups = [new("sender-a", alias, "100@g.us", "fixture")] };
+            Assert.Throws<InvalidOperationException>(() => RoutingDraftValidator.Validate(
+                Request(source, Direct("route", source, group: alias)), DeploymentEnvironment.Test, catalog));
+        }
+        var valid = Catalog() with { SenderGroups = [new("sender-a", "a_b", "100@g.us", "fixture")] };
+        Assert.AreEqual("a_b", RoutingDraftValidator.Validate(
+            Request(source, Direct("route", source, group: "a_b")), DeploymentEnvironment.Test, valid).Routes[0].Destinations[0].GroupAlias);
+    }
+
+    [TestMethod]
     public void DuplicateOrAmbiguousSenderAliasDoesNotCreateAnExpandedFanout()
     {
         var page = Page();

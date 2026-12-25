@@ -8,7 +8,8 @@ import sys
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
-from prepared_routing import identity, public_summary, reopen, require, unique
+from prepared_routing import identity, reopen, require, unique
+from prepared_route_plan import plan, summary
 
 TABLES = {"Sender": "WhatsAppSenderOnboarding", "Reader": "WhatsAppReaderOnboarding"}
 
@@ -64,7 +65,7 @@ def main():
     # No file or artifact contains the private returned values. An actual
     # installer can integrate load() within the same protected job rather than
     # hand them off through a public Actions artifact.
-    result = public_summary(load(os.environ["STAGE"], os.environ["PREPARED_REVISION"]))
+    result = summary(plan(load(os.environ["STAGE"], os.environ["PREPARED_REVISION"])))
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
