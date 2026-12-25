@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><AssemblyName>Intelliman.Server.Tests</AssemblyName>
+    <IsPackable>false</IsPackable><NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FixtureOffline)' == 'true'"><DefineConstants>$(DefineConstants);FIXTURE_OFFLINE</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../src/Intelliman.Server/Intelliman.Server.csproj" />
+  </ItemGroup>
+</Project>
