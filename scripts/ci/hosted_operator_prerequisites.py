@@ -18,9 +18,21 @@ TABLE_READER = "76199698-9eea-4c19-bc75-cec21354c6b6"
 TABLE_CONTRIBUTOR = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
 
 
-def require(condition):
+class PrerequisiteFailure(ValueError):
+    pass
+
+
+def require(condition, reason="UnexpectedMetadata"):
     if not condition:
-        raise ValueError("Exact existing onboarding platform prerequisites were not verified.")
+        raise PrerequisiteFailure(reason)
+
+
+def read_step(name, operation):
+    try:
+        return operation()
+    except (ValueError, RuntimeError, KeyError, TypeError, AttributeError, OSError) as error:
+        # Name comes from a fixed operation label, not a provider payload.
+        raise PrerequisiteFailure(name) from error
 
 
 def object_id(token, tenant, client):
@@ -42,29 +54,35 @@ def host_state(scope, stage, app, environment, identity, revisions):
     identity_id = scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + stage.lower() + "-identity"
     p = app["properties"]
     assigned = app["identity"]["userAssignedIdentities"]
-    require(app["id"].lower() == app_id.lower() and app["name"] == name and app["location"].lower() == "westus2"
-            and p["environmentId"].lower() == env_id.lower() and environment["id"].lower() == env_id.lower()
-            and environment["location"].lower() == "westus2" and p["workloadProfileName"] == "Consumption"
-            and app["identity"]["type"] == "UserAssigned" and len(assigned) == 1
+    require(app["id"].lower() == app_id.lower() and app["name"] == name and app["location"].lower() == "westus2",
+            "OperatorScopeMismatch")
+    require(p["environmentId"].lower() == env_id.lower() and environment["id"].lower() == env_id.lower()
+            and environment["location"].lower() == "westus2" and p["workloadProfileName"] == "Consumption",
+            "OperatorEnvironmentMismatch")
+    require(app["identity"]["type"] == "UserAssigned" and len(assigned) == 1
             and next(iter(assigned)).lower() == identity_id.lower() and identity["id"].lower() == identity_id.lower()
-            and guid(next(iter(assigned.values()))["clientId"]) == guid(identity["properties"]["clientId"]))
+            and guid(next(iter(assigned.values()))["clientId"]) == guid(identity["properties"]["clientId"]),
+            "OperatorManagedIdentityMismatch")
     domain = environment["properties"]["defaultDomain"]
-    require(isinstance(domain, str) and re.fullmatch(r"[a-z0-9-]+\.westus2\.azurecontainerapps\.io", domain))
+    require(isinstance(domain, str) and re.fullmatch(r"[a-z0-9-]+\.westus2\.azurecontainerapps\.io", domain),
+            "ManagedEnvironmentDomainUnverified")
     host = name + "." + domain
     seen, active, replicas = set(), 0, 0
     for revision in revisions:
         row_name, state = revision["name"], revision["properties"]
         require(re.fullmatch(re.escape(name) + r"--[a-z0-9-]+", row_name) and row_name not in seen
                 and revision["id"].lower() == (app_id + "/revisions/" + row_name).lower()
-                and type(state["active"]) is bool and type(state["replicas"]) is int and state["replicas"] >= 0)
+                and type(state["active"]) is bool and type(state["replicas"]) is int and state["replicas"] >= 0,
+                "RevisionMetadataUnverified")
         seen.add(row_name)
         active += int(state["active"])
         replicas += state["replicas"]
-    require(active == 1)
+    # This is an inventory, not install admission. Report observed counts
+    # instead of declaring an otherwise readable stopped app unavailable.
     stopped = p["runningStatus"] == "Stopped" and replicas == 0 and p["template"]["scale"]["minReplicas"] == 0
     secrets = p["configuration"].get("secrets", [])
     require(isinstance(secrets, list))
-    return {"host": host, "stopped": stopped, "replicas": replicas, "ingressConfigured": p["configuration"].get("ingress") is not None,
+    return {"host": host, "stopped": stopped, "replicas": replicas, "activeRevisions": active, "ingressConfigured": p["configuration"].get("ingress") is not None,
             "nativeSecretPresent": any(item.get("name") == "onboarding-entra-client" for item in secrets)}
 
 
@@ -99,14 +117,48 @@ def registration_status(records, host, configured_client=None):
 
 
 def run(stage):
-    scope = require_scope(stage)
+    account = read_step("AzureAccountReadUnavailable", lambda: azure.az("account", "show"))
+    account_user = account.get("user") or {}
+    print(json.dumps({"phase": "DeploymentIdentityRead",
+        "azureCloud": account.get("environmentName") == "AzureCloud",
+        "enabled": account.get("state") == "Enabled",
+        "expectedTenant": str(account.get("tenantId", "")).lower() == os.environ["EXPECTED_TENANT"].lower(),
+        "expectedSubscription": str(account.get("id", "")).lower() == os.environ["EXPECTED_SUBSCRIPTION"].lower(),
+        "servicePrincipal": account_user.get("type") == "servicePrincipal",
+        "expectedClient": str(account_user.get("name", "")).lower() == os.environ["EXPECTED_CLIENT"].lower()
+    }, sort_keys=True), flush=True)
+    scope = read_step("DeploymentIdentityScopeUnverified", lambda: require_scope(stage))
+    require(scope.endswith("/providers/"), "DeploymentResourceScopeUnverified")
     short = stage.lower()
     app_id = scope + "Microsoft.App/containerApps/intelliman-onboarding-" + short
     env_id = scope + "Microsoft.App/managedEnvironments/intelliman-aca-" + short
     identity_id = scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + short + "-identity"
-    app, environment, identity = (azure.read_resource(app_id, APP_API), azure.read_resource(env_id, APP_API),
-                                  azure.read_resource(identity_id, "2024-11-30"))
-    observed = host_state(scope, stage, app, environment, identity, azure.get_list(app_id + "/revisions", APP_API))
+    app = read_step("OperatorAppReadUnavailable", lambda: azure.read_resource(app_id, APP_API))
+    environment = read_step("ManagedEnvironmentReadUnavailable", lambda: azure.read_resource(env_id, APP_API))
+    identity = read_step("ManagedIdentityReadUnavailable", lambda: azure.read_resource(identity_id, "2024-11-30"))
+    revisions = read_step("OperatorRevisionListUnavailable", lambda: azure.get_list(app_id + "/revisions", APP_API))
+    # A small diagnostic of only safe state/counts and field existence.
+    # It makes a real SDK/API shape mismatch distinguishable from denied
+    # access without exposing principal, hostname, app ID or private values.
+    p = app.get("properties") or {}
+    identity_fields = (app.get("identity") or {}).get("userAssignedIdentities")
+    print(json.dumps({"phase": "OperatorMetadataRead",
+        "powerKnown": p.get("runningStatus") in ("Stopped", "Running", "Progressing"),
+        "isStopped": p.get("runningStatus") == "Stopped",
+        "hasEnvironmentId": isinstance(p.get("environmentId"), str),
+        "consumption": p.get("workloadProfileName") == "Consumption",
+        "hasManagedDomain": isinstance((environment.get("properties") or {}).get("defaultDomain"), str),
+        "assignedIdentityCount": len(identity_fields) if isinstance(identity_fields, dict) else None,
+        "revisionCount": len(revisions) if isinstance(revisions, list) else None,
+        "activeRevisionCount": sum(item.get("properties", {}).get("active") is True for item in revisions) if isinstance(revisions, list) else None,
+        "revisionReplicasKnown": isinstance(revisions, list) and all(type(item.get("properties", {}).get("replicas")) is int for item in revisions)
+    }, sort_keys=True), flush=True)
+    try:
+        observed = host_state(scope, stage, app, environment, identity, revisions)
+    except PrerequisiteFailure:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise PrerequisiteFailure("UnexpectedOperatorMetadataShape") from error
     native = "UnknownOrAbsent"
     try:
         auth = azure.read_resource(app_id + "/authConfigs/current", AUTH_API)
@@ -155,7 +207,7 @@ def run(stage):
     # Keep the bookmark, principals, registration IDs and other private data
     # out of the public run. Directory readback failure is unknown, not proof
     # a broad role is required. Operator-only input is a one-time setup.
-    return {"environment": stage, "stopped": observed["stopped"], "replicas": observed["replicas"],
+    return {"environment": stage, "stopped": observed["stopped"], "replicas": observed["replicas"], "activeRevisions": observed["activeRevisions"],
             "existingIngressConfigured": observed["ingressConfigured"], "nativeSecretPresent": observed["nativeSecretPresent"],
             "nativeAuthentication": native, "registration": registration, "operatorPrincipalConfigured": principal is not None,
             "applicationClientConfigured": client is not None, "scopedCatalogReads": roles, "resourceWrites": 0}
@@ -174,5 +226,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except PrerequisiteFailure as error:
+        sys.exit("STOP - " + str(error) + ". No change or runtime start.")
     except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError):
-        sys.exit("STOP - exact existing operator prerequisite inventory unavailable. No change or runtime start.")
+        sys.exit("STOP - unexpected prerequisite report metadata shape. No change or runtime start.")

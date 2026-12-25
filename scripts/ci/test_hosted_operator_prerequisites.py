@@ -2,7 +2,7 @@ from base64 import urlsafe_b64encode
 import json
 import unittest
 
-from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status
+from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status, read_step, PrerequisiteFailure
 from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, TENANT, expect, meta
 
 
@@ -20,9 +20,19 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertTrue(observed["nativeSecretPresent"])
             rev[0]["properties"]["replicas"] = 1
             self.assertFalse(host_state(model.scope, stage, app, environment, identity, rev)["stopped"])
+            rev[0]["properties"].update(active=False, replicas=0)
+            inactive = host_state(model.scope, stage, app, environment, identity, rev)
+            self.assertTrue(inactive["stopped"])
+            self.assertEqual(0, inactive["activeRevisions"])
             identity["id"] = "/unrelated"
             with self.assertRaises(ValueError):
                 host_state(model.scope, stage, app, environment, identity, rev)
+
+    def test_unavailable_native_lookup_is_reported_by_fixed_safe_step_not_provider_payload(self):
+        def unreadable():
+            raise RuntimeError("fictional private user value")
+        with self.assertRaisesRegex(PrerequisiteFailure, "^OperatorAppReadUnavailable$"):
+            read_step("OperatorAppReadUnavailable", unreadable)
 
     def test_specific_table_or_parent_grant_on_correct_principal_is_not_treated_as_absent(self):
         table = "/subscriptions/fixture/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/fixture/tableServices/default/tables/fixture"
