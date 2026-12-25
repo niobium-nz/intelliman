@@ -124,6 +124,11 @@ jobs:
             jq -e '([.resources[].type] == ["Microsoft.App/containerApps"])' "$smoke/$model.json" >/dev/null
           done
           jq -e '.variables.consuming == false and .parameters.mode.allowedValues == ["standby","operator"]' "$smoke/CatalogSmokeSenderTest.json" >/dev/null
+          for stage in TEST PROD; do
+            STAGE="$stage" PYTHONPATH=scripts/ci python3 -B -c 'from pathlib import Path; import os; from prepared_sender_standby import template; print(template(Path("src/Intelliman.AppHost/CatalogWorkerProd.bicep").read_text(), os.environ["STAGE"]))' > "$catalog/PreparedSender-$stage.bicep"
+            "$root/bicep" build "$catalog/PreparedSender-$stage.bicep" --stdout --no-restore > "$catalog/PreparedSender-$stage.json"
+            jq -e '([.resources[].type] == ["Microsoft.App/containerApps"]) and .variables.consuming == false and .parameters.mode.allowedValues == ["standby"]' "$catalog/PreparedSender-$stage.json" >/dev/null
+          done
           reliability="$root/catalog-reliability-test"
           python3 -B scripts/ci/reliability_test_models.py materialize "$reliability"
           node --check "$reliability/catalog-worker-bundle.cjs"
