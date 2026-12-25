@@ -104,7 +104,6 @@ jobs:
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
-      RUNNER_KIND: ${{ runner.environment }}
       PREVIEW_NATIVE: 'true'
       REAL_CLOCK: ${{ inputs.real_clock && 'true' || 'false' }}
     steps:
@@ -121,6 +120,7 @@ jobs:
           path: ${{ runner.temp }}/notice-native-preview
       - name: Confirm current protected main before TEST sign-in
         env:
+          RUNNER_KIND: ${{ runner.environment }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -134,6 +134,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Reverify checked same-run fixture model and preview exactly four TEST creates
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
