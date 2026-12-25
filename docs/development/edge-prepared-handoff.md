@@ -109,3 +109,16 @@ available; both use the same fixed TEST-only protected OIDC and the bounded
 inspect/readback protocol. It does not start a relay, open an account, perform
 provider requests or require a PROD approval. No receipt before expiry is
 explicitly unreported, never a claim that the host is stopped or healthy.
+
+The source-only package now includes its fixed verifier/stager. After a future
+trusted release archive has been obtained and its exact SHA256/source has
+been independently verified, a host-bound controller can stage it into the
+existing private owner version store without writing a custom extraction
+script. The stager validates the exact manifest, refuses symlink, foreign or
+partial targets, reads every owner-only file back, enforces disk reserve and
+leaves the current symlink, timer, signer, provider and all native workloads
+unchanged. An existing complete exact version is an idempotent readback, not
+an overwrite. This is an inactive source-staging primitive, not authority to
+switch a service version or run arbitrary workflow code. Protected artifact
+delivery and exact stopped update/rollback admission still need independent
+implementation/verification before they are normal hosted operations.

@@ -1,10 +1,12 @@
 import gzip
 import io
 import json
+from pathlib import Path
+import tempfile
 import tarfile
 import unittest
 
-from package_native_health import FILES, MANIFEST, canonical, digest, verify
+from package_native_health import FILES, MANIFEST, canonical, digest, stage, verify
 
 SOURCE="a"*40
 
@@ -43,6 +45,42 @@ class NativeHealthPackageTests(unittest.TestCase):
                                           (package(link=True),SOURCE,None),(package(bad_manifest=True),SOURCE,None)):
             with self.assertRaises(ValueError):
                 verify(candidate,source,checksum or digest(candidate))
+
+    def test_stage_exact_inactive_version_and_idempotent_readback(self):
+        body=package()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);prior=root/("b"*40);prior.mkdir(mode=0o700)
+            (root/"current").symlink_to(prior,target_is_directory=True)
+            first=stage(root,body,SOURCE,digest(body),minimum_free=0)
+            self.assertTrue(first["staged"])
+            self.assertFalse(first["alreadyStaged"] or first["activation"] or first["serviceChanged"])
+            self.assertEqual(len(FILES)+1,first["filesVerified"])
+            self.assertEqual(prior,(root/"current").resolve())
+            before={p.relative_to(root/SOURCE):p.stat().st_ino for p in (root/SOURCE).rglob("*")}
+            readback=stage(root,body,SOURCE,digest(body),minimum_free=0)
+            self.assertTrue(readback["alreadyStaged"])
+            self.assertEqual(before,{p.relative_to(root/SOURCE):p.stat().st_ino for p in (root/SOURCE).rglob("*")})
+
+    def test_stage_refuses_tampered_partial_foreign_and_symlink_without_overwrite(self):
+        body=package()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with self.assertRaises(ValueError):stage(root,body,SOURCE,"f"*64,minimum_free=0)
+            self.assertEqual([],list(root.iterdir()))
+            target=root/SOURCE;target.mkdir(mode=0o700)
+            marker=target/"preserve";marker.write_bytes(b"foreign")
+            with self.assertRaises(ValueError):stage(root,body,SOURCE,digest(body),minimum_free=0)
+            self.assertEqual(b"foreign",marker.read_bytes())
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);outside=root/"other";outside.mkdir(mode=0o700)
+            (root/SOURCE).symlink_to(outside,target_is_directory=True)
+            with self.assertRaises(ValueError):stage(root,body,SOURCE,digest(body),minimum_free=0)
+            self.assertEqual([],list(outside.iterdir()))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);stage(root,body,SOURCE,digest(body),minimum_free=0)
+            file=root/SOURCE/FILES[0];file.write_bytes(b"changed")
+            with self.assertRaises(ValueError):stage(root,body,SOURCE,digest(body),minimum_free=0)
+            self.assertEqual(b"changed",file.read_bytes())
 
 
 if __name__=="__main__":

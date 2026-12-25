@@ -1,125 +1,94 @@
 # PROD: onboard an account and define your relay
 
-After Intelli verifies the installed, stopped PROD platform, the owner only
-chooses the account, source(s), receiving group alias(es), and route(s).
-The Azure resource and permission setup, immutable release, Edge host and
-deployment machinery are Intelli's work, not an owner installation procedure.
-Do not perform these steps while the Dispatcher is active.
+Intelli prepares the verified stopped PROD platform. The owner's only
+configuration choices are the WhatsApp account, source, destination(s) and
+route(s). No Azure login/CLI, development checkout, Mac helper, local JSON,
+private credential clipboard or deployment template is required for the
+ordinary hosted browser path. Do not configure an active relay.
 
-## 1. Onboard the sender and name its receiving groups
+## 1. Open the private operator window
 
-On the configured operator Mac, use the installed private helper (no checkout,
-subscription selection, role setup or template compilation is needed):
+Ask Intelli to open the PROD operator when you are ready, or use the existing
+[**Open or reconcile authenticated onboarding operator** workflow](https://github.com/niobium-nz/intelliman/actions/workflows/onboarding-operator-window.yml)
+on `main` with `target_environment=prod`, `operation=open`, and
+`window_minutes=30`. The native PROD review authorizes the bounded onboarding
+operator only, not a relay start or a message. Wait for the verified ready
+state and deadline; the workflow independently closes it at expiry.
 
-```sh
-~/.intelliman-prod-owner/prod-owner open --copy-key
-```
+Open [the permanent PROD operator](https://intelliman.niobium.co.nz/operator/whatsapp/onboarding)
+in an ordinary browser and sign in with your already authorized Microsoft
+account. For TEST use [its separate operator](https://test.intelliman.niobium.co.nz/operator/whatsapp/onboarding)
+and a TEST-only window. Check the environment label before editing. The
+stable address is independent of routine image updates. A stopped operator
+is deliberately not a permanently running website.
 
-For a different authorized workstation, the equivalent commands use
-`python3 -B scripts/direct/prod_owner.py` from the reviewed release checkout
-with `--subscription` or the `INTELLIMAN_PROD_SUBSCRIPTION` setting for open,
-close and status operations.
+## 2. Link the sending account and choose receiving groups
 
-This Mac command starts only the private installed onboarding operator, checks
-the Dispatcher is stopped and queue empty, copies the existing operator access
-key privately to the clipboard, and opens a loopback proxy. Open the URL it
-prints in your own browser and paste the copied key to unlock. Clear the
-clipboard afterward (`pbcopy </dev/null`). On Linux omit `--copy-key` and
-retrieve the existing operator key privately. Never paste a key or QR into chat.
+1. In **Accounts**, enter your chosen **New account alias** (a short logical
+   name) and choose **Link account**. For an already linked account, simply
+   select that account; do not generate a new link.
+2. On the selected WhatsApp phone, open **Linked devices → Link a device** and
+   scan the private QR shown by Intelliman. Use **Check link** after the phone
+   confirms. If the code expires before a scan, **Get a fresh code** reuses the
+   same pending slot. If the phone already shows the new device, check the
+   existing link before any rescan. Do not share the QR or private credentials.
+3. Select the saved account. Use **Check link status**, then **Check groups**.
+   Under **Add a receiving group**, select the actual group and enter your own
+   **Group alias**; choose **Save alias**. Repeat for each desired destination.
+   Aliases are scoped to the selected account; another account may reuse a
+   logical alias. Nothing is sent by linking or saving aliases.
 
-In the UI, add your chosen account alias, scan the QR with the intended phone,
-check its groups and save your own receiving group aliases. Export the selected
-alias bindings to your private local file, e.g. `bindings.json`. Pause the
-selected account and verify its status says **Stopped** before leaving the UI.
-Close the browser tab, then interrupt the proxy (Ctrl-C). Run:
+## 3. Choose the source and next hop in the same browser
 
-```sh
-~/.intelliman-prod-owner/prod-owner close
-```
+Open **Manage routing drafts** under **Routing drafts**, choose the linked
+**Sending WhatsApp account**, and add a **Source and route**. Choose one of:
 
-This stops the private operator and verifies zero replicas. The saved account
-and group mapping are preserved. A proxy disconnect is **not** an automatic
-account pause: if interrupted unexpectedly, reconcile the account status first.
+- **Facebook Page**: enter a **Source alias**, the verified **Numeric Facebook
+  Page ID**, optional canonical Page URL, and **Watch starting at (UTC)**.
+  The cutoff is the earliest eligible post publication time, not worker start.
+  Select the configured **Page provider** (`ScrapeCreatorsPublic` or
+  `LurkApiPublic` where available); the service owns its API key. The default
+  polling interval is 1,800 seconds (30 minutes), with a per-source override.
+  A smaller interval spends more provider credits when the route is active.
+  A normal Page source is not a particular trial post.
+- **WhatsApp group**: enter a **Source alias**, select the **Reading WhatsApp
+  account**, then its saved **Source group alias**. This is the actual verified
+  source group for that reader, not an arbitrary sender group address. If your
+  chosen reader/alias is not listed, tell Intelli which reader you want to
+  onboard. Intelli prepares the separate Edge setup; only the owner's account
+  choice and any needed phone scan remain manual. Do not enter a raw group ID
+  in a script or substitute an unrelated account.
 
-## 2. Choose the sources and their next hops
+Supply your **Route alias**, select **Destination (direct)** as **Next hop**,
+then pick one or more destination group aliases from the selected sender.
+**Queue (AI preprocessing)** is offered only when an enabled rewrite profile
+is actually available; choose the exact profile revision if intended. It is
+not a synonym for a direct next hop. Repeat **Add source and route** for
+additional sources. No new provider call, route start or send occurs here.
 
-Save a private JSON file called `relay.json`, using only the following existing
-configuration concepts. Values here are fictional examples; choose the actual
-Page ID, cutoff, provider or WhatsApp reader group yourself. Select the receiving
-alias you already saved in the UI. Aliases in this configuration use lowercase
-letters, digits, hyphens, underscores or dots.
+## 4. Save and hand off the selected configuration
 
-```json
-{
-  "Watchers": {
-    "FacebookPage": {
-      "Backend": "LurkApiPublic",
-      "Sources": {
-        "my-page": {
-          "PageId": "125",
-          "WatchStartUtc": "2026-12-25T00:00:00Z",
-          "IntervalSeconds": 1800
-        }
-      }
-    }
-  },
-  "Routes": {
-    "FacebookPage": {
-      "my-route": {
-        "SourceId": "my-page",
-        "NextHop": {
-          "Kind": "Destination",
-          "Destinations": ["news"]
-        }
-      }
-    }
-  }
-}
-```
+Choose **Validate draft** to confirm the selected aliases and route are valid,
+then **Save draft**. Select that saved draft and choose **Prepare selected saved
+draft**. The page returns `Prepared revision r-…`. Preparation uses the
+selected **saved** draft, not unsaved form edits, and stores its immutable
+private revision. Tell Intelli only the opaque prepared revision ID. Do not
+send a binding file, group ID, session state or key through chat or GitHub.
 
-- Choose `ScrapeCreatorsPublic` or `LurkApiPublic` for public Page sources,
-  according to the provider you want to use. `WatchStartUtc` is a publication
-  cutoff, not when the worker starts. Omit `IntervalSeconds` for the 30-minute
-  default. You can optionally supply `Polling` at watcher level with
-  `IntervalSeconds`, `TimeoutSeconds`, and `BatchLimit`, or a canonical Page
-  `Url` in a source. The helper makes no provider calls.
-- For a WhatsApp source, instead (or also) add the `WhatsApp` sections:
-  `"Watchers": {"WhatsApp": {"Sources": {"inbox":
-  {"AccountAlias": "reader-a", "GroupId": "111@g.us"}}}}`.
-  Its corresponding `Routes.WhatsApp` entry uses `"SourceId": "inbox"` and
-  the same destination next-hop shape as above. The reader account is a
-  separate Edge runtime/link, not the sender's Azure session. Intelli stages
-  its runtime and the owner chooses and links the actual reader account if
-  needed. One Edge runtime supports one reader account.
-- Multiple sources need separate named routes. One route can fan out to several
-  existing receiving aliases in the exported sender account. The currently
-  supported direct route is a destination next hop. The AI queue next hop is not
-  yet implemented.
+Pause the selected onboarding account and verify its **Stopped** state when
+finished. Lock the console and close the tab. The bounded window closes at
+its deadline; closing a browser alone is not proof of stopped state. Intelli
+verifies the actual operator has zero replicas, stages the protected selected
+revision and reports readiness without starting the route. If the window was
+interrupted, inspect/reconcile its owned expired lease before opening another.
 
-## 3. Save the configuration for the installed platform
+The owner decides when real route activation and recipient acceptance should
+occur. A prepared draft or verified stopped deployment is not a live send.
+For a Page source, the selected provider must have the separately authorized
+PROD API key before actual polling. The first PROD receiving-phone evidence
+remains separate from account/configuration preparation.
 
-```sh
-~/.intelliman-prod-owner/prod-owner prepare /private/path/bindings.json /private/path/relay.json
-```
-
-This local-only command validates the selected catalog aliases and source
-routes, automatically assigns a matching routing revision and preserves the
-private worker keys for future revisions. It writes a new private revision
-directory under `~/.intelliman-prod-owner`. It does not create a deployment,
-call a Facebook endpoint, start any watcher or send a message. Keep the
-directory and its parent private. The Dispatcher parameters contain its
-selected receiving groups; the Edge settings and logical references do not
-contain those addresses. Never paste the binding, key files, or configuration
-contents into chat, or commit them to Git.
-
-Tell Intelli that the chosen configuration is ready and give the private
-directory location on the authorized operator host. Intelli handles the
-platform handoff: stage the selected stopped components using the generated
-inputs, verify the saved sender and any selected reader, and report actual
-readiness before the owner decides to run the real route. The owner is not
-asked to install role grants, issuers, Podman, Azure templates, Dapr or workers.
-If you only want to check the current operator without opening it, run
-`~/.intelliman-prod-owner/prod-owner status`. The first real route and
-receiving-phone evidence remain separate from environment installation. A Page
-source needs the selected provider’s existing authorized PROD API key; no
-provider request or paid polling occurs during this preparation.
+The previously installed [loopback helper and local JSON procedure](https://github.com/niobium-nz/intelliman/blob/3aa6fe0c44ceba9b09c80e86ddb777e4a8953c66/docs/development/prod-owner-quickstart.md)
+is an emergency-only fallback, not the ordinary setup workflow. See the
+[hosted operator access and lifecycle contract](hosted-operator-access.md)
+for the protected platform and stop/reconciliation details.
