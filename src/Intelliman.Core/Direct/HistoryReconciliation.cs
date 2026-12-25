@@ -1,5 +1,5 @@
 using Intelliman.Contracts.Direct;
-using Niobium.SNS.Facebook;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Direct;
 
@@ -194,7 +194,7 @@ public sealed class HistoryReconciler(TimeProvider clock,
 
 // The published provider-neutral Page reader exposes retained batches, not a
 // history-retention proof or durable cursor. Each scan starts fresh.
-public sealed class PageHistoryReader(IFacebookPageReader reader, ImageWriter images,
+public sealed class PageHistoryReader(ISocialFeedReader reader, ImageWriter images,
     Func<RelayPost, CancellationToken, Task> persist,
     Func<SourceIdentity, string, DateTimeOffset, CancellationToken, Task> skipUnsupported,
     TimeProvider clock)
@@ -204,11 +204,16 @@ public sealed class PageHistoryReader(IFacebookPageReader reader, ImageWriter im
     {
         if (page.TrialPostId is not null || window.WatchStartUtc != page.WatchStartUtc)
             throw new ArgumentException("History reconciliation requires the configured Page watch start, not a trial.");
-        await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(page.PageId, token))
+        if(reader.Channel!=SocialChannel.Facebook
+            || (reader.Features & (SocialFeatures.PublicFeed|SocialFeatures.MediaDownload))
+                != (SocialFeatures.PublicFeed|SocialFeatures.MediaDownload))
+            throw new InvalidOperationException("Expected selected public feed capability for Page history.");
+        await foreach (SocialPublicationBatch batch in reader.ReadKnownAsync(new(SocialChannel.Facebook,page.PageId), token))
         {
-            if (batch.PageId != page.PageId)
+            if (batch.Source != new SocialEndpoint(SocialChannel.Facebook,page.PageId)
+                || batch.Publications.Any(entry => entry.Source != batch.Source))
                 throw new InvalidDataException("Unexpected Page history identity.");
-            yield return new HistoryPage(page.Source, batch.Posts.Select(entry =>
+            yield return new HistoryPage(page.Source, batch.Publications.Select(entry =>
                 new HistoryEntry(entry.Id, entry.PublishedAt, cancellation => RecoverAsync(page, entry, cancellation))).ToArray(),
                 batch.HasMore, batch.UnverifiedTimes);
             if (!batch.HasMore)
@@ -216,26 +221,26 @@ public sealed class PageHistoryReader(IFacebookPageReader reader, ImageWriter im
         }
     }
 
-    private async Task<HistoryRecovery> RecoverAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
+    private async Task<HistoryRecovery> RecoverAsync(PageSelection page, SocialPublication entry, CancellationToken token)
     {
         // An unsupported/partially unavailable attachment must not become a
         // successfully recovered caption-only post. Keep the interval unresolved.
         if (entry.UnsupportedMedia)
             return HistoryRecovery.MissingMedia;
-        if (entry.Photos.Count == 0 && string.IsNullOrWhiteSpace(entry.Text))
+        if (entry.Media.Count == 0 && string.IsNullOrWhiteSpace(entry.Text))
         {
             await skipUnsupported(page.Source, entry.Id, clock.GetUtcNow(), token);
             return HistoryRecovery.SkippedUnsupported;
         }
         List<MediaReference> media = [];
-        foreach (FacebookPhoto photo in entry.Photos)
+        foreach (SocialMediaReference photo in entry.Media)
         {
-            FacebookImage image;
+            SocialMediaContent image;
             try
             {
                 image = await reader.DownloadAsync(photo, token);
             }
-            catch (FacebookReadException)
+            catch (SocialException)
             {
                 return HistoryRecovery.MissingMedia;
             }

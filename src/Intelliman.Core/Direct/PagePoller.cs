@@ -1,6 +1,6 @@
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Preprocessing;
-using Niobium.SNS.Facebook;
+using Niobium.SNS;
 
 namespace Intelliman.Core.Direct;
 
@@ -34,13 +34,14 @@ public sealed class PageSelection
 public sealed record PagePollResult(int Batches, int Published, int Known, int Unsupported, int UnverifiedTimes,
     int PersistedPending = 0);
 
-public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, ImageWriter images,
+public sealed class PagePoller(ISocialFeedReader reader, EdgeRoutes routes, ImageWriter images,
     SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
     PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
 {
     public async Task<PagePollResult> PollAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchLimit);
+        RequirePageCapability();
         if (page.TrialPostId is not null)
         {
             return await PollTrialAsync(page, batchLimit, token);
@@ -54,18 +55,19 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         int unverified = 0;
         DateTimeOffset? previous = await tracking.LastCompletedAsync(page.Source, token);
         bool complete = false;
-        await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(page.PageId, token))
+        await foreach (SocialPublicationBatch batch in reader.ReadKnownAsync(new(SocialChannel.Facebook,page.PageId), token))
         {
             token.ThrowIfCancellationRequested();
-            if (batch.PageId != page.PageId)
+            if (batch.Source != new SocialEndpoint(SocialChannel.Facebook,page.PageId)
+                || batch.Publications.Any(entry => entry.Source != batch.Source))
             {
                 throw new InvalidDataException("Public Page identity changed.");
             }
 
             batches++;
             unverified += batch.UnverifiedTimes;
-            bool reachedBoundary = batch.Posts.Count > 0;
-            foreach (FacebookPublication entry in batch.Posts)
+            bool reachedBoundary = batch.Publications.Count > 0;
+            foreach (SocialPublication entry in batch.Publications)
             {
                 if (entry.PublishedAt < page.WatchStartUtc)
                 {
@@ -86,7 +88,7 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
                 }
 
                 reachedBoundary = false;
-                bool empty = entry.Photos.Count == 0 && string.IsNullOrWhiteSpace(entry.Text);
+                bool empty = entry.Media.Count == 0 && string.IsNullOrWhiteSpace(entry.Text);
                 if (entry.UnsupportedMedia || empty)
                 {
                     unsupported++;
@@ -126,30 +128,39 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         return new PagePollResult(batches, published, known, unsupported, unverified, pending);
     }
 
+    private void RequirePageCapability()
+    {
+        if (reader.Channel != SocialChannel.Facebook
+            || (reader.Features & (SocialFeatures.PublicFeed | SocialFeatures.MediaDownload))
+                != (SocialFeatures.PublicFeed | SocialFeatures.MediaDownload))
+            throw new InvalidOperationException("The selected provider does not expose the required public feed capability.");
+    }
+
     private async Task<PagePollResult> PollTrialAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
         int batches = 0;
         int unverified = 0;
-        await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(page.PageId, token))
+        await foreach (SocialPublicationBatch batch in reader.ReadKnownAsync(new(SocialChannel.Facebook,page.PageId), token))
         {
             token.ThrowIfCancellationRequested();
-            if (batch.PageId != page.PageId)
+            if (batch.Source != new SocialEndpoint(SocialChannel.Facebook,page.PageId)
+                || batch.Publications.Any(entry => entry.Source != batch.Source))
             {
                 throw new InvalidDataException("Public Page identity changed.");
             }
 
             batches++;
             unverified += batch.UnverifiedTimes;
-            FacebookPublication[] selected = batch.Posts.Where(entry => entry.Id == page.TrialPostId).Take(2).ToArray();
+            SocialPublication[] selected = batch.Publications.Where(entry => entry.Id == page.TrialPostId).Take(2).ToArray();
             if (selected.Length != 0)
             {
                 if (selected.Length != 1 || selected[0].PublishedAt != page.WatchStartUtc
-                    || selected[0].Photos.Count is < 1 or > 8)
+                    || selected[0].Media.Count is < 1 or > 8)
                 {
                     throw new InvalidDataException("The selected trial publication did not match.");
                 }
 
-                FacebookPublication entry = selected[0];
+                SocialPublication entry = selected[0];
                 if (await tracking.WasObservedAsync(page.Source, entry.Id, token))
                 {
                     return new PagePollResult(batches, 0, 1, 0, unverified);
@@ -171,12 +182,12 @@ public sealed class PagePoller(IFacebookPageReader reader, EdgeRoutes routes, Im
         throw new InvalidDataException("The selected trial publication was not found within the read budget.");
     }
 
-    private async Task<SourcePublicationOutcome> ForwardAsync(PageSelection page, FacebookPublication entry, CancellationToken token)
+    private async Task<SourcePublicationOutcome> ForwardAsync(PageSelection page, SocialPublication entry, CancellationToken token)
     {
         List<MediaReference> media = [];
-        foreach (FacebookPhoto photo in entry.Photos)
+        foreach (SocialMediaReference photo in entry.Media)
         {
-            FacebookImage image = await reader.DownloadAsync(photo, token);
+            SocialMediaContent image = await reader.DownloadAsync(photo, token);
             media.Add(await images.StoreAsync(image.ContentType, image.Bytes.ToArray(), token));
         }
 
