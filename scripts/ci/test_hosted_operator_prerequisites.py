@@ -1,0 +1,64 @@
+from base64 import urlsafe_b64encode
+import json
+import unittest
+
+from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status
+from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, TENANT, expect, meta
+
+
+class PrerequisiteTests(unittest.TestCase):
+    def test_current_host_scope_and_stopped_counts_are_independently_verified(self):
+        for stage in ("TEST", "PROD"):
+            model = expect(stage)
+            app, auth, rev = meta(model)
+            environment = {"id": model.environment_id, "location": "westus2",
+                           "properties": {"defaultDomain": "fixture.westus2.azurecontainerapps.io"}}
+            identity = {"id": model.identity_id, "properties": {"clientId": MANAGED}}
+            observed = host_state(model.scope, stage, app, environment, identity, rev)
+            self.assertTrue(observed["stopped"])
+            self.assertEqual(0, observed["replicas"])
+            self.assertTrue(observed["nativeSecretPresent"])
+            rev[0]["properties"]["replicas"] = 1
+            self.assertFalse(host_state(model.scope, stage, app, environment, identity, rev)["stopped"])
+            identity["id"] = "/unrelated"
+            with self.assertRaises(ValueError):
+                host_state(model.scope, stage, app, environment, identity, rev)
+
+    def test_specific_table_or_parent_grant_on_correct_principal_is_not_treated_as_absent(self):
+        table = "/subscriptions/fixture/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/fixture/tableServices/default/tables/fixture"
+        parent = table.split("/tableServices/", 1)[0]
+        definition = "/providers/Microsoft.Authorization/roleDefinitions/"
+        for scope in (table, parent):
+            for role in (TABLE_READER, TABLE_CONTRIBUTOR):
+                rows = [{"principalId": PRINCIPAL, "scope": scope, "roleDefinitionId": definition + role}]
+                self.assertEqual("KnownReadGrant", known_read(rows, PRINCIPAL, table))
+                self.assertEqual("ReadGrantNotVerified", known_read(rows, MANAGED, table))
+                rows[0]["condition"] = "fixture condition"
+                self.assertEqual("ReadGrantNotVerified", known_read(rows, PRINCIPAL, table))
+        self.assertEqual("ReadGrantNotVerified", known_read([
+            {"principalId": PRINCIPAL, "scope": table + "other", "roleDefinitionId": definition + TABLE_READER}], PRINCIPAL, table))
+
+    def test_registration_requires_correct_tenant_kind_and_exact_callback_but_does_not_assume_missing_by_permission(self):
+        host = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io"
+        fixture = {"appId": CLIENT, "signInAudience": "AzureADMyOrg", "web": {"redirectUris": ["https://" + host + "/.auth/login/aad/callback"]}}
+        self.assertEqual("TenantAndCallbackVerified", registration_status([fixture], host, CLIENT))
+        self.assertEqual("NoMatchingRegistration", registration_status([], host))
+        self.assertEqual("AmbiguousRegistration", registration_status([fixture, fixture], host))
+        self.assertEqual("ConfiguredRegistrationMismatch", registration_status([fixture], host, MANAGED))
+        fixture["signInAudience"] = "AzureADMultipleOrgs"
+        self.assertEqual("RegistrationNeedsExactCallback", registration_status([fixture], host))
+
+    def test_workload_object_readback_is_scoped_to_authenticated_tenant_and_client(self):
+        claims = {"tid": TENANT, "appid": CLIENT, "oid": PRINCIPAL}
+        def token():
+            return "fake." + urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + ".fixture"
+        self.assertEqual(PRINCIPAL, object_id(token(), TENANT, CLIENT))
+        with self.assertRaises(ValueError):
+            object_id(token(), TENANT, MANAGED)
+        claims["tid"] = MANAGED
+        with self.assertRaises(ValueError):
+            object_id(token(), TENANT, CLIENT)
+
+
+if __name__ == "__main__":
+    unittest.main()

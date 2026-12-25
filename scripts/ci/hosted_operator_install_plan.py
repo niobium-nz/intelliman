@@ -1,0 +1,174 @@
+"""Plan a one-time hosted operator upgrade without replacing its saved mount.
+
+The planner has no cloud side effects. A native installer must install the
+single client-secret reference and verify the separate auth policy before
+submitting the planned external-ingress patch; the normal window controller
+then remains responsible for bounded runtime access.
+"""
+from copy import deepcopy
+from dataclasses import dataclass
+import hashlib
+import re
+
+from azure_onboarding_window import power
+from hosted_operator_policy import VENDOR_IMAGE, exact_env, native_policy, require, secret, validate, value
+
+SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
+CLIENT_SECRET = "onboarding-entra-client"
+
+
+def policy(model):
+    return {"properties": {
+        "platform": {"enabled": True},
+        "globalValidation": {"unauthenticatedClientAction": "RedirectToLoginPage",
+                             "redirectToProvider": "azureactivedirectory", "excludedPaths": []},
+        "httpSettings": {"requireHttps": True},
+        "identityProviders": {"azureActiveDirectory": {
+            "enabled": True, "registration": {"clientId": model.application_client,
+                "clientSecretSettingName": CLIENT_SECRET,
+                "openIdIssuer": f"https://login.microsoftonline.com/{model.tenant}/v2.0"},
+            "validation": {"allowedAudiences": [model.application_client],
+                "defaultAuthorizationPolicy": {"allowedPrincipals": {"identities": [model.principal]}}}}},
+        "login": {"tokenStore": {"enabled": False}},
+    }}
+
+
+@dataclass(frozen=True)
+class Plan:
+    patch: dict
+    policy: dict
+    host: str
+    previous_revision: str
+    needs_secret: bool
+    needs_native_policy: bool
+
+    def summary(self):
+        # No raw account, group, hostname, principal, credential, secret bearer,
+        # environmental token or previous private revision is a public receipt.
+        return {"requiresClientSecretSetup": self.needs_secret, "requiresNativeAuthSetup": self.needs_native_policy,
+                "operatorPatchPrepared": bool(self.patch), "runtimeStarted": False}
+
+
+def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog):
+    require(type(reader_catalog) is bool and isinstance(bootstrap, str)
+            and hashlib.sha256(bootstrap.encode()).hexdigest() == model.vendor_bootstrap_sha256)
+    state, replicas, previous = power(app, revisions, model)
+    require(state == "Stopped" and replicas == 0 and isinstance(tags, dict)
+            and not any(key.startswith("intelliman-operator-") for key in tags))
+    p = app["properties"]
+    cfg, template = p["configuration"], p["template"]
+    require(cfg["activeRevisionsMode"] == "Single" and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False)
+            and template["scale"]["minReplicas"] == 0 and template["scale"]["maxReplicas"] == 1
+            and template["scale"].get("rules") in ([], None))
+    require(managed_environment.get("id", "").lower() == model.environment_id.lower()
+            and managed_environment.get("location", "").lower() == "westus2")
+    domain = managed_environment.get("properties", {}).get("defaultDomain")
+    require(isinstance(domain, str))
+    host = model.name + "." + domain
+    require(model.valid_host.fullmatch(host))
+
+    current_ingress = cfg.get("ingress")
+    current_native = False
+    if auth is not None:
+        try:
+            native_policy(auth, model)
+            current_native = True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            current_native = False
+    if current_ingress is not None:
+        # An already exposed app must retain its verified native policy;
+        # this upgrade cannot repair an unrelated or unexpectedly open ingress.
+        require(current_native and current_ingress.get("fqdn") == host and current_ingress.get("external") is True
+                and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
+                and current_ingress.get("additionalPortMappings") in (None, []))
+    names = cfg.get("secrets")
+    require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
+            and len({x["name"] for x in names}) == len(names))
+    present = {x["name"] for x in names}
+    require({"onboarding-operator", "onboarding-runtime"} <= present)
+    needs_secret = CLIENT_SECRET not in present
+    require(current_ingress is None or not needs_secret)
+
+    containers = template["containers"]
+    require(isinstance(containers, list) and len(containers) == 2)
+    current = {item["name"]: item for item in containers}
+    require(set(current) == {"operator", "onboarding-waha"})
+    operator, waha = current["operator"], current["onboarding-waha"]
+    old_image = operator.get("image")
+    require(isinstance(old_image, str) and (re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", old_image)
+            or model.stage == "TEST" and old_image == SDK_IMAGE)
+            and waha.get("image") == VENDOR_IMAGE and not operator.get("volumeMounts"))
+    volumes, mounts = template.get("volumes"), waha.get("volumeMounts")
+    require(isinstance(volumes, list) and len(volumes) == 1 and volumes[0].get("name") == "onboarding-auth"
+            and volumes[0].get("storageType") == "AzureFile"
+            and volumes[0].get("storageName") == "onboarding-sender-" + model.stage.lower()
+            and not volumes[0].get("secrets") and isinstance(mounts, list) and len(mounts) == 1
+            and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
+            and not mounts[0].get("subPath"))
+
+    prefix = "Intelliman__WhatsAppOnboarding__" + model.stage.title() + "__"
+    old_env = exact_env(operator)
+    require(value(old_env, "Intelliman__Environment") == model.stage and value(old_env, "Intelliman__Role") == "Dispatcher"
+            and value(old_env, prefix + "ClientId") == model.managed_client)
+    secret(old_env, prefix + "OperatorKey", "onboarding-operator")
+    secret(old_env, prefix + "RuntimeKey", "onboarding-runtime")
+    require(value(old_env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{model.stage.lower()}.table.core.windows.net")
+    # No source of arbitrary environment overrides. Preserve the historical
+    # existing TEST logical links exactly, but not SDK build-time variables.
+    values = {
+        "ASPNETCORE_ENVIRONMENT": "Production", "ASPNETCORE_URLS": "http://0.0.0.0:8080", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "Intelliman__Environment": model.stage, "Intelliman__Role": "Dispatcher", "Intelliman__WhatsAppOnboarding__Enabled": "true",
+        prefix + "TableEndpoint": value(old_env, prefix + "TableEndpoint"), prefix + "ClientId": model.managed_client,
+        prefix + "HostedAccess__Enabled": "true", prefix + "HostedAccess__Host": host,
+        prefix + "HostedAccess__OperatorPrincipal": model.principal, prefix + "RoutingDrafts__Enabled": "true",
+        prefix + "RoutingDrafts__ReaderCatalogEnabled": "true" if reader_catalog else "false",
+    }
+    legacy = prefix + "LegacyLinksJson"
+    if legacy in old_env:
+        require(model.stage == "TEST")
+        values[legacy] = value(old_env, legacy)
+    # AI queue routing is exposed only with a verified installed capability.
+    # The first hosted upgrade does not install or activate that optional role.
+    require(value(old_env, prefix + "RoutingDrafts__PreprocessingEnabled") == "false"
+            if prefix + "RoutingDrafts__PreprocessingEnabled" in old_env else True)
+    require(not any(name.startswith(prefix + "RoutingDrafts__RewriteProfiles__") for name in old_env))
+    # Idempotence is based on the actual installed model, not a previous
+    # command response. Already installed stopped hosted state needs no patch.
+    if current_native and not needs_secret and current_ingress is not None:
+        try:
+            validate(app, auth, revisions, model, stopped=True)
+            if value(old_env, prefix + "RoutingDrafts__Enabled") == "true" and value(
+                    old_env, prefix + "RoutingDrafts__ReaderCatalogEnabled") == values[prefix + "RoutingDrafts__ReaderCatalogEnabled"]:
+                return Plan({}, policy(model), host, previous, False, False)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    operator_new = {"name": "operator", "image": model.server_image,
+        "env": [{"name": k, "value": v} for k, v in values.items()] +
+               [{"name": prefix + suffix, "secretRef": target} for suffix, target in (
+                   ("OperatorKey", "onboarding-operator"), ("RuntimeKey", "onboarding-runtime"))],
+        "resources": {"cpu": 1.0, "memory": "2Gi"}}
+    vendor_new = {"name": "onboarding-waha", "image": VENDOR_IMAGE, "command": ["/usr/local/bin/node"],
+        "args": ["--eval", bootstrap],
+        "env": [{"name": k, "value": v} for k, v in {
+            "WHATSAPP_API_PORT": "3108", "WHATSAPP_DEFAULT_ENGINE": "NOWEB", "WHATSAPP_SWAGGER_ENABLED": "False",
+            "WAHA_DASHBOARD_ENABLED": "False", "WAHA_PRINT_QR": "False"}.items()] +
+            [{"name": "WAHA_API_KEY", "secretRef": "onboarding-runtime"}],
+        "probes": [
+            {"type": "Startup", "tcpSocket": {"port": 3108}, "periodSeconds": 2, "timeoutSeconds": 1, "failureThreshold": 30},
+            {"type": "Readiness", "tcpSocket": {"port": 3108}, "periodSeconds": 3, "timeoutSeconds": 1, "failureThreshold": 3}],
+        "volumeMounts": deepcopy(mounts), "resources": {"cpu": 0.5, "memory": "1Gi"}}
+    ingress = {"external": True, "allowInsecure": False, "targetPort": 8080, "transport": "auto",
+               "additionalPortMappings": []}
+    patch = {"properties": {"configuration": {"ingress": ingress},
+        "template": {"containers": [operator_new, vendor_new],
+                     "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
+    desired = policy(model)
+    # Independently pass the same native window admission checks on the planned
+    # model, not a second set of relaxed checks. The actual installer must pass
+    # them again on real ARM readback before allowing the window to open.
+    after = deepcopy(app)
+    after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": host}
+    after["properties"]["template"].update(patch["properties"]["template"])
+    after["properties"]["configuration"]["secrets"] = [{"name": name} for name in sorted(present | {CLIENT_SECRET})]
+    validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, revisions, model, stopped=True)
+    return Plan(patch, desired, host, previous, needs_secret, not current_native)

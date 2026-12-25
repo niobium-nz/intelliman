@@ -1,0 +1,119 @@
+import copy
+import unittest
+
+from hosted_operator_install_plan import SDK_IMAGE, plan
+from test_hosted_operator_policy import BOOTSTRAP, CLIENT, IMAGE, PRINCIPAL, expect, meta
+
+
+def legacy(stage="TEST"):
+    model = expect(stage)
+    app, auth, rev = meta(model)
+    p = app["properties"]
+    p["configuration"]["ingress"] = None
+    p["configuration"]["secrets"].pop()
+    operator, vendor = p["template"]["containers"]
+    operator["image"] = SDK_IMAGE if stage == "TEST" else "docker.io/niobiumnz/intelliman@sha256:" + "b" * 64
+    operator["env"] = [x for x in operator["env"] if "HostedAccess__" not in x["name"]]
+    for entry in operator["env"]:
+        if entry["name"] == "ASPNETCORE_URLS":
+            entry["value"] = "http://127.0.0.1:8080"
+    if stage == "TEST":
+        operator["command"] = ["/bin/bash", "-c"]
+        operator["args"] = ["synthetic SDK launch"]
+        operator["env"].append({"name": "Intelliman__WhatsAppOnboarding__Test__LegacyLinksJson", "value": "{}"})
+        vendor["command"] = ["/bin/sh", "-c"]
+        vendor["args"] = ["synthetic legacy bootstrap"]
+    env = {"id": model.environment_id, "location": "westus2",
+           "properties": {"defaultDomain": "fixture.westus2.azurecontainerapps.io"}}
+    return model, app, None, rev, env
+
+
+def upgrade(stage="TEST", reader=True):
+    model, app, auth, rev, env = legacy(stage)
+    result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=reader)
+    after = copy.deepcopy(app)
+    p = after["properties"]
+    p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": result.host}
+    p["configuration"]["secrets"].append({"name": "onboarding-entra-client"})
+    p["template"].update(result.patch["properties"]["template"])
+    return model, after, {"id": model.app_id + "/authConfigs/current", **result.policy}, rev, env
+
+
+class InstallPlanTests(unittest.TestCase):
+    def test_patch_only_owned_operator_listener_image_and_exact_guard_not_shared_storage_or_secrets(self):
+        for stage in ("TEST", "PROD"):
+            model, app, auth, rev, env = legacy(stage)
+            original = copy.deepcopy(app)
+            result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+            self.assertEqual(original, app)
+            self.assertTrue(result.needs_secret)
+            self.assertTrue(result.needs_native_policy)
+            p = result.patch["properties"]
+            self.assertEqual(set(p), {"configuration", "template"})
+            self.assertEqual(set(p["configuration"]), {"ingress"})
+            self.assertEqual(p["configuration"]["ingress"]["targetPort"], 8080)
+            self.assertFalse(p["configuration"]["ingress"]["allowInsecure"])
+            self.assertEqual(p["template"]["scale"]["minReplicas"], 0)
+            self.assertNotIn("volumes", p["template"])
+            op, wa = p["template"]["containers"]
+            self.assertEqual(op["image"], IMAGE)
+            self.assertNotIn("command", op)
+            self.assertNotIn("args", op)
+            self.assertEqual(wa["args"], ["--eval", BOOTSTRAP])
+            self.assertEqual(wa["volumeMounts"], app["properties"]["template"]["containers"][1]["volumeMounts"])
+            prefix = "Intelliman__WhatsAppOnboarding__" + stage.title() + "__"
+            values = {item["name"]: item.get("value") for item in op["env"]}
+            self.assertEqual("true", values[prefix + "RoutingDrafts__ReaderCatalogEnabled"])
+            self.assertEqual("true", values[prefix + "RoutingDrafts__Enabled"])
+            self.assertEqual(PRINCIPAL, values[prefix + "HostedAccess__OperatorPrincipal"])
+            self.assertNotIn("Intelliman__Relay__Enabled", values)
+            self.assertNotIn(PRINCIPAL, repr(result.summary()))
+            self.assertNotIn(CLIENT, repr(result.summary()))
+
+    def test_already_installed_stopped_is_noop_not_repeat_patch(self):
+        model, app, auth, rev, env = upgrade()
+        result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        self.assertEqual({}, result.patch)
+        self.assertFalse(result.needs_secret)
+        self.assertFalse(result.needs_native_policy)
+        self.assertFalse(result.summary()["operatorPatchPrepared"])
+
+    def test_unverified_source_context_or_active_lease_or_wrong_mount_cannot_plan(self):
+        for fault in ("active", "lease", "mount", "port", "auth", "wrongenv", "bootstrap", "otheridentity"):
+            model, app, auth, rev, env = upgrade()
+            tags = {}
+            bootstrap = BOOTSTRAP
+            if fault == "active":
+                app["properties"]["runningStatus"] = "Running"
+                rev[0]["properties"]["replicas"] = 1
+            elif fault == "lease":
+                tags["intelliman-operator-owner"] = "fixture"
+            elif fault == "mount":
+                app["properties"]["template"]["volumes"][0]["storageName"] = "foreign"
+            elif fault == "port":
+                app["properties"]["configuration"]["ingress"]["targetPort"] = 3108
+            elif fault == "auth":
+                auth["properties"]["platform"]["enabled"] = False
+            elif fault == "wrongenv":
+                env["id"] = env["id"].replace("-test", "-prod")
+            elif fault == "bootstrap":
+                bootstrap = "unverified"
+            elif fault == "otheridentity":
+                app["identity"]["userAssignedIdentities"]["/other"] = {"clientId": CLIENT}
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                plan(app, auth, rev, env, tags, model, bootstrap, reader_catalog=True)
+
+    def test_page_only_install_without_reader_grant_does_not_claim_reader_scope(self):
+        model, app, auth, rev, env = upgrade(reader=False)
+        result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=False)
+        self.assertEqual({}, result.patch)
+        # Adding reader capability later requires a new verified plan, not an
+        # implicit role change.
+        with_reader = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        self.assertTrue(with_reader.patch)
+        self.assertFalse(with_reader.needs_secret)
+        self.assertFalse(with_reader.needs_native_policy)
+
+
+if __name__ == "__main__":
+    unittest.main()
