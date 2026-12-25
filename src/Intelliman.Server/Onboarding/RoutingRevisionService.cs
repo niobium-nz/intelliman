@@ -59,8 +59,11 @@ internal static class PreparedRoutingWire
             throw new OnboardingException(OnboardingProblem.Invalid);
         _ = RoutingDraftWire.RequireId(draftId);
         string content = Json(payload);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, environment = environment.ToString(), draftId, content },
-            RoutingDraftWire.Options);
+        // Define the digest over length-bounded UTF-8 wire bytes with an
+        // unambiguous domain, environment and validated draft ID. A deployment
+        // reader in another language can verify the exact saved PayloadJson
+        // without reconstructing .NET JSON escaping.
+        byte[] bytes = Encoding.UTF8.GetBytes("intelliman/prepared-routing/v1\n" + environment + "\n" + draftId + "\n" + content);
         return "r-" + Convert.ToHexStringLower(SHA256.HashData(bytes));
     }
 

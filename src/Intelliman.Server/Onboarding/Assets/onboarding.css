@@ -53,6 +53,7 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; margin-bottom
 #routing-panel legend { padding: 0 .35rem; font-weight: 650; }
 #routing-panel select[multiple] { min-height: 6rem; }
 #routing-summary li { display: block; }
+#routing-result { min-width: 0; overflow-wrap: anywhere; }
 
 [hidden] { display: none !important; }
 @media (max-width: 48rem) { .grid { grid-template-columns: minmax(0, 1fr); } }
