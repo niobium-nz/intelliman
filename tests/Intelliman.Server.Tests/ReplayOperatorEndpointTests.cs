@@ -88,9 +88,23 @@ public sealed partial class ReplayOperatorEndpointTests
     {
         internal JsonObject? Row;internal int Inserts,Updates,Queries;internal bool AmbiguousLookup;
         private string Tag=>$"W/\"datetime'2026-12-25T00%3A00%3A{Inserts+Updates:D2}.0000000Z'\"";
+#if INTELLIMAN_REPLAY_AZURE_FIXTURE
+        internal bool CheckNativeScope;
+        internal List<(string Permission,string? Partition)> ReplayCallbacks=[];
+#endif
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? partition=null,CancellationToken cancellationToken=default)
-            =>Task.FromResult(new TableServiceClient(new Uri("https://replay.fixture.invalid"),new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),
+        {
+#if INTELLIMAN_REPLAY_AZURE_FIXTURE
+            if(CheckNativeScope&&table==ReplayExecutionRecord.Table)
+            {
+                var requested=permissions.ToArray();ReplayCallbacks.Add((string.Join(",",requested),partition));
+                Console.WriteLine($"Replay repository callback permissions={string.Join(",",requested)} partition={(partition==null?"<null>":"explicit")}");
+                NativeFactory.ValidateRequest(table,requested,partition);
+            }
+#endif
+            return Task.FromResult(new TableServiceClient(new Uri("https://replay.fixture.invalid"),new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),
                 new TableClientOptions{Transport=new HttpClientTransport(new HttpClient(this,false)),Retry={MaxRetries=0}}));
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             string path=Uri.UnescapeDataString(request.RequestUri!.AbsolutePath),query=Uri.UnescapeDataString(request.RequestUri.Query);
@@ -109,7 +123,8 @@ public sealed partial class ReplayOperatorEndpointTests
             {
                 Assert.AreEqual("/"+ReplayExecutionRecord.Table,path);
                 if(Row!=null)return Error(HttpStatusCode.Conflict,"EntityAlreadyExists");
-                Row=JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();Inserts++;
+                Row=JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();
+                Assert.AreEqual("TEST-sender-sender",Row["PartitionKey"]!.GetValue<string>());Inserts++;
                 return Accepted();
             }
             if(Row==null)return Error(HttpStatusCode.NotFound,"ResourceNotFound");
@@ -136,6 +151,9 @@ public sealed partial class ReplayOperatorEndpointTests
     public async Task ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim()
     {
         var f=new Fixture();using var wire=new Wire(f);
+#if INTELLIMAN_REPLAY_AZURE_FIXTURE
+        wire.CheckNativeScope=true;
+#endif
         var store=new TableReplayExecutionStore(new CloudTableRepository<ReplayExecutionRecord>(wire,
             NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table});
         var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock());
@@ -189,6 +207,11 @@ public sealed partial class ReplayOperatorEndpointTests
         var replay=await store.ReadAsync(Scope,id,default);
         Assert.AreEqual(f.Original.Target.TargetKey,replay!.TargetKey);Assert.AreEqual(1,replay.Receipts.Length);
         Assert.AreEqual(1,f.Original.Receipts.Length);Assert.AreEqual(2,wire.Updates);
+#if INTELLIMAN_REPLAY_AZURE_FIXTURE
+        Assert.IsTrue(wire.ReplayCallbacks.Contains(("Add",null)));
+        Assert.IsTrue(wire.ReplayCallbacks.Contains(("Update",null)));
+        Assert.IsTrue(wire.ReplayCallbacks.Where(c=>c.Permission=="Query").All(c=>c.Partition=="TEST-sender-sender"));
+#endif
     }
 
     [TestMethod]

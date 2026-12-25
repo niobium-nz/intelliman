@@ -42,10 +42,23 @@ public sealed partial class ReplayOperatorEndpointTests
     private sealed class NativeFactory(NativeScope scope):IAzureTableClientFactory
     {
         internal int Calls;
+        internal static void ValidateRequest(string table,IEnumerable<DatabasePermissions> permissions,string? partition)
+        {
+            var requested=permissions.ToArray();
+            // The released CloudTableRepository asks for table-level Add/Update
+            // (null partition) before serializing its exact entity key. Only the
+            // nonce replay table has this narrow exception; gate and reads remain point-scoped.
+            bool tableMutation=table==ReplayExecutionRecord.Table&&partition==null&&requested.Length>0
+                &&requested.All(p=>p is DatabasePermissions.Add or DatabasePermissions.Update);
+            if(table is not (TableRecoveryControlStore.Table or ReplayExecutionRecord.Table)
+                ||(partition!=NativePartition&&!tableMutation)||requested.Length==0
+                ||requested.Any(p=>p is not(DatabasePermissions.Query or DatabasePermissions.Add or DatabasePermissions.Update)))
+                throw new InvalidOperationException("Fixture scope denied.");
+        }
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? partition=null,CancellationToken cancellationToken=default)
         {
             string physical=table switch {TableRecoveryControlStore.Table=>scope.GateTable,ReplayExecutionRecord.Table=>scope.ReplayTable,_=>throw new InvalidOperationException("No original table access.")};
-            if(partition!=NativePartition||!permissions.Any()||permissions.Any(p=>p is not(DatabasePermissions.Query or DatabasePermissions.Add or DatabasePermissions.Update)))throw new InvalidOperationException("Fixture scope denied.");
+            ValidateRequest(table,permissions,partition);
             Calls++;return Task.FromResult<TableServiceClient>(new NativeMap(scope.Service(),table,physical));
         }
     }
@@ -81,6 +94,12 @@ public sealed partial class ReplayOperatorEndpointTests
         Assert.ThrowsExactly<InvalidOperationException>(()=>NativeScope.Parse("isolated-fictional-replay-once",n,"intellimanstdtest",TableRecoveryControlStore.Table,"im31replay"+n,c));
         Assert.ThrowsExactly<InvalidOperationException>(()=>NativeScope.Parse("isolated-fictional-replay-once",n,"intellimanstdtest","im31gate"+n,ReplayExecutionRecord.Table,c));
         Assert.ThrowsExactly<InvalidOperationException>(()=>NativeScope.Parse("isolated-fictional-replay-once",n,"foreign","im31gate"+n,"im31replay"+n,c));
+        NativeFactory.ValidateRequest(ReplayExecutionRecord.Table,[DatabasePermissions.Add],null);
+        NativeFactory.ValidateRequest(ReplayExecutionRecord.Table,[DatabasePermissions.Update],null);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeFactory.ValidateRequest(ReplayExecutionRecord.Table,[DatabasePermissions.Query],null));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeFactory.ValidateRequest(TableRecoveryControlStore.Table,[DatabasePermissions.Add],null));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeFactory.ValidateRequest(ReplayExecutionRecord.Table,[DatabasePermissions.Update],"foreign"));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>NativeFactory.ValidateRequest(PublicationIntent.Table,[DatabasePermissions.Add],null));
     }
     [TestMethod,DoNotParallelize]
     public async Task ActualAzureMappedReplayCustodyAndOneUsePermitAcrossFreshHosts()
