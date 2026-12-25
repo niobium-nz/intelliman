@@ -29,6 +29,7 @@ jobs:
           dotnet restore Intelliman.slnx --force-evaluate --disable-parallel -p:RestoreLockedMode=false \
             -p:NiobiumAI=true -p:NiobiumWahaHistory=true -p:NiobiumWahaInvitation=true
           dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --force-evaluate --disable-parallel -p:RestoreLockedMode=false
+          dotnet restore scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --locked-mode --disable-parallel
           dotnet restore Intelliman.slnx --locked-mode --disable-parallel
           dotnet restore Intelliman.slnx --locked-mode --disable-parallel \
             -p:NiobiumAI=true -p:NiobiumWahaHistory=true -p:NiobiumWahaInvitation=true
@@ -62,3 +63,10 @@ jobs:
             framework-package-versions.json
           if-no-files-found: error
           retention-days: 3
+      - name: Compile both standalone storage verification helper profiles
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/framework-packages
+        run: |
+          set -euo pipefail
+          dotnet build scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --no-restore -c Release
+          dotnet build scripts/direct/edge/storage/Intelliman.EdgeStorageCheck.csproj --no-restore -c Release -p:StorageJob=true

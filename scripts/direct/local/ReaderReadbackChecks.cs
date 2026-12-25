@@ -9,6 +9,7 @@ using Intelliman.EdgeStorageCheck;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.SNS.Facebook;
+using Niobium.SNS;
 
 namespace Intelliman.Server.Tests;
 
@@ -38,11 +39,11 @@ public sealed class ReaderReadbackChecks
         var selection = await PagePreflight.ReadAsync(input, default);
         var transport = new PublicPageFixture(url, timestamp);
         ServiceCollection services = new();
-        services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
+        services.AddFacebookSocialFeed(FacebookPageProvider.ScrapeCreators, "synthetic");
         services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
             .AddHttpMessageHandler(() => transport);
         await using var host = services.BuildServiceProvider();
-        var receipt = await selection.VerifyAsync(host.GetRequiredService<IFacebookPageReader>(), default);
+        var receipt = await selection.VerifyAsync(host.GetRequiredService<ISocialFeedReader>(), default);
         Assert.AreEqual(Media.Sha256, receipt.Image.Sha256);
         Assert.AreEqual(Media.ContentType, receipt.Image.ContentType);
         Assert.AreEqual(Media.BlobName, receipt.Image.BlobName);
@@ -61,12 +62,12 @@ public sealed class ReaderReadbackChecks
         {
             var transport = new PublicPageFixture(url, timestamp);
             ServiceCollection services = new();
-            services.AddFacebookPageReader(FacebookPageProvider.ScrapeCreators, "synthetic");
+            services.AddFacebookSocialFeed(FacebookPageProvider.ScrapeCreators, "synthetic");
             services.AddHttpClient(typeof(IFacebookPageReader).FullName!)
                 .AddHttpMessageHandler(() => transport);
             await using var host = services.BuildServiceProvider();
             await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
-                selection.VerifyAsync(host.GetRequiredService<IFacebookPageReader>(), default));
+                selection.VerifyAsync(host.GetRequiredService<ISocialFeedReader>(), default));
             Assert.IsLessThanOrEqualTo(2, transport.Calls);
         }
     }

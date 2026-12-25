@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Direct;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.SNS.Facebook;
+using Niobium.SNS;
 using static Intelliman.EdgeStorageCheck.StorageCheck;
 
 namespace Intelliman.EdgeStorageCheck;
@@ -59,12 +60,12 @@ internal sealed record PagePreflight(string Address, string PageId, string PostI
         Require(key.Length is > 0 and <= 512 && !key.Any(char.IsControl));
         ServiceCollection services = new();
         services.AddLogging();
-        services.AddFacebookPageReader(provider, key);
+        services.AddFacebookSocialFeed(provider, key);
         await using ServiceProvider host = services.BuildServiceProvider();
 
         try
         {
-            var result = await selection.VerifyAsync(host.GetRequiredService<IFacebookPageReader>(), deadline.Token);
+            var result = await selection.VerifyAsync(host.GetRequiredService<ISocialFeedReader>(), deadline.Token);
             Console.WriteLine(JsonSerializer.Serialize(new {
                 captionSha256 = result.CaptionSha256,
                 photoSha256 = result.Image.Sha256,
@@ -72,7 +73,7 @@ internal sealed record PagePreflight(string Address, string PageId, string PostI
             }));
             return 0;
         }
-        catch (FacebookReadException error)
+        catch (SocialException error)
         {
             // The closed enum is safe. Never print the request, API response, or provider exception.
             Console.WriteLine("STOP TEST Page preflight: provider " + error.Reason + ".");
@@ -80,21 +81,26 @@ internal sealed record PagePreflight(string Address, string PageId, string PostI
         }
     }
 
-    internal async Task<(string CaptionSha256, MediaReference Image)> VerifyAsync(IFacebookPageReader reader, CancellationToken token)
+    internal async Task<(string CaptionSha256, MediaReference Image)> VerifyAsync(ISocialFeedReader reader, CancellationToken token)
     {
+        Require(reader.Channel == SocialChannel.Facebook && reader.Features.HasFlag(SocialFeatures.PublicFeed)
+            && reader.Features.HasFlag(SocialFeatures.MediaDownload));
+        SocialEndpoint source = new(SocialChannel.Facebook, PageId);
         int batchCount = 0;
-        await foreach (FacebookPostBatch batch in reader.ReadAsync(Address, token))
+        // This separately invoked trial preflight deliberately verifies the
+        // supplied URL's identity. Ordinary periodic feed uses ReadKnownAsync.
+        await foreach (SocialPublicationBatch batch in reader.DiscoverAndReadAsync(Address, token))
         {
-            Require(batch.PageId == PageId);
+            Require(batch.Source == source && batch.Publications.All(post => post.Source == source));
             batchCount++;
-            FacebookPublication[] matches = batch.Posts.Where(post => post.Id == PostId).Take(2).ToArray();
+            SocialPublication[] matches = batch.Publications.Where(post => post.Id == PostId).Take(2).ToArray();
             if (matches.Length != 0)
             {
                 Require(matches.Length == 1);
                 var selected = matches[0];
-                Require(selected.PublishedAt == PublishedUtc && selected.Photos.Count == 1
+                Require(selected.PublishedAt == PublishedUtc && selected.Media.Count == 1
                     && !selected.UnsupportedMedia && !string.IsNullOrWhiteSpace(selected.Text));
-                var photo = await reader.DownloadAsync(selected.Photos[0], token);
+                var photo = await reader.DownloadAsync(selected.Media[0], token);
                 Require(photo.Bytes.Length is > 0 and <= 8 * 1024 * 1024);
                 return (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(selected.Text))),
                     MediaReference.Create(photo.ContentType, photo.Bytes.Span));

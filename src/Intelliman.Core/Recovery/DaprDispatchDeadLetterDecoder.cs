@@ -8,7 +8,7 @@ namespace Intelliman.Core.Recovery;
 
 // Read-only identification, not producer authentication. A native message body may differ from
 // a callback envelope; such a body remains unidentified until the actual Basic transport is proven.
-// The current Niobium.Messaging.Dapr 5.0.96 decoder is internal to its HTTP endpoint.
+// Neutral messaging handles dispatch; this explicit custody decoder verifies the retained Dapr wire envelope.
 public sealed class DaprDispatchDeadLetterDecoder(string publisherAppId, string publisherComponent, string? recoveryPublisherAppId = null, string? recoveryPublisherComponent = null, string? preprocessPublisherAppId = null,
     string? preprocessPublisherComponent = null) : IDeadLetterJobDecoder
 {
