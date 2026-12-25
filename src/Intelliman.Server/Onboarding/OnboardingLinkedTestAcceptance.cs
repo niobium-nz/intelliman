@@ -56,7 +56,7 @@ internal static class OnboardingLinkedTestAcceptance
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             Environment.GetEnvironmentVariable(Section + "OperatorKey"));
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromMinutes(12));
+        deadline.CancelAfter(TimeSpan.FromMinutes(14));
         try
         {
             Receipt result = await VerifyAsync(client, Task.Delay, deadline.Token, groupsOnly);
@@ -90,11 +90,22 @@ internal static class OnboardingLinkedTestAcceptance
         internal int? EligibleGroups { get; } = eligible;
         internal int? SelectableSavedAliases { get; } = selectable;
         internal string? ProviderCode { get; } = provider;
+        internal int? InitialEligibleGroups { get; private set; }
+        internal bool? ConfirmedIndividualStopped { get; private set; }
+        internal int? PauseSubmissions { get; private set; }
+
+        internal void ObserveStopped(int initial)
+        {
+            InitialEligibleGroups = initial;
+            ConfirmedIndividualStopped = true;
+            PauseSubmissions = 1;
+        }
     }
 
     private static Task Failure(TextWriter output, Unconfirmed error) => output.WriteLineAsync(FailurePrefix
         + JsonSerializer.Serialize(new { error.Stage, error.HttpStatus, error.SavedAliases,
-            error.EligibleGroups, error.SelectableSavedAliases, error.ProviderCode }, JsonSerializerOptions.Web));
+            error.EligibleGroups, error.SelectableSavedAliases, error.ProviderCode,
+            error.InitialEligibleGroups, error.ConfirmedIndividualStopped, error.PauseSubmissions }, JsonSerializerOptions.Web));
 
     private static void Require(bool condition, string stage)
     {
@@ -176,7 +187,7 @@ internal static class OnboardingLinkedTestAcceptance
         for (int i = 0; reply.Status == HttpStatusCode.ServiceUnavailable
             && Text(reply.Value,"code") == "groups-loading"; i++)
         {
-            Require(i < 64 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(125), phase+"-group-load-timeout");
+            Require(i < 124 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(245), phase+"-group-load-timeout");
             // The real app owns one selected-account pending task. Polls never
             // repeat its start or membership operation.
             await delay(TimeSpan.FromSeconds(2),token);
@@ -187,7 +198,7 @@ internal static class OnboardingLinkedTestAcceptance
             // A terminal connecting response is followed by selected status
             // only, never another uncertain start. Read groups when linked.
             bool connected = false;
-            for (int i = 0; i < 18 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(125); i++)
+            for (int i = 0; i < 48 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(245); i++)
             {
                 string status = await Status(client, account, path, token);
                 if (status == "Linked") { connected = true; break; }
@@ -199,7 +210,7 @@ internal static class OnboardingLinkedTestAcceptance
             for (int i = 0; reply.Status == HttpStatusCode.ServiceUnavailable
                 && Text(reply.Value,"code") == "groups-loading"; i++)
             {
-                Require(i < 64 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(125), phase+"-group-load-timeout");
+                Require(i < 124 && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(245), phase+"-group-load-timeout");
                 await delay(TimeSpan.FromSeconds(2),token);
                 reply = await ReadGroups();
             }
@@ -209,7 +220,9 @@ internal static class OnboardingLinkedTestAcceptance
             string? code=Text(reply.Value,"code");
             throw new Unconfirmed(phase+"-group-http",(int)reply.Status,provider:
                 code is "group-provider-identity" or "group-provider-inventory-read" or "group-provider-count-read"
-                    or "group-provider-contract" ? code : null);
+                    or "group-provider-contract" or "group-resume-state-read" or "group-resume-preflight"
+                    or "group-resume-submission" or "group-resume-connection" or "group-resume-identity"
+                    or "group-window-timeout" ? code : null);
         }
         JsonElement actualSaved = Array(reply.Value, "saved", phase+"-group-contract");
         JsonElement available = Array(reply.Value, "available", phase+"-group-contract");
@@ -220,7 +233,14 @@ internal static class OnboardingLinkedTestAcceptance
             throw new Unconfirmed(phase+"-group-aliases",200,count,eligible,selectable);
         if (eligible == 0) throw new Unconfirmed(phase+"-group-empty",200,count,eligible,selectable);
         if (selectable == 0) throw new Unconfirmed(phase+"-group-saved-unavailable",200,count,eligible,selectable);
-        Require(await Status(client, account, path, token) == "Linked", phase+"-group-identity");
+        string verified = await Status(client, account, path, token);
+        for (int i = 0; verified == "Unavailable" && i < 3
+            && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(245); i++)
+        {
+            await delay(TimeSpan.FromSeconds(5), token);
+            verified = await Status(client, account, path, token);
+        }
+        Require(verified == "Linked", phase+"-group-identity");
         return eligible;
     }
 
@@ -273,7 +293,9 @@ internal static class OnboardingLinkedTestAcceptance
         }
         long elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         Require(stopped && elapsed <= 240000, "pause-not-confirmed");
-        int restored = await CheckGroups(client,account,path,saved,"restored",delay,token);
+        int restored;
+        try { restored = await CheckGroups(client,account,path,saved,"restored",delay,token); }
+        catch (Unconfirmed error) { error.ObserveStopped(before); throw; }
         Reply after = await Read(client,HttpMethod.Get,path + "/groups",token);
         Require(after.Status == HttpStatusCode.OK && Aliases(after.Value,"saved-aliases").SequenceEqual(saved), "saved-aliases");
         return new Receipt(2,"full","TEST",linked.Length,historical.GetArrayLength(),saved.Length,before,restored,elapsed,

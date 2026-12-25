@@ -35,7 +35,9 @@ public sealed class WahaOnboardingRuntimeTests
         using var runtime = Runtime(handler);
         Func<Task>[] operations =
         [
-            () => runtime.ReadAsync(name, Token), () => runtime.ReadPauseStatusAsync(name, Token), () => runtime.StartNewAsync(name, Token),
+            () => runtime.ReadAsync(name, Token), () => runtime.ReadPauseStatusAsync(name, Token),
+            () => runtime.ReadGroupStatusAsync(name, Token), () => runtime.StartExistingForGroupsAsync(name, Token),
+            () => runtime.StartNewAsync(name, Token),
             () => runtime.StartExistingAsync(name, Token), () => runtime.StopAsync(name, Token),
             () => runtime.QrAsync(name, Token), () => runtime.EligibleGroupsAsync(name, Token)
         ];
@@ -115,6 +117,38 @@ public sealed class WahaOnboardingRuntimeTests
         Assert.AreEqual(new RuntimeAccount(RuntimeState.Working, "123@c.us"), await runtime.ReadPauseStatusAsync(Slot, Token));
         Assert.AreEqual(OnboardingProblem.Unavailable,
             (await Assert.ThrowsAsync<OnboardingException>(() => runtime.ReadPauseStatusAsync(Slot, Token))).Problem);
+        handler.Complete();
+    }
+
+    [TestMethod]
+    public async Task LostGroupResumeReplyUsesOneNamedStartAndIndependentReadback()
+    {
+        using var handler = new Fixture([
+            Version(), Session("STOPPED"), new("POST", $"api/sessions/{Slot}/start", HttpStatusCode.ServiceUnavailable),
+            Version(), Session("STARTING"),
+            Version(), Session("WORKING"), Me("123@s.whatsapp.net", "432@lid")
+        ]);
+        using var runtime = Runtime(handler);
+        Assert.AreEqual(GroupResumeResult.Unconfirmed, await runtime.StartExistingForGroupsAsync(Slot,Token));
+        Assert.AreEqual(RuntimeState.Starting,(await runtime.ReadGroupStatusAsync(Slot,Token)).State);
+        Assert.AreEqual(new RuntimeAccount(RuntimeState.Working,"123@c.us"),await runtime.ReadGroupStatusAsync(Slot,Token));
+        handler.Complete();
+    }
+
+    [TestMethod]
+    public async Task GroupResumeNeverPostsWhenPreflightFailsOrAlreadyConnecting()
+    {
+        using var handler = new Fixture([
+            Version(), new("GET",$"api/sessions/{Slot}",HttpStatusCode.ServiceUnavailable),
+            Version(), Session("STARTING"),
+            Version(), Session("SCAN_QR_CODE")
+        ]);
+        using var runtime = Runtime(handler);
+        Assert.AreEqual(OnboardingProblem.GroupResumePreflight,(await Assert.ThrowsAsync<OnboardingException>(
+            ()=>runtime.StartExistingForGroupsAsync(Slot,Token))).Problem);
+        Assert.AreEqual(GroupResumeResult.AlreadyConnecting,await runtime.StartExistingForGroupsAsync(Slot,Token));
+        Assert.AreEqual(OnboardingProblem.GroupResumeIdentity,(await Assert.ThrowsAsync<OnboardingException>(
+            ()=>runtime.StartExistingForGroupsAsync(Slot,Token))).Problem);
         handler.Complete();
     }
 

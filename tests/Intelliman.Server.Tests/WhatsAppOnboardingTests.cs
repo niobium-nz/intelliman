@@ -234,6 +234,49 @@ public sealed class WhatsAppOnboardingTests
     }
 
     [TestMethod]
+    public async Task LostNamedStartResponseIsReconciledWithoutRepeatingStart()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        string other=await LinkAsync(ui,runtime,"other");
+        RuntimeGroup group=Group("109","Community");
+        runtime.Groups[slot]=[group];
+        GroupChoice choice=(await ui.GroupsAsync("sender",Token)).Available.Single();
+        await ui.AddGroupAsync("sender","community",choice.Choice,Token);
+        await ui.PauseAsync("sender",Token);
+        runtime.ExistingStartReplyLost=true;
+        runtime.ExistingStartingReads=1;
+        GroupInventory result=await PollGroupResult(ui,"sender");
+        Assert.IsTrue(result.Saved.Single().Selectable);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(2,runtime.NewStarts);
+        Assert.AreEqual(RuntimeState.Working,runtime.Accounts[other].State);
+        Assert.AreEqual(LinkState.Linked,(await store.AccountAsync("sender",Token))!.State);
+    }
+
+    [TestMethod]
+    public async Task UncertainStartCannotBeRepeatedAfterTerminalIdentityRefusal()
+    {
+        Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
+        string slot=await LinkAsync(ui,runtime,"sender");
+        var identity=runtime.Accounts[slot].Identity;
+        runtime.Groups[slot]=[Group("109","Community")];
+        await ui.PauseAsync("sender",Token);
+        runtime.ExistingStartReplyLost=true;
+        runtime.GroupStatusScript.Enqueue(new(RuntimeState.Stopped,null));
+        runtime.GroupStatusScript.Enqueue(new(RuntimeState.ScanQrCode,null));
+        await RejectedAsync(OnboardingProblem.GroupResumeIdentity,()=>PollGroupResult(ui,"sender"));
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        runtime.GroupStatusScript.Enqueue(new(RuntimeState.Stopped,null));
+        runtime.GroupStatusScript.Enqueue(new(RuntimeState.Working,identity));
+        GroupInventory restored=await PollGroupResult(ui,"sender");
+        Assert.AreEqual(1,restored.Available.Length);
+        Assert.AreEqual(1,runtime.ExistingStarts);
+        Assert.AreEqual(1,runtime.NewStarts);
+        Assert.AreEqual(identity,(await store.AccountAsync("sender",Token))!.Identity);
+    }
+
+    [TestMethod]
     public async Task ColdEmptyMembershipRetriesOnlyMetadataAndDoesNotInventSavedAvailability()
     {
         Store store=new(); Runtime runtime=new(); WhatsAppOnboarding ui=new(store,runtime);
@@ -462,6 +505,8 @@ public sealed class WhatsAppOnboardingTests
         internal TaskCompletionSource? PauseSubmissionGate { get; set; }
         internal CancellationToken PauseSubmissionToken { get; private set; }
         internal int ExistingStartingReads { get; set; }
+        internal bool ExistingStartReplyLost { get; set; }
+        internal Queue<RuntimeAccount> GroupStatusScript { get; } = new();
         internal int SlowGroupReads { get; private set; }
         internal TaskCompletionSource<IReadOnlyList<RuntimeGroup>>? SlowGroupRead { get; set; }
         internal Queue<IReadOnlyList<RuntimeGroup>> SlowGroupScript { get; } = new();
@@ -478,6 +523,10 @@ public sealed class WhatsAppOnboardingTests
 
             return Task.FromResult(current);
         }
+
+        public Task<RuntimeAccount> ReadGroupStatusAsync(string slot, CancellationToken token)
+            => GroupStatusScript.TryDequeue(out RuntimeAccount? scripted)
+                ? Task.FromResult(scripted!) : ReadAsync(slot, token);
 
         public Task<RuntimeAccount> ReadPauseStatusAsync(string slot, CancellationToken token)
         {
@@ -502,6 +551,7 @@ public sealed class WhatsAppOnboardingTests
         {
             ExistingStarts++;
             Accounts[slot] = Accounts[slot] with { State = ExistingStartingReads > 0 ? RuntimeState.Starting : RuntimeState.Working };
+            if (ExistingStartReplyLost) throw new OnboardingException(OnboardingProblem.Unavailable);
             return Task.CompletedTask;
         }
 

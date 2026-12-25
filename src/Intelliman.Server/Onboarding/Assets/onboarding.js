@@ -51,6 +51,15 @@
           throw Object.assign(new Error('The WhatsApp account is still connecting. Try again when ready.'),
             {accountStarting: true});
         }
+        const groupErrors = {
+          'group-resume-state-read': 'The saved account status could not be read. The saved link was kept.',
+          'group-resume-preflight': 'The saved account could not be checked before starting. Nothing was started.',
+          'group-resume-submission': 'The start response was not confirmed. The saved link was kept; check its status before retrying.',
+          'group-resume-connection': 'WhatsApp did not confirm the saved account connection within the allowed time. Check its status before retrying.',
+          'group-resume-identity': 'The original linked account identity could not be confirmed. No new link was requested.',
+          'group-window-timeout': 'The group check did not finish within four minutes. The saved link was kept. Check its status before retrying.'
+        };
+        if (Object.hasOwn(groupErrors, detail?.code)) throw new Error(groupErrors[detail.code]);
       }
       const errors = {
         400: pathname.startsWith('/routing/') ? 'Check the source, next hop, and saved group choices or polling settings.'
@@ -432,15 +441,15 @@
     by('add-group').hidden = true;
     await loadSaved();
     let result;
-    const deadline = Date.now() + 125000;
+    const deadline = Date.now() + 245000;
     while (true) {
       try {
         result = await request(path(selected, '/groups/check'), {body: {}});
         break;
       } catch (error) {
         if ((!error.accountStarting && !error.groupsLoading) || document.hidden || Date.now() >= deadline) throw error;
-        alert(error.groupsLoading ? 'Checking this saved account’s current groups. This can take a minute.'
-          : 'WhatsApp is connecting to this saved account. This can take a minute.');
+        alert(error.groupsLoading ? 'Checking this saved account’s current groups. This can take several minutes.'
+          : 'WhatsApp is connecting to this saved account. This can take several minutes.');
         // Repeat only the metadata read on a known connecting session.
         await new Promise(resolve => setTimeout(resolve, 600));
       }

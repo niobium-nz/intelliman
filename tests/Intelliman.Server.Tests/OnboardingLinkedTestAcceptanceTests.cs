@@ -144,7 +144,30 @@ public sealed class OnboardingLinkedTestAcceptanceTests
         Assert.AreEqual(1,missing.SavedAliases);
         Assert.AreEqual(0,missing.EligibleGroups);
         Assert.AreEqual(0,missing.SelectableSavedAliases);
+        Assert.AreEqual(1,missing.InitialEligibleGroups);
+        Assert.AreEqual(true,missing.ConfirmedIndividualStopped);
+        Assert.AreEqual(1,missing.PauseSubmissions);
         Assert.AreEqual(0,restored.Remaining);
+    }
+
+    [TestMethod]
+    public async Task RestoredResumeFailureReportsExactStageAndVerifiedPartialStopWithoutRetry()
+    {
+        using Fixture fixture = new([
+            Get("/accounts",Listed),Get(Account+"/groups",Saved),Post(Account+"/groups/check",Groups),Status("Linked"),
+            Post(Account+"/pause","""{"alias":"fixture","status":"Pausing"}"""),Status("Stopped"),
+            new Step("POST",Account+"/groups/check",HttpStatusCode.ServiceUnavailable,
+                """{"code":"group-resume-submission"}""")
+        ]);
+        using HttpClient client=Client(fixture);
+        var result=await Assert.ThrowsAsync<OnboardingLinkedTestAcceptance.Unconfirmed>(()=>
+            OnboardingLinkedTestAcceptance.VerifyAsync(client,(_,_)=>Task.CompletedTask,CancellationToken.None));
+        Assert.AreEqual("restored-group-http",result.Stage);
+        Assert.AreEqual("group-resume-submission",result.ProviderCode);
+        Assert.AreEqual(true,result.ConfirmedIndividualStopped);
+        Assert.AreEqual(1,result.PauseSubmissions);
+        Assert.AreEqual(1,result.InitialEligibleGroups);
+        Assert.AreEqual(0,fixture.Remaining);
     }
 
     private static async Task MustFail(HttpClient client)

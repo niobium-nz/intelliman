@@ -62,11 +62,21 @@ def receipt(data):
             value = json.loads(line[len(FAILURE):],object_pairs_hook=unique)
         except (ValueError, UnicodeError, RecursionError) as error:
             raise ValueError("linked-acceptance-receipt") from error
-        require(isinstance(value,dict) and set(value)=={"stage","httpStatus","savedAliases","eligibleGroups","selectableSavedAliases","providerCode"}
+        require(isinstance(value,dict) and (set(value)=={"stage","httpStatus","savedAliases","eligibleGroups","selectableSavedAliases","providerCode"}
+                 or set(value)=={"stage","httpStatus","savedAliases","eligibleGroups","selectableSavedAliases","providerCode",
+                                 "initialEligibleGroups","confirmedIndividualStopped","pauseSubmissions"})
+            and ((value.get("initialEligibleGroups") is None and value.get("confirmedIndividualStopped") is None
+                  and value.get("pauseSubmissions") is None)
+                 or (type(value.get("initialEligibleGroups")) is int and 1<=value["initialEligibleGroups"]<=2000
+                     and value.get("confirmedIndividualStopped") is True
+                     and type(value.get("pauseSubmissions")) is int and value["pauseSubmissions"]==1
+                     and isinstance(value.get("stage"),str) and value["stage"].startswith("restored-")))
             and isinstance(value["stage"],str)
             and (value["stage"] in STAGES or re.fullmatch(r"(initial|restored)-group-(transport|load-timeout|connection|http|contract|aliases|empty|saved-unavailable|identity)",value["stage"]))
             and (value["httpStatus"] is None or type(value["httpStatus"]) is int and 100<=value["httpStatus"]<=599)
-            and value["providerCode"] in (None,"group-provider-identity","group-provider-inventory-read","group-provider-count-read","group-provider-contract")
+            and value["providerCode"] in (None,"group-provider-identity","group-provider-inventory-read","group-provider-count-read","group-provider-contract",
+                "group-resume-state-read","group-resume-preflight","group-resume-submission","group-resume-connection",
+                "group-resume-identity","group-window-timeout")
             and all(value[k] is None or type(value[k]) is int and 0<=value[k]<=2000 for k in ("savedAliases","eligibleGroups","selectableSavedAliases")),
             "linked-acceptance-receipt")
         return {"unconfirmed":value}
@@ -94,7 +104,7 @@ def receipt(data):
 
 def capture(subscription, seconds, groups_only=False):
     require(isinstance(subscription, str) and re.fullmatch(r"[a-fA-F0-9-]{36}", subscription)
-            and type(seconds) is int and 1 <= seconds <= 750)
+            and type(seconds) is int and 1 <= seconds <= 900)
     argv = ["az", "containerapp", "exec", "--subscription", subscription, "-g", "rg-intelliman-test",
             "-n", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
             "--command", GROUPS_COMMAND if groups_only else COMMAND]
@@ -167,10 +177,10 @@ def verify_release(model, record_path=None):
 def run(model, lease, inspect, report, *, record_path=None, now=lambda: datetime.now(timezone.utc), execute=capture, groups_only=False):
     record = verify_release(model, record_path)
     remaining = verify_window(model, lease, inspect(), now())
-    # Require a full 12-minute in-container bound, console connection overhead,
+    # Require a full 14-minute in-container bound, console connection overhead,
     # and separate close/readback time. Never launch on an almost-expired lease.
-    require(remaining >= 930, "linked-acceptance-deadline")
-    result = execute(model.scope.split("/")[2], 300 if groups_only else 750, groups_only)
+    require(remaining >= 1080, "linked-acceptance-deadline")
+    result = execute(model.scope.split("/")[2], 300 if groups_only else 900, groups_only)
     verify_window(model, lease, inspect(), now())
     if result is None or "unconfirmed" in result:
         evidence = result["unconfirmed"] if result is not None else {"stage":"no-terminal-receipt"}

@@ -334,12 +334,21 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             ? Results.Json(new { code = "groups-loading" }, statusCode: 503)
         : error.Problem is OnboardingProblem.GroupIdentityUnavailable or OnboardingProblem.GroupInventoryRead
             or OnboardingProblem.GroupCountRead or OnboardingProblem.GroupInventoryContract
+            or OnboardingProblem.GroupResumeStateRead or OnboardingProblem.GroupResumePreflight
+            or OnboardingProblem.GroupResumeSubmission or OnboardingProblem.GroupResumeConnection
+            or OnboardingProblem.GroupResumeIdentity or OnboardingProblem.GroupWindowTimeout
             ? Results.Json(new { code = error.Problem switch
             {
                 OnboardingProblem.GroupIdentityUnavailable => "group-provider-identity",
                 OnboardingProblem.GroupInventoryRead => "group-provider-inventory-read",
                 OnboardingProblem.GroupCountRead => "group-provider-count-read",
-                _ => "group-provider-contract"
+                OnboardingProblem.GroupInventoryContract => "group-provider-contract",
+                OnboardingProblem.GroupResumeStateRead => "group-resume-state-read",
+                OnboardingProblem.GroupResumePreflight => "group-resume-preflight",
+                OnboardingProblem.GroupResumeSubmission => "group-resume-submission",
+                OnboardingProblem.GroupResumeConnection => "group-resume-connection",
+                OnboardingProblem.GroupResumeIdentity => "group-resume-identity",
+                _ => "group-window-timeout"
             } }, statusCode: 503)
         : error.Problem == OnboardingProblem.PausePending
             ? Results.Json(new { code = "pause-not-confirmed" }, statusCode: 409)

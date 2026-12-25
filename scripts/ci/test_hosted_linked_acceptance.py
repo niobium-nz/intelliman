@@ -35,6 +35,12 @@ class LinkedAcceptanceTests(unittest.TestCase):
         self.assertEqual({"unconfirmed":failure},linked.receipt(linked.FAILURE+json.dumps(failure).encode()+b"\n"))
         specific={**failure,"providerCode":"group-provider-contract"}
         self.assertEqual({"unconfirmed":specific},linked.receipt(linked.FAILURE+json.dumps(specific).encode()+b"\n"))
+        partial={**failure,"providerCode":"group-resume-submission","initialEligibleGroups":3,
+                 "confirmedIndividualStopped":True,"pauseSubmissions":1}
+        self.assertEqual({"unconfirmed":partial},linked.receipt(linked.FAILURE+json.dumps(partial).encode()+b"\n"))
+        for invalid in ({**partial,"pauseSubmissions":2},{**partial,"initialEligibleGroups":0},
+                        {**partial,"stage":"initial-group-http"},{**partial,"confirmedIndividualStopped":False}):
+            with self.assertRaises(ValueError): linked.receipt(linked.FAILURE+json.dumps(invalid).encode()+b"\n")
         groups={**RESULT,"mode":"groups-only","confirmedIndividualStopped":False,"sameSavedLinkRestored":False,
                 "restoredEligibleGroups":0,"pauseElapsedMilliseconds":0,"pauseSubmissions":0}
         self.assertEqual(groups,linked.receipt(line(groups)))
@@ -56,7 +62,7 @@ class LinkedAcceptanceTests(unittest.TestCase):
             execute=Mock(return_value=RESULT)
             report=Mock()
             linked.run(MODEL,LEASE,lambda: SNAPSHOT,report,record_path=record,now=lambda:START,execute=execute)
-            execute.assert_called_once_with("11111111-1111-4111-8111-111111111111",750,False)
+            execute.assert_called_once_with("11111111-1111-4111-8111-111111111111",900,False)
             report.assert_called_once_with({"status":"linked-acceptance-passed","image":IMAGE,
                                             "imageSource":RECORD["source"],"receipt":RESULT})
     

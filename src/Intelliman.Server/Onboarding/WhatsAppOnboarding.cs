@@ -5,7 +5,8 @@ namespace Intelliman.Server.Onboarding;
 
 internal enum LinkState { Pending, Linked, Cancelled }
 internal enum RuntimeState { Missing, Stopped, Starting, ScanQrCode, Working, Failed }
-internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting, PausePending, GroupsLoading, GroupIdentityUnavailable, GroupInventoryRead, GroupCountRead, GroupInventoryContract }
+internal enum OnboardingProblem { Invalid, Missing, Conflict, Unavailable, Connecting, PausePending, GroupsLoading, GroupIdentityUnavailable, GroupInventoryRead, GroupCountRead, GroupInventoryContract,
+    GroupResumeStateRead, GroupResumePreflight, GroupResumeSubmission, GroupResumeConnection, GroupResumeIdentity, GroupWindowTimeout }
 
 internal sealed class OnboardingException(OnboardingProblem problem) : Exception("WhatsApp onboarding could not complete.")
 {
@@ -15,6 +16,7 @@ internal sealed class OnboardingException(OnboardingProblem problem) : Exception
 internal sealed record AccountBinding(string Alias, string Slot, LinkState State, string? Identity);
 internal sealed record GroupBinding(string AccountAlias, string Alias, string Address, string Label);
 internal sealed record RuntimeAccount(RuntimeState State, string? Identity);
+internal enum GroupResumeResult { Submitted, Unconfirmed, AlreadyConnecting }
 internal sealed record RuntimeGroup(string Address, string Label, int MemberCount, long? CreatedAt);
 internal sealed record AccountView(string Alias, string Status);
 internal sealed record GroupView(string Alias, string Name, bool Selectable);
@@ -40,6 +42,21 @@ internal interface IOnboardingRuntime
 {
     Task<RuntimeAccount> ReadAsync(string slot, CancellationToken token);
     Task<RuntimeAccount> ReadPauseStatusAsync(string slot, CancellationToken token) => ReadAsync(slot, token);
+    Task<RuntimeAccount> ReadGroupStatusAsync(string slot, CancellationToken token) => ReadAsync(slot, token);
+    async Task<GroupResumeResult> StartExistingForGroupsAsync(string slot, CancellationToken token)
+    {
+        try
+        {
+            await StartExistingAsync(slot, token);
+            return GroupResumeResult.Submitted;
+        }
+        catch (Exception error) when (error is OnboardingException or HttpRequestException or IOException
+            || error is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            // A provider may submit the start and lose its response.
+            return GroupResumeResult.Unconfirmed;
+        }
+    }
     Task StartNewAsync(string slot, CancellationToken token);
     Task StartExistingAsync(string slot, CancellationToken token);
     Task StopAsync(string slot, CancellationToken token);
@@ -56,6 +73,10 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     private readonly SemaphoreSlim operations = new(1, 1);
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private readonly Dictionary<string, PauseObservation> pauses = [];
+    // Process-owned exact saved-slot resume intent. It is retained after an
+    // uncertain start/timeout: a later explicit group check only reads back
+    // that same slot, never submits a second start while it is unconfirmed.
+    private readonly Dictionary<string, GroupResumeResult> groupResumes = new(StringComparer.Ordinal);
     private readonly object groupGate = new();
     private readonly Dictionary<string, GroupObservation> groupReads = [];
     private readonly HashSet<string> groupPauseFences = new(StringComparer.Ordinal);
@@ -74,6 +95,8 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     }
     private sealed record PauseSubmission(RuntimeAccount? Observed, bool InvocationStarted);
     private static readonly TimeSpan PauseWindow = TimeSpan.FromMinutes(4);
+    internal static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(4);
+    private static readonly TimeSpan GroupConnectionWindow = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ReadSpacing = TimeSpan.FromSeconds(5);
 
     internal static string RequireAlias(string? value)
@@ -142,7 +165,12 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
                 return new AccountView(account.Alias, "Linked");
             }
 
-            return new AccountView(account.Alias, account.Identity == observed.Identity ? "Linked" : "AccountChanged");
+            if (account.Identity == observed.Identity)
+            {
+                groupResumes.Remove(account.Slot);
+                return new AccountView(account.Alias, "Linked");
+            }
+            return new AccountView(account.Alias, "AccountChanged");
         }
 
         return new AccountView(account.Alias, observed.State.ToString());
@@ -151,6 +179,9 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
     private void ClearPause(AccountBinding account)
     {
         pauses.Remove(account.Slot);
+        // A separately confirmed explicit stop is the only stopped state
+        // that establishes a new, safe resume intent for this process.
+        groupResumes.Remove(account.Slot);
         lock (groupGate) groupPauseFences.Remove(account.Alias);
     }
 
@@ -397,10 +428,10 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 
     private async Task<GroupInventory> ObserveGroupsAsync(string alias, GroupObservation observation)
     {
-        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(120));
+        using CancellationTokenSource deadline = new(GroupWindow);
         try { return await LoadGroupInventoryAsync(alias, deadline.Token, background: true, observation: observation); }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
-        { throw new OnboardingException(OnboardingProblem.Unavailable); }
+        { throw new OnboardingException(OnboardingProblem.GroupWindowTimeout); }
         finally { observation.Finished = clock.GetTimestamp(); }
     }
 
@@ -526,24 +557,50 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
 
         if (pauses.ContainsKey(account.Slot))
             throw new OnboardingException(OnboardingProblem.PausePending);
-        RuntimeAccount current = await runtime.ReadAsync(account.Slot, token);
+        RuntimeAccount current = background
+            ? await ReadInitialGroupStateAsync(account.Slot, token)
+            : await runtime.ReadAsync(account.Slot, token);
         bool resume = current.State == RuntimeState.Stopped;
-
-        if (resume)
+        if (resume && !groupResumes.ContainsKey(account.Slot))
         {
-            // This is the selected linked account and an explicit metadata action, never a send.
-            await runtime.StartExistingAsync(account.Slot, token);
+            // One named saved-slot submission. A lost response stays owned
+            // by this process until exact Working readback or confirmed pause.
+            groupResumes.Add(account.Slot, GroupResumeResult.Unconfirmed);
+            try
+            {
+                if (background)
+                    groupResumes[account.Slot] = await runtime.StartExistingForGroupsAsync(account.Slot, token);
+                else
+                {
+                    await runtime.StartExistingAsync(account.Slot, token);
+                    groupResumes[account.Slot] = GroupResumeResult.Submitted;
+                }
+            }
+            catch (OnboardingException error) when (background && error.Problem is
+                OnboardingProblem.GroupResumePreflight or OnboardingProblem.GroupResumeIdentity)
+            {
+                // Adapter proves no lifecycle POST was attempted.
+                groupResumes.Remove(account.Slot);
+                throw;
+            }
+            catch (Exception error) when (background && (error is OnboardingException or HttpRequestException or IOException
+                || error is OperationCanceledException && !token.IsCancellationRequested))
+            {
+                // The start may already be accepted; continue by observation.
+                groupResumes[account.Slot] = GroupResumeResult.Unconfirmed;
+            }
         }
-
         if (resume || current.State == RuntimeState.Starting)
         {
-            current = await AwaitConnectionAsync(account.Slot, resume, token, background ? TimeSpan.FromSeconds(60) : null);
+            groupResumes.TryAdd(account.Slot, GroupResumeResult.AlreadyConnecting);
+            current = background ? await AwaitGroupConnectionAsync(account, token)
+                : await AwaitConnectionAsync(account.Slot, resume, token);
         }
-
         if (current is not { State: RuntimeState.Working } || current.Identity != account.Identity)
         {
-            throw new OnboardingException(OnboardingProblem.Unavailable);
+            throw new OnboardingException(background ? OnboardingProblem.GroupResumeIdentity : OnboardingProblem.Unavailable);
         }
+        groupResumes.Remove(account.Slot);
 
         IReadOnlyList<RuntimeGroup> groups = [];
         for (int attempt = 0; ; attempt++)
@@ -559,12 +616,12 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
             {
                 // The selected saved session is already verified Working.
                 // Recheck its exact identity, never repeat a lifecycle action.
-                if (await runtime.ReadAsync(account.Slot, token) != current)
+                if (await ReadGroupIdentityAsync(account.Slot, token, background) != current)
                     throw new OnboardingException(OnboardingProblem.Conflict);
                 await Task.Delay(TimeSpan.FromSeconds(2), token);
                 continue;
             }
-            if (await runtime.ReadAsync(account.Slot, token) != current)
+            if (await ReadGroupIdentityAsync(account.Slot, token, background) != current)
                 throw new OnboardingException(OnboardingProblem.Conflict);
             // A cold provider may expose an empty or partially warmed list
             // while the saved link is Working. One bounded read-only retry
@@ -574,7 +631,7 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
                 && !groups.Any(g => saved.Any(s => s.Address == g.Address)))
             {
                 await Task.Delay(TimeSpan.FromSeconds(2), token);
-                if (await runtime.ReadAsync(account.Slot, token) != current)
+                if (await ReadGroupIdentityAsync(account.Slot, token, background) != current)
                     throw new OnboardingException(OnboardingProblem.Conflict);
                 continue;
             }
@@ -585,6 +642,61 @@ internal sealed partial class WhatsAppOnboarding(IOnboardingStore store, IOnboar
         return groups.GroupBy(g => (g.Label, g.MemberCount, g.CreatedAt))
             .Where(g => g.Count() == 1).Select(g => g.Single())
             .OrderBy(g => g.Label, StringComparer.Ordinal).ThenBy(g => g.Address, StringComparer.Ordinal).ToArray();
+    }
+
+    private async Task<RuntimeAccount> ReadInitialGroupStateAsync(string slot, CancellationToken token)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return await runtime.ReadGroupStatusAsync(slot, token); }
+            catch (OnboardingException error) when (error.Problem == OnboardingProblem.Unavailable)
+            {
+                if (attempt != 0) throw new OnboardingException(OnboardingProblem.GroupResumeStateRead);
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+            }
+        }
+    }
+
+    private async Task<RuntimeAccount> ReadGroupIdentityAsync(string slot, CancellationToken token, bool background)
+    {
+        try { return background ? await runtime.ReadGroupStatusAsync(slot, token) : await runtime.ReadAsync(slot, token); }
+        catch (OnboardingException error) when (background && error.Problem == OnboardingProblem.Unavailable)
+        { throw new OnboardingException(OnboardingProblem.GroupIdentityUnavailable); }
+    }
+
+    private async Task<RuntimeAccount> AwaitGroupConnectionAsync(AccountBinding account, CancellationToken token)
+    {
+        using CancellationTokenSource limit = new(GroupConnectionWindow);
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, token);
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    RuntimeAccount observed = await runtime.ReadGroupStatusAsync(account.Slot, wait.Token);
+                    if (observed.State == RuntimeState.Working)
+                    {
+                        if (observed.Identity != account.Identity)
+                            throw new OnboardingException(OnboardingProblem.GroupResumeIdentity);
+                        return observed;
+                    }
+                    if (observed.State is not (RuntimeState.Stopped or RuntimeState.Starting))
+                        throw new OnboardingException(OnboardingProblem.GroupResumeIdentity);
+                }
+                catch (OnboardingException error) when (error.Problem == OnboardingProblem.Unavailable)
+                {
+                    // Read-only reconciliation of the same named saved slot.
+                    // No second lifecycle request is permitted.
+                }
+                await Task.Delay(TimeSpan.FromSeconds(2), wait.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && limit.IsCancellationRequested)
+        {
+            throw new OnboardingException(groupResumes[account.Slot] == GroupResumeResult.Unconfirmed
+                ? OnboardingProblem.GroupResumeSubmission : OnboardingProblem.GroupResumeConnection);
+        }
     }
 
     private async Task<RuntimeAccount> AwaitConnectionAsync(string slot, bool startingStopped, CancellationToken token, TimeSpan? budget = null)

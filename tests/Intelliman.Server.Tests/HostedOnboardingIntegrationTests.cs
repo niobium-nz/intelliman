@@ -165,8 +165,25 @@ public sealed class HostedOnboardingIntegrationTests
         Assert.AreEqual(1, fixture.Runtime.PauseRequests);
         Assert.AreEqual(RuntimeState.Stopped, fixture.Runtime.Accounts[Other].State);
         Assert.AreEqual(LinkState.Linked, (await fixture.Store.AccountAsync("north", Token))!.State);
-        using (var groups = await Json(client, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}"))
+        fixture.Runtime.ExistingStartReplyLost = true;
+        fixture.Runtime.ExistingStartingReads = 1;
+        bool restored = false;
+        for (int i=0; i<100 && !restored; i++)
+        {
+            using var request = Hosted(HttpMethod.Post, Api + "/accounts/north/groups/check", "{}");
+            using var reply = await client.SendAsync(request, Token);
+            using var groups = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(Token));
+            if (reply.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                Assert.AreEqual("groups-loading", groups.RootElement.GetProperty("code").GetString());
+                await Task.Delay(50);
+                continue;
+            }
+            Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
             Assert.IsTrue(groups.RootElement.GetProperty("saved")[0].GetProperty("selectable").GetBoolean());
+            restored = true;
+        }
+        Assert.IsTrue(restored, "Cold restore after lost start acknowledgement must preserve the selected link.");
         Assert.AreEqual(1, fixture.Runtime.ExistingStarts);
         Assert.AreEqual(0, fixture.Runtime.NewStarts);
 

@@ -59,6 +59,44 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         return await ReadAccountAsync(slot, token, TimeSpan.FromSeconds(100));
     }
 
+    public async Task<RuntimeAccount> ReadGroupStatusAsync(string slot, CancellationToken token)
+    {
+        RequireSlot(slot);
+        await VerifyAsync(token, TimeSpan.FromSeconds(35));
+        return await ReadAccountAsync(slot, token, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(35));
+    }
+
+    public async Task<GroupResumeResult> StartExistingForGroupsAsync(string slot, CancellationToken token)
+    {
+        RequireSlot(slot);
+        RuntimeState current;
+        try
+        {
+            await VerifyAsync(token, TimeSpan.FromSeconds(35));
+            current = await StateAsync(slot, token, TimeSpan.FromSeconds(100));
+        }
+        catch (OnboardingException)
+        {
+            // Before the POST: no start was attempted.
+            throw new OnboardingException(OnboardingProblem.GroupResumePreflight);
+        }
+        if (current is RuntimeState.Working or RuntimeState.Starting) return GroupResumeResult.AlreadyConnecting;
+        if (current != RuntimeState.Stopped) throw new OnboardingException(OnboardingProblem.GroupResumeIdentity);
+        try
+        {
+            // This is the one selected existing slot, no new session or QR.
+            // Give the native manager time to answer; response loss still
+            // requires read-only reconciliation rather than another POST.
+            await LifecycleAsync($"api/sessions/{slot}/start", token, TimeSpan.FromSeconds(45));
+            return GroupResumeResult.Submitted;
+        }
+        catch (Exception error) when (error is OnboardingException or HttpRequestException or IOException
+            || error is OperationCanceledException && !token.IsCancellationRequested)
+        {
+            return GroupResumeResult.Unconfirmed;
+        }
+    }
+
     public async Task StartNewAsync(string slot, CancellationToken token)
     {
         RequireSlot(slot);
@@ -156,8 +194,8 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         OnboardingProblem stage = OnboardingProblem.GroupIdentityUnavailable;
         try
         {
-            await VerifyAsync(token);
-            AccountIdentity before = await WorkingIdentityAsync(slot, token);
+            await VerifyAsync(token, budget);
+            AccountIdentity before = await WorkingIdentityAsync(slot, token, budget);
             // The exact NOWEB pin with history storage disabled returns a complete
             // address-keyed map without limit/offset. Independently check its count.
             stage = OnboardingProblem.GroupInventoryRead;
@@ -165,7 +203,7 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
             stage = OnboardingProblem.GroupCountRead;
             using JsonDocument count = await JsonAsync($"api/{slot}/groups/count", token, budget: budget);
             stage = OnboardingProblem.GroupIdentityUnavailable;
-            AccountIdentity after = await WorkingIdentityAsync(slot, token);
+            AccountIdentity after = await WorkingIdentityAsync(slot, token, budget);
             if (before != after)
                 throw new OnboardingException(OnboardingProblem.Conflict);
 
@@ -176,9 +214,9 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         { throw new OnboardingException(stage); }
     }
 
-    private async Task VerifyAsync(CancellationToken token)
+    private async Task VerifyAsync(CancellationToken token, TimeSpan? budget = null)
     {
-        using JsonDocument data = await JsonAsync("api/version", token);
+        using JsonDocument data = await JsonAsync("api/version", token, budget: budget);
         if (Text(data.RootElement, "version") != "2026.11.1" || Text(data.RootElement, "engine") != "NOWEB")
         {
             throw Unavailable();
@@ -201,7 +239,8 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
         await FetchAsync(path, null, 65536, token, content, budget: budget);
     }
 
-    private async Task<RuntimeAccount> ReadAccountAsync(string slot, CancellationToken token, TimeSpan? budget = null)
+    private async Task<RuntimeAccount> ReadAccountAsync(string slot, CancellationToken token, TimeSpan? budget = null,
+        TimeSpan? identityBudget = null)
     {
         RuntimeState state = await StateAsync(slot, token, budget);
         if (state != RuntimeState.Working)
@@ -209,23 +248,23 @@ internal sealed partial class WahaOnboardingRuntime : IOnboardingRuntime, IDispo
             return new RuntimeAccount(state, null);
         }
 
-        AccountIdentity account = await IdentityAsync(slot, token);
+        AccountIdentity account = await IdentityAsync(slot, token, identityBudget);
         return new RuntimeAccount(RuntimeState.Working, account.Primary);
     }
 
-    private async Task<AccountIdentity> WorkingIdentityAsync(string slot, CancellationToken token)
+    private async Task<AccountIdentity> WorkingIdentityAsync(string slot, CancellationToken token, TimeSpan? budget = null)
     {
-        if (await StateAsync(slot, token) != RuntimeState.Working)
+        if (await StateAsync(slot, token, budget) != RuntimeState.Working)
         {
             throw Unavailable();
         }
 
-        return await IdentityAsync(slot, token);
+        return await IdentityAsync(slot, token, budget);
     }
 
-    private async Task<AccountIdentity> IdentityAsync(string slot, CancellationToken token)
+    private async Task<AccountIdentity> IdentityAsync(string slot, CancellationToken token, TimeSpan? budget = null)
     {
-        using JsonDocument data = await JsonAsync($"api/sessions/{slot}/me", token);
+        using JsonDocument data = await JsonAsync($"api/sessions/{slot}/me", token, budget: budget);
         return Identity(data.RootElement);
     }
 
