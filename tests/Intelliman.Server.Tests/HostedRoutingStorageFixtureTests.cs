@@ -36,7 +36,7 @@ public sealed class HostedRoutingStorageFixtureTests
         ["Intelliman:Environment"] = "Test",
         ["Intelliman:Role"] = "Dispatcher",
         ["Intelliman:WhatsAppOnboarding:Enabled"] = "true",
-        [Section + "TableEndpoint"] = "https://fictional-catalog.table.core.windows.net",
+        [Section + "TableEndpoint"] = "https://fixturecatalog.table.core.windows.net",
         [Section + "ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
         [Section + "OperatorKey"] = "fixture-operator-key-only-0123456789",
         [Section + "RuntimeKey"] = "fixture-wa-runtime-key-only-0123456789",
