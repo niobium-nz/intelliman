@@ -38,6 +38,19 @@ def guid(value):
         raise ValueError("Hosted operator identifier not verified.") from error
 
 
+def operator_ids(value):
+    """A single protected comma-separated set drives both platform and app."""
+    require(isinstance(value, str) and bool(value))
+    return exact_operator_ids(value.split(","))
+
+
+def exact_operator_ids(values):
+    require(isinstance(values, (list, tuple)) and bool(values))
+    ids = tuple(sorted(guid(item) for item in values))
+    require(len(set(ids)) == len(ids))
+    return ids
+
+
 def props(value):
     require(isinstance(value, dict) and isinstance(value.get("properties"), dict))
     return value["properties"]
@@ -71,7 +84,7 @@ class Expected:
     server_image: str
     tenant: str
     application_client: str
-    principal: str
+    operator_principals: tuple[str, ...]
     managed_client: str
     vendor_bootstrap_sha256: str
 
@@ -82,7 +95,8 @@ class Expected:
         guid(self.scope.split("/")[2])
         require(isinstance(self.server_image, str) and
                 re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", self.server_image))
-        require(all(guid(item) == item for item in (self.tenant, self.application_client, self.principal, self.managed_client)))
+        require(all(guid(item) == item for item in (self.tenant, self.application_client, self.managed_client)))
+        require(self.operator_principals == exact_operator_ids(self.operator_principals))
         require(isinstance(self.vendor_bootstrap_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", self.vendor_bootstrap_sha256))
 
     @property
@@ -135,8 +149,8 @@ def native_policy(auth, expected):
             and validation.get("allowedAudiences") == [expected.application_client])
     policy = validation.get("defaultAuthorizationPolicy", {})
     allowed = policy.get("allowedPrincipals", {})
-    require(isinstance(allowed.get("identities"), list) and len(allowed["identities"]) == 1
-            and guid(allowed["identities"][0]) == expected.principal and allowed.get("groups") in (None, [])
+    require(isinstance(allowed.get("identities"), list)
+            and exact_operator_ids(allowed["identities"]) == expected.operator_principals and allowed.get("groups") in (None, [])
             and policy.get("allowedApplications") in (None, [], [expected.application_client])
             and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
 
@@ -193,7 +207,8 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
             and value(env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net"
             and value(env, prefix + "HostedAccess__Enabled") == "true"
             and value(env, prefix + "HostedAccess__Host") == host
-            and guid(value(env, prefix + "HostedAccess__OperatorPrincipal")) == expected.principal)
+            and operator_ids(value(env, prefix + "HostedAccess__OperatorPrincipals")) == expected.operator_principals
+            and prefix + "HostedAccess__OperatorPrincipal" not in env)
     for flag in ("Intelliman__Dispatch__Enabled", "Intelliman__Relay__Enabled", "Intelliman__WhatsApp__Runtime__Enabled",
                  "Intelliman__SenderSignIn__Enabled", "Intelliman__OperatorProbe__Enabled"):
         require(flag not in env or value(env, flag) == "false")

@@ -28,7 +28,7 @@ def policy(model):
                 "clientSecretSettingName": CLIENT_SECRET,
                 "openIdIssuer": f"https://login.microsoftonline.com/{model.tenant}/v2.0"},
             "validation": {"allowedAudiences": [model.application_client],
-                "defaultAuthorizationPolicy": {"allowedPrincipals": {"identities": [model.principal]}}}}},
+                "defaultAuthorizationPolicy": {"allowedPrincipals": {"identities": list(model.operator_principals)}}}}},
         "login": {"tokenStore": {"enabled": False}},
     }}
 
@@ -120,7 +120,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         "Intelliman__Environment": model.stage, "Intelliman__Role": "Dispatcher", "Intelliman__WhatsAppOnboarding__Enabled": "true",
         prefix + "TableEndpoint": value(old_env, prefix + "TableEndpoint"), prefix + "ClientId": model.managed_client,
         prefix + "HostedAccess__Enabled": "true", prefix + "HostedAccess__Host": host,
-        prefix + "HostedAccess__OperatorPrincipal": model.principal, prefix + "RoutingDrafts__Enabled": "true",
+        prefix + "HostedAccess__OperatorPrincipals": ",".join(model.operator_principals), prefix + "RoutingDrafts__Enabled": "true",
         prefix + "RoutingDrafts__ReaderCatalogEnabled": "true" if reader_catalog else "false",
     }
     legacy = prefix + "LegacyLinksJson"

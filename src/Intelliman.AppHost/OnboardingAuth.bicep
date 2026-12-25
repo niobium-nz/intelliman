@@ -14,9 +14,8 @@ param tenantId string
 @maxLength(36)
 param applicationClientId string
 
-@minLength(36)
-@maxLength(36)
-param authorizedOperatorObjectId string
+@minLength(1)
+param authorizedOperatorObjectIds array
 
 resource app 'Microsoft.App/containerApps@2025-07-01' existing = {
   name: 'intelliman-onboarding-${stage}'
@@ -51,9 +50,7 @@ resource access 'Microsoft.App/containerApps/authConfigs@2025-07-01' = {
           ]
           defaultAuthorizationPolicy: {
             allowedPrincipals: {
-              identities: [
-                authorizedOperatorObjectId
-              ]
+              identities: authorizedOperatorObjectIds
             }
           }
         }

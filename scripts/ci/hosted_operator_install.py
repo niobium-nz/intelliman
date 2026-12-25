@@ -19,7 +19,7 @@ import azure_test as azure
 from azure_onboarding_window import once, power, require_scope
 from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import plan
-from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, native_policy, validate, value
+from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
 
 REPOSITORY = "niobium-nz/intelliman"
@@ -205,7 +205,7 @@ def main():
     bootstrap = bundle("./catalog-operator-runtime.cjs")
     vendor_hash = hashlib.sha256(bootstrap.encode()).hexdigest()
     model = Expected(scope, stage, release["image"], guid(os.environ["EXPECTED_TENANT"]),
-                     guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), guid(os.environ["ONBOARDING_OPERATOR_OBJECT_ID"]),
+                     guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
                      guid(mid["clientId"]), vendor_hash)
 
     # Read only the existing exact role assignments for the operator's reader

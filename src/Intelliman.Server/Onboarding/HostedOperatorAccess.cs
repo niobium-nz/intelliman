@@ -7,25 +7,33 @@ namespace Intelliman.Server.Onboarding;
 // injects verified claims only on the protected main ingress port. The deployment
 // controller must independently confirm the native tenant/audience/principal policy
 // BEFORE enabling this option; the application never authorizes an arbitrary proxy.
-internal sealed record HostedOperatorAccess(string Host, Guid OperatorPrincipal)
+internal sealed record HostedOperatorAccess(string Host, IReadOnlySet<Guid> OperatorPrincipals)
 {
     internal static HostedOperatorAccess? Read(IConfigurationSection settings, DeploymentEnvironment environment, bool reader)
     {
         bool enabled = settings.GetValue<bool>("Enabled");
         string? host = settings["Host"];
-        string? principal = settings["OperatorPrincipal"];
+        string? principals = settings["OperatorPrincipals"];
+        if (settings["OperatorPrincipal"] is not null)
+            throw new InvalidOperationException("Use the single plural operator identity configuration.");
         if (!enabled)
         {
-            if (host is not null || principal is not null)
+            if (host is not null || principals is not null)
                 throw new InvalidOperationException("Hosted onboarding access is not enabled.");
             return null;
         }
         if (reader || environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)
             || host is null || !Regex.IsMatch(host, @"\Aintelliman-onboarding-" + environment.ToString().ToLowerInvariant()
                 + @"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io\z", RegexOptions.CultureInvariant)
-            || !Guid.TryParseExact(principal, "D", out Guid id) || id == Guid.Empty)
-            throw new InvalidOperationException("Configure the exact environment's protected sender ingress and operator principal.");
-        return new HostedOperatorAccess(host, id);
+            || string.IsNullOrWhiteSpace(principals))
+            throw new InvalidOperationException("Configure the exact environment's protected sender ingress and operator principals.");
+        HashSet<Guid> ids = [];
+        foreach (string entry in principals.Split(','))
+        {
+            if (!Guid.TryParseExact(entry, "D", out Guid id) || id == Guid.Empty || !ids.Add(id))
+                throw new InvalidOperationException("Configure distinct exact operator identities.");
+        }
+        return new HostedOperatorAccess(host, ids);
     }
 
     internal bool Matches(HttpRequest request)
@@ -35,7 +43,7 @@ internal sealed record HostedOperatorAccess(string Host, Guid OperatorPrincipal)
             || !request.IsHttps && !(request.Headers.TryGetValue("X-Forwarded-Proto", out var forwarded)
                 && forwarded.Count == 1 && forwarded[0] == "https")
             || !request.Headers.TryGetValue("X-MS-CLIENT-PRINCIPAL-ID", out var values) || values.Count != 1
-            || !Guid.TryParseExact(values[0], "D", out Guid principal) || principal != OperatorPrincipal)
+            || !Guid.TryParseExact(values[0], "D", out Guid principal) || !OperatorPrincipals.Contains(principal))
             return false;
         return true;
     }

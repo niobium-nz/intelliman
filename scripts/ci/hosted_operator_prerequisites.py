@@ -12,7 +12,7 @@ import sys
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
-from hosted_operator_policy import APP_API, AUTH_API, guid, same_name, westus2
+from hosted_operator_policy import APP_API, AUTH_API, guid, operator_ids, same_name, westus2
 
 TABLE_READER = "76199698-9eea-4c19-bc75-cec21354c6b6"
 TABLE_CONTRIBUTOR = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
@@ -170,11 +170,11 @@ def run(stage):
     except (ValueError, RuntimeError, KeyError, TypeError):
         pass
     client = os.environ.get("ONBOARDING_ENTRA_CLIENT_ID") or None
-    principal = os.environ.get("ONBOARDING_OPERATOR_OBJECT_ID") or None
+    principals = os.environ.get("ONBOARDING_OPERATOR_OBJECT_IDS") or None
     if client:
         client = guid(client)
-    if principal:
-        principal = guid(principal)
+    if principals:
+        principals = operator_ids(principals)
     registration = "DirectoryReadUnavailable"
     try:
         if client:
@@ -213,7 +213,8 @@ def run(stage):
     # a broad role is required. Operator-only input is a one-time setup.
     return {"environment": stage, "stopped": observed["stopped"], "replicas": observed["replicas"], "activeRevisions": observed["activeRevisions"],
             "existingIngressConfigured": observed["ingressConfigured"], "nativeSecretPresent": observed["nativeSecretPresent"],
-            "nativeAuthentication": native, "registration": registration, "operatorPrincipalConfigured": principal is not None,
+            "nativeAuthentication": native, "registration": registration, "operatorPrincipalConfigured": principals is not None,
+            "configuredOperatorCount": len(principals) if principals else 0,
             "applicationClientConfigured": client is not None, "scopedCatalogReads": roles, "resourceWrites": 0}
 
 

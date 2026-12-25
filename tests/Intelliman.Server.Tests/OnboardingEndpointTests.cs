@@ -187,10 +187,11 @@ public sealed class OnboardingEndpointTests
     {
         const string host = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
         const string principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
+        const string otherPrincipal = "11111111-2222-3333-4444-555555555555";
         Dictionary<string, string?> settings = Settings();
         settings[Section + "Test:HostedAccess:Enabled"] = "true";
         settings[Section + "Test:HostedAccess:Host"] = host;
-        settings[Section + "Test:HostedAccess:OperatorPrincipal"] = principal;
+        settings[Section + "Test:HostedAccess:OperatorPrincipals"] = principal + "," + otherPrincipal;
         Runtime runtime = new();
         await using ScaffoldServerFactory origin = new("Production", settings);
         await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime, "192.0.2.1");
@@ -228,6 +229,10 @@ public sealed class OnboardingEndpointTests
         Assert.IsTrue(hosted.Headers.CacheControl!.NoStore);
         using var list = await Request(Accounts);
         Assert.AreEqual(HttpStatusCode.OK, list.StatusCode);
+        using var otherAllowed = await Request(Accounts, actor: otherPrincipal);
+        Assert.AreEqual(HttpStatusCode.OK, otherAllowed.StatusCode);
+        using var multiClaim = await Request(Accounts, actor: principal + "," + otherPrincipal);
+        Assert.AreEqual(HttpStatusCode.NotFound, multiClaim.StatusCode);
         Assert.AreEqual(0, runtime.NewStarts);
         using var absentOrigin = await Request(Accounts, body: """{"alias":"team"}""");
         Assert.AreEqual(HttpStatusCode.Forbidden, absentOrigin.StatusCode);
@@ -257,8 +262,12 @@ public sealed class OnboardingEndpointTests
     [TestMethod]
     [DataRow("Host", "intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io")]
     [DataRow("Host", "unrelated.invalid")]
-    [DataRow("OperatorPrincipal", "00000000-0000-0000-0000-000000000000")]
-    [DataRow("OperatorPrincipal", "not-a-guid")]
+    [DataRow("OperatorPrincipals", "00000000-0000-0000-0000-000000000000")]
+    [DataRow("OperatorPrincipals", "not-a-guid")]
+    [DataRow("OperatorPrincipals", "")]
+    [DataRow("OperatorPrincipals", "db73ab01-91df-4260-8879-42cb7b7f3644,")]
+    [DataRow("OperatorPrincipals", "db73ab01-91df-4260-8879-42cb7b7f3644,db73ab01-91df-4260-8879-42cb7b7f3644")]
+    [DataRow("OperatorPrincipal", "db73ab01-91df-4260-8879-42cb7b7f3644")]
     [DataRow("Enabled", "false")]
     public async Task HostedAccessRefusesBadOrCrossStageHostAndPrincipal(string setting, string value)
     {
@@ -266,7 +275,7 @@ public sealed class OnboardingEndpointTests
         string prefix = Section + "Test:HostedAccess:";
         settings[prefix + "Enabled"] = "true";
         settings[prefix + "Host"] = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
-        settings[prefix + "OperatorPrincipal"] = "db73ab01-91df-4260-8879-42cb7b7f3644";
+        settings[prefix + "OperatorPrincipals"] = "db73ab01-91df-4260-8879-42cb7b7f3644";
         settings[prefix + setting] = value;
         await using ScaffoldServerFactory origin = new("Production", settings);
         Assert.ThrowsExactly<InvalidOperationException>(() => origin.CreateClient());

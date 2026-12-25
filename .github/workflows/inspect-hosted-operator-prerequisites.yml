@@ -40,7 +40,7 @@ jobs:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
       ONBOARDING_ENTRA_CLIENT_ID: ${{ secrets.ONBOARDING_ENTRA_CLIENT_ID }}
-      ONBOARDING_OPERATOR_OBJECT_ID: ${{ secrets.ONBOARDING_OPERATOR_OBJECT_ID }}
+      ONBOARDING_OPERATOR_OBJECT_IDS: ${{ secrets.ONBOARDING_OPERATOR_OBJECT_IDS }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

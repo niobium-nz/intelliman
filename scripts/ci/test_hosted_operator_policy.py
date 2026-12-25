@@ -2,7 +2,7 @@ import copy
 import hashlib
 import unittest
 
-from hosted_operator_policy import Expected, VENDOR_IMAGE, public_receipt, validate
+from hosted_operator_policy import Expected, VENDOR_IMAGE, operator_ids, public_receipt, validate
 
 SUB = "e4c2f808-7ead-4cb9-84bd-d351d95ad900"
 TENANT = "e18a86ae-c23a-421e-b813-d97cf992cd96"
@@ -13,9 +13,9 @@ BOOTSTRAP = "fictional pinned guard; no provider"
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "a" * 64
 
 
-def expect(stage="TEST"):
+def expect(stage="TEST", principals=(PRINCIPAL,)):
     return Expected(f"/subscriptions/{SUB}/resourceGroups/rg-intelliman-{stage.lower()}/providers/", stage,
-                    IMAGE, TENANT, CLIENT, PRINCIPAL, MANAGED, hashlib.sha256(BOOTSTRAP.encode()).hexdigest())
+                    IMAGE, TENANT, CLIENT, principals, MANAGED, hashlib.sha256(BOOTSTRAP.encode()).hexdigest())
 
 
 def meta(expected, *, stopped=True):
@@ -30,7 +30,7 @@ def meta(expected, *, stopped=True):
         prefix + "TableEndpoint": f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net/",
         prefix + "HostedAccess__Enabled": "true",
         prefix + "HostedAccess__Host": host,
-        prefix + "HostedAccess__OperatorPrincipal": PRINCIPAL,
+        prefix + "HostedAccess__OperatorPrincipals": ",".join(expected.operator_principals),
     }.items()] + [{"name": prefix + name, "secretRef": secret, "value": None}
                   for name, secret in [("OperatorKey", "onboarding-operator"), ("RuntimeKey", "onboarding-runtime")]]
     vendor = [{"name": name, "value": value} for name, value in [
@@ -73,7 +73,7 @@ def meta(expected, *, stopped=True):
                     "clientSecretSettingName": "onboarding-entra-client",
                     "openIdIssuer": f"https://login.microsoftonline.com/{TENANT}/v2.0"},
                 "validation": {"allowedAudiences": [CLIENT], "defaultAuthorizationPolicy": {
-                    "allowedPrincipals": {"identities": [PRINCIPAL]}}}}},
+                    "allowedPrincipals": {"identities": list(expected.operator_principals)}}}}},
             "login": {"tokenStore": {"enabled": False}},
         }
     }
@@ -99,6 +99,27 @@ class HostedPolicyTests(unittest.TestCase):
             self.assertEqual(1, validate(*meta(expected, stopped=False), expected, stopped=False)["replicas"])
         with self.assertRaises(ValueError):
             validate(*meta(expect("TEST")), expect("PROD"), stopped=True)
+
+    def test_two_distinct_operators_same_set_on_native_and_application_layers(self):
+        second = "12345678-1234-1234-1234-123456789abc"
+        principals = operator_ids(PRINCIPAL + "," + second)
+        expected = expect(principals=principals)
+        app, auth, revisions = meta(expected)
+        native = auth["properties"]["identityProviders"]["azureActiveDirectory"]["validation"]["defaultAuthorizationPolicy"]["allowedPrincipals"]
+        native["identities"].reverse()
+        self.assertEqual("Stopped", validate(app, auth, revisions, expected, stopped=True)["runningStatus"])
+        for wrong in ([PRINCIPAL], [PRINCIPAL, second, MANAGED], [PRINCIPAL, PRINCIPAL]):
+            native["identities"] = wrong
+            with self.assertRaises(ValueError):
+                validate(app, auth, revisions, expected, stopped=True)
+        native["identities"] = list(principals)
+        env = app["properties"]["template"]["containers"][0]["env"]
+        next(item for item in env if item["name"].endswith("HostedAccess__OperatorPrincipals"))["value"] = PRINCIPAL
+        with self.assertRaises(ValueError):
+            validate(app, auth, revisions, expected, stopped=True)
+        for bad in ("", PRINCIPAL + ",", PRINCIPAL + "," + PRINCIPAL, PRINCIPAL + ",invalid"):
+            with self.assertRaises(ValueError):
+                operator_ids(bad)
 
     def test_arm_display_region_and_resource_name_casing_are_same_scope(self):
         expected = expect()

@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 import azure_test as azure
-from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, same_name, validate, westus2
+from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
 from hosted_release import installed_release
 from onboarding_window import KEYS, Lease, Snapshot, Window
 
@@ -56,7 +56,7 @@ def expected(scope, stage):
     image, vendor = installed if installed is not None else (
         os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
     return Expected(scope, stage, image, guid(os.environ["EXPECTED_TENANT"]),
-                    guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), guid(os.environ["ONBOARDING_OPERATOR_OBJECT_ID"]),
+                    guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
                     guid(identity["properties"]["clientId"]), vendor)
 
 

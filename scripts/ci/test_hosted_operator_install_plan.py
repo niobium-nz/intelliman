@@ -1,7 +1,9 @@
 import copy
+from dataclasses import replace
 import unittest
 
 from hosted_operator_install_plan import SDK_IMAGE, plan
+from hosted_operator_policy import operator_ids
 from test_hosted_operator_policy import BOOTSTRAP, CLIENT, IMAGE, PRINCIPAL, expect, meta
 
 
@@ -67,10 +69,21 @@ class InstallPlanTests(unittest.TestCase):
             values = {item["name"]: item.get("value") for item in op["env"]}
             self.assertEqual("true", values[prefix + "RoutingDrafts__ReaderCatalogEnabled"])
             self.assertEqual("true", values[prefix + "RoutingDrafts__Enabled"])
-            self.assertEqual(PRINCIPAL, values[prefix + "HostedAccess__OperatorPrincipal"])
+            self.assertEqual(PRINCIPAL, values[prefix + "HostedAccess__OperatorPrincipals"])
             self.assertNotIn("Intelliman__Relay__Enabled", values)
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
+
+    def test_both_operator_ids_derive_from_same_protected_configuration(self):
+        model, app, auth, rev, env = legacy()
+        ids = operator_ids(PRINCIPAL + ",12345678-1234-1234-1234-123456789abc")
+        model = replace(model, operator_principals=ids)
+        result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+        native = result.policy["properties"]["identityProviders"]["azureActiveDirectory"]["validation"]["defaultAuthorizationPolicy"]["allowedPrincipals"]
+        self.assertEqual(list(ids), native["identities"])
+        values = {item["name"]: item.get("value") for item in result.patch["properties"]["template"]["containers"][0]["env"]}
+        self.assertEqual(",".join(ids), values["Intelliman__WhatsAppOnboarding__Test__HostedAccess__OperatorPrincipals"])
+        self.assertNotIn(PRINCIPAL, repr(result.summary()))
 
     def test_already_installed_stopped_is_noop_not_repeat_patch(self):
         model, app, auth, rev, env = upgrade()
