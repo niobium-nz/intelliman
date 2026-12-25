@@ -1,0 +1,80 @@
+name: Run or inspect isolated native TEST fixture
+run-name: TEST fixture (${{ inputs.scenario }} / ${{ inputs.operation }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Dedicated fictional backend fixture
+        type: choice
+        options: [edge-handoff-storage]
+        default: edge-handoff-storage
+        required: true
+      operation:
+        description: Run once or inspect/reconcile only a verified terminal originating run
+        type: choice
+        options: [run, inspect, reconcile]
+        default: run
+        required: true
+      fixture_run:
+        description: Leave blank for run; otherwise exact original terminal run ID
+        type: string
+        default: ''
+        required: false
+
+permissions: {}
+concurrency:
+  group: intelliman-native-test-fixture-edge-storage
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1
+    environment: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      SCENARIO: ${{ inputs.scenario }}
+      OPERATION: ${{ inputs.operation }}
+      FIXTURE_RUN: ${{ inputs.fixture_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Confirm trusted exact source
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Prove or reconcile the isolated synthetic fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/azure_edge_fixture.py

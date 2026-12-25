@@ -345,7 +345,8 @@ class IssuerTests(unittest.TestCase):
             (["signin", "publisher", DIGEST], "publisher", "check_edge_signin.py"),
             (["project", "storage", "refresh"], "storage", "project_identity.py"),
             (["inspect-storage", DIGEST, RUN], "storage", "check_mac_storage.py"),
-            (["verify-storage", DIGEST], "storage", "check_mac_storage.py")
+            (["verify-storage", DIGEST], "storage", "check_mac_storage.py"),
+            (["health-mailbox"], "storage", "edge_control_host.py")
         ]:
             purpose, command = issuer.consumer(args)
             self.assertEqual(purpose, role)
@@ -381,6 +382,7 @@ class IssuerTests(unittest.TestCase):
             self.assertEqual(issuer.consumer(["project", "storage", "install"])[1][-3:], ["PROD", "storage", "install"])
             # TEST-only historical Apple probes must never silently target PROD.
             with self.assertRaises(ValueError): issuer.consumer(["signin", "storage", DIGEST])
+            with self.assertRaises(ValueError): issuer.consumer(["health-mailbox"])
         self.assertEqual(issuer.load()[0], self.root)
         self.assertNotIn("private-marker", self.log.getvalue() + self.err.getvalue())
 
