@@ -67,7 +67,7 @@ closed-run reconciliation are a separate follow-on, not silently enabled by
 the preview flag.
 
 
-### Full native lifecycle source-only preparation (not yet executable)
+### Full native lifecycle and protected workflow (source qualification)
 
 The new pure lifecycle verifier and in-memory regression driver are deliberately
 independent of the protected preview workflow's actual ARM identity. They bind
@@ -95,8 +95,30 @@ unconfirmed; a routine inspection cannot mutate anything. A later cleanup
 attempt never blindly repeats an unknown delete; verified actual absence lets
 reconciliation proceed to the next exact owned resource.
 
-No protected runtime mutation is yet wired. The concrete ARM and private
-journal adapter, original stopped-fleet baseline/role verification, actual
-source-bound ARM preview/run/reconcile workflow and independent native
-execution/cleanup acceptance remain required. Do not treat fictional driver
-success as native job execution or add a new identity/role to shortcut it.
+The concrete protected adapter now accepts only exact same-source run or
+interrupt-after-readback, and a separate original-run inspect or reconcile.
+On protected main, select the notice-hosted scenario and desired native_operation.
+No local checkout, script command, development machine or copied credential
+is involved. Preview submits only provider validation and what-if; run repeats
+that admission, verifies the original stopped TEST fleet, empty queues and
+ownership metadata, and journals exact immutable intent in the existing private
+TEST handoff container. It submits the exact four-resource incremental
+deployment once, verifies each resource and the new identity's single Table
+grant, waits for role propagation, and starts the verified job once without
+overrides. Success requires independent list/point terminal metadata, the
+immutable fixture's real physical assertion exit, dependency-ordered exact
+cleanup, absence and unchanged initial standby metadata. The controlled
+interruption instead creates and verifies the four resources, never starts
+the job, and enters the same cleanup.
+
+For a terminal originating run, enter its exact workflow run ID for inspect
+(read-only) or reconcile. Authenticated GitHub metadata must prove its original
+protected main dispatch and unchanged lifecycle source. The original artifact
+and private journal establish identity; the controller cannot use a different
+run, delete a foreign resource or blindly repeat a start/delete. Retain the
+private journal and ARM deployment history, even after all four fixture
+resources are independently absent. These repository changes and fictional
+wire/driver tests are source qualification only: the new protected Azure
+lifecycle has not yet been run or accepted. The earlier actual historical
+notice proof remains distinct. Do not treat fictional success as actual native
+execution or alter unrelated identities, resources or runtime to shortcut it.

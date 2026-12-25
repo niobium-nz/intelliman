@@ -2,7 +2,7 @@
 
 This module is deliberately pure. ARM resource/point evidence is supplied by
 the protected TEST controller; no Azure call or resource mutation is exposed
-here. A later adapter must verify these contracts before any one-time action.
+here. The concrete adapter must verify these contracts before any one-time action.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -353,7 +353,7 @@ def cleanup(journal,plan,port,spec,tenant,identity,*,apply):
 
 
 def run_fixture(journal,port,spec,tenant,now,*,interrupt_after_readback=False):
-    """Private TEST full lifecycle skeleton. The concrete protected port owns
+    """Private TEST full lifecycle. The concrete protected port owns
     all ARM requests and time bounds. It cannot be driven by caller paths."""
     require(type(interrupt_after_readback) is bool and journal.get("plan") is None)
     initial=port.resources()
