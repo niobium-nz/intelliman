@@ -109,6 +109,10 @@ jobs:
             and (.[0].properties.identityProviders.azureActiveDirectory.validation.defaultAuthorizationPolicy.allowedPrincipals.identities == $operatorIds)
             and .[0].properties.identityProviders.azureActiveDirectory.registration.clientSecretSettingName == "onboarding-entra-client"
             and .[0].properties.login.tokenStore.enabled == false' "$root/onboarding-auth.json" >/dev/null
+          "$root/bicep" build src/Intelliman.AppHost/EdgeRoutingHandoff.bicep --stdout --no-restore > "$root/edge-routing-handoff.json"
+          jq -e '([.resources[].type] | sort) == (["Microsoft.Storage/storageAccounts/blobServices/containers","Microsoft.Authorization/roleAssignments","Microsoft.Authorization/roleAssignments"] | sort)
+            and .parameters.stage.allowedValues == ["test","prod"]
+            and (tostring | contains("routing-edge-handoffs") and contains("2a2b9908-6ea1-4ae2-8e65-a410df84e7d1") and contains("ba92f5b4-2d11-453d-a403-e96b0029c9fe"))' "$root/edge-routing-handoff.json" >/dev/null
           "$root/bicep" build src/Intelliman.AppHost/OnboardingCatalogProd.bicep --stdout --no-restore > "$root/onboarding-prod-catalog.json"
           jq -e '([.resources[] | .type] | sort)
             == (["Microsoft.Authorization/roleAssignments","Microsoft.Storage/storageAccounts/tableServices/tables"] | sort)

@@ -14,14 +14,12 @@ session files never enter this projection.
   existing verified revision. No source values or profile payload are sent
   through Actions inputs, public logs or artifacts. The public receipt shows
   only stage, revision, image and profile count.
-- A future persistent same-stage private handoff store holds the envelopes plus
-  the exact digest. Its write authority is the protected deployer; the Edge
-  execution path obtains only the intended projection. Do not grant Edge read
+- The same-stage private `routing-edge-handoffs` Blob container holds the canonical bundle at its opaque prepared revision and immutable image digest. The protected deployer publishes only via conditional creation; Edge reads only the projected handoff. The Bicep model gives the verified deployer container-scoped Blob Data Contributor and the existing Edge storage identity container-scoped Blob Data Reader. No additional storage account or public access. Existing wider grants, if any, are not changed. The protected workflow's independent trusted bundle digest is mandatory for native consumption. Do not grant Edge read
   access to the private sender catalog merely to avoid this projection.
 - Native host admission must independently receive the selected opaque
   profile identity, exact digest, release and revision from that protected
   handoff, not trust a hash supplied by the file being validated. The
-  `edge_handoff.reopen` contract fixes the environment, release, scope and
+  `edge_handoff_store.verify` and `edge_handoff.reopen` contracts fixes the environment, release, scope and
   profile; verify the local reader's existing slot/fingerprint separately.
   The envelope's initial power is stopped. It describes intended runtime
   settings, and is not permission to start the process or link an account.
@@ -40,5 +38,4 @@ no private alias in the public receipt, exact environment/revision/release/
 profile digest checks, rejection of reordered/noncanonical or tampered
 records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
-account or messages were touched. Actual private-store custody and registered
-host no-account stopped staging/readback remain the next engineering steps.
+account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
