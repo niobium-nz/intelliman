@@ -120,7 +120,18 @@ outside_uid="$(id -u)"
 outside_gid="$(id -g)"
 test "$outside_uid" != 0
 offline(){
-  sudo /usr/bin/unshare --net --setuid "$outside_uid" --setgid "$outside_gid" --     /usr/bin/env -i PATH="$PATH" HOME="$work/audit-home" LANG=C.UTF-8 USER="$(id -un)" "$@"
+  # The historical callback uses actual Kestrel loopback rather than
+  # only TestServer. A fresh network namespace starts with lo down.
+  # Bring only that interface up, then drop UID, GID and every capability
+  # before executing the exact trusted fixture. No veth, bridge or route
+  # to any external interface is created.
+  sudo /usr/bin/unshare --net -- /bin/bash -ec '
+    uid="$1"; gid="$2"; shift 2
+    test "$(/usr/sbin/ip -o link show | wc -l)" = 1
+    /usr/sbin/ip -o link show | grep -Eq "^[0-9]+: lo:"
+    /usr/sbin/ip link set dev lo up
+    exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups       --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@"
+  ' _ "$outside_uid" "$outside_gid" /usr/bin/env -i PATH="$PATH" HOME="$work/audit-home" LANG=C.UTF-8 USER="$(id -un)" "$@"
 }
 offline python3 -B -E -s - "$outside_net" "$outside_uid" "$outside_gid" <<'ISOLATION'
 import os,socket,sys
@@ -129,8 +140,15 @@ assert os.getuid()==os.geteuid()==uid and uid!=0
 assert os.getgid()==os.getegid()==gid
 assert os.readlink("/proc/self/ns/net")!=sys.argv[1]
 assert {name for _,name in socket.if_nameindex()}=={"lo"}
+status=dict(line.split(":",1) for line in open("/proc/self/status") if ":" in line)
+assert int(status["CapEff"].strip(),16)==0 and status["NoNewPrivs"].strip()=="1"
+with socket.socket() as server:
+    server.bind(("127.0.0.1",0));server.listen(1)
+    with socket.create_connection(server.getsockname(),timeout=2) as client:
+        connection,_=server.accept()
+        with connection:client.sendall(b"x");assert connection.recv(1)==b"x"
 assert not {k for k in os.environ if k.startswith(("AZURE_","ARM_","GH_","GITHUB_","ACTIONS_","OPENAI_","IDENTITY_"))}
-print("Nonroot isolated network namespace; no Azure/GitHub/provider identity.")
+print("Nonroot capability-free isolated network namespace; working loopback alone and no Azure/GitHub/provider identity.")
 ISOLATION
 # Preserve exact original helper and --self-test, never its native
 # job-start or real binary execution. The real fixture is compiled only.
