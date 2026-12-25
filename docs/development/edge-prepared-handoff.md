@@ -101,3 +101,11 @@ Both native graphs separately reported stopped before this source correction;
 the original single-graph receipt covered the system store only. The periodic
 controller must use the dual-graph package and its next actual verified receipt
 before claiming complete automated native health.
+
+After the exact dual-graph timer has been installed and one unattended receipt
+has passed, the hosted **Inspect native TEST Edge health** workflow can also
+run its daily scheduled challenge (20:41 UTC). The manual entry point remains
+available; both use the same fixed TEST-only protected OIDC and the bounded
+inspect/readback protocol. It does not start a relay, open an account, perform
+provider requests or require a PROD approval. No receipt before expiry is
+explicitly unreported, never a claim that the host is stopped or healthy.

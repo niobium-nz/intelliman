@@ -12,10 +12,15 @@ from edge_control import Mailbox, make_request, read_receipt, stamp
 from prepared_routing import require
 
 
+def checked_context(env):
+    require(env["GITHUB_REPOSITORY"] == "niobium-nz/intelliman" and env["GITHUB_REF"] == "refs/heads/main"
+            and env["GITHUB_REF_PROTECTED"] == "true"
+            and env["GITHUB_EVENT_NAME"] in ("workflow_dispatch", "schedule") and env["GITHUB_RUN_ATTEMPT"] == "1")
+    return "TEST"  # no caller-supplied environment or operation
+
+
 def main():
-    require(os.environ["GITHUB_REPOSITORY"] == "niobium-nz/intelliman" and os.environ["GITHUB_REF"] == "refs/heads/main"
-            and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1")
-    stage = "TEST"
+    stage = checked_context(os.environ)
     require_scope(stage)
     token = azure.az("account", "get-access-token", "--resource", "https://storage.azure.com/",
                      "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")

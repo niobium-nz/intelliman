@@ -2,6 +2,10 @@ name: Inspect native TEST Edge health
 run-name: Native Edge health (TEST / inspect)
 
 on:
+  schedule:
+    # One daily, bounded metadata-only TEST challenge to the dedicated host.
+    # The ordinary five-minute native timer is independent of this request.
+    - cron: '41 20 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -13,10 +17,13 @@ jobs:
   inspect:
     if: >-
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.run_attempt == 1
+      github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     # Public repository: never route this workflow to a self-hosted runner.
     # Only the protected deployment identity writes a private scoped request.
-    environment: test
+    environment:
+      name: test
+      deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 19
     permissions:
