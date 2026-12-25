@@ -42,7 +42,7 @@ jobs:
       - name: Check the Direct sender supervisor without a live account
         run: node --test scripts/direct/test-catalog-stopped-claim-readback.cjs scripts/direct/test-catalog-pause-observer.cjs scripts/direct/test-catalog-pause-status-readback.cjs scripts/direct/test-catalog-claim-recovery.cjs scripts/direct/test-catalog-worker.cjs scripts/direct/test-group-admin-catalog.cjs scripts/direct/test-catalog-target-history.cjs scripts/direct/test-target-history-claim-fixture.cjs scripts/direct/test-catalog-invitation.cjs scripts/direct/test-guard.cjs scripts/direct/test-selection.cjs scripts/direct/test-selection-operator.cjs scripts/poc/test-sender-selection-transfer.cjs scripts/direct/edge/test-native-edge-health.cjs
       - name: Exercise private dashboard recovery controls with fictional responses
-        run: node --test scripts/ci/test-dashboard-recovery.cjs
+        run: node --test scripts/ci/test-dashboard-recovery.cjs scripts/ci/test-dead-letter-browser.cjs
       - name: Check the isolated legacy catalog-only TEST guard
         run: bash scripts/ci/verify_legacy_catalog_guard.sh
       - name: Exercise private onboarding UI in Chrome with a loopback fixture
@@ -62,6 +62,10 @@ jobs:
             --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
           grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+            --filter 'FullyQualifiedName~PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 1 \
+            --output Detailed --show-stdout All | tee artifacts/verification/dead-letter-real-browser.log
+          grep -F 'PASS DLQ_REAL_BROWSER:' artifacts/verification/dead-letter-real-browser.log >/dev/null
       - name: Check Direct telemetry and private values on loopback
         run: node --test scripts/ci/test-telemetry.cjs
       - name: Compile Direct worker, hosting and administrator definitions without credentials
@@ -304,6 +308,10 @@ jobs:
             --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
           grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+            --filter 'FullyQualifiedName~PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 1 \
+            --output Detailed --show-stdout All | tee artifacts/verification/dead-letter-real-browser.log
+          grep -F 'PASS DLQ_REAL_BROWSER:' artifacts/verification/dead-letter-real-browser.log >/dev/null
       - name: Compile the isolated storage job model for the optional image
         run: |
           set -euo pipefail

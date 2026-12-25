@@ -99,6 +99,10 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true, PropertyNameCaseInsensitive = false };
+    // The browser lane serializes all exact numeric values as decimal strings,
+    // including the obsolete legacy sequence sentinel and durable versions.
+    private static readonly JsonSerializerOptions BrowserJson = new(Json)
+    { NumberHandling = JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString };
 
     internal static bool Register(WebApplicationBuilder builder, HostProfile profile)
     {
@@ -197,38 +201,47 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
 
     internal void Map(WebApplication app)
     {
-        app.MapPost(Path + "/inspect", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
+        app.MapGet(Path, (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Html,"text/html; charset=utf-8"));
+        app.MapGet(Path + "/app.js", (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Js,"text/javascript; charset=utf-8"));
+        app.MapGet(Path + "/style.css", (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Css,"text/css; charset=utf-8"));
+        MapOperations(app,Path,Json,null);
+        MapOperations(app,Path + "/ui",BrowserJson,BrowserJson);
+    }
+
+    private void MapOperations(WebApplication app,string prefix,JsonSerializerOptions json,JsonSerializerOptions? output)
+    {
+        app.MapPost(prefix + "/inspect", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
-            var input = await BodyAsync<InspectInput>(http, token);
+            var input = await BodyAsync<InspectInput>(http, token,json);
             if (input.FromSequenceNumber != null && input.Continuation != null) return Results.BadRequest();
             var inspection = http.RequestServices.GetRequiredService<DeadLetterInspection>();
             return Results.Json(input.FromSequenceNumber is long legacy
                 ? await inspection.InspectAsync(legacy,input.MaximumMessages,token)
-                : await inspection.InspectAsync(input.Continuation,input.MaximumMessages,token));
+                : await inspection.InspectAsync(input.Continuation,input.MaximumMessages,token),output);
         }));
-        app.MapPost(Path + "/preview", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
+        app.MapPost(prefix + "/preview", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
-            var input = await BodyAsync<PreviewInput>(http, token);
+            var input = await BodyAsync<PreviewInput>(http, token,json);
             var auth = http.RequestServices.GetRequiredService<DeadLetterOperatorAuthorization>();
             var request = auth.Issue(input.Evidence,input.Action,input.RepairId,input.Reason,input.TargetKey);
             var preview = await http.RequestServices.GetRequiredService<DeadLetterInspection>().PreviewRepairAsync(request, token);
             request = auth.Seal(request,preview.OwnershipSha256);
-            return Results.Json(new { request, preview, executionAvailable = false });
+            return Results.Json(new { request, preview, executionAvailable = false },output);
         }));
-        app.MapPost(Path + "/status", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
+        app.MapPost(prefix + "/status", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
-            var input = await BodyAsync<StatusInput>(http, token);
+            var input = await BodyAsync<StatusInput>(http, token,json);
             if (input.Evidence.Scope != Scope) return Results.NotFound();
             var row = await http.RequestServices.GetRequiredService<DeadLetterRepairAdmission>()
                 .ReadRecordedAsync(input.Evidence,input.ExpectedOwnershipSha256,input.RepairId,options.Tenant,options.Subject,token);
             return row == null ? Results.NotFound() : Results.Json(new { repairId = row.RepairId, jobId = row.JobId,
                 recorded = true, ownershipKey = row.OwnershipKey, targetKey = row.TargetKey, operationIndex = row.OperationIndex,
                 grantAttempt = row.GrantedAttempt, executableGrant = row.TargetKey != null,
-                executionAvailable = false, originalNotSettledByOperator = true });
+                executionAvailable = false, originalNotSettledByOperator = true },output);
         }));
-        app.MapPost(Path + "/admit", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
+        app.MapPost(prefix + "/admit", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
-            var input = await BodyAsync<AdmitInput>(http, token);
+            var input = await BodyAsync<AdmitInput>(http, token,json);
             if (!input.Confirm) return Results.BadRequest();
             var repair = new ConfirmedDeadLetterRepair(input.RepairId,options.Tenant,options.Subject,input.Reason,
                 input.Request,input.ExpectedOwnershipSha256);
@@ -236,14 +249,26 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
             var stored = await http.RequestServices.GetRequiredService<DeadLetterRepairAdmission>().RecordAsync(repair, token);
             return Results.Json(new { repairId = stored.RepairId, jobId = stored.JobId, recorded = true, ownershipKey = stored.OwnershipKey,
                 targetKey = stored.TargetKey, operationIndex = stored.OperationIndex, grantAttempt = stored.GrantedAttempt,
-                executableGrant = stored.TargetKey != null, executionAvailable = false, originalNotSettledByOperator = true }, statusCode: 201);
+                executableGrant = stored.TargetKey != null, executionAvailable = false, originalNotSettledByOperator = true },output,statusCode: 201);
         }));
+    }
+
+    private static bool Private(HttpContext context) => SessionOperator.PrivatePeer(context)
+        && !context.Request.Headers.ContainsKey("X-Forwarded-Host")
+        && (context.Request.Host.Host.Equals("localhost",StringComparison.OrdinalIgnoreCase)
+            || context.Request.Host.Host is "127.0.0.1" or "[::1]");
+
+    private static IResult Asset(HttpContext context,string content,string type)
+    {
+        if (!Private(context)) return Results.NotFound();
+        context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        return Results.Text(content,type);
     }
 
     private async Task<IResult> InvokeAsync(HttpContext context, Func<CancellationToken,Task<IResult>> run)
     {
-        if (!SessionOperator.PrivatePeer(context) || context.Request.Headers.ContainsKey("X-Forwarded-Host") || !context.Request.Host.Host.Equals("localhost",StringComparison.OrdinalIgnoreCase)
-            && context.Request.Host.Host != "127.0.0.1" && context.Request.Host.Host != "[::1]")
+        if (!Private(context))
             return Results.NotFound();
         if (!EqualsSecret(context.Request.Headers.Authorization.ToString(), "Bearer " + options.OperatorKey))
             return Results.Unauthorized();
@@ -259,7 +284,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         catch (Exception) when (!context.RequestAborted.IsCancellationRequested) { return Results.StatusCode(503); }
     }
 
-    private static async Task<T> BodyAsync<T>(HttpContext context, CancellationToken token)
+    private static async Task<T> BodyAsync<T>(HttpContext context, CancellationToken token,JsonSerializerOptions json)
     {
         if (!context.Request.HasJsonContentType() || context.Request.ContentLength is > MaximumInputBytes)
             throw new ArgumentException("Invalid input.");
@@ -268,7 +293,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         while (used < buffer.Length && (read = await context.Request.Body.ReadAsync(buffer.AsMemory(used),token)) > 0)
             used += read;
         if (used > MaximumInputBytes) throw new ArgumentException("Oversize input.");
-        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0,used),Json) ?? throw new JsonException("Missing input.");
+        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0,used),json) ?? throw new JsonException("Missing input.");
     }
 
     private static bool EqualsSecret(string value, string expected)

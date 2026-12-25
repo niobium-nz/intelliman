@@ -121,6 +121,17 @@ no-cache, existing private operator bearer convention plus
 X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
 rather than public ingress. Never include credentials in URL or logs.
 
+For the private browser review at /operator/dead-letter, open the
+authenticated private loopback shell (not public ingress). Enter the existing
+operator credential once in memory, inspect the first page, follow opaque next
+pages, select evidence and preview the exact action/target. The UI locks
+additional changes on an ambiguous recording and offers readback of the same
+receipt; it never executes a delivery. Browser-only /ui API serializes exact
+numeric versions as decimal strings, without changing the machine API.
+No provider positions, credential, evidence or receipt are persisted by the
+browser. Existing legacy readback remains available on the authenticated
+machine API; new browser intents use opaque evidence only.
+
 - /operator/dead-letter/inspect: JSON maximumMessages (1–50) and optional
   opaque continuation returned by the previous observation. Omit continuation
   to start a new scan; retain it unchanged. New evidence includes opaque
