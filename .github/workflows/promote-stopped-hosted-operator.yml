@@ -12,6 +12,9 @@ on:
       - 'scripts/ci/test_ci_checked_image_receipt.py'
       - 'scripts/ci/release_receipt.py'
       - 'scripts/ci/test_release_receipt.py'
+      - 'scripts/ci/checked_publication_pin_handoff.py'
+      - 'scripts/ci/test_checked_publication_pin_handoff.py'
+      - 'scripts/ci/checked_release_pin.py'
   workflow_dispatch:
     inputs:
       operation:
@@ -44,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           cd scripts/ci
-          python3 -B -m unittest -q test_hosted_operator_promotion test_hosted_operator_install test_hosted_release test_ci_checked_image_receipt test_release_receipt
+          python3 -B -m unittest -q test_hosted_operator_promotion test_hosted_operator_install test_hosted_release test_ci_checked_image_receipt test_release_receipt test_checked_publication_pin_handoff test_checked_release_pin
   promote:
     needs: validate
     if: >-

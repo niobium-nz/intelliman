@@ -28,6 +28,26 @@ version-1 deployment pins remain supported. The pre-existing explicit
 owner-and-exact-SHA temporary direct-main candidate exception is
 retained for publication only, not for protected promotion.
 
+For the common explicitly authorized release-and-pin path, use the
+existing **Intelliman Server image** workflow once with `operation=publish`,
+the intended adapter profile, and **pin_after_publish=true**. It still
+checks the actual archive and reads the public digest anonymously.
+After successful publication it submits only the fixed protected pin
+workflow, once, with the exact originating run and current source.
+The originating job has Actions write (dispatch) only, not registry,
+Azure or repository contents write credentials. The pin child waits
+read-only for this exact parent run to finish successfully, verifies
+the originating handoff checkpoint's artifact digest/ownership and
+its exact returned child ID, reopens the successful publication
+receipt and rejects a newer, different or stale candidate. It changes
+only the existing profile's release-record path using the existing
+normal fast-forward and requests exact new-main verification. A lost
+dispatch response cannot authorize the child: parent failure or no
+exact checkpoint stops the child. Inspect the linked originating
+child, do not dispatch another. This option defaults off and requires
+protected main; ordinary check-only and publication-only paths remain
+available. No deploy or activation is added to an image publication.
+
 Promotion also independently qualifies the exact current pinned-source
 CI (including the first-attempt repository-dispatch verification after
 a pin) and records that qualification beside its immutable image and
