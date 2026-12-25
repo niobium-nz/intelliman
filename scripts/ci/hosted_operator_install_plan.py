@@ -11,7 +11,7 @@ import hashlib
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, validate, value, westus2
+from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, selected_host, validate, value, westus2
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
@@ -64,8 +64,9 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             and westus2(managed_environment.get("location")))
     domain = managed_environment.get("properties", {}).get("defaultDomain")
     require(isinstance(domain, str))
-    host = model.name + "." + domain
-    require(model.valid_host.fullmatch(host))
+    default_host = model.name + "." + domain
+    require(model.valid_host.fullmatch(default_host))
+    host = default_host
 
     current_ingress = cfg.get("ingress")
     current_native = False
@@ -78,9 +79,10 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     if current_ingress is not None:
         # An already exposed app must retain its verified native policy;
         # this upgrade cannot repair an unrelated or unexpectedly open ingress.
-        require(current_native and current_ingress.get("fqdn") == host and current_ingress.get("external") is True
+        require(current_native and current_ingress.get("fqdn") == default_host and current_ingress.get("external") is True
                 and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
                 and current_ingress.get("additionalPortMappings") in (None, []))
+        host = selected_host(current_ingress, model)
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
             and len({x["name"] for x in names}) == len(names))
@@ -160,6 +162,10 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         "volumeMounts": deepcopy(mounts), "resources": {"cpu": 0.5, "memory": "1Gi"}}
     ingress = {"external": True, "allowInsecure": False, "targetPort": 8080, "transport": "auto",
                "additionalPortMappings": []}
+    if current_ingress is not None and current_ingress.get("customDomains"):
+        # Ingress is a non-versioned property. Carry the existing binding
+        # through each app-template installation instead of losing TLS.
+        ingress["customDomains"] = deepcopy(current_ingress["customDomains"])
     patch = {"properties": {"configuration": {"ingress": ingress},
         "template": {"containers": [operator_new, vendor_new],
                      "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
@@ -168,7 +174,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     # model, not a second set of relaxed checks. The actual installer must pass
     # them again on real ARM readback before allowing the window to open.
     after = deepcopy(app)
-    after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": host}
+    after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": default_host}
     after["properties"]["template"].update(patch["properties"]["template"])
     after["properties"]["configuration"]["secrets"] = [{"name": name} for name in sorted(present | {CLIENT_SECRET})]
     validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, revisions, model, stopped=True)

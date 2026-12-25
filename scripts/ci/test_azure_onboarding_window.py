@@ -75,7 +75,8 @@ class AzureWindowTests(unittest.TestCase):
         with patch.object(operator, "inspect", return_value=Snapshot("Running", 1, REV, {}, True)):
             for code, location, accepted in (
                 (302, "/.auth/login/aad?post_login_redirect_uri=%2Foperator", True),
-                (302, "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize", True),
+                (302, "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize?redirect_uri=https%3A%2F%2F" + operator.host + "%2F.auth%2Flogin%2Faad%2Fcallback", True),
+                (302, "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize?redirect_uri=https%3A%2F%2Funrelated.invalid%2F.auth%2Flogin%2Faad%2Fcallback", False),
                 (302, "https://unrelated.invalid/.auth/login/aad", False),
                 (200, None, False),
                 (403, None, False),

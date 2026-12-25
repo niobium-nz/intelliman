@@ -12,7 +12,7 @@ import signal
 import subprocess
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
@@ -142,7 +142,7 @@ class AzureOperator:
             auth = azure.read_resource(self.model.app_id + "/authConfigs/current", AUTH_API)
             result = validate(app, auth, revisions, self.model, stopped=state == "Stopped")
             require(result["privateRevision"] == revision)
-            self.host = app["properties"]["configuration"]["ingress"]["fqdn"]
+            self.host = result["privateHost"]
             native = True
         except (ValueError, RuntimeError, KeyError, TypeError, OSError):
             self.host = None
@@ -179,7 +179,9 @@ class AzureOperator:
                         parsed = urlsplit(location)
                         native_path = parsed.path == "/.auth/login/aad" and (
                             not parsed.netloc or (parsed.scheme == "https" and parsed.netloc == self.host))
-                        entra = parsed.scheme == "https" and parsed.netloc == "login.microsoftonline.com"
+                        entra = (parsed.scheme == "https" and parsed.netloc == "login.microsoftonline.com"
+                                 and parsed.path.endswith("/oauth2/v2.0/authorize")
+                                 and parse_qs(parsed.query).get("redirect_uri") == ["https://" + self.host + "/.auth/login/aad/callback"])
                         return native_path or entra
                     if response.status not in (404, 502, 503, 504):
                         return False

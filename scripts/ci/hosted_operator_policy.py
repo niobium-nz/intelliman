@@ -11,6 +11,7 @@ from uuid import UUID
 APP_API = "2025-07-01"
 AUTH_API = "2025-07-01"
 VENDOR_IMAGE = "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+PERMANENT_HOSTS = {"TEST": "test.intelliman.niobium.co.nz", "PROD": "intelliman.niobium.co.nz"}
 
 
 def require(condition):
@@ -127,6 +128,32 @@ class Expected:
         return re.compile(re.escape(self.name) + r"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io")
 
 
+def selected_host(ingress, expected):
+    """Use the stage's stable alias only after exact same-environment TLS binding.
+
+    During one-time DNS/certificate setup, the generated app hostname remains
+    the canonical UI host. Never substitute the other environment or infer a
+    certificate merely from DNS. Preserve additional ingress metadata in the
+    installer; only the selected exact hostname reaches the application.
+    """
+    host = ingress.get("fqdn")
+    require(isinstance(host, str) and expected.valid_host.fullmatch(host))
+    domains = ingress.get("customDomains") or []
+    require(isinstance(domains, list) and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in domains))
+    alias = PERMANENT_HOSTS[expected.stage]
+    matches = [row for row in domains if row["name"].casefold() == alias]
+    require(len(matches) <= 1)
+    if not matches:
+        return host
+    row = matches[0]
+    kind, certificate = row.get("bindingType"), row.get("certificateId")
+    if kind == "Disabled" and not certificate:
+        return host
+    require(kind == "SniEnabled" and isinstance(certificate, str))
+    require(re.fullmatch(re.escape(expected.environment_id) + r"/managedCertificates/[a-zA-Z0-9_.-]+", certificate, re.IGNORECASE))
+    return alias
+
+
 def native_policy(auth, expected):
     require(isinstance(auth, dict) and isinstance(auth.get("id"), str)
             and auth["id"].lower() == (expected.app_id + "/authConfigs/current").lower())
@@ -190,7 +217,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
             and ingress["transport"].lower() in ("auto", "http", "http2")
             and ingress.get("additionalPortMappings") in (None, []) and isinstance(ingress.get("fqdn"), str)
             and expected.valid_host.fullmatch(ingress["fqdn"]))
-    host = ingress["fqdn"]
+    host = selected_host(ingress, expected)
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
             and len({item["name"] for item in names}) == len(names)
@@ -263,8 +290,8 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
     # provider identity is published by a public Actions receipt.
     return {"environment": expected.stage, "runningStatus": p["runningStatus"], "replicas": replicas,
             "activeRevisionCount": 1, "nativeAuthenticationVerified": True, "hostedAccessVerified": True,
-            "serverImage": expected.server_image, "privateRevision": active}
+            "serverImage": expected.server_image, "privateRevision": active, "privateHost": host}
 
 
 def public_receipt(value):
-    return {key: item for key, item in value.items() if key != "privateRevision"}
+    return {key: item for key, item in value.items() if key not in ("privateRevision", "privateHost")}

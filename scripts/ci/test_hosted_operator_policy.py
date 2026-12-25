@@ -2,7 +2,7 @@ import copy
 import hashlib
 import unittest
 
-from hosted_operator_policy import Expected, VENDOR_IMAGE, operator_ids, public_receipt, validate
+from hosted_operator_policy import Expected, PERMANENT_HOSTS, VENDOR_IMAGE, operator_ids, public_receipt, selected_host, validate
 
 SUB = "e4c2f808-7ead-4cb9-84bd-d351d95ad900"
 TENANT = "e18a86ae-c23a-421e-b813-d97cf992cd96"
@@ -176,6 +176,37 @@ class HostedPolicyTests(unittest.TestCase):
             change(changed["properties"])
             with self.assertRaises(ValueError):
                 validate(changed, auth, revisions, expected, stopped=True)
+
+    def test_selected_permanent_host_requires_exact_same_stage_managed_certificate(self):
+        for stage in ("TEST", "PROD"):
+            expected = expect(stage)
+            app, auth, revisions = meta(expected)
+            ingress = app["properties"]["configuration"]["ingress"]
+            default = ingress["fqdn"]
+            alias = PERMANENT_HOSTS[stage]
+            certificate = expected.environment_id + "/managedCertificates/fixture"
+            ingress["customDomains"] = [{"name": alias, "bindingType": "Disabled"}]
+            self.assertEqual(default, selected_host(ingress, expected))
+            self.assertEqual(default, validate(app, auth, revisions, expected, stopped=True)["privateHost"])
+            ingress["customDomains"] = [{"name": alias, "bindingType": "SniEnabled", "certificateId": certificate}]
+            self.assertEqual(alias, selected_host(ingress, expected))
+            with self.assertRaises(ValueError):
+                validate(app, auth, revisions, expected, stopped=True)  # old app host is still default
+            env = app["properties"]["template"]["containers"][0]["env"]
+            next(row for row in env if row["name"] == "AllowedHosts")["value"] = "localhost;127.0.0.1;[::1];" + alias
+            next(row for row in env if row["name"].endswith("HostedAccess__Host"))["value"] = alias
+            result = validate(app, auth, revisions, expected, stopped=True)
+            self.assertEqual(alias, result["privateHost"])
+            self.assertNotIn(alias, repr(public_receipt(result)))
+            for invalid in (certificate.replace("-" + stage.lower(), "-other"), "/unrelated", ""):
+                ingress["customDomains"][0]["certificateId"] = invalid
+                with self.assertRaises(ValueError):
+                    validate(app, auth, revisions, expected, stopped=True)
+            other = PERMANENT_HOSTS["TEST" if stage == "PROD" else "PROD"]
+            ingress["customDomains"] = [{"name": other, "bindingType": "SniEnabled", "certificateId": certificate}]
+            self.assertEqual(default, selected_host(ingress, expected))
+            with self.assertRaises(ValueError):
+                validate(app, auth, revisions, expected, stopped=True)
 
     def test_exact_host_filter_is_required_for_authenticated_external_requests(self):
         for stage in ("TEST", "PROD"):

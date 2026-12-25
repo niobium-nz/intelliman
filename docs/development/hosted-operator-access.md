@@ -6,7 +6,7 @@ The currently deployed onboarding operator is deliberately loopback-only. The br
 
 - The native Azure authentication sidecar protects the app's **main** HTTPS ingress port. See [Container Apps authentication and authorization](https://learn.microsoft.com/azure/container-apps/authentication), [Entra configuration](https://learn.microsoft.com/azure/container-apps/authentication-entra), and the [pinned authConfigs schema](https://learn.microsoft.com/azure/templates/microsoft.app/2025-07-01/containerapps/authconfigs). External clients cannot set the principal headers when the native authentication feature is enabled. There is no trust in those headers on a generic proxy.
 - The separate `OnboardingAuth.bicep` template targets only the known stage's existing onboarding app. It requires the exact single-tenant operator web app registration, dedicated platform secret reference and exact set of authorized human principals, sets HTTPS and redirects unauthenticated requests, restricts the token audience and allowed identities, and disables durable provider token storage. It changes no ingress, replica, queue, provider or account. A future guarded installer must prove that this native policy is effective before enabling external application access. The actual app registration, principals and secret are not in the repository or GitHub inputs.
-- Only the existing sender operator may enable `HostedAccess:Enabled` with the exact same-stage default West US 2 ACA hostname and preverified operator object IDs. The application requires exactly one injected principal from that set, HTTPS and expected host; cookie-backed writes also require the originating same-origin browser plus the existing operation header. Query strings are rejected. Unconfigured mode continues to accept only the prior loopback peer/Host and private bearer. The hosted page uses the platform sign-in session rather than transferring the operator key; hosted export of raw deployment bindings is absent.
+- Only the existing sender operator may enable `HostedAccess:Enabled` with the exact same-stage default West US 2 ACA hostname or the owner-selected permanent hostname (`test.intelliman.niobium.co.nz` for TEST, `intelliman.niobium.co.nz` for PROD) and preverified operator object IDs. The application requires exactly one injected principal from that set, HTTPS and expected host; cookie-backed writes also require the originating same-origin browser plus the existing operation header. Query strings are rejected. Unconfigured mode continues to accept only the prior loopback peer/Host and private bearer. The hosted page uses the platform sign-in session rather than transferring the operator key; hosted export of raw deployment bindings is absent.
 - The installer must preserve the onboarding file share, existing role boundaries, stopped worker apps and the single-replica custody claim. It must expose only the application's port, never the WAHA sidecar. The currently deployed Bicep still has no ingress and a loopback listener; **this source does not modify those settings**. Prepare and verify the native policy with external application access disabled, then enable the exact listener/host/HTTPS ingress together, and verify both an unauthorized request and a separately authorized TEST browser. If native policy cannot be verified, leave the existing private access unchanged.
 - The existing platform can run a bounded stopped-operator window, then independently check zero replicas. That one-operation start/close workflow and live TEST browser proof are still required. Do not operate a stopped production worker or link an account merely to verify a route draft.
 
@@ -38,3 +38,34 @@ After exact stopped readback, the workflow writes a selective app-scope provenan
 One-time catalog prerequisites: create each environment's Reader table with the existing Edge storage identity as its table-scoped Data Contributor. The Dispatcher identity needs only table-scoped Data Reader for source selection. The exact federated deployment principal needs Data Reader on the two catalog tables to verify prepared revisions. Admin setup resolves both requested directory principals, uses a distinct single-tenant registration with the native callback and one ACA-owned client secret per environment, and sets the two protected identity inputs without transferring that secret into GitHub. Do not create a new human identity or modify existing administrator access. The scopes are checked with `az role assignment list --scope ... --include-inherited`; adding `--all` to an explicit scope causes CLI argument rejection rather than a permission failure. Any missing access is distinguished from unavailable readback.
 
 Credential maintenance: use the recorded native expiry date to schedule rotation before expiration, keeping the existing credential effective until the replacement is staged and verified. The ordinary install/window workflow neither reads nor regenerates the credential.
+
+## Permanent hosted addresses
+
+The default app FQDN is derived from the managed environment's DNS suffix, not a
+revision name; ordinary image updates do not rename it. The selected stable
+browser address is `https://test.intelliman.niobium.co.nz/operator/whatsapp/onboarding`
+in TEST and `https://intelliman.niobium.co.nz/operator/whatsapp/onboarding` in PROD.
+The direct CNAME and `asuid` TXT ownership records map each alias to its own
+existing app and Azure subscription. Do not proxy/flatten those CNAMEs through
+another service. Keep the original and stable Entra callback HTTPS URIs in the
+same dedicated stage registration; no new principal or API permission.
+
+The installer derives the canonical host from the current app ingress. It
+selects the permanent alias only when that exact hostname has an SNI-enabled
+managed certificate in the same Container Apps environment. It retains the
+normal generated hostname during initial certificate preparation and never
+accepts the other stage or an arbitrary hostname. The stopped application
+update carries the existing TLS domain binding through future deployments
+without manual editing, and both ASP.NET Core Host Filtering and the operator
+origin/principal checks use the same canonical host. The bounded window probes
+that exact HTTPS name and verifies the Entra callback when the native redirect
+is direct to Microsoft.
+
+See [Azure's default DNS suffix](https://learn.microsoft.com/azure/container-apps/environment-custom-dns-suffix)
+and [managed certificates and custom domains](https://learn.microsoft.com/azure/container-apps/custom-domains-managed-certificates).
+Azure requires ingress to be reachable while issuing/renewing managed certificates;
+an explicitly stopped app does not serve the CA challenge. Keep the ordinary
+operator stopped rather than quietly enabling an always-running worker. A bounded
+initial certificate operation and expiry/readback check are separate from an
+owner's onboarding window. Do not claim that DNS setup alone has issued a
+certificate or that a source check proves actual authenticated browser rendering.

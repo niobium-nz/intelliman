@@ -9,6 +9,16 @@ namespace Intelliman.Server.Onboarding;
 // BEFORE enabling this option; the application never authorizes an arbitrary proxy.
 internal sealed record HostedOperatorAccess(string Host, IReadOnlySet<Guid> OperatorPrincipals)
 {
+    // One permanent owner-selected alias per environment. A default Azure
+    // hostname remains supported during first-time certificate provisioning;
+    // the deployment validates the actual binding before choosing the alias.
+    private static string? PermanentHost(DeploymentEnvironment environment) => environment switch
+    {
+        DeploymentEnvironment.Test => "test.intelliman.niobium.co.nz",
+        DeploymentEnvironment.Prod => "intelliman.niobium.co.nz",
+        _ => null
+    };
+
     internal static HostedOperatorAccess? Read(IConfigurationSection settings, DeploymentEnvironment environment, bool reader)
     {
         bool enabled = settings.GetValue<bool>("Enabled");
@@ -23,8 +33,9 @@ internal sealed record HostedOperatorAccess(string Host, IReadOnlySet<Guid> Oper
             return null;
         }
         if (reader || environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)
-            || host is null || !Regex.IsMatch(host, @"\Aintelliman-onboarding-" + environment.ToString().ToLowerInvariant()
-                + @"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io\z", RegexOptions.CultureInvariant)
+            || host is null || !(host == PermanentHost(environment) || Regex.IsMatch(host,
+                @"\Aintelliman-onboarding-" + environment.ToString().ToLowerInvariant()
+                + @"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io\z", RegexOptions.CultureInvariant))
             || string.IsNullOrWhiteSpace(principals))
             throw new InvalidOperationException("Configure the exact environment's protected sender ingress and operator principals.");
         HashSet<Guid> ids = [];

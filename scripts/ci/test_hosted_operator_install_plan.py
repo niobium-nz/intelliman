@@ -3,7 +3,7 @@ from dataclasses import replace
 import unittest
 
 from hosted_operator_install_plan import SDK_IMAGE, plan
-from hosted_operator_policy import operator_ids
+from hosted_operator_policy import PERMANENT_HOSTS, operator_ids
 from test_hosted_operator_policy import BOOTSTRAP, CLIENT, IMAGE, PRINCIPAL, expect, meta
 
 
@@ -96,6 +96,25 @@ class InstallPlanTests(unittest.TestCase):
         self.assertFalse(result.needs_secret)
         self.assertFalse(result.needs_native_policy)
         self.assertEqual(IMAGE, result.patch["properties"]["template"]["containers"][0]["image"])
+
+    def test_bound_stable_domain_is_selected_and_preserved_across_stopped_image_install(self):
+        for stage in ("TEST", "PROD"):
+            model, app, auth, rev, env = upgrade(stage)
+            ingress = app["properties"]["configuration"]["ingress"]
+            default = ingress["fqdn"]
+            alias = PERMANENT_HOSTS[stage]
+            binding = {"name": alias, "bindingType": "SniEnabled", "certificateId": model.environment_id + "/managedCertificates/fixture"}
+            ingress["customDomains"] = [binding]
+            result = plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True)
+            self.assertEqual(alias, result.host)
+            self.assertEqual([binding], result.patch["properties"]["configuration"]["ingress"]["customDomains"])
+            values = {row["name"]: row.get("value") for row in result.patch["properties"]["template"]["containers"][0]["env"]}
+            self.assertEqual("localhost;127.0.0.1;[::1];" + alias, values["AllowedHosts"])
+            self.assertEqual(alias, values["Intelliman__WhatsAppOnboarding__" + stage.title() + "__HostedAccess__Host"])
+            p = app["properties"]
+            p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": default}
+            p["template"].update(result.patch["properties"]["template"])
+            self.assertEqual({}, plan(app, auth, rev, env, {}, model, BOOTSTRAP, reader_catalog=True).patch)
 
     def test_already_installed_stopped_is_noop_not_repeat_patch(self):
         model, app, auth, rev, env = upgrade()

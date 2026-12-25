@@ -183,9 +183,10 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
-    public async Task HostedSenderAccessRequiresTheExactPlatformPrincipalAndSameOriginMutationWithoutBearer()
+    [DataRow("intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io")]
+    [DataRow("test.intelliman.niobium.co.nz")]
+    public async Task HostedSenderAccessRequiresTheExactPlatformPrincipalAndSameOriginMutationWithoutBearer(string host)
     {
-        const string host = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
         const string principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
         const string otherPrincipal = "11111111-2222-3333-4444-555555555555";
         Dictionary<string, string?> settings = Settings();
@@ -261,6 +262,8 @@ public sealed class OnboardingEndpointTests
 
     [TestMethod]
     [DataRow("Host", "intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io")]
+    [DataRow("Host", "intelliman.niobium.co.nz")]
+    [DataRow("Host", "test.intelliman.niobium.co.nz.invalid")]
     [DataRow("Host", "unrelated.invalid")]
     [DataRow("OperatorPrincipals", "00000000-0000-0000-0000-000000000000")]
     [DataRow("OperatorPrincipals", "not-a-guid")]
