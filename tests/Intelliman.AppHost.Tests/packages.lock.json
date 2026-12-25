@@ -1231,8 +1231,8 @@
       },
       "Niobium.Abstractions": {
         "type": "Transitive",
-        "resolved": "5.0.0",
-        "contentHash": "alChUZxhMu2LgCSbvVGNRRkMYZcpWZTZeBqFrgd9sHa+lNdIzRsfhvl/kWFVqJn8+n+Nf1GdMjshLwI7oCHNkg==",
+        "resolved": "5.0.139",
+        "contentHash": "61Dcls7oB0BvSwdJJbqXC0IJNKf0jvVwDIanSVP1WJDiVDBOPPEvQENdWNbqsbrA2EsRvSzmsermKZnbwsfsWw==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
         }
@@ -1405,7 +1405,7 @@
       "intelliman.contracts": {
         "type": "Project",
         "dependencies": {
-          "Niobium.Abstractions": "[5.0.0, )"
+          "Niobium.Abstractions": "[5.0.139, )"
         }
       }
     }

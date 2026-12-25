@@ -15,9 +15,9 @@
       },
       "Niobium.Abstractions": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "alChUZxhMu2LgCSbvVGNRRkMYZcpWZTZeBqFrgd9sHa+lNdIzRsfhvl/kWFVqJn8+n+Nf1GdMjshLwI7oCHNkg==",
+        "requested": "[5.0.139, )",
+        "resolved": "5.0.139",
+        "contentHash": "61Dcls7oB0BvSwdJJbqXC0IJNKf0jvVwDIanSVP1WJDiVDBOPPEvQENdWNbqsbrA2EsRvSzmsermKZnbwsfsWw==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.11"
         }
