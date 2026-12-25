@@ -20,6 +20,7 @@ const files = new Map([[base, ['index.html', 'text/html']], [base + '/style.css'
 
 function reply(res, code, body, type = 'application/json') {
   res.writeHead(code, {'Content-Type': type, 'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"});
   res.end(code === 204 ? undefined : type === 'application/json' ? JSON.stringify(body) : body);
 }
@@ -51,6 +52,7 @@ test('private onboarding UI links a second account, keeps the first, saves an al
   const linked = new Map([['existing', {alias: 'existing', status: 'Linked'}]]);
   const aliases = new Map();
   let routingSaved = null, hostedBrowser = false;
+  const hostedStatusOrigins = [];
   const draftId = 'draft-' + 'b'.repeat(64);
   const expectedDraft = {
     senderAccountAlias: 'second',
@@ -80,6 +82,13 @@ test('private onboarding UI links a second account, keeps the first, saves an al
       }
       if (!req.url?.startsWith(boundary + '/') || (hostedBrowser ? req.headers.authorization !== undefined : req.headers.authorization !== 'Bearer ' + key)) {
         return reply(res, req.url?.startsWith(boundary + '/') ? 401 : 404, {});
+      }
+      // Match the production hosted browser's exact-origin admission before invoking an API.
+      // The loopback fixture origin is deliberately fictional; no authenticated principal or provider enters it.
+      if (hostedBrowser && req.method === 'POST') {
+        if (req.url.endsWith('/status')) hostedStatusOrigins.push(req.headers.origin ?? '(absent)');
+        if (req.headers.origin !== 'http://' + req.headers.host || req.headers['sec-fetch-site'] !== 'same-origin')
+          return reply(res, 403, {});
       }
       calls.push(req.method + ' ' + req.url.slice(boundary.length));
       let body = {};
@@ -355,6 +364,12 @@ test('private onboarding UI links a second account, keeps the first, saves an al
     await run("document.querySelector('#accounts li:last-child button').click()");
     await until(() => run("return document.querySelector('#saved').textContent.includes('second / news')"), 'hosted saved aliases');
     assert.equal(await run("return document.querySelector('#export-panel').hidden"), true);
+    // Regress the actual hosted saved-account status button, not just read-only list/render.
+    await run("document.querySelector('#check-saved-link').click()");
+    await until(() => hostedStatusOrigins.length === 1, 'hosted saved-account status POST observed');
+    assert.equal(hostedStatusOrigins[0], app, 'browser must send exact origin for hosted status POST with no-referrer page policy');
+    await until(() => run("return document.querySelector('#selected-status').textContent === 'Stopped'"), 'hosted saved-account status success');
+    assert.equal(await run("return document.querySelector('#notice').hidden"), true);
     await run("document.querySelector('#lock').click()");
     await until(() => run("return location.pathname === '/.auth/logout'"), 'native sign-out');
     assert.equal(hostedBrowser, false);
