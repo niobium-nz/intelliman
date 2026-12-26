@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_policy import VENDOR_IMAGE
-from prepared_sender_standby import changed_sender, existing_keys, scoped_app, template, verify_model
+from prepared_sender_standby import WhatIfRefused, changed_sender, checked_sender_model, existing_keys, scoped_app, template, verify_model
 from azure_prepared_sender import AdmissionRefused, Native, QUEUE_API, APP_API, complete_rows, main as preview_main
 from test_prepared_routing import Fixture
 from prepared_routing import reopen
@@ -68,6 +68,25 @@ def fake(stage="TEST", role="sender"):
                "catalog-account-fingerprint": binding["accountFingerprint"], "destination-0": "123@g.us", "destination-1": "456@g.us"}
     return scope, app, revisions, secrets
 
+ 
+def compiled_fixture(stage):
+    """Fictional compiler output shape; actual pinned compilation is also checked."""
+    return {"parameters":{"mode":{"type":"string","defaultValue":"standby","allowedValues":["standby"]}},
+            "variables":{"stage":stage,"suffix":"[toLower(variables('stage'))]","location":"westus2",
+                         "consuming":False,"senderName":"[format('intelliman-sender-{0}', variables('suffix'))]" },
+            "resources":[{"type":"Microsoft.App/containerApps","apiVersion":"2025-07-01","name":"[variables('senderName')]",
+                          "location":"[variables('location')]",
+                          "identity":{"type":"UserAssigned","userAssignedIdentities":{
+                              "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))))]":{}}},
+                          "properties":{"environmentId":"[resourceId('Microsoft.App/managedEnvironments', format('intelliman-aca-{0}', variables('suffix')))]",
+                                        "workloadProfileName":"Consumption",
+                                        "configuration":{"activeRevisionsMode":"Single","ingress":None,
+                                            "dapr":"[if(variables('consuming'), createObject('enabled', true(), 'appId', variables('senderName'), 'appPort', 8080, 'appProtocol', 'http'), null())]"},
+                                        "template":{"scale":{"minReplicas":"[if(equals(parameters('mode'), 'operator'), 1, 0)]",
+                                            "maxReplicas":1,
+                                            "rules":"[if(variables('consuming'), createArray(createObject('name', 'queue', 'custom', createObject('type', 'azure-servicebus', 'identity', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), 'metadata', createObject('namespace', variables('bus'), 'queueName', variables('queue'), 'messageCount', '1')))), createArray())]"},
+                                            "containers":[{"name":"dispatcher"},{"name":"supervisor"}]}}}]}
+
 
 class StandbyTests(unittest.TestCase):
     def check(self, stage, app, revisions, secrets, *, stopped=True):
@@ -114,14 +133,58 @@ class StandbyTests(unittest.TestCase):
 
     def test_what_if_exact_sender_only(self):
         aid = fake()[1]["id"]
-        preview = {"status": "Succeeded", "changes": [{"resourceId": aid, "changeType": "Modify"}]}
-        self.assertEqual("Modify", changed_sender(preview, aid))
-        for change in ({"resourceId": aid + "-other", "changeType": "Modify"}, {"resourceId": aid, "changeType": "Create"},
-                       {"resourceId": aid, "changeType": "Modify"}):
-            altered = deepcopy(preview)
-            altered["changes"].append(change)
+        for change in ("Deploy","Modify","NoChange"):
+            preview = {"status":"Succeeded","changes":[{"resourceId":aid,"changeType":change},
+                       {"resourceId":aid+"-other","changeType":"Ignore"}]}
+            self.assertEqual(change,changed_sender(preview,aid))
+        for change in ("Create","Delete","Unsupported","Ignore","Unknown"):
+            with self.subTest(change=change),self.assertRaisesRegex(WhatIfRefused,"sender-what-if-change-unconfirmed"):
+                changed_sender({"status":"Succeeded","changes":[{"resourceId":aid,"changeType":change}]},aid)
+        for rows in (
+            [],[{"resourceId":aid+"-other","changeType":"Deploy"}],
+            [{"resourceId":aid,"changeType":"Deploy"},{"resourceId":aid,"changeType":"Deploy"}],
+            [{"resourceId":aid,"changeType":"Deploy"},{"resourceId":aid+"-other","changeType":"Modify"}],
+            [{"resourceId":aid,"changeType":"Deploy"},{"resourceId":aid+"-other","changeType":"Ignore"},
+             {"resourceId":aid+"-OTHER","changeType":"NoChange"}],
+            [{"resourceId":aid,"changeType":"Deploy"},{"resourceId":fake("PROD")[1]["id"],"changeType":"Ignore"}]):
+            with self.subTest(rows=rows),self.assertRaisesRegex(WhatIfRefused,"sender-what-if-scope-unconfirmed"):
+                changed_sender({"status":"Succeeded","changes":rows},aid)
+        for field in ("error","diagnostics","potentialChanges","unsupportedReason","nextLink"):
+            with self.subTest(field=field),self.assertRaisesRegex(WhatIfRefused,"sender-what-if-analysis-unconfirmed"):
+                changed_sender({"status":"Succeeded","changes":[{"resourceId":aid,"changeType":"Deploy"}],field:"fictional private"},aid)
+        with self.assertRaisesRegex(WhatIfRefused,"sender-what-if-analysis-unconfirmed"):
+            changed_sender({"status":"Succeeded","changes":[{"resourceId":aid,"changeType":"Deploy"},
+                {"resourceId":aid+"-other","changeType":"Ignore","unsupportedReason":"fictional private"}]},aid)
+        for field,malformed in (("error",{}),("diagnostics",""),("potentialChanges",{}),("unsupportedReason",False),("nextLink","")):
+            with self.subTest(field=field),self.assertRaisesRegex(WhatIfRefused,"sender-what-if-analysis-unconfirmed"):
+                changed_sender({"status":"Succeeded","changes":[{"resourceId":aid,"changeType":"Deploy"}],field:malformed},aid)
+        self.assertEqual("Deploy",changed_sender({"status":"Succeeded","error":None,"diagnostics":[],"potentialChanges":[],
+            "changes":[{"resourceId":aid,"changeType":"Deploy","unsupportedReason":None}]},aid))
+
+        for malformed in (None,{"status":"Failed","changes":[]},{"status":"Succeeded","changes":{}},
+                          {"status":"Succeeded","changes":[{"resourceId":aid,"changeType":[]}]}):
+            with self.assertRaisesRegex(WhatIfRefused,"sender-what-if-response-unconfirmed"):
+                changed_sender(malformed,aid)
+
+    def test_compiled_model_requires_one_exact_standby_target(self):
+        params={"parameters":{"mode":{"value":"standby"}}}
+        for stage in ("TEST","PROD"):
+            model=compiled_fixture(stage)
+            self.assertEqual(model,checked_sender_model(model,stage,params))
+            for case in ("extra-resource","foreign-target","consuming","mode","ingress","min","identity","resource-scope"):
+                changed=deepcopy(model);app=changed["resources"][0]
+                if case=="extra-resource":changed["resources"].append(deepcopy(app))
+                elif case=="foreign-target":changed["variables"]["senderName"]="unrelated"
+                elif case=="consuming":changed["variables"]["consuming"]=True
+                elif case=="mode":changed["parameters"]["mode"]["allowedValues"].append("worker")
+                elif case=="ingress":app["properties"]["configuration"]["ingress"]={"external":True}
+                elif case=="min":app["properties"]["template"]["scale"]["minReplicas"]=1
+                elif case=="identity":app["identity"]["userAssignedIdentities"]={"foreign":{}}
+                else:app["scope"]="foreign"
+                with self.subTest(stage=stage,case=case),self.assertRaises(ValueError):
+                    checked_sender_model(changed,stage,params)
             with self.assertRaises(ValueError):
-                changed_sender(altered, aid)
+                checked_sender_model(model,stage,{"parameters":{"mode":{"value":"worker"}}})
 
     def test_same_environment_templates_and_only_standby(self):
         source = (Path(__file__).resolve().parents[2] / "src/Intelliman.AppHost/CatalogWorkerProd.bicep").read_text()
@@ -336,12 +399,12 @@ class StandbyTests(unittest.TestCase):
                 def compiler(args, **_):
                     self.assertEqual(["fixture-pinned-compiler","build"],args[:2]);self.assertEqual("--no-restore",args[-1])
                     model=Path(args[2]);self.assertIn("@allowed(['standby'])",model.read_text())
-                    model.with_suffix(".json").write_text("{}")
+                    model.with_suffix(".json").write_text(json.dumps(compiled_fixture(stage)))
                     return subprocess.CompletedProcess(args,0,b"",b"")
 
                 with self.subTest(stage=stage,case=case),tempfile.TemporaryDirectory() as t:
                     summary=Path(t)/"summary";out=StringIO()
-                    env={"STAGE":stage,"OPERATION":"install" if install else "preview","APPROVED_OPTIONAL_PREPROCESS_QUEUE":expected,"GITHUB_REPOSITORY":"niobium-nz/intelliman",
+                    env={"STAGE":stage,"OPERATION":"install" if install else "preview","APPROVED_OPTIONAL_PREPROCESS_QUEUE":expected,"APPROVED_SENDER_WHAT_IF_CHANGE":"Modify" if install else "","GITHUB_REPOSITORY":"niobium-nz/intelliman",
                         "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
                         "PREPARED_REVISION":fixture.rev,"PINNED_BICEP":"fixture-pinned-compiler","GITHUB_STEP_SUMMARY":str(summary)}
                     with patch.dict(os.environ,env),patch("azure_prepared_sender.require_scope",return_value=scope), \
@@ -369,7 +432,9 @@ class StandbyTests(unittest.TestCase):
     def test_actual_child_verified_absence_one_fictional_standby_put_and_terminal_exact_model(self):
         from operations_health import COUNT_FIELDS
         queue={"properties":{"status":"Active","messageCount":0,"countDetails":{field:0 for field in COUNT_FIELDS}}}
-        for stage in ("TEST","PROD"):
+        for stage,reviewed_change,observed_change in ((stage,reviewed,observed)
+            for stage in ("TEST","PROD") for reviewed,observed in (
+                ("Deploy","Deploy"),("Modify","Modify"),("Deploy","Modify"),("Modify","Deploy"),("NoChange","NoChange"))):
             short=stage.lower();fixture=Fixture(stage)
             fixture.draft["sources"].pop();fixture.draft["routes"].pop();fixture.payload["readers"]=[]
             fixture.payload["workerSettings"]={key:value for key,value in fixture.settings.items() if ":WhatsApp:" not in key};fixture.save()
@@ -424,11 +489,11 @@ class StandbyTests(unittest.TestCase):
                     return [{"name":name,"value":values[name]} for name in names]
                 self.assertEqual(("deployment","group","what-if"),args[:3]);self.assertIn("Incremental",args)
                 self.assertIn("ResourceIdOnly",args);whatifs.append(args[:3])
-                return {"status":"Succeeded","changes":[{"resourceId":app_id,"changeType":"Modify"}]}
+                return {"status":"Succeeded","changes":[{"resourceId":app_id,"changeType":observed_change}]}
 
             def compiler(args, **_):
                 self.assertEqual("--no-restore",args[-1]);model=Path(args[2]);self.assertIn("@allowed(['standby'])",model.read_text())
-                model.with_suffix(".json").write_text(json.dumps({"resources":[{"type":"Microsoft.App/containerApps"}]}))
+                model.with_suffix(".json").write_text(json.dumps(compiled_fixture(stage)))
                 return subprocess.CompletedProcess(args,0,b"",b"")
 
             def once(method,path,version,body=None):
@@ -437,22 +502,28 @@ class StandbyTests(unittest.TestCase):
                 params=properties["parameters"];self.assertEqual("standby",params["mode"]["value"])
                 self.assertEqual(fixture.rev,params["configurationVersion"]["value"])
                 self.assertEqual({"same":"100@g.us"},params["binding"]["value"]["destinationGroups"])
-                self.assertEqual([{"type":"Microsoft.App/containerApps"}],properties["template"]["resources"])
+                self.assertEqual(compiled_fixture(stage),properties["template"])
                 mutations.append(deepcopy(body));return 201
 
-            with self.subTest(stage=stage),tempfile.TemporaryDirectory() as t:
+            with self.subTest(stage=stage,reviewed=reviewed_change,observed=observed_change),tempfile.TemporaryDirectory() as t:
                 summary=Path(t)/"summary";out=StringIO()
                 env={"STAGE":stage,"OPERATION":"install","GITHUB_REPOSITORY":"niobium-nz/intelliman",
                     "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"123",
                     "PREPARED_REVISION":fixture.rev,"PINNED_BICEP":"fixture-pinned-compiler","GITHUB_STEP_SUMMARY":str(summary),
-                    "APPROVED_OPTIONAL_PREPROCESS_QUEUE":"VerifiedAbsent"}
+                    "APPROVED_OPTIONAL_PREPROCESS_QUEUE":"VerifiedAbsent","APPROVED_SENDER_WHAT_IF_CHANGE":reviewed_change}
                 with patch.dict(os.environ,env),patch("azure_prepared_sender.require_scope",return_value=scope), \
                         patch("azure_prepared_sender.read_prepared",side_effect=lambda stage,revision:reopen(fixture.read,stage,revision)), \
                         patch.object(Native,"read_app",side_effect=current_model),patch("azure_prepared_sender.azure.read_resource",side_effect=read), \
                         patch("azure_prepared_sender.azure.get_list",return_value=[]),patch("azure_prepared_sender.azure.az",side_effect=cli), \
                         patch("azure_prepared_sender.subprocess.run",side_effect=compiler),patch("azure_prepared_sender.once",side_effect=once) as mutate, \
                         patch("azure_prepared_sender.time.sleep") as sleep,redirect_stdout(out):
+                    if reviewed_change!=observed_change or observed_change=="NoChange":
+                        code="sender-what-if-changed" if reviewed_change!=observed_change else "sender-what-if-current-model-unconfirmed"
+                        with self.assertRaisesRegex(AdmissionRefused,code):preview_main()
+                        self.assertEqual(0,mutate.call_count);self.assertEqual([],mutations);self.assertEqual(1,len(whatifs))
+                        self.assertFalse(summary.exists());self.assertEqual("",out.getvalue());continue
                     preview_main();result=json.loads(out.getvalue())
+                    self.assertEqual(observed_change,result["change"])
                     self.assertEqual("VerifiedAbsent",result["optionalPreprocessQueue"]);self.assertTrue(result["dispatcherStoppedVerified"])
                     self.assertFalse(result["activation"]);self.assertFalse(result["deploymentAlreadyMatched"]);self.assertFalse(result["edgeStaged"])
                     self.assertEqual(1,result["destinationCount"]);self.assertEqual(1,len(whatifs));self.assertEqual(4,len(point_reads))

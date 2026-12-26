@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from prepared_routing import identity, require, unique
-from prepared_sender_standby import OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES
+from prepared_sender_standby import OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, SENDER_WHAT_IF_CHANGES
 from standby_candidate import publication
 
 ROOT=Path(__file__).resolve().parent
@@ -60,7 +60,7 @@ def verify_result(key,value,ctx):
     elif key in ("sender-preview","sender-install"):
         require(set(value)=={"environment","revision","change","dispatcherStoppedVerified","edgeStaged","destinationCount",
                             "sourceProfiles","deploymentAlreadyMatched","optionalPreprocessQueue","activation"}
-                and value["revision"]==revision and value["change"] in ("Modify","NoChange")
+                and value["revision"]==revision and isinstance(value["change"],str) and value["change"] in SENDER_WHAT_IF_CHANGES
                 and value["dispatcherStoppedVerified"] is (key=="sender-install") and value["edgeStaged"] is False
                 and type(value["deploymentAlreadyMatched"]) is bool and value["activation"] is False
                 and isinstance(value["optionalPreprocessQueue"],str) and value["optionalPreprocessQueue"] in OPTIONAL_QUEUE_STATES
@@ -97,7 +97,7 @@ def write(path,value):
     finally:os.close(fd)
 
 
-def run_native(key,expected_optional_queue=None):
+def run_native(key,expected_optional_queue=None,expected_change=None):
     script,operation=ACTIONS[key]
     env=dict(os.environ)
     current=subprocess.run(["gh","api","repos/niobium-nz/intelliman/git/ref/heads/main","--jq",".object.sha"],
@@ -105,10 +105,13 @@ def run_native(key,expected_optional_queue=None):
     require(current.returncode==0 and current.stdout.decode().strip()==env["GITHUB_SHA"])
     env.pop("GH_TOKEN",None)
     env.pop("APPROVED_OPTIONAL_PREPROCESS_QUEUE",None)
+    env.pop("APPROVED_SENDER_WHAT_IF_CHANGE",None)
     if key=="sender-install":
         require(isinstance(expected_optional_queue,str) and expected_optional_queue in OPTIONAL_QUEUE_STATES)
+        require(isinstance(expected_change,str) and expected_change in SENDER_WHAT_IF_CHANGES)
         env["APPROVED_OPTIONAL_PREPROCESS_QUEUE"]=expected_optional_queue
-    else:require(expected_optional_queue is None)
+        env["APPROVED_SENDER_WHAT_IF_CHANGE"]=expected_change
+    else:require(expected_optional_queue is None and expected_change is None)
     if operation:env["OPERATION"]=operation
     else:env.pop("OPERATION",None)
     # Fixed checked source only; no provider credentials or arbitrary
@@ -133,7 +136,7 @@ def run_native(key,expected_optional_queue=None):
 def preview(ctx,execute):
     results={key:verify_result(key,execute(key),ctx) for key in PLAN}
     coherent(results)
-    return {"schema":2,"context":ctx,"results":results,"activation":False}
+    return {"schema":3,"context":ctx,"results":results,"activation":False}
 
 
 def read_plan(raw,expected_digest,ctx):
@@ -141,7 +144,7 @@ def read_plan(raw,expected_digest,ctx):
             and expected_digest==hashlib.sha256(raw).hexdigest())
     value=json.loads(raw,object_pairs_hook=unique)
     require(isinstance(value,dict) and set(value)=={"schema","context","results","activation"}
-            and type(value["schema"]) is int and value["schema"]==2 and value["context"]==ctx and value["activation"] is False
+            and type(value["schema"]) is int and value["schema"]==3 and value["context"]==ctx and value["activation"] is False
             and isinstance(value["results"],dict) and set(value["results"])==set(PLAN)
             and canonical(value)==raw)
     for key in PLAN:verify_result(key,value["results"][key],ctx)
@@ -150,7 +153,7 @@ def read_plan(raw,expected_digest,ctx):
 
 def prepare(ctx,approved,execute,journal):
     path=Path(journal);require(not path.exists() and not path.is_symlink())
-    state={"schema":2,"context":ctx,"stages":[],"activation":False}
+    state={"schema":3,"context":ctx,"stages":[],"activation":False}
     write(path,state)
     # The second native environment job repeats only the read-only plan
     # and demands exact content equality before any write. A changed
@@ -162,13 +165,14 @@ def prepare(ctx,approved,execute,journal):
         # A stable repeated parent plan is not enough: the child's FIRST
         # stopped boundary must match it before it can submit the exact PUT.
         if key=="sender-install":
-            expected=approved["results"]["sender-preview"]["optionalPreprocessQueue"]
-            receipt=verify_result(key,execute(key,expected),ctx)
+            planned=approved["results"]["sender-preview"]
+            receipt=verify_result(key,execute(key,planned["optionalPreprocessQueue"],planned["change"]),ctx)
         else:receipt=verify_result(key,execute(key),ctx)
         if key=="sender-install":
             require(receipt["destinationCount"]==approved["results"]["sender-preview"]["destinationCount"]
                     and receipt["sourceProfiles"]==approved["results"]["sender-preview"]["sourceProfiles"]
-                    and receipt["optionalPreprocessQueue"]==approved["results"]["sender-preview"]["optionalPreprocessQueue"])
+                    and receipt["optionalPreprocessQueue"]==approved["results"]["sender-preview"]["optionalPreprocessQueue"]
+                    and receipt["change"]==approved["results"]["sender-preview"]["change"])
         elif key=="edge-stage":
             planned=approved["results"]["edge-preview"]
             require(receipt["handoffDigest"]==planned["handoffDigest"] and receipt["profileCount"]==planned["profileCount"])

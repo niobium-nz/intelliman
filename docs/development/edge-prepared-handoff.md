@@ -43,7 +43,7 @@ account or messages were touched. The **Prepare private Edge handoff from a veri
 ## Stopped Direct preparation and optional queue inventory
 
 The combined protected stopped-route preparation binds the exact optional
-queue observation in its schema-two reviewed plan and stopped sender receipt.
+queue observation in its schema-three reviewed plan and stopped sender receipt.
 The dispatch queue must be Active and entirely empty, with all five counts
 verified. A present optional preprocessor queue must satisfy the same empty
 check. For a verified Direct-only revision, an unavailable optional queue point
@@ -80,6 +80,45 @@ immutable approved plan and retains the original present-and-empty optional
 queue requirement; it cannot use the new verified-absence admission.
 An actual separately reviewed command is still required; this preparation never
 activates a route or starts a sender, provider or Edge worker.
+
+### Resource-ID-only sender deployment preview
+
+The checked sender plan uses ARM `ResourceIdOnly` rather than returning full
+resource payloads containing private parameters. Microsoft documents that
+[`Deploy` is the resource-ID-only result for an existing resource][what-if];
+it does **not** prove property-level `Modify`. The protected read-only
+[51944102419](https://github.com/niobium-nz/intelliman/actions/runs/51944102419)
+passed the earlier native admission and refused at the what-if boundary,
+with the write job skipped. Its private raw result was not retained. The
+old validator's Modify/NoChange-only contract did not represent this
+documented result format; the actual suppressed response is not inferred.
+
+The revised read-only admission first verifies the actual compiled
+one-resource model names the exact same-environment existing sender, uses
+the same scoped identity/environment, allows only standby, no ingress,
+zero minimum replicas, no consuming rules or Dapr. Its private parameters
+also specify standby. It accepts `Deploy` only for that one existing sender
+already independently verified stopped with empty required queues, not a
+create/delete/other/unsupported/unknown change. Ambiguous, duplicate,
+foreign or diagnostic-bearing results refuse; other same-scope unchanged
+/ignored resources cannot authorize a write. A finite CLI/response/analysis/
+scope/change category diagnoses a refusal without copying raw resource
+payloads, diagnostic strings, parameter values or keys into public logs.
+
+The schema-three immutable reviewed plan binds the exact what-if
+classification in addition to the optional queue state. The fixed combined
+write child repeats the exact native admission and what-if, refuses either
+classification drift before a PUT, and rechecks the same compiled template
+bytes/private parameters before its sole possible Incremental write.
+`Deploy` is accepted for that guarded existing resource only if the actual
+current model is not already the required stopped model; a `NoChange` response
+that disagrees with the independent model cannot trigger a write. The older
+standalone lane has no immutable approved plan and does not gain the new
+Deploy write admission. Independent selected configuration and stopped
+readback, rather than resource-ID-only output, establish actual installation.
+No new image, credentials, grants, provider call or runtime activation.
+
+[what-if]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if#result-format
 
 ## Public repository: outbound-only native health path
 

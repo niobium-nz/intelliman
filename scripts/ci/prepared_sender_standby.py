@@ -12,14 +12,21 @@ from hosted_operator_policy import VENDOR_IMAGE, exact_env, guid, same_name, sec
 
 # Fixed public metadata only; never include raw Azure errors or private values.
 OPTIONAL_QUEUE_STATES = frozenset(("PresentEmpty", "VerifiedAbsent"))
+SENDER_WHAT_IF_CHANGES = frozenset(("Deploy", "Modify", "NoChange"))
+SENDER_WHAT_IF_FAILURES = frozenset((
+    "sender-what-if-response-unconfirmed", "sender-what-if-analysis-unconfirmed",
+    "sender-what-if-scope-unconfirmed", "sender-what-if-change-unconfirmed",
+))
 SENDER_ADMISSION_CODES = frozenset((
     "scope-unconfirmed", "direct-revision-unconfirmed", "sender-stopped-unconfirmed",
     "onboarding-stopped-unconfirmed", "dispatch-queue-unconfirmed",
     "optional-queue-state-unconfirmed", "optional-queue-changed",
     "existing-runtime-keys-unconfirmed", "prepared-template-unconfirmed",
-    "sender-what-if-unconfirmed", "stopped-deployment-unconfirmed",
+    "sender-what-if-unconfirmed", "sender-what-if-cli-unconfirmed",
+    "sender-what-if-changed", "sender-what-if-current-model-unconfirmed",
+    "stopped-deployment-unconfirmed",
     "stopped-readback-unconfirmed",
-))
+)) | SENDER_WHAT_IF_FAILURES
 
 
 def require(condition):
@@ -37,21 +44,88 @@ def template(source, stage):
     return replace_one(stopped, "var senderName = 'intelliman-catalog-smoke-test'", "var senderName = 'intelliman-sender-test'")
 
 
+class WhatIfRefused(ValueError):
+    """An allowlisted result category only, never raw ARM details."""
+    def __init__(self, code):
+        require(code in SENDER_WHAT_IF_FAILURES)
+        self.code = code
+        super().__init__(code)
+
+
+def no_analysis_metadata(value):
+    # Native nullable result fields may be omitted; only their documented
+    # empty forms qualify, never an empty malformed object/string as error.
+    return (value.get("error") is None and value.get("diagnostics") in (None, [])
+            and value.get("potentialChanges") in (None, [])
+            and value.get("unsupportedReason") in (None, "")
+            and value.get("nextLink") is None)
+
+
 def changed_sender(preview, expected_id):
-    require(isinstance(preview, dict) and preview.get("status") == "Succeeded" and not preview.get("error")
-            and not preview.get("diagnostics") and not preview.get("potentialChanges")
-            and isinstance(preview.get("changes"), list))
+    if not (isinstance(preview, dict) and preview.get("status") == "Succeeded"
+            and isinstance(preview.get("changes"), list)):
+        raise WhatIfRefused("sender-what-if-response-unconfirmed")
+    if not no_analysis_metadata(preview):
+        raise WhatIfRefused("sender-what-if-analysis-unconfirmed")
     matched = []
+    seen = set()
+    scope = expected_id.lower().rsplit("/providers/", 1)[0] + "/providers/"
     for item in preview["changes"]:
-        require(isinstance(item, dict) and isinstance(item.get("resourceId"), str))
-        change = item.get("changeType")
-        if change in ("Ignore", "NoChange") and item["resourceId"].lower() != expected_id.lower():
+        if not (isinstance(item, dict) and isinstance(item.get("resourceId"), str)
+                and isinstance(item.get("changeType"), str)):
+            raise WhatIfRefused("sender-what-if-response-unconfirmed")
+        if not no_analysis_metadata(item):
+            raise WhatIfRefused("sender-what-if-analysis-unconfirmed")
+        resource = item["resourceId"].lower()
+        if resource in seen or not resource.startswith(scope):
+            raise WhatIfRefused("sender-what-if-scope-unconfirmed")
+        seen.add(resource)
+        change = item["changeType"]
+        if change in ("Ignore", "NoChange") and resource != expected_id.lower():
             continue
-        require(item["resourceId"].lower() == expected_id.lower() and change in ("Modify", "NoChange")
-                and not item.get("unsupportedReason"))
+        if resource != expected_id.lower():
+            raise WhatIfRefused("sender-what-if-scope-unconfirmed")
+        # ResourceIdOnly intentionally cannot report property-level changes.
+        # Deploy means this existing, exact scoped resource is in the
+        # reviewed template. It does not prove a property-level Modify.
+        if change not in SENDER_WHAT_IF_CHANGES:
+            raise WhatIfRefused("sender-what-if-change-unconfirmed")
         matched.append(change)
-    require(len(matched) == 1)
+    if len(matched) != 1:
+        raise WhatIfRefused("sender-what-if-scope-unconfirmed")
     return matched[0]
+
+
+def checked_sender_model(model, stage, params):
+    """Bound a resource-ID-only preview to the compiled one-app standby model."""
+    require(stage in ("TEST", "PROD") and isinstance(model, dict)
+            and set(model) <= {"$schema", "contentVersion", "metadata", "parameters", "variables", "resources"}
+            and isinstance(model["resources"], list) and len(model["resources"]) == 1
+            and model["parameters"]["mode"] == {"type": "string", "defaultValue": "standby", "allowedValues": ["standby"]}
+            and params["parameters"]["mode"] == {"value": "standby"})
+    variables = model["variables"]
+    require(variables["stage"] == stage and variables["suffix"] == "[toLower(variables('stage'))]"
+            and variables["location"] == "westus2" and variables["consuming"] is False
+            and variables["senderName"] in ("intelliman-sender-" + stage.lower(),
+                                           "[format('intelliman-sender-{0}', variables('suffix'))]"))
+    app = model["resources"][0]
+    require(set(app) == {"type", "apiVersion", "name", "location", "identity", "properties"}
+            and app["type"] == "Microsoft.App/containerApps" and app["apiVersion"] == "2025-07-01"
+            and app["name"] == "[variables('senderName')]" and app["location"] == "[variables('location')]"
+            and app["identity"] == {"type": "UserAssigned", "userAssignedIdentities": {
+                "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))))]": {}}})
+    props = app["properties"]
+    require(props["environmentId"] == "[resourceId('Microsoft.App/managedEnvironments', format('intelliman-aca-{0}', variables('suffix')))]"
+            and props["workloadProfileName"] == "Consumption")
+    configuration = props["configuration"]
+    scale = props["template"]["scale"]
+    require(configuration["activeRevisionsMode"] == "Single" and configuration["ingress"] is None
+            and configuration["dapr"] == "[if(variables('consuming'), createObject('enabled', true(), 'appId', variables('senderName'), 'appPort', 8080, 'appProtocol', 'http'), null())]"
+            and scale["minReplicas"] == "[if(equals(parameters('mode'), 'operator'), 1, 0)]"
+            and type(scale["maxReplicas"]) is int and scale["maxReplicas"] == 1
+            and scale["rules"] == "[if(variables('consuming'), createArray(createObject('name', 'queue', 'custom', createObject('type', 'azure-servicebus', 'identity', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), 'metadata', createObject('namespace', variables('bus'), 'queueName', variables('queue'), 'messageCount', '1')))), createArray())]")
+    require([c["name"] for c in props["template"]["containers"]] == ["dispatcher", "supervisor"])
+    return model
 
 
 def scoped_app(scope, stage, role, app, revisions, managed_client, *, stopped):

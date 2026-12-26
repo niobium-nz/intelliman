@@ -17,7 +17,8 @@ from bundle_catalog_runtime import bundle
 from catalog_worker_inputs import create
 from operations_health import COUNT_FIELDS
 from prepared_route_plan import plan as route_plan, sender_parameters
-from prepared_sender_standby import (OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, changed_sender, existing_keys, require,
+from prepared_sender_standby import (OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, SENDER_WHAT_IF_CHANGES, WhatIfRefused,
+                                     changed_sender, checked_sender_model, existing_keys, require,
                                      scoped_app, template, verify_model)
 from standby_candidate import publication
 
@@ -229,12 +230,18 @@ def main():
     # install lane has no immutable plan receipt: retain its original required
     # present-and-empty optional queue boundary, not the new absence path.
     reviewed_queue = os.environ.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE", "")
+    reviewed_change = os.environ.get("APPROVED_SENDER_WHAT_IF_CHANGE", "")
     with admission("optional-queue-changed"):
         if operation == "install":
             require((not reviewed_queue or reviewed_queue in OPTIONAL_QUEUE_STATES)
                     and queue_state == (reviewed_queue or "PresentEmpty"))
         else:
             require(not reviewed_queue)
+    with admission("sender-what-if-changed"):
+        if operation == "install" and reviewed_queue:
+            require(reviewed_change in SENDER_WHAT_IF_CHANGES)
+        else:
+            require(not reviewed_change)
     with admission("existing-runtime-keys-unconfirmed"):
         keys = existing_keys(native.secrets)
     with admission("prepared-template-unconfirmed"):
@@ -252,17 +259,29 @@ def main():
             compiled = subprocess.run([os.environ["PINNED_BICEP"], "build", str(model), "--no-restore"],
                                       capture_output=True, timeout=90, check=False)
             require(compiled.returncode == 0)
+            compiled_path = model.with_suffix(".json")
+            compiled_bytes = compiled_path.read_bytes()
+            compiled_model = checked_sender_model(json.loads(compiled_bytes), stage, params)
             private_params = root / "parameters.json"
             create(private_params, params)
         # ARM secure parameters and a resource-ID-only what-if avoid returning
         # raw receiving group values or runtime keys to a public summary.
-        args = ["--resource-group", group, "--mode", "Incremental", "--template-file", str(model.with_suffix(".json")),
+        args = ["--resource-group", group, "--mode", "Incremental", "--template-file", str(compiled_path),
                 "--parameters", "@" + str(private_params)]
         native.same_boundary(route, queue_state)
-        with admission("sender-what-if-unconfirmed"):
+        with admission("sender-what-if-cli-unconfirmed"):
             preview = azure.az("deployment", "group", "what-if", *args, "--no-pretty-print", "--no-prompt",
                                "--result-format", "ResourceIdOnly")
-            change = changed_sender(preview, native.app_id)
+        with admission("sender-what-if-unconfirmed"):
+            try:
+                change = changed_sender(preview, native.app_id)
+            except WhatIfRefused as error:
+                raise AdmissionRefused(error.code) from None
+        # Bind the child's own fresh observation, not only the repeated
+        # parent plan. A standalone legacy write has no reviewed Deploy.
+        with admission("sender-what-if-changed"):
+            if operation == "install":
+                require(change == reviewed_change if reviewed_queue else change in ("Modify", "NoChange"))
         if operation == "install":
             try:
                 native.verify(route, release["image"], worker, keys, stopped=True)
@@ -270,7 +289,8 @@ def main():
             except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
                 already = False
             if not already:
-                require(change == "Modify")
+                with admission("sender-what-if-current-model-unconfirmed"):
+                    require(change in ("Modify", "Deploy"))
                 # Re-read fresh selected binding and stopped boundary before
                 # the only native deployment. Never switch a source/destination
                 # due to catalog changes or repeat an uncertain submission.
@@ -286,7 +306,10 @@ def main():
                 deployment = scope + "Microsoft.Resources/deployments/intelliman-" + stage.lower() + "-prepared-sender-" + route["revision"][2:14] + "-" + run_id
                 # Exactly one native ARM PUT, then read-only poll. Never ask
                 # an SDK/CLI retry policy to repeat an uncertain deployment.
-                body = {"properties": {"mode": "Incremental", "template": json.loads(model.with_suffix(".json").read_bytes()),
+                with admission("prepared-template-unconfirmed"):
+                    require(compiled_path.read_bytes() == compiled_bytes
+                            and json.loads(private_params.read_bytes()) == params)
+                body = {"properties": {"mode": "Incremental", "template": compiled_model,
                                        "parameters": params["parameters"]}}
                 with admission("stopped-deployment-unconfirmed"):
                     require(once("PUT", deployment, "2025-04-01", body) in (200, 201, 202))
