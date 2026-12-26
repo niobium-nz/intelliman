@@ -30,7 +30,7 @@ public sealed class OnboardingLinkedTestAcceptanceTests
             ["Intelliman__WhatsAppOnboarding__HostedAccess__Host"]="test.intelliman.niobium.co.nz",
             ["Intelliman__WhatsAppOnboarding__OperatorKey"]="fictional-test-operator-only-0123456789"
         };
-        Assert.IsTrue(OnboardingLinkedTestAcceptance.ValidProfile(k => env.GetValueOrDefault(k)));
+        Assert.IsTrue(OnboardingLinkedTestAcceptance.ValidProfile(k => env.GetValueOrDefault(k), "test.intelliman.niobium.co.nz"));
         foreach((string name,string value) in new[] {
             ("Intelliman__Environment","PROD"),("Intelliman__Role","Edge"),
             ("Intelliman__Dispatch__Enabled","true"),("Intelliman__Relay__Enabled","true"),
@@ -40,7 +40,7 @@ public sealed class OnboardingLinkedTestAcceptanceTests
         })
         {
             var altered = new Dictionary<string,string?>(env) { [name]=value };
-            Assert.IsFalse(OnboardingLinkedTestAcceptance.ValidProfile(k => altered.GetValueOrDefault(k)),name);
+            Assert.IsFalse(OnboardingLinkedTestAcceptance.ValidProfile(k => altered.GetValueOrDefault(k), "test.intelliman.niobium.co.nz"),name);
         }
     }
 

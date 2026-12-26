@@ -83,8 +83,8 @@ if (args.Any(arg => arg.StartsWith(DashboardConsoleBridge.Command, StringCompari
 if (args.Any(arg => arg.StartsWith(OnboardingLinkedTestAcceptance.Command, StringComparison.OrdinalIgnoreCase)
     || arg.StartsWith(OnboardingLinkedTestAcceptance.GroupsCommand,StringComparison.OrdinalIgnoreCase)))
 {
-    Environment.ExitCode = args.Length == 1 && args[0] is OnboardingLinkedTestAcceptance.Command or OnboardingLinkedTestAcceptance.GroupsCommand
-        ? await OnboardingLinkedTestAcceptance.RunAsync(Console.Out, CancellationToken.None,
+    Environment.ExitCode = args.Length == 2 && args[0] is OnboardingLinkedTestAcceptance.Command or OnboardingLinkedTestAcceptance.GroupsCommand
+        ? await OnboardingLinkedTestAcceptance.RunAsync(Console.Out, CancellationToken.None, args[1],
             groupsOnly: args[0] == OnboardingLinkedTestAcceptance.GroupsCommand) : 2;
     return;
 }

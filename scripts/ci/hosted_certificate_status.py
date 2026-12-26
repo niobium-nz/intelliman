@@ -5,13 +5,13 @@ import os
 import socket
 import ssl
 
-from hosted_operator_policy import PERMANENT_HOSTS
+from hosted_operator_policy import canonical_host
 
 RENEWAL_DAYS = 45
 
 
 def expiry(host):
-    if host not in PERMANENT_HOSTS.values():
+    if not canonical_host(host):
         raise ValueError("Unrecognized hosted operator hostname.")
     context = ssl.create_default_context()
     with socket.create_connection((host, 443), timeout=12) as connection:
@@ -28,11 +28,13 @@ def due(value, now):
     return value <= now + timedelta(days=RENEWAL_DAYS)
 
 
-def observe(stage, *, reader=expiry, now=lambda: datetime.now(timezone.utc)):
-    if stage not in PERMANENT_HOSTS:
+def observe(stage, host, *, reader=expiry, now=lambda: datetime.now(timezone.utc)):
+    if stage not in ("TEST", "PROD"):
         raise ValueError("Unexpected operator environment.")
     try:
-        value = reader(PERMANENT_HOSTS[stage])
+        if not canonical_host(host):
+            raise ValueError("Configured certificate hostname is missing or malformed.")
+        value = reader(host)
         current = now()
         status = "renewal-due" if due(value, current) else "valid"
         return {"environment": stage, "status": status, "expiresUtc": value.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -43,7 +45,7 @@ def observe(stage, *, reader=expiry, now=lambda: datetime.now(timezone.utc)):
 
 
 def main():
-    result = [observe(stage) for stage in ("TEST", "PROD")]
+    result = [observe(os.environ["STAGE"], os.environ.get("ONBOARDING_STABLE_HOSTNAME"))]
     print(json.dumps(result, sort_keys=True))
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
         out.write("## Hosted operator certificate status\n\nTLS-only metadata (no HTTP request, Azure credentials or app start).\n\n")

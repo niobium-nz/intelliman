@@ -54,6 +54,10 @@ jobs:
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       LOCATION: ${{ vars.AZURE_LOCATION }}
+      # Existing immutable legacy fallback pins and one configured canonical alias per environment.
+      ONBOARDING_HOSTED_IMAGE: ${{ vars.ONBOARDING_HOSTED_IMAGE }}
+      ONBOARDING_VENDOR_BOOTSTRAP_SHA256: ${{ vars.ONBOARDING_VENDOR_BOOTSTRAP_SHA256 }}
+      ONBOARDING_STABLE_HOSTNAME: ${{ vars.ONBOARDING_STABLE_HOSTNAME }}
       ONBOARDING_ENTRA_CLIENT_ID: ${{ secrets.ONBOARDING_ENTRA_CLIENT_ID }}
       ONBOARDING_OPERATOR_OBJECT_IDS: ${{ secrets.ONBOARDING_OPERATOR_OBJECT_IDS }}
     steps:
@@ -85,6 +89,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Apply only exact stopped operator upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import time
 
 from hosted_certificate_status import due, expiry
-from hosted_operator_policy import APP_API, PERMANENT_HOSTS, selected_host
+from hosted_operator_policy import APP_API, selected_host
 from onboarding_window import Lease, Window, utc
 
 
@@ -22,7 +22,7 @@ class Renewal:
                  now=lambda: datetime.now(timezone.utc), sleep=time.sleep):
         self.model, self.inspect, self.read, self.put, self.report = model, inspect, read, put, report
         self.tls, self.now, self.sleep = tls, now, sleep
-        self.alias = PERMANENT_HOSTS[model.stage]
+        self.alias = model.stable_host
 
     def certificate(self):
         app = self.read(self.model.app_id, APP_API)

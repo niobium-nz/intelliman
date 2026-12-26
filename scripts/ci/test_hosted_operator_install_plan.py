@@ -3,7 +3,8 @@ from dataclasses import replace
 import unittest
 
 from hosted_operator_install_plan import SDK_IMAGE, plan
-from hosted_operator_policy import PERMANENT_HOSTS, operator_ids
+from hosted_operator_policy import PERMANENT_HOSTS, operator_ids, exact_env, validate
+from onboarding_release_schema import COMMON, LEGACY, PREFIX
 from test_hosted_operator_policy import BOOTSTRAP, CLIENT, IMAGE, PRINCIPAL, expect, meta
 
 
@@ -179,6 +180,42 @@ class InstallPlanTests(unittest.TestCase):
         self.assertTrue(with_reader.patch)
         self.assertFalse(with_reader.needs_secret)
         self.assertFalse(with_reader.needs_native_policy)
+
+
+    def test_exact_verified_legacy_to_common_is_one_stopped_custody_preserving_patch(self):
+        for stage in ("TEST","PROD"):
+            old, app, auth, rev, env = upgrade(stage)
+            target=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"f"*64,
+                           schema=COMMON,configured_stable_host=old.stable_host)
+            op=app["properties"]["template"]["containers"][0]
+            historic='{"fixture": {"ordered":[1,2]}}'
+            if not any(x["name"]==old.prefix+"LegacyLinksJson" for x in op["env"]):
+                op["env"].append({"name":old.prefix+"LegacyLinksJson","value":historic})
+            old_env=exact_env(op)
+            historic=old_env[old.prefix+"LegacyLinksJson"]["value"]
+            original=copy.deepcopy(app)
+            result=plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+            self.assertEqual(original,app)
+            self.assertFalse(result.needs_native_policy)
+            self.assertFalse(result.needs_secret)
+            template=result.patch["properties"]["template"]
+            self.assertNotIn("volumes",template)
+            self.assertEqual(original["properties"]["template"]["containers"][1]["volumeMounts"],template["containers"][1]["volumeMounts"])
+            new=exact_env(template["containers"][0]);self.assertEqual(target.server_image,template["containers"][0]["image"])
+            self.assertFalse(any(k.startswith(old.prefix) for k in new))
+            self.assertEqual(historic,new[PREFIX+"LegacyLinksJson"]["value"])
+            self.assertEqual(old_env[old.prefix+"TableEndpoint"]["value"],new[PREFIX+"TableEndpoint"]["value"])
+            for key in ("OperatorKey","RuntimeKey"):
+                self.assertEqual(old_env[old.prefix+key]["secretRef"],new[PREFIX+key]["secretRef"])
+                self.assertNotIn("value",new[PREFIX+key])
+            after=copy.deepcopy(app);props=after["properties"]
+            props["template"].update(template)
+            props["configuration"]["ingress"]={**result.patch["properties"]["configuration"]["ingress"],"fqdn":app["properties"]["configuration"]["ingress"]["fqdn"]}
+            self.assertTrue(validate(after,auth,rev,target,stopped=True)["nativeAuthenticationVerified"])
+            self.assertEqual({},plan(after,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=target).patch)
+            with self.assertRaises(ValueError):plan(after,auth,rev,env,{},old,BOOTSTRAP,reader_catalog=True,current_model=target)
+            with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True)
+            with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"9"*64))
 
 
 if __name__ == "__main__":

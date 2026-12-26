@@ -1,7 +1,10 @@
 import copy
+from dataclasses import replace
 import unittest
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, current_release_model
+from hosted_release import VerifiedOnboardingRelease
+from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
 from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
 
@@ -98,6 +101,34 @@ class NativeInstallTests(unittest.TestCase):
             fake.controller().run("install", RECEIPT)
         self.assertEqual(["auth", "patch"], fake.actions)
         self.assertNotIn(RELEASE_TAG, fake.tag_values)
+
+
+    def test_migration_uses_verified_current_release_and_exact_target_not_env_shape(self):
+        fake = Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        prior=VerifiedOnboardingRelease(old.server_image,old.vendor_bootstrap_sha256,"a"*40,"sha256:"+"b"*64,LEGACY)
+        current=current_release_model(fake.inspect(),target,prior=prior)
+        self.assertEqual(old.server_image,current.server_image);self.assertEqual(LEGACY,current.schema)
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=current)
+        result=controller.run("install", RECEIPT)
+        self.assertTrue(result["verifiedStopped"])
+        self.assertEqual(["patch","tags"],fake.actions)
+        with self.assertRaises(ValueError):current_release_model(fake.inspect(),target,prior=prior)
+        with self.assertRaises(ValueError):current_release_model(Fake(installed=True).inspect(),target)
+        fallback = current_release_model(Fake(installed=True).inspect(),target,legacy_image=old.server_image,
+                                         legacy_vendor=old.vendor_bootstrap_sha256)
+        self.assertEqual(LEGACY,fallback.schema)
+
+
+    def test_changed_installed_provenance_before_patch_refuses(self):
+        fake=Fake(installed=True)
+        control=Controller(fake.model,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                           sleep=lambda _:None,expected_receipt=RECEIPT)
+        with self.assertRaises(ValueError):control.run("install", RECEIPT)
+        self.assertEqual([],fake.actions)
 
 
 if __name__ == "__main__":

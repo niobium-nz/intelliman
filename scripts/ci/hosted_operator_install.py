@@ -5,7 +5,7 @@ authorized operator principal and native ACA client-secret reference. It never
 lists/exports that secret or changes directory/RBAC. The prerequisites report
 describes any real missing setup before this workflow runs.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import http.client
 import json
@@ -18,9 +18,11 @@ import time
 import azure_test as azure
 from azure_onboarding_window import once, power, require_scope
 from bundle_catalog_runtime import bundle
-from hosted_operator_install_plan import plan
+from hosted_operator_install_plan import SDK_IMAGE, plan
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
+from hosted_release import installed_release_record, resolve_release
+from onboarding_release_schema import LEGACY
 
 REPOSITORY = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/install-hosted-operator.yml"
@@ -72,20 +74,47 @@ def admitted(model, observed, reader_catalog, *, stopped):
     op = [c for c in observed.app["properties"]["template"]["containers"] if c["name"] == "operator"]
     require(len(op) == 1 and not any(key.startswith("intelliman-operator-") for key in observed.tags))
     env = exact_env(op[0])
-    prefix = f"Intelliman__WhatsAppOnboarding__{model.stage.title()}__RoutingDrafts__"
+    prefix = model.prefix + "RoutingDrafts__"
     require(value(env, prefix + "Enabled") == "true"
             and value(env, prefix + "ReaderCatalogEnabled") == ("true" if reader_catalog else "false"))
     return result
 
 
+def current_release_model(observed, target, *, prior=None, legacy_image=None, legacy_vendor=None):
+    """Identify only an independently verified current image and its schema.
+
+    Tags were resolved from exact historical install provenance before calling.
+    The sole pre-hosted SDK bridge is a lineage-specific historical setup,
+    refused for common migration and for an exposed ingress.
+    """
+    operator = [c for c in observed.app["properties"]["template"]["containers"] if c["name"] == "operator"]
+    require(len(operator) == 1)
+    old_image = operator[0].get("image")
+    if prior is not None:
+        require(old_image == prior.image)
+        return replace(target, server_image=prior.image, vendor_bootstrap_sha256=prior.vendor, schema=prior.schema)
+    # The original explicitly pinned hosting profile did not have install
+    # receipt tags. Never admit an arbitrary untagged public digest.
+    if old_image == SDK_IMAGE:
+        require(target.schema == LEGACY and target.stage == "TEST"
+                and observed.app["properties"]["configuration"].get("ingress") is None)
+        return None
+    require(old_image == legacy_image and isinstance(legacy_vendor, str) and re.fullmatch(r"[a-f0-9]{64}",legacy_vendor))
+    return replace(target, server_image=legacy_image, vendor_bootstrap_sha256=legacy_vendor, schema=LEGACY)
+
+
 class Controller:
-    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep):
+    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None):
         self.model, self.bootstrap, self.reader_catalog = model, bootstrap, reader_catalog
         self.inspect, self.auth_put, self.patch, self.stop, self.tags, self.sleep = inspect, auth_put, patch, stop, tags, sleep
+        self.current_model = current_model
+        self.expected_receipt = expected_receipt
 
     def planned(self, observed):
+        if self.expected_receipt is not None:
+            require({key: observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags} == self.expected_receipt)
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
-                    self.model, self.bootstrap, reader_catalog=self.reader_catalog)
+                    self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model)
 
     def wait_auth(self, previous, host):
         for _ in range(24):
@@ -204,9 +233,11 @@ def main():
     release = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
     bootstrap = bundle("./catalog-operator-runtime.cjs")
     vendor_hash = hashlib.sha256(bootstrap.encode()).hexdigest()
-    model = Expected(scope, stage, release["image"], guid(os.environ["EXPECTED_TENANT"]),
+    target_release = resolve_release(release, vendor_hash)
+    model = Expected(scope, stage, target_release.image, guid(os.environ["EXPECTED_TENANT"]),
                      guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
-                     guid(mid["clientId"]), vendor_hash)
+                     guid(mid["clientId"]), target_release.vendor, schema=target_release.schema,
+                     configured_stable_host=os.environ.get("ONBOARDING_STABLE_HOSTNAME") or None)
 
     # Read only the existing exact role assignments for the operator's reader
     # capability. Existing scoped/inherited reader permissions satisfy this;
@@ -223,8 +254,13 @@ def main():
         # prove the missing role, and there is no implicit grant.
         pass
     native = Native(model)
+    observed = native.inspect()
+    installed = installed_release_record(observed.tags, stage)
+    current_model = current_release_model(observed, model, prior=installed,
+        legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
     controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
-                            native.stop, native.tags)
+                            native.stop, native.tags, current_model=current_model,
+                            expected_receipt={key:observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags})
     receipt = {RELEASE_TAG: os.environ["GITHUB_SHA"], RUN_TAG: os.environ["GITHUB_RUN_ID"] + "/1", VENDOR_TAG: vendor_hash}
     result = controller.run(operation, receipt)
     public = json.dumps(result, sort_keys=True)

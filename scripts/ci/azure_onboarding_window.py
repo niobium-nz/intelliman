@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
-from hosted_release import installed_release
+from hosted_release import installed_release, installed_release_record
+from onboarding_release_schema import LEGACY
 from hosted_certificate_renewal import Renewal
 from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
 from hosted_linked_acceptance import run as verify_linked_test, verify_release as verify_linked_release
@@ -52,15 +53,16 @@ def expected(scope, stage):
     identity = azure.read_resource(identity_id, "2024-11-30")
     tag_path = scope + "Microsoft.App/containerApps/intelliman-onboarding-" + stage.lower() + "/providers/Microsoft.Resources/tags/default"
     tags = azure.read_resource(tag_path, TAG_API)["properties"].get("tags")
-    installed = installed_release({} if tags is None else tags, stage)
+    installed = installed_release_record({} if tags is None else tags, stage)
     # Compatibility for a previously explicitly pinned hosted setup. Once an
     # installed receipt exists, incomplete or unverified provenance never falls
     # back to an unrelated/latest image.
-    image, vendor = installed if installed is not None else (
-        os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
+    image, vendor, schema = (installed.image, installed.vendor, installed.schema) if installed is not None else (
+        os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"], LEGACY)
     return Expected(scope, stage, image, guid(os.environ["EXPECTED_TENANT"]),
                     guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
-                    guid(identity["properties"]["clientId"]), vendor)
+                    guid(identity["properties"]["clientId"]), vendor, schema=schema,
+                    configured_stable_host=os.environ.get("ONBOARDING_STABLE_HOSTNAME") or None)
 
 
 def once(method, path, version, body=None):

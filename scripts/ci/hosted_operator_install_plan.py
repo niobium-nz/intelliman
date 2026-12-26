@@ -11,14 +11,15 @@ import hashlib
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import PERMANENT_HOSTS, VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, require, secret, selected_host, validate, value, westus2
+from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, onboarding_namespace, require, secret, selected_host, validate, value, westus2
+from onboarding_release_schema import COMMON, LEGACY
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
 
 
 def policy(model, host):
-    require(isinstance(host, str) and (host == PERMANENT_HOSTS[model.stage] or model.valid_host.fullmatch(host)))
+    require(isinstance(host, str) and (host == model.stable_host or model.valid_host.fullmatch(host)))
     return {"properties": {
         "platform": {"enabled": True},
         "globalValidation": {"unauthenticatedClientAction": "RedirectToLoginPage",
@@ -50,9 +51,15 @@ class Plan:
                 "operatorPatchPrepared": bool(self.patch), "runtimeStarted": False}
 
 
-def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog):
+def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog, current_model=None):
     require(type(reader_catalog) is bool and isinstance(bootstrap, str)
             and hashlib.sha256(bootstrap.encode()).hexdigest() == model.vendor_bootstrap_sha256)
+    old_model = current_model or model
+    require(current_model is not None or model.schema == LEGACY)
+    require(all(getattr(old_model, field) == getattr(model, field) for field in (
+        "scope", "stage", "tenant", "application_client", "operator_principals", "managed_client", "stable_host")))
+    require(not (old_model.schema == COMMON and model.schema == LEGACY))
+    schema_change = old_model.schema != model.schema
     state, replicas, previous = power(app, revisions, model)
     require(state == "Stopped" and replicas == 0 and isinstance(tags, dict)
             and not any(key.startswith("intelliman-operator-") for key in tags))
@@ -73,7 +80,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     current_native = False
     if auth is not None:
         try:
-            native_policy(auth, model)
+            native_policy(auth, old_model)
             current_native = True
         except (ValueError, KeyError, TypeError, AttributeError):
             current_native = False
@@ -83,14 +90,15 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         require(current_native and current_ingress.get("fqdn") == default_host and current_ingress.get("external") is True
                 and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
                 and current_ingress.get("additionalPortMappings") in (None, []))
-        host = selected_host(current_ingress, model)
+        host = selected_host(current_ingress, old_model)
+        require(selected_host(current_ingress, model) == host)
     # A same-stage canonical origin is required by native cookie-backed writes.
     # Permit only absent or the previously selected same-stage origin during this
     # one-time stopped migration; do not silently override unrelated redirects.
     current_exact = False
     if current_native:
         redirects = auth["properties"].get("login", {}).get("allowedExternalRedirectUrls")
-        require(redirects in (None, [], ["https://" + default_host], ["https://" + PERMANENT_HOSTS[model.stage]]))
+        require(redirects in (None, [], ["https://" + default_host], ["https://" + model.stable_host]))
         current_exact = redirects == ["https://" + host]
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
@@ -99,6 +107,11 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require({"onboarding-operator", "onboarding-runtime"} <= present)
     needs_secret = CLIENT_SECRET not in present
     require(current_ingress is None or not needs_secret)
+    if schema_change:
+        # Only the proven same-account fully authenticated stopped old revision
+        # can migrate. Never combine migration with initial native auth setup.
+        require(current_model is not None and current_exact and not needs_secret and current_ingress is not None)
+        validate(app, auth, revisions, old_model, stopped=True)
 
     containers = template["containers"]
     require(isinstance(containers, list) and len(containers) == 2)
@@ -106,9 +119,14 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require(set(current) == {"operator", "onboarding-waha"})
     operator, waha = current["operator"], current["onboarding-waha"]
     old_image = operator.get("image")
-    require(isinstance(old_image, str) and (re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", old_image)
-            or model.stage == "TEST" and old_image == SDK_IMAGE)
-            and waha.get("image") == VENDOR_IMAGE and not operator.get("volumeMounts"))
+    require(isinstance(old_image, str) and waha.get("image") == VENDOR_IMAGE and not operator.get("volumeMounts"))
+    if current_model is not None:
+        require(old_image == old_model.server_image)
+    else:
+        # Historical pre-hosted setup only. The native entrypoint supplies an
+        # independently verified current_model for all installed releases.
+        require(not schema_change and (re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", old_image)
+                or model.stage == "TEST" and old_image == SDK_IMAGE))
     volumes, mounts = template.get("volumes"), waha.get("volumeMounts")
     require(isinstance(volumes, list) and len(volumes) == 1 and volumes[0].get("name") == "onboarding-auth"
             and volumes[0].get("storageType") == "AzureFile"
@@ -117,36 +135,36 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
             and not mounts[0].get("subPath"))
 
-    prefix = "Intelliman__WhatsAppOnboarding__" + model.stage.title() + "__"
     old_env = exact_env(operator)
+    old_prefix = onboarding_namespace(old_env, old_model)
+    prefix = model.prefix
     require(value(old_env, "Intelliman__Environment") == model.stage and value(old_env, "Intelliman__Role") == "Dispatcher"
-            and value(old_env, prefix + "ClientId") == model.managed_client)
-    secret(old_env, prefix + "OperatorKey", "onboarding-operator")
-    secret(old_env, prefix + "RuntimeKey", "onboarding-runtime")
-    require(value(old_env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{model.stage.lower()}.table.core.windows.net")
+            and value(old_env, old_prefix + "ClientId") == model.managed_client)
+    secret(old_env, old_prefix + "OperatorKey", "onboarding-operator")
+    secret(old_env, old_prefix + "RuntimeKey", "onboarding-runtime")
+    require(value(old_env, old_prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{model.stage.lower()}.table.core.windows.net")
     # No source of arbitrary environment overrides. Preserve the historical
     # existing TEST logical links exactly, but not SDK build-time variables.
     values = {
         "ASPNETCORE_ENVIRONMENT": "Production", "ASPNETCORE_URLS": "http://0.0.0.0:8080", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         "AllowedHosts": allowed_hosts(host),
         "Intelliman__Environment": model.stage, "Intelliman__Role": "Dispatcher", "Intelliman__WhatsAppOnboarding__Enabled": "true",
-        prefix + "TableEndpoint": value(old_env, prefix + "TableEndpoint"), prefix + "ClientId": model.managed_client,
+        prefix + "TableEndpoint": value(old_env, old_prefix + "TableEndpoint"), prefix + "ClientId": model.managed_client,
         prefix + "HostedAccess__Enabled": "true", prefix + "HostedAccess__Host": host,
         prefix + "HostedAccess__OperatorPrincipals": ",".join(model.operator_principals), prefix + "RoutingDrafts__Enabled": "true",
         prefix + "RoutingDrafts__ReaderCatalogEnabled": "true" if reader_catalog else "false",
     }
-    legacy = prefix + "LegacyLinksJson"
+    legacy = old_prefix + "LegacyLinksJson"
     if legacy in old_env:
-        require(model.stage == "TEST")
-        values[legacy] = value(old_env, legacy)
+        values[prefix + "LegacyLinksJson"] = value(old_env, legacy)
     # AI queue routing is exposed only with a verified installed capability.
     # The first hosted upgrade does not install or activate that optional role.
-    require(value(old_env, prefix + "RoutingDrafts__PreprocessingEnabled") == "false"
-            if prefix + "RoutingDrafts__PreprocessingEnabled" in old_env else True)
-    require(not any(name.startswith(prefix + "RoutingDrafts__RewriteProfiles__") for name in old_env))
+    require(value(old_env, old_prefix + "RoutingDrafts__PreprocessingEnabled") == "false"
+            if old_prefix + "RoutingDrafts__PreprocessingEnabled" in old_env else True)
+    require(not any(name.startswith(old_prefix + "RoutingDrafts__RewriteProfiles__") for name in old_env))
     # Idempotence is based on the actual installed model, not a previous
     # command response. Already installed stopped hosted state needs no patch.
-    if current_exact and not needs_secret and current_ingress is not None:
+    if current_exact and not needs_secret and current_ingress is not None and not schema_change and old_image == model.server_image:
         try:
             validate(app, auth, revisions, model, stopped=True)
             if value(old_env, prefix + "RoutingDrafts__Enabled") == "true" and value(
