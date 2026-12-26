@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 from prepared_routing import identity, require, unique
+from prepared_sender_standby import OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, SENDER_WHAT_IF_CHANGES, CURRENT_MODEL_STATES, HASH
 from standby_candidate import publication
 
 ROOT=Path(__file__).resolve().parent
@@ -58,10 +59,15 @@ def verify_result(key,value,ctx):
                 and n(value["destinationCount"])>0 and n(value["readerCount"])==n(value["edgeProfiles"])-n(value["pageProfiles"])>-1)
     elif key in ("sender-preview","sender-install"):
         require(set(value)=={"environment","revision","change","dispatcherStoppedVerified","edgeStaged","destinationCount",
-                            "sourceProfiles","deploymentAlreadyMatched","activation"}
-                and value["revision"]==revision and value["change"] in ("Modify","NoChange")
+                            "sourceProfiles","deploymentAlreadyMatched","optionalPreprocessQueue","currentModel","currentFingerprint","activation"}
+                and value["revision"]==revision and isinstance(value["change"],str) and value["change"] in SENDER_WHAT_IF_CHANGES
                 and value["dispatcherStoppedVerified"] is (key=="sender-install") and value["edgeStaged"] is False
                 and type(value["deploymentAlreadyMatched"]) is bool and value["activation"] is False
+                and isinstance(value["optionalPreprocessQueue"],str) and value["optionalPreprocessQueue"] in OPTIONAL_QUEUE_STATES
+                and isinstance(value["currentModel"],str) and value["currentModel"] in CURRENT_MODEL_STATES
+                and isinstance(value["currentFingerprint"],str) and HASH.fullmatch(value["currentFingerprint"])
+                and (value["change"] != "NoChange" or value["currentModel"] == "VerifiedMatched")
+                and value["deploymentAlreadyMatched"] is (key=="sender-install" and value["currentModel"]=="VerifiedMatched")
                 and n(value["destinationCount"])>0 and n(value["sourceProfiles"])>0)
     elif key in ("edge-preview","edge-stage"):
         require(set(value)=={"environment","routingRevision","serverImage","handoffDigest","profileCount",
@@ -95,19 +101,44 @@ def write(path,value):
     finally:os.close(fd)
 
 
-def run_native(key):
+def run_native(key,expected_optional_queue=None,expected_change=None,expected_model=None,expected_fingerprint=None):
     script,operation=ACTIONS[key]
     env=dict(os.environ)
     current=subprocess.run(["gh","api","repos/niobium-nz/intelliman/git/ref/heads/main","--jq",".object.sha"],
                            stdin=subprocess.DEVNULL,capture_output=True,timeout=30,check=False)
     require(current.returncode==0 and current.stdout.decode().strip()==env["GITHUB_SHA"])
     env.pop("GH_TOKEN",None)
+    env.pop("APPROVED_OPTIONAL_PREPROCESS_QUEUE",None)
+    env.pop("APPROVED_SENDER_WHAT_IF_CHANGE",None)
+    env.pop("APPROVED_SENDER_CURRENT_MODEL",None)
+    env.pop("APPROVED_SENDER_CURRENT_FINGERPRINT",None)
+    if key=="sender-install":
+        require(isinstance(expected_optional_queue,str) and expected_optional_queue in OPTIONAL_QUEUE_STATES)
+        require(isinstance(expected_change,str) and expected_change in SENDER_WHAT_IF_CHANGES)
+        env["APPROVED_OPTIONAL_PREPROCESS_QUEUE"]=expected_optional_queue
+        require(isinstance(expected_model,str) and expected_model in CURRENT_MODEL_STATES
+                and isinstance(expected_fingerprint,str) and HASH.fullmatch(expected_fingerprint))
+        env["APPROVED_SENDER_WHAT_IF_CHANGE"]=expected_change
+        env["APPROVED_SENDER_CURRENT_MODEL"]=expected_model
+        env["APPROVED_SENDER_CURRENT_FINGERPRINT"]=expected_fingerprint
+    else:require(expected_optional_queue is None and expected_change is None and expected_model is None and expected_fingerprint is None)
     if operation:env["OPERATION"]=operation
     else:env.pop("OPERATION",None)
     # Fixed checked source only; no provider credentials or arbitrary
     # process input, no captured private deployment diagnostic output.
     result=subprocess.run([sys.executable,"-B","-E","-s",str(ROOT/script)],env=env,
                           stdin=subprocess.DEVNULL,capture_output=True,timeout=900 if key=="sender-install" else 600,check=False)
+    if result.returncode!=0:
+        # Disclose only a fixed failing operation and an exact allowlisted
+        # sender admission code emitted by the checked child. Never copy a
+        # private child error or stdout into a public receipt or log.
+        code="unconfirmed"
+        if key in ("sender-preview","sender-install") and len(result.stderr)<=MAX:
+            prefix=b"STOP - stopped sender admission: "
+            candidates=[item[len(prefix):] for item in result.stderr.splitlines() if item.startswith(prefix)]
+            if len(candidates)==1 and candidates[0] in {value.encode("ascii") for value in SENDER_ADMISSION_CODES}:
+                code=candidates[0].decode("ascii")
+        print("STOP - stopped routing substage: "+key+" / "+code,file=sys.stderr,flush=True)
     require(result.returncode==0 and 0<len(result.stdout)<=MAX)
     return json.loads(result.stdout,object_pairs_hook=unique)
 
@@ -115,7 +146,7 @@ def run_native(key):
 def preview(ctx,execute):
     results={key:verify_result(key,execute(key),ctx) for key in PLAN}
     coherent(results)
-    return {"schema":1,"context":ctx,"results":results,"activation":False}
+    return {"schema":3,"context":ctx,"results":results,"activation":False}
 
 
 def read_plan(raw,expected_digest,ctx):
@@ -123,7 +154,7 @@ def read_plan(raw,expected_digest,ctx):
             and expected_digest==hashlib.sha256(raw).hexdigest())
     value=json.loads(raw,object_pairs_hook=unique)
     require(isinstance(value,dict) and set(value)=={"schema","context","results","activation"}
-            and type(value["schema"]) is int and value["schema"]==1 and value["context"]==ctx and value["activation"] is False
+            and type(value["schema"]) is int and value["schema"]==3 and value["context"]==ctx and value["activation"] is False
             and isinstance(value["results"],dict) and set(value["results"])==set(PLAN)
             and canonical(value)==raw)
     for key in PLAN:verify_result(key,value["results"][key],ctx)
@@ -132,7 +163,7 @@ def read_plan(raw,expected_digest,ctx):
 
 def prepare(ctx,approved,execute,journal):
     path=Path(journal);require(not path.exists() and not path.is_symlink())
-    state={"schema":1,"context":ctx,"stages":[],"activation":False}
+    state={"schema":3,"context":ctx,"stages":[],"activation":False}
     write(path,state)
     # The second native environment job repeats only the read-only plan
     # and demands exact content equality before any write. A changed
@@ -141,10 +172,19 @@ def prepare(ctx,approved,execute,journal):
     for key in ("sender-install","edge-stage","verify"):
         row={"stage":key,"status":"intent"}
         state["stages"].append(row);write(path,state)
-        receipt=verify_result(key,execute(key),ctx)
+        # A stable repeated parent plan is not enough: the child's FIRST
+        # stopped boundary must match it before it can submit the exact PUT.
+        if key=="sender-install":
+            planned=approved["results"]["sender-preview"]
+            receipt=verify_result(key,execute(key,planned["optionalPreprocessQueue"],planned["change"],planned["currentModel"],planned["currentFingerprint"]),ctx)
+        else:receipt=verify_result(key,execute(key),ctx)
         if key=="sender-install":
             require(receipt["destinationCount"]==approved["results"]["sender-preview"]["destinationCount"]
-                    and receipt["sourceProfiles"]==approved["results"]["sender-preview"]["sourceProfiles"])
+                    and receipt["sourceProfiles"]==approved["results"]["sender-preview"]["sourceProfiles"]
+                    and receipt["optionalPreprocessQueue"]==approved["results"]["sender-preview"]["optionalPreprocessQueue"]
+                    and receipt["change"]==approved["results"]["sender-preview"]["change"]
+                    and receipt["currentModel"]==approved["results"]["sender-preview"]["currentModel"]
+                    and receipt["currentFingerprint"]==approved["results"]["sender-preview"]["currentFingerprint"])
         elif key=="edge-stage":
             planned=approved["results"]["edge-preview"]
             require(receipt["handoffDigest"]==planned["handoffDigest"] and receipt["profileCount"]==planned["profileCount"])

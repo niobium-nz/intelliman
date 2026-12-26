@@ -1,4 +1,5 @@
 """Aggregate read-only operations inventory; all Azure responses are fictional."""
+from copy import deepcopy
 import json
 import unittest
 
@@ -18,6 +19,9 @@ class OperationalHealthTests(unittest.TestCase):
         self.apps = [self.app("sender"), self.app("onboarding")]
         self.versions = {name: [self.revision(name)] for name in ("sender", "onboarding")}
         self.extra_calls = []
+        self.queue_collection_override = None
+        self.app_collection_override = None
+        self.collection_failed = False
 
     def queue(self):
         return {"properties": {"status": "Active", "messageCount": 0,
@@ -44,10 +48,26 @@ class OperationalHealthTests(unittest.TestCase):
         prefix = self.scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{self.stage.lower()}/queues/"
         self.assertTrue(path.startswith(prefix))
         self.assertEqual(QUEUE_API, version)
-        value = self.queues.get(path[len(prefix):])
+        name = path[len(prefix):]
+        value = self.queues.get(name)
         if value is None:
             raise RuntimeError("Private raw failure not reported")
-        return value
+        return {"id":path,"name":name,"type":"Microsoft.ServiceBus/namespaces/queues",**value}
+
+    def raw_collection(self,path,version):
+        self.calls.append(("RAW",path,version))
+        if self.collection_failed:
+            raise RuntimeError("Fictional raw collection denial")
+        queue_path=self.scope+f"Microsoft.ServiceBus/namespaces/intelliman-sb-{self.stage.lower()}/queues"
+        if path==queue_path:
+            self.assertEqual(QUEUE_API,version)
+            if self.queue_collection_override is not None:return self.queue_collection_override
+            return {"value":[{"id":path+"/"+name,"name":name,"type":"Microsoft.ServiceBus/namespaces/queues",**value}
+                             for name,value in self.queues.items() if value is not None]}
+        self.assertEqual(self.scope+"Microsoft.App/containerApps",path)
+        self.assertEqual(APP_API,version)
+        if self.app_collection_override is not None:return self.app_collection_override
+        return {"value":self.apps}
 
     def listing(self, path, version):
         self.calls.append(("LIST", path, version))
@@ -65,7 +85,7 @@ class OperationalHealthTests(unittest.TestCase):
         return self.versions[role]
 
     def report(self, standby=False):
-        return collect(self.scope, self.stage, standby, read=self.read, listing=self.listing)
+        return collect(self.scope, self.stage, standby, read=self.read, listing=self.listing,raw_collection=self.raw_collection)
 
     def test_stopped_complete_management_observation(self):
         result = self.report(True)
@@ -150,3 +170,81 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertEqual("unknown", result["apps"]["sender"]["state"])
         self.assertIn("app.inventory.metadata-unconfirmed", result["findings"])
         self.assertNotIn("app.sender.missing", result["findings"])
+
+
+    def test_optional_absent_exact_complete_list_not_zero_or_fault(self):
+        for stage in ("TEST","PROD"):
+            self.setUp()
+            self.stage=stage
+            if stage=="PROD":
+                self.scope="/subscriptions/fixture-subscription/resourceGroups/rg-intelliman-prod/providers/"
+                self.apps=[self.app("sender","prod"),self.app("onboarding","prod")]
+                self.versions={role:[self.revision(role,"prod")] for role in ("sender","onboarding")}
+            self.queues["preprocesspostcommand"]=None
+            result=self.report(True)
+            optional=result["queues"]["preprocesspostcommand"]
+            self.assertEqual("VerifiedAbsent",optional["presence"])
+            self.assertIsNone(optional["status"])
+            self.assertIsNone(optional["messageCount"])
+            self.assertTrue(all(v is None for v in optional["countDetails"].values()))
+            self.assertNotIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+            self.assertEqual("observed",result["status"])
+            self.assertEqual(2,len([c for c in self.calls if c[0]=="RAW"]))
+
+    def test_optional_absent_with_installed_preprocessor_is_actionable(self):
+        self.queues["preprocesspostcommand"]=None
+        self.apps.append(self.app("preprocessor"))
+        self.versions["preprocessor"]=[self.revision("preprocessor")]
+        result=self.report(True)
+        self.assertEqual("VerifiedAbsent",result["queues"]["preprocesspostcommand"]["presence"])
+        self.assertEqual(["queue.preprocesspostcommand.missing-for-installed-preprocessor"],result["findings"])
+
+    def test_absence_unconfirmed_for_bad_or_contradictory_inventory(self):
+        for case in ("denied","paged","extra","foreign","duplicate","dispatch-missing","queue-present","conflicting-count",
+                     "app-disagreement","app-paged","bad-dispatch-point"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.queues["preprocesspostcommand"]=None
+                path=self.scope+"Microsoft.ServiceBus/namespaces/intelliman-sb-test/queues"
+                self.queue_collection_override=self.raw_collection(path,QUEUE_API)
+                self.calls=[]
+                if case=="denied":self.collection_failed=True
+                elif case=="paged":self.queue_collection_override["nextLink"]="opaque"
+                elif case=="extra":self.queue_collection_override["error"]={}
+                elif case=="foreign":self.queue_collection_override["value"][0]["id"]="/wrong"
+                elif case=="duplicate":self.queue_collection_override["value"].append(deepcopy(self.queue_collection_override["value"][0]))
+                elif case=="dispatch-missing":self.queue_collection_override["value"]=[]
+                elif case=="queue-present":self.queue_collection_override["value"].append(
+                    {"id":path+"/preprocesspostcommand","name":"preprocesspostcommand","properties":{}})
+                elif case=="conflicting-count":self.queue_collection_override["value"][0]=deepcopy(self.queue_collection_override["value"][0]);self.queue_collection_override["value"][0]["properties"]["messageCount"]=7
+                elif case=="app-disagreement":self.app_collection_override={"value":self.apps[:-1]}
+                elif case=="app-paged":self.app_collection_override={"value":self.apps,"nextLink":"opaque"}
+                else:del self.queues["dispatchpostcommand"]["properties"]["countDetails"]["activeMessageCount"]
+                result=self.report(True)
+                self.assertEqual("Unknown",result["queues"]["preprocesspostcommand"]["presence"])
+                self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+
+    def test_foreign_successful_optional_point_never_uses_absence_fallback(self):
+        self.queues["preprocesspostcommand"]["id"]="/wrong"
+        result=self.report()
+        self.assertEqual("Unknown",result["queues"]["preprocesspostcommand"]["presence"])
+        self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+        self.assertFalse(any(c[0]=="RAW" for c in self.calls))
+
+    def test_legacy_strict_gate_callers_keep_receipt_and_mandatory_optional_queue(self):
+        self.queues["preprocesspostcommand"]=None
+        result=collect(self.scope,self.stage,True,read=self.read,listing=self.listing)
+        self.assertEqual({"status","messageCount","countDetails"},set(result["queues"]["dispatchpostcommand"]))
+        self.assertEqual({"status","messageCount","countDetails"},set(result["queues"]["preprocesspostcommand"]))
+        self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+        self.assertFalse(any(c[0]=="RAW" for c in self.calls))
+
+    def test_wrong_successful_optional_point_properties_are_unknown_without_fallback(self):
+        for properties in (None,[],42,"bad"):
+            with self.subTest(properties=properties):
+                self.setUp()
+                self.queues["preprocesspostcommand"]["properties"]=properties
+                result=self.report()
+                self.assertEqual("Unknown",result["queues"]["preprocesspostcommand"]["presence"])
+                self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+                self.assertFalse(any(c[0]=="RAW" for c in self.calls))

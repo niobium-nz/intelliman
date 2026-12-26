@@ -143,7 +143,7 @@ jobs:
           for stage in TEST PROD; do
             STAGE="$stage" PYTHONPATH=scripts/ci python3 -B -c 'from pathlib import Path; import os; from prepared_sender_standby import template; print(template(Path("src/Intelliman.AppHost/CatalogWorkerProd.bicep").read_text(), os.environ["STAGE"]))' > "$catalog/PreparedSender-$stage.bicep"
             "$root/bicep" build "$catalog/PreparedSender-$stage.bicep" --stdout --no-restore > "$catalog/PreparedSender-$stage.json"
-            jq -e '([.resources[].type] == ["Microsoft.App/containerApps"]) and .variables.consuming == false and .parameters.mode.allowedValues == ["standby"]' "$catalog/PreparedSender-$stage.json" >/dev/null
+            python3 -B scripts/ci/prepared_sender_standby.py "$stage" "$catalog/PreparedSender-$stage.json" "$catalog/catalog-worker-bundle.cjs"
           done
           reliability="$root/catalog-reliability-test"
           python3 -B scripts/ci/reliability_test_models.py materialize "$reliability"

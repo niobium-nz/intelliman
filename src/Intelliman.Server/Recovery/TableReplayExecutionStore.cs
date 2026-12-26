@@ -12,19 +12,36 @@ using Niobium.Database.StorageTable;
 
 namespace Intelliman.Server.Recovery;
 
-internal sealed class TableReplayExecutionStore(IRepository<ReplayExecutionRecord> repository):IReplayExecutionStore
+internal sealed class TableReplayExecutionStore(IRepository<ReplayExecutionRecord> repository,RecoveryScope owningScope):IReplayExecutionStore
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false };
     private const int MaximumPropertyBytes=60*1024;
     internal static string Partition(string environment,string account)
     {
-        if(environment!="TEST")throw new InvalidOperationException("Replay limited to TEST.");
+        if(environment is not ("TEST" or "PROD"))throw new InvalidOperationException("Replay requires a hosted custody scope.");
         return environment+"-sender-"+SourceIdentity.RequireAlias(account);
+    }
+    private void RequireScope(RecoveryScope scope)
+    {
+        if(!ReferenceEquals(scope,owningScope)||owningScope.Role!=RecoveryRole.Sender
+            ||owningScope.Environment is not ("TEST" or "PROD")
+            ||owningScope.Operators.IsDefaultOrEmpty||owningScope.SourceKeys.IsDefaultOrEmpty)
+            throw new InvalidOperationException("Replay owning scope denied.");
+        OperatorRecovery.Authorize(owningScope,owningScope.Operators[0]);
+    }
+    private void RequireOwnedRequest(ReplayRequest request)
+    {
+        RequireScope(owningScope);
+        OperatorRecovery.Authorize(owningScope,request.Actor);
+        if(request.Environment!=owningScope.Environment||request.AccountAlias!=owningScope.AccountAlias
+            ||!owningScope.SourceKeys.Contains(request.OriginalSource,StringComparer.Ordinal))
+            throw new InvalidOperationException("Replay custody scope denied.");
     }
     public async Task<ReplayExecutionState?> ReadAsync(RecoveryScope scope,Guid replayId,CancellationToken token)
     {
-        if(scope.Role!=RecoveryRole.Sender||replayId==Guid.Empty)throw new InvalidOperationException("Replay lookup scope denied.");
+        RequireScope(scope);
+        if(replayId==Guid.Empty)throw new InvalidOperationException("Replay lookup scope denied.");
         string partition=Partition(scope.Environment,scope.AccountAlias),key=replayId.ToString("N");
         var row=await repository.RetrieveAsync(partition,key,cancellationToken:token);
         if(row==null)return null;
@@ -36,11 +53,13 @@ internal sealed class TableReplayExecutionStore(IRepository<ReplayExecutionRecor
         if(state.StoreETag!=null||state.ReplayId!=replayId||state.Environment!=scope.Environment||state.AccountAlias!=scope.AccountAlias
             ||!scope.SourceKeys.Contains(state.Request.OriginalSource,StringComparer.Ordinal))
             throw new InvalidDataException("Replay row identity differs.");
+        RequireOwnedRequest(state.Request);
         return state with {StoreETag=row.ETag};
     }
     public async Task<bool> TryCreateAsync(ReplayExecutionState initial,CancellationToken token)
     {
         ReplayLedger.Validate(initial);
+        RequireOwnedRequest(initial.Request);
         if(initial.Version!=0||initial.StoreETag!=null)throw new InvalidOperationException("Expected new replay custody.");
         try{_=await repository.CreateAsync([Encode(initial,null)],replaceIfExist:false,cancellationToken:token);return true;}
         catch(RequestFailedException e)when(e.Status==409&&e.ErrorCode=="EntityAlreadyExists"){return false;}
@@ -49,6 +68,8 @@ internal sealed class TableReplayExecutionStore(IRepository<ReplayExecutionRecor
     public async Task<bool> TryReplaceAsync(ReplayExecutionState expected,ReplayExecutionState replacement,CancellationToken token)
     {
         ReplayLedger.RequireTransition(expected,replacement);
+        RequireOwnedRequest(expected.Request);
+        RequireOwnedRequest(replacement.Request);
         if(!ReplayLedger.Tag(expected.StoreETag))throw new InvalidDataException("Replay conditional ETag unavailable.");
         try{_=await repository.UpdateAsync([Encode(replacement,expected.StoreETag)],preconditionCheck:true,mergeIfExists:false,cancellationToken:token);return true;}
         catch(RequestFailedException e)when(e.Status==412){return false;}
@@ -65,12 +86,15 @@ internal sealed class TableReplayExecutionStore(IRepository<ReplayExecutionRecor
 
 // Point lookup by exact authorized partition + job; no full queue or global
 // publication query, no assumption about chronological hashed RowKey.
-internal sealed class TableReplayOriginalLocator(IAzureTableClientFactory factory):IReplayOriginalLocator
+internal sealed class TableReplayOriginalLocator(IAzureTableClientFactory factory,RecoveryScope owningScope):IReplayOriginalLocator
 {
     public async Task<string?> FindPostAsync(RecoveryScope scope,string sourceKey,string jobId,CancellationToken token)
     {
-        if(scope.Environment!="TEST"||scope.Role!=RecoveryRole.Sender||!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
+        if(!ReferenceEquals(scope,owningScope)||owningScope.Environment is not ("TEST" or "PROD")
+            ||scope.Role!=RecoveryRole.Sender||scope.SourceKeys.IsDefaultOrEmpty||scope.Operators.IsDefaultOrEmpty
+            ||!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
             ||!ReplayLedger.Digest(jobId))throw new InvalidOperationException("Original lookup scope denied.");
+        OperatorRecovery.Authorize(owningScope,owningScope.Operators[0]);
         var client=(await factory.CreateClientAsync([DatabasePermissions.Query],PublicationIntent.Table,sourceKey,token)).GetTableClient(PublicationIntent.Table);
         string filter=TableClient.CreateQueryFilter($"PartitionKey eq {sourceKey} and JobId eq {jobId}");
         await using var pages=client.QueryAsync<TableEntity>(filter,maxPerPage:2,select:["PartitionKey","RowKey","JobId"],cancellationToken:token)

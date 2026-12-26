@@ -30,7 +30,7 @@ internal sealed class RecoveryReplayEndpoint(string key,RecoveryScope scope,Reco
         string key=builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"]??"";
         if(!direct||profile.Environment!=DeploymentEnvironment.Test||profile.Role!=HostRole.Dispatcher
             ||!root.GetValue<bool>("Relay:DurableDispatch:Enabled")||!SessionOperator.IsSecret(key)
-            ||!builder.Services.Any(d=>d.ServiceType==typeof(RecoveryScope))
+            ||builder.Services.Count(d=>d.ServiceType==typeof(RecoveryScope))!=1
             ||!builder.Services.Any(d=>d.ServiceType==typeof(IDispatchAdmissionGate)))
             throw new InvalidOperationException("Replay requires the owning gated TEST Dispatcher.");
         var services=builder.Services;
@@ -47,11 +47,13 @@ internal sealed class RecoveryReplayEndpoint(string key,RecoveryScope scope,Reco
                 TargetDeliveryLedger.RequireSamePlan(plan,TargetDeliveryLedger.FreezePlan(command,configured.Bindings[0].AccountAlias,
                     configured.Bindings.Select(b=>b.BindingSha256).ToArray()));
                 return true;
-            },sp.GetRequiredService<TimeProvider>()));
+            },sp.GetRequiredService<TimeProvider>(),sp.GetRequiredService<RecoveryScope>()));
         services.AddScoped<ReplayAdmission>();services.AddScoped<ReplayExecutionCoordinator>();services.AddScoped<OperatorJobResume>();
         services.AddSingleton(sp=>
         {
             var scope=sp.GetRequiredService<RecoveryScope>();var actor=scope.Operators.Single();OperatorRecovery.Authorize(scope,actor);
+            if(scope.Environment!=profile.Environment.ToString().ToUpperInvariant()||scope.Role!=RecoveryRole.Sender)
+                throw new InvalidOperationException("Replay requires the registered owning sender scope.");
             return new RecoveryReplayEndpoint(key,scope,actor);
         });
         return true;

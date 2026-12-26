@@ -1,0 +1,308 @@
+{
+  "TEST": {
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "metadata": {
+      "_generator": {
+        "name": "bicep",
+        "version": "0.49.2.45890"
+      }
+    },
+    "parameters": {
+      "guardKey": {
+        "type": "securestring",
+        "minLength": 64,
+        "maxLength": 64
+      },
+      "operatorKey": {
+        "type": "securestring",
+        "minLength": 32,
+        "maxLength": 128
+      },
+      "serverDigest": {
+        "type": "string",
+        "minLength": 64,
+        "maxLength": 64
+      },
+      "configurationVersion": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "binding": {
+        "type": "secureObject"
+      },
+      "mode": {
+        "type": "string",
+        "defaultValue": "standby",
+        "allowedValues": [
+          "standby"
+        ]
+      }
+    },
+    "variables": {
+      "copy": [
+        {
+          "name": "destinations",
+          "count": "[length(variables('destinationAliases'))]",
+          "input": {
+            "name": "[format('Intelliman__Destinations__{0}__GroupId', variables('destinationAliases')[copyIndex('destinations')])]",
+            "secretRef": "[format('destination-{0}', copyIndex('destinations'))]"
+          }
+        }
+      ],
+      "destinationAliases": "[map(items(parameters('binding').destinationGroups), lambda('entry', lambdaVariables('entry').key))]",
+      "destinationGroups": "[parameters('binding').destinationGroups]",
+      "stage": "TEST",
+      "suffix": "[toLower(variables('stage'))]",
+      "location": "westus2",
+      "senderName": "intelliman-sender-test",
+      "bus": "[format('intelliman-sb-{0}', variables('suffix'))]",
+      "queue": "dispatchpostcommand",
+      "consuming": false,
+      "vendor": "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+    },
+    "resources": [
+      {
+        "type": "Microsoft.App/containerApps",
+        "apiVersion": "2025-07-01",
+        "name": "[variables('senderName')]",
+        "location": "[variables('location')]",
+        "identity": {
+          "type": "UserAssigned",
+          "userAssignedIdentities": {
+            "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))))]": {}
+          }
+        },
+        "properties": {
+          "environmentId": "[resourceId('Microsoft.App/managedEnvironments', format('intelliman-aca-{0}', variables('suffix')))]",
+          "workloadProfileName": "Consumption",
+          "configuration": {
+            "activeRevisionsMode": "Single",
+            "ingress": null,
+            "dapr": "[if(variables('consuming'), createObject('enabled', true(), 'appId', variables('senderName'), 'appPort', 8080, 'appProtocol', 'http'), null())]",
+            "secrets": "[concat(createArray(createObject('name', 'guard-key', 'value', parameters('guardKey')), createObject('name', 'operator-key', 'value', parameters('operatorKey')), createObject('name', 'catalog-slot', 'value', parameters('binding').slot), createObject('name', 'catalog-account-fingerprint', 'value', parameters('binding').accountFingerprint)), map(range(0, length(variables('destinationAliases'))), lambda('index', createObject('name', format('destination-{0}', lambdaVariables('index')), 'value', variables('destinationGroups')[variables('destinationAliases')[lambdaVariables('index')]]))))]"
+          },
+          "template": {
+            "terminationGracePeriodSeconds": 60,
+            "scale": {
+              "minReplicas": "[if(equals(parameters('mode'), 'operator'), 1, 0)]",
+              "maxReplicas": 1,
+              "rules": "[if(variables('consuming'), createArray(createObject('name', 'queue', 'custom', createObject('type', 'azure-servicebus', 'identity', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), 'metadata', createObject('namespace', variables('bus'), 'queueName', variables('queue'), 'messageCount', '1')))), createArray())]"
+            },
+            "volumes": [
+              {
+                "name": "sender",
+                "storageType": "AzureFile",
+                "storageName": "onboarding-sender-test"
+              }
+            ],
+            "containers": [
+              {
+                "name": "dispatcher",
+                "image": "[format('docker.io/niobiumnz/intelliman@sha256:{0}', parameters('serverDigest'))]",
+                "resources": {
+                  "cpu": "[json('0.5')]",
+                  "memory": "1Gi"
+                },
+                "env": "[flatten(createArray(createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), '2024-11-30').clientId), createObject('name', 'Intelliman__Environment', 'value', variables('stage')), createObject('name', 'Intelliman__Role', 'value', 'Dispatcher'), createObject('name', 'Intelliman__Relay__Enabled', 'value', 'true'), createObject('name', 'Intelliman__RoutingRevision', 'value', parameters('configurationVersion')), createObject('name', 'Intelliman__Storage__Media', 'value', reference(resourceId('Microsoft.Storage/storageAccounts', format('intellimanstd{0}', variables('suffix'))), '2024-01-01').primaryEndpoints.blob), createObject('name', 'Intelliman__WhatsApp__AccountAlias', 'value', parameters('binding').accountAlias), createObject('name', 'Intelliman__WhatsApp__Catalog__Enabled', 'value', 'true'), createObject('name', 'Intelliman__WhatsApp__Runtime__Enabled', 'value', string(not(equals(parameters('mode'), 'standby')))), createObject('name', 'Intelliman__Dispatch__Enabled', 'value', string(variables('consuming'))), createObject('name', 'Intelliman__Dapr__PubSubName', 'value', 'intelliman-sender-test-bus'), createObject('name', 'Intelliman__Dapr__PublisherAppId', 'value', format('intelliman-edge-{0}', variables('suffix'))), createObject('name', 'Intelliman__Dapr__PublisherComponent', 'value', 'intelliman-edge-queues'), createObject('name', 'WHATSAPP_SENDER_GUARD_KEY', 'secretRef', 'guard-key'), createObject('name', 'WHATSAPP_SENDER_OPERATOR_KEY', 'secretRef', 'operator-key')), variables('destinations')))]"
+              },
+              {
+                "name": "supervisor",
+                "image": "[variables('vendor')]",
+                "command": [
+                  "/usr/local/bin/node"
+                ],
+                "args": [
+                  "--eval",
+                  "[variables('script')]"
+                ],
+                "env": [
+                  {
+                    "name": "WHATSAPP_SENDER_GUARD_KEY",
+                    "secretRef": "guard-key"
+                  },
+                  {
+                    "name": "INTELLIMAN_SENDER_MODE",
+                    "value": "[parameters('mode')]"
+                  },
+                  {
+                    "name": "INTELLIMAN_CATALOG_SLOT",
+                    "secretRef": "catalog-slot"
+                  },
+                  {
+                    "name": "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT",
+                    "secretRef": "catalog-account-fingerprint"
+                  }
+                ],
+                "resources": {
+                  "cpu": 1,
+                  "memory": "2Gi"
+                },
+                "volumeMounts": [
+                  {
+                    "volumeName": "sender",
+                    "mountPath": "/mnt/sender"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "PROD": {
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "metadata": {
+      "_generator": {
+        "name": "bicep",
+        "version": "0.49.2.45890"
+      }
+    },
+    "parameters": {
+      "guardKey": {
+        "type": "securestring",
+        "minLength": 64,
+        "maxLength": 64
+      },
+      "operatorKey": {
+        "type": "securestring",
+        "minLength": 32,
+        "maxLength": 128
+      },
+      "serverDigest": {
+        "type": "string",
+        "minLength": 64,
+        "maxLength": 64
+      },
+      "configurationVersion": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "binding": {
+        "type": "secureObject"
+      },
+      "mode": {
+        "type": "string",
+        "defaultValue": "standby",
+        "allowedValues": [
+          "standby"
+        ]
+      }
+    },
+    "variables": {
+      "copy": [
+        {
+          "name": "destinations",
+          "count": "[length(variables('destinationAliases'))]",
+          "input": {
+            "name": "[format('Intelliman__Destinations__{0}__GroupId', variables('destinationAliases')[copyIndex('destinations')])]",
+            "secretRef": "[format('destination-{0}', copyIndex('destinations'))]"
+          }
+        }
+      ],
+      "destinationAliases": "[map(items(parameters('binding').destinationGroups), lambda('entry', lambdaVariables('entry').key))]",
+      "destinationGroups": "[parameters('binding').destinationGroups]",
+      "stage": "PROD",
+      "suffix": "[toLower(variables('stage'))]",
+      "location": "westus2",
+      "senderName": "[format('intelliman-sender-{0}', variables('suffix'))]",
+      "bus": "[format('intelliman-sb-{0}', variables('suffix'))]",
+      "queue": "dispatchpostcommand",
+      "consuming": false,
+      "vendor": "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+    },
+    "resources": [
+      {
+        "type": "Microsoft.App/containerApps",
+        "apiVersion": "2025-07-01",
+        "name": "[variables('senderName')]",
+        "location": "[variables('location')]",
+        "identity": {
+          "type": "UserAssigned",
+          "userAssignedIdentities": {
+            "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))))]": {}
+          }
+        },
+        "properties": {
+          "environmentId": "[resourceId('Microsoft.App/managedEnvironments', format('intelliman-aca-{0}', variables('suffix')))]",
+          "workloadProfileName": "Consumption",
+          "configuration": {
+            "activeRevisionsMode": "Single",
+            "ingress": null,
+            "dapr": "[if(variables('consuming'), createObject('enabled', true(), 'appId', variables('senderName'), 'appPort', 8080, 'appProtocol', 'http'), null())]",
+            "secrets": "[concat(createArray(createObject('name', 'guard-key', 'value', parameters('guardKey')), createObject('name', 'operator-key', 'value', parameters('operatorKey')), createObject('name', 'catalog-slot', 'value', parameters('binding').slot), createObject('name', 'catalog-account-fingerprint', 'value', parameters('binding').accountFingerprint)), map(range(0, length(variables('destinationAliases'))), lambda('index', createObject('name', format('destination-{0}', lambdaVariables('index')), 'value', variables('destinationGroups')[variables('destinationAliases')[lambdaVariables('index')]]))))]"
+          },
+          "template": {
+            "terminationGracePeriodSeconds": 60,
+            "scale": {
+              "minReplicas": "[if(equals(parameters('mode'), 'operator'), 1, 0)]",
+              "maxReplicas": 1,
+              "rules": "[if(variables('consuming'), createArray(createObject('name', 'queue', 'custom', createObject('type', 'azure-servicebus', 'identity', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), 'metadata', createObject('namespace', variables('bus'), 'queueName', variables('queue'), 'messageCount', '1')))), createArray())]"
+            },
+            "volumes": [
+              {
+                "name": "sender",
+                "storageType": "AzureFile",
+                "storageName": "onboarding-sender-prod"
+              }
+            ],
+            "containers": [
+              {
+                "name": "dispatcher",
+                "image": "[format('docker.io/niobiumnz/intelliman@sha256:{0}', parameters('serverDigest'))]",
+                "resources": {
+                  "cpu": "[json('0.5')]",
+                  "memory": "1Gi"
+                },
+                "env": "[flatten(createArray(createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('intelliman-dispatcher-{0}-identity', variables('suffix'))), '2024-11-30').clientId), createObject('name', 'Intelliman__Environment', 'value', variables('stage')), createObject('name', 'Intelliman__Role', 'value', 'Dispatcher'), createObject('name', 'Intelliman__Relay__Enabled', 'value', 'true'), createObject('name', 'Intelliman__RoutingRevision', 'value', parameters('configurationVersion')), createObject('name', 'Intelliman__Storage__Media', 'value', reference(resourceId('Microsoft.Storage/storageAccounts', format('intellimanstd{0}', variables('suffix'))), '2024-01-01').primaryEndpoints.blob), createObject('name', 'Intelliman__WhatsApp__AccountAlias', 'value', parameters('binding').accountAlias), createObject('name', 'Intelliman__WhatsApp__Catalog__Enabled', 'value', 'true'), createObject('name', 'Intelliman__WhatsApp__Runtime__Enabled', 'value', string(not(equals(parameters('mode'), 'standby')))), createObject('name', 'Intelliman__Dispatch__Enabled', 'value', string(variables('consuming'))), createObject('name', 'Intelliman__Dapr__PubSubName', 'value', format('{0}-bus', variables('senderName'))), createObject('name', 'Intelliman__Dapr__PublisherAppId', 'value', format('intelliman-edge-{0}', variables('suffix'))), createObject('name', 'Intelliman__Dapr__PublisherComponent', 'value', 'intelliman-edge-queues'), createObject('name', 'WHATSAPP_SENDER_GUARD_KEY', 'secretRef', 'guard-key'), createObject('name', 'WHATSAPP_SENDER_OPERATOR_KEY', 'secretRef', 'operator-key')), variables('destinations')))]"
+              },
+              {
+                "name": "supervisor",
+                "image": "[variables('vendor')]",
+                "command": [
+                  "/usr/local/bin/node"
+                ],
+                "args": [
+                  "--eval",
+                  "[variables('script')]"
+                ],
+                "env": [
+                  {
+                    "name": "WHATSAPP_SENDER_GUARD_KEY",
+                    "secretRef": "guard-key"
+                  },
+                  {
+                    "name": "INTELLIMAN_SENDER_MODE",
+                    "value": "[parameters('mode')]"
+                  },
+                  {
+                    "name": "INTELLIMAN_CATALOG_SLOT",
+                    "secretRef": "catalog-slot"
+                  },
+                  {
+                    "name": "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT",
+                    "secretRef": "catalog-account-fingerprint"
+                  }
+                ],
+                "resources": {
+                  "cpu": 1,
+                  "memory": "2Gi"
+                },
+                "volumeMounts": [
+                  {
+                    "volumeName": "sender",
+                    "mountPath": "/mnt/sender"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

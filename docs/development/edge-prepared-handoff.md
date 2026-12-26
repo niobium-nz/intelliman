@@ -40,6 +40,151 @@ records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
 account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
 
+## Stopped Direct preparation and optional queue inventory
+
+The combined protected stopped-route preparation binds the exact optional
+queue observation in its schema-three reviewed plan and stopped sender receipt.
+The dispatch queue must be Active and entirely empty, with all five counts
+verified. A present optional preprocessor queue must satisfy the same empty
+check. For a verified Direct-only revision, an unavailable optional queue point
+read is not proof of absence: only a complete exact same-namespace collection
+that includes the dispatch queue and omits the optional queue plus a complete
+same-resource-group app inventory showing the existing stopped sender/operator
+and no preprocessor can establish `VerifiedAbsent`. Both collection responses
+must contain exactly `value` plus an absent or null `nextLink`; any extra/error
+metadata, contradictory child name/type/identity or unsupported continuation
+refuses. Explicit returned dispatch queue status/counts and sender/operator
+power/provisioning/minimum replicas must not contradict their mandatory point
+and replica reads; legitimate omission of optional collection fields is
+accepted, malformed or conflicting supplied values are not. A foreign or
+malformed successful point response (including an error member) is not an
+unavailable point read and cannot use the absence path.
+An inaccessible/incomplete list, foreign/duplicate resource identity, nonempty
+queue, any queue route, or any change in the reviewed optional state blocks
+preparation. These predicates are
+identical for both environments and do not grant additional roles or create a
+resource. No raw resource response, secret, selected group/alias or diagnostic
+exception appears in the public receipt.
+
+The existing protected plan's fixed failing substage and a finite stopped
+sender admission reason identify where read-only checks failed, without exposing
+private child stderr. Do not retry an uncertain deployment. The native protected
+write job still repeats the whole exact plan, passes its approved optional
+queue observation only into the fixed stopped-sender install child, requires
+that state on the child's very first native admission before reading keys or
+what-if, verifies the same state before any write and on terminal stopped
+readback, and holds immediately on a mismatch once the exact stopped sender
+model is observed (no eventual-consistency retry of that disagreement). The
+older standalone install lane has no
+immutable approved plan and retains the original present-and-empty optional
+queue requirement; it cannot use the new verified-absence admission.
+An actual separately reviewed command is still required; this preparation never
+activates a route or starts a sender, provider or Edge worker.
+
+### Resource-ID-only sender deployment preview
+
+The checked sender plan uses ARM `ResourceIdOnly` rather than returning full
+resource payloads containing private parameters. Microsoft documents that
+[`Deploy` is the resource-ID-only result for an existing resource][what-if];
+it does **not** prove property-level `Modify`. The protected read-only
+[51944102419](https://github.com/niobium-nz/intelliman/actions/runs/51944102419)
+passed the earlier native admission and refused at the what-if boundary,
+with the write job skipped. Its private raw result was not retained. The
+old validator's Modify/NoChange-only contract did not represent this
+documented result format; the actual suppressed response is not inferred.
+
+The read-only admission compares the full compiled unbound pinned-Bicep
+contract for each existing owning scope: all six parameter declarations,
+variables, metadata, app identity, volume, image/binding/secret references,
+containers, executable settings and standby expressions. Only the compiler's
+generated template hash and the worker script are omitted from the normalized
+projection; the actual script must independently equal the checked public
+bundle. The private parameters specify standby and both files' exact bytes
+are rechecked before the resource-ID-only preview and possible write. The
+ordinary credential-free hosted compiler check also verifies the complete
+contract. No environment-specific runtime feature is added.
+
+It accepts `Deploy` only for that one existing sender already independently
+verified stopped with empty required queues. The [Azure CLI flattened
+what-if result][what-if-cli] and [ARM change schema][what-if-rest] are
+validated explicitly. Error/diagnostic/potential/unknown metadata, nested
+response envelopes, nonempty property snapshots/deltas/extension identifiers,
+malformed or foreign resource IDs, duplicate/unsupported/unknown changes
+refuse. Other well-formed same-scope unchanged/ignored resources cannot
+authorize a write. When supplied, the deployment ID must equal the same
+explicit run-bound what-if and write name. Finite categories diagnose CLI,
+response, analysis, scope or change refusal without copying native payloads,
+private diagnostics, parameters or keys into public logs.
+
+The actual current desired **and point-read ready revision** must independently
+agree on the same private normalized idle runtime model, with stopped scope,
+complete zero replica readback, exact active revision identity, valid immutable
+image/route and stable existing keys. A different well-formed image or route is
+a positive observed mismatch; the exact documented historical unbound standby
+shapes are recognized as legacy observations, not active configurations.
+When the current image and route already match, the complete selected desired
+and actual ready model plus private selected binding must both independently
+verify. Access failure, malformed/unknown state, ambiguous active revision,
+or failed selected binding verification is never treated as a mismatch.
+The historical original unbound standby is identified by successful
+[inspection 51269412108](https://github.com/niobium-nz/intelliman/actions/runs/51269412108),
+its exact public package artifact 17635731635, independently reopened
+`intelliman-direct.json` SHA256
+`84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682`,
+exact public direct image and embedded checked supervisor SHA256
+`52ff45f994b8940d61fd58b933e25bb81836666942ac2b392ab7da10598f427d`.
+Reuse the complete verified historical no-recipient shape, including its
+known mode, mount, exact environment and stable guard/operator reference
+inventory. A current-generation predecessor must likewise have the known
+checked public bundle and complete idle catalog shape including actual
+reference inventory, without reading historical recipient values. An unknown
+earlier bundle needs its own verified historical release evidence, never an
+arbitrary script admitted because the image differs. An explicit conflict
+between both views of provider-readonly ephemeralStorage is refused; omission
+on either side alone is allowed.
+The two generated runtime/dispatch `string(false)` ARM flags are accepted
+only as the exact semantic false strings `False` or `false`: the historical
+actual inspection and checked compiler expressions establish this
+presentation distinction. Normalize only these two values in private
+model comparison; reject true, padding, other spelling/type or any change
+to the remaining literal configuration. This avoids labeling a correctly
+stopped successor unverified merely because ARM chooses the capitalized
+representation.
+The stable [Get Revision response schema and sample][revision-schema] can
+omit health/provisioning properties. The actual app Succeeded/latest-ready
+identity, point-read actual active identity, template, explicit running state
+and zero replicas remain mandatory. If health or provisioning is explicitly
+supplied it must be a valid nonfailed value; explicit contradictory, malformed
+or failed observations refuse, while documented omission alone does not
+invent a health state or disqualify otherwise complete stopped evidence.
+
+The opaque current fingerprint binds the exact current active revision, public
+image, opaque routing revision and app ETag if supplied, not group/alias/secret
+values. Within the same child, the privately normalized full runtime projection
+also must remain unchanged before submission.
+
+The schema-three immutable reviewed plan binds the exact what-if classification,
+verified current-model state/fingerprint and optional queue state. The fixed
+combined write child repeats native admission and what-if, refuses drift before
+a PUT, and rereads the same verified current model and exact template/parameter
+bytes before its sole possible Incremental deployment. `Deploy` or `Modify`
+can allow replacement only with the positive different-model observation; a
+`NoChange` response that disagrees with the independent model cannot trigger
+a write. The older standalone lane has neither the immutable approved plan nor
+the new Deploy write admission. A matched model performs no deployment.
+Independent selected desired/active configuration and stopped readback establish
+actual installation; a positive different-model write must also prove a
+different ready immutable revision identity. A same-ID changed model is
+contradictory, stops readback immediately and never authorizes a retry or
+subsequent Edge stage. Resource-ID-only output alone never proves installation. No new image,
+credentials, grants, provider call or runtime activation.
+
+[what-if-cli]: https://learn.microsoft.com/en-us/cli/azure/deployment/group#az-deployment-group-what-if
+[what-if-rest]: https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if?view=rest-resources-2025-04-01
+[revision-schema]: https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps-revisions/get-revision?view=rest-resource-manager-containerapps-2025-07-01
+
+[what-if]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if#result-format
+
 ## Public repository: outbound-only native health path
 
 The actual repository is public and has no registered runners. A persistent
