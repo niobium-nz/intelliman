@@ -181,3 +181,19 @@ test('status receipt must match exact optional requested job and target filters 
     assert.deepEqual(f.failures,[]);
   }
 });
+
+test('audit-only replay receipt shows only redacted non-executable custody state',async()=>{
+  const f=fixture();await f.load();await f.click('new-replay');
+  const good={replayId:receipt,state:5,originalJobId:null,targetKey:null,acceptedOperations:null,totalOperations:null,ambiguous:false,claimExpiresAt:null,custodyRecorded:false};
+  f.future(replay+'status',{replayId:receipt},'recovery',good);
+  await f.click('replay-status');assert.match(f.$('replay-result').textContent,/AwaitingCustody/);
+  assert.doesNotMatch(f.$('replay-result').textContent,new RegExp(job+'|'+target));
+  assert.ok(f.$('replay-execute').disabled);
+  for(const bad of [{...good,originalJobId:job},{...good,targetKey:target},{...good,custodyRecorded:true},{...good,totalOperations:1},{...good,replayId:'00000000-0000-0000-0000-000000000000'}]){
+    f.future(replay+'status',{replayId:receipt},'recovery',bad);await f.click('replay-status');
+    assert.match(f.$('replay-result').textContent,/Unavailable/);
+    assert.doesNotMatch(f.$('replay-result').textContent,new RegExp(job+'|'+target));
+    assert.ok(f.$('replay-execute').disabled);
+  }
+  assert.deepEqual(f.failures,[]);assert.equal(f.responses.length,0);
+});
