@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Intelliman.Contracts.Configuration;
 
 namespace Intelliman.Server.Onboarding;
 
@@ -9,17 +8,15 @@ namespace Intelliman.Server.Onboarding;
 // BEFORE enabling this option; the application never authorizes an arbitrary proxy.
 internal sealed record HostedOperatorAccess(string Host, IReadOnlySet<Guid> OperatorPrincipals)
 {
-    // One permanent owner-selected alias per environment. A default Azure
-    // hostname remains supported during first-time certificate provisioning;
-    // the deployment validates the actual binding before choosing the alias.
-    private static string? PermanentHost(DeploymentEnvironment environment) => environment switch
-    {
-        DeploymentEnvironment.Test => "test.intelliman.niobium.co.nz",
-        DeploymentEnvironment.Prod => "intelliman.niobium.co.nz",
-        _ => null
-    };
+    // The protected native deployment verifier selects exactly one configured
+    // HTTPS host (native FQDN or the configured custom domain) and confirms the
+    // actual binding and authentication policy. Runtime authorization depends on
+    // that injected exact host, not a deployment label or inferred domain name.
+    internal static bool IsCanonicalHost(string? host) => host is { Length: >= 3 and <= 253 }
+        && Regex.IsMatch(host, @"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z",
+            RegexOptions.CultureInvariant);
 
-    internal static HostedOperatorAccess? Read(IConfigurationSection settings, DeploymentEnvironment environment, bool reader)
+    internal static HostedOperatorAccess? Read(IConfigurationSection settings, bool reader)
     {
         bool enabled = settings.GetValue<bool>("Enabled");
         string? host = settings["Host"];
@@ -32,19 +29,15 @@ internal sealed record HostedOperatorAccess(string Host, IReadOnlySet<Guid> Oper
                 throw new InvalidOperationException("Hosted onboarding access is not enabled.");
             return null;
         }
-        if (reader || environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)
-            || host is null || !(host == PermanentHost(environment) || Regex.IsMatch(host,
-                @"\Aintelliman-onboarding-" + environment.ToString().ToLowerInvariant()
-                + @"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io\z", RegexOptions.CultureInvariant))
-            || string.IsNullOrWhiteSpace(principals))
-            throw new InvalidOperationException("Configure the exact environment's protected sender ingress and operator principals.");
+        if (reader || !IsCanonicalHost(host) || string.IsNullOrWhiteSpace(principals))
+            throw new InvalidOperationException("Configure the exact protected sender ingress and operator principals.");
         HashSet<Guid> ids = [];
         foreach (string entry in principals.Split(','))
         {
             if (!Guid.TryParseExact(entry, "D", out Guid id) || id == Guid.Empty || !ids.Add(id))
                 throw new InvalidOperationException("Configure distinct exact operator identities.");
         }
-        return new HostedOperatorAccess(host, ids);
+        return new HostedOperatorAccess(host!, ids);
     }
 
     internal bool Matches(HttpRequest request)

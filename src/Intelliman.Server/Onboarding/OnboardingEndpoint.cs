@@ -41,15 +41,24 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             throw new InvalidOperationException("Use a dedicated TEST or PROD WhatsApp operator host, with all routes and probes disabled.");
         }
 
+        // Each deployment receives only its own injected onboarding settings.
+        // Preserve the established label in persisted catalog scope, but never
+        // use it to select a configuration section or another deployment's resources.
         string stage = profile.Environment.ToString();
-        IConfigurationSection target = options.GetSection(stage);
+        HashSet<string> fields = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Enabled", "TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "TenantId", "TokenFile",
+            "LegacyLinksJson", "RoutingDrafts", "HostedAccess"
+        };
+        if (options.GetChildren().Any(child => !fields.Contains(child.Key)))
+            throw new InvalidOperationException("Configure one onboarding settings namespace; legacy or mixed deployment sections are not accepted.");
+        IConfigurationSection target = options;
         string storage = target["TableEndpoint"] ?? "";
         string key = target["OperatorKey"] ?? "";
         string wahaKey = target["RuntimeKey"] ?? "";
         string clientId = target["ClientId"] ?? "";
         if (!TableUrl().IsMatch(storage) || !SessionOperator.IsSecret(key) || !SessionOperator.IsSecret(wahaKey)
-            || key == wahaKey || !Guid.TryParseExact(clientId, "D", out Guid identity) || identity == Guid.Empty
-            || options[profile.Environment == DeploymentEnvironment.Test ? "Prod:TableEndpoint" : "Test:TableEndpoint"] == storage)
+            || key == wahaKey || !Guid.TryParseExact(clientId, "D", out Guid identity) || identity == Guid.Empty)
         {
             throw new InvalidOperationException("Configure a private onboarding catalog and independent operator credentials for the selected environment.");
         }
@@ -76,7 +85,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
             || preprocessingEnabled != (profiles.Length > 0) || profiles.Distinct().Count() != profiles.Length)
             throw new InvalidOperationException("Configure routing drafts only on the stopped sender operator with explicit catalog and rewrite capability.");
 
-        HostedOperatorAccess? hosted = HostedOperatorAccess.Read(target.GetSection("HostedAccess"), profile.Environment, reader);
+        HostedOperatorAccess? hosted = HostedOperatorAccess.Read(target.GetSection("HostedAccess"), reader);
         builder.Services.AddSingleton(new OnboardingEndpoint(key, stage.ToUpperInvariant(), role, snapshots, routingEnabled, hosted));
         builder.Services.AddSingleton<AzureOnboardingStore>(_ =>
         {

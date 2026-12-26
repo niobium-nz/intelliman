@@ -17,7 +17,7 @@ internal static class OnboardingLinkedTestAcceptance
     private const string FailurePrefix = "INTELLIMAN_LINKED_TEST_UNCONFIRMED ";
     internal const string ReceiptPrefix = "INTELLIMAN_LINKED_TEST_RECEIPT ";
     private const string Api = OnboardingEndpoint.Page + "/api";
-    private const string Section = "Intelliman__WhatsAppOnboarding__Test__";
+    private const string Section = "Intelliman__WhatsAppOnboarding__";
     private const int Limit = 1024 * 1024;
 
     internal static bool ValidProfile(Func<string, string?> read)

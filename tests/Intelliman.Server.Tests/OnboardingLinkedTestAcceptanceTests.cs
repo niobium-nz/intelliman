@@ -26,17 +26,17 @@ public sealed class OnboardingLinkedTestAcceptanceTests
         {
             ["Intelliman__Environment"]="TEST", ["Intelliman__Role"]="Dispatcher",
             ["Intelliman__WhatsAppOnboarding__Enabled"]="true",
-            ["Intelliman__WhatsAppOnboarding__Test__HostedAccess__Enabled"]="true",
-            ["Intelliman__WhatsAppOnboarding__Test__HostedAccess__Host"]="test.intelliman.niobium.co.nz",
-            ["Intelliman__WhatsAppOnboarding__Test__OperatorKey"]="fictional-test-operator-only-0123456789"
+            ["Intelliman__WhatsAppOnboarding__HostedAccess__Enabled"]="true",
+            ["Intelliman__WhatsAppOnboarding__HostedAccess__Host"]="test.intelliman.niobium.co.nz",
+            ["Intelliman__WhatsAppOnboarding__OperatorKey"]="fictional-test-operator-only-0123456789"
         };
         Assert.IsTrue(OnboardingLinkedTestAcceptance.ValidProfile(k => env.GetValueOrDefault(k)));
         foreach((string name,string value) in new[] {
             ("Intelliman__Environment","PROD"),("Intelliman__Role","Edge"),
             ("Intelliman__Dispatch__Enabled","true"),("Intelliman__Relay__Enabled","true"),
             ("Intelliman__Watchers__WhatsApp__Enabled","true"),
-            ("Intelliman__WhatsAppOnboarding__Test__HostedAccess__Host","intelliman.niobium.co.nz"),
-            ("Intelliman__WhatsAppOnboarding__Test__OperatorKey","short")
+            ("Intelliman__WhatsAppOnboarding__HostedAccess__Host","intelliman.niobium.co.nz"),
+            ("Intelliman__WhatsAppOnboarding__OperatorKey","short")
         })
         {
             var altered = new Dictionary<string,string?>(env) { [name]=value };

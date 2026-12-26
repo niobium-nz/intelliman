@@ -24,7 +24,7 @@ public sealed class HostedRoutingStorageFixtureTests
     private const string Host = "test.intelliman.niobium.co.nz";
     private const string Principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
     private const string Api = "/operator/whatsapp/onboarding/api/routing";
-    private const string Section = "Intelliman:WhatsAppOnboarding:Test:";
+    private const string Section = "Intelliman:WhatsAppOnboarding:";
     private const string SenderSlot = "im-00000000000000000000000000000001";
     private const string ReaderSlot = "im-00000000000000000000000000000002";
     private const string TableEndpoint = "https://devstoreaccount1.table.localhost:10445";

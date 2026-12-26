@@ -23,10 +23,12 @@ public sealed class OnboardingEndpointTests
     private readonly string key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 
     [TestMethod]
-    public async Task UsesThePrivateOperatorPageAndNeverChoosesAnEnvironmentFromTheBrowser()
+    [DataRow("Test")]
+    [DataRow("Prod")]
+    public async Task UsesThePrivateOperatorPageAndNeverChoosesAnEnvironmentFromTheBrowser(string scope)
     {
         Runtime runtime = new();
-        await using ScaffoldServerFactory origin = new("Production", Settings());
+        await using ScaffoldServerFactory origin = new("Production", Settings(scope));
         await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime);
         using HttpClient client = app.CreateClient();
         using HttpResponseMessage shell = await client.GetAsync(Page);
@@ -42,7 +44,7 @@ public sealed class OnboardingEndpointTests
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using JsonDocument body = JsonDocument.Parse(await client.GetStringAsync(Accounts));
-        Assert.AreEqual("TEST", body.RootElement.GetProperty("environment").GetString());
+        Assert.AreEqual(scope.ToUpperInvariant(), body.RootElement.GetProperty("environment").GetString());
         Assert.AreEqual("Sender", body.RootElement.GetProperty("role").GetString());
         Assert.AreEqual(0, body.RootElement.GetProperty("accounts").GetArrayLength());
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Accounts + "?environment=prod")).StatusCode);
@@ -58,11 +60,13 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
-    public async Task ExecutesTheRealBrowserProtocolWithoutSendingOrExposingPrivateAddresses()
+    [DataRow("Test")]
+    [DataRow("Prod")]
+    public async Task ExecutesTheRealBrowserProtocolWithoutSendingOrExposingPrivateAddresses(string scope)
     {
         Runtime runtime = new();
         Store store = new();
-        await using ScaffoldServerFactory origin = new("Production", Settings());
+        await using ScaffoldServerFactory origin = new("Production", Settings(scope));
         await using WebApplicationFactory<Program> app = WithFakes(origin, store, runtime);
         using HttpClient client = app.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -131,7 +135,7 @@ public sealed class OnboardingEndpointTests
         Assert.AreEqual(HttpStatusCode.OK, exported.StatusCode);
         Assert.IsTrue(exported.Headers.CacheControl!.NoStore);
         using JsonDocument export = JsonDocument.Parse(await exported.Content.ReadAsStringAsync());
-        Assert.AreEqual("TEST", export.RootElement.GetProperty("environment").GetString());
+        Assert.AreEqual(scope.ToUpperInvariant(), export.RootElement.GetProperty("environment").GetString());
         Assert.AreEqual("team", export.RootElement.GetProperty("accountAlias").GetString());
         Assert.AreEqual(slot, export.RootElement.GetProperty("slot").GetString());
         Assert.AreEqual("123456789@g.us", export.RootElement.GetProperty("destinationGroups").GetProperty("news").GetString());
@@ -156,7 +160,7 @@ public sealed class OnboardingEndpointTests
     {
         Runtime runtime = new();
         Dictionary<string, string?> settings = Settings();
-        settings[Section + "Test:LegacyLinksJson"] =
+        settings[Section + "LegacyLinksJson"] =
             """{"old-sender":{"VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00","GroupAliases":["LegacyNews"]}}""";
         await using ScaffoldServerFactory origin = new("Production", settings);
         await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime);
@@ -179,13 +183,14 @@ public sealed class OnboardingEndpointTests
     [TestMethod]
     [DataRow("Intelliman:Role", "Preprocessor")]
     [DataRow("Intelliman:Environment", "Local")]
-    [DataRow("Intelliman:Environment", "Prod")]
     [DataRow("Intelliman:Relay:Enabled", "true")]
     [DataRow("Intelliman:OperatorProbe:Enabled", "true")]
     [DataRow("Intelliman:Dispatch:Enabled", "true")]
-    [DataRow(Section + "Test:TableEndpoint", "https://wrong.blob.core.windows.net")]
+    [DataRow(Section + "TableEndpoint", "https://wrong.blob.core.windows.net")]
     [DataRow(Section + "Prod:TableEndpoint", "https://onboardingtest.table.core.windows.net")]
-    [DataRow(Section + "Test:OperatorKey", "weak")]
+    [DataRow(Section + "Test:TableEndpoint", "https://onboardingtest.table.core.windows.net")]
+    [DataRow(Section + "Unknown", "value")]
+    [DataRow(Section + "OperatorKey", "weak")]
     public async Task RefusesNonOwningCoHostedOrCrossEnvironmentSettings(string option, string value)
     {
         Dictionary<string, string?> settings = Settings();
@@ -195,16 +200,17 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
-    [DataRow("intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io")]
-    [DataRow("test.intelliman.niobium.co.nz")]
-    public async Task HostedSenderAccessRequiresTheExactPlatformPrincipalAndSameOriginMutationWithoutBearer(string host)
+    [DataRow("Test", "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io")]
+    [DataRow("Test", "qa.fixture.invalid")]
+    [DataRow("Prod", "prod.fixture.invalid")]
+    public async Task HostedSenderAccessRequiresTheExactPlatformPrincipalAndSameOriginMutationWithoutBearer(string scope, string host)
     {
         const string principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
         const string otherPrincipal = "11111111-2222-3333-4444-555555555555";
-        Dictionary<string, string?> settings = Settings();
-        settings[Section + "Test:HostedAccess:Enabled"] = "true";
-        settings[Section + "Test:HostedAccess:Host"] = host;
-        settings[Section + "Test:HostedAccess:OperatorPrincipals"] = principal + "," + otherPrincipal;
+        Dictionary<string, string?> settings = Settings(scope);
+        settings[Section + "HostedAccess:Enabled"] = "true";
+        settings[Section + "HostedAccess:Host"] = host;
+        settings[Section + "HostedAccess:OperatorPrincipals"] = principal + "," + otherPrincipal;
         Runtime runtime = new();
         await using ScaffoldServerFactory origin = new("Production", settings);
         await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime, "192.0.2.1");
@@ -273,10 +279,13 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
-    [DataRow("Host", "intelliman-onboarding-prod.fixture.westus2.azurecontainerapps.io")]
-    [DataRow("Host", "intelliman.niobium.co.nz")]
-    [DataRow("Host", "test.intelliman.niobium.co.nz.invalid")]
-    [DataRow("Host", "unrelated.invalid")]
+    [DataRow("Host", "https://fixture.invalid")]
+    [DataRow("Host", "fixture.invalid/path")]
+    [DataRow("Host", "fixture.invalid:443")]
+    [DataRow("Host", "127.0.0.1")]
+    [DataRow("Host", "localhost")]
+    [DataRow("Host", "fixture.invalid.")]
+    [DataRow("Host", "FIXTURE.invalid")]
     [DataRow("OperatorPrincipals", "00000000-0000-0000-0000-000000000000")]
     [DataRow("OperatorPrincipals", "not-a-guid")]
     [DataRow("OperatorPrincipals", "")]
@@ -284,10 +293,10 @@ public sealed class OnboardingEndpointTests
     [DataRow("OperatorPrincipals", "db73ab01-91df-4260-8879-42cb7b7f3644,db73ab01-91df-4260-8879-42cb7b7f3644")]
     [DataRow("OperatorPrincipal", "db73ab01-91df-4260-8879-42cb7b7f3644")]
     [DataRow("Enabled", "false")]
-    public async Task HostedAccessRefusesBadOrCrossStageHostAndPrincipal(string setting, string value)
+    public async Task HostedAccessRefusesInvalidConfiguredHostAndPrincipal(string setting, string value)
     {
         Dictionary<string, string?> settings = Settings();
-        string prefix = Section + "Test:HostedAccess:";
+        string prefix = Section + "HostedAccess:";
         settings[prefix + "Enabled"] = "true";
         settings[prefix + "Host"] = "intelliman-onboarding-test.fixture.westus2.azurecontainerapps.io";
         settings[prefix + "OperatorPrincipals"] = "db73ab01-91df-4260-8879-42cb7b7f3644";
@@ -296,15 +305,15 @@ public sealed class OnboardingEndpointTests
         Assert.ThrowsExactly<InvalidOperationException>(() => origin.CreateClient());
     }
 
-    private Dictionary<string, string?> Settings() => new()
+    private Dictionary<string, string?> Settings(string scope = "Test") => new()
     {
-        ["Intelliman:Environment"] = "Test",
+        ["Intelliman:Environment"] = scope,
         ["Intelliman:Role"] = "Dispatcher",
         [Section + "Enabled"] = "true",
-        [Section + "Test:TableEndpoint"] = "https://onboardingtest.table.core.windows.net",
-        [Section + "Test:ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
-        [Section + "Test:OperatorKey"] = key,
-        [Section + "Test:RuntimeKey"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32))
+        [Section + "TableEndpoint"] = $"https://onboarding{scope.ToLowerInvariant()}.table.core.windows.net",
+        [Section + "ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
+        [Section + "OperatorKey"] = key,
+        [Section + "RuntimeKey"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32))
     };
 
     private static WebApplicationFactory<Program> WithFakes(ScaffoldServerFactory origin, Store store, Runtime runtime,

@@ -34,7 +34,7 @@ public sealed class HostedOnboardingIntegrationTests
     private const string Api = Page + "/api";
     private const string North = "im-11111111111111111111111111111111";
     private const string Other = "im-22222222222222222222222222222222";
-    private const string Section = "Intelliman:WhatsAppOnboarding:Test:";
+    private const string Section = "Intelliman:WhatsAppOnboarding:";
     private static readonly CancellationToken Token = CancellationToken.None;
     private static readonly byte[] SyntheticQr = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
