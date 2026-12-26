@@ -150,6 +150,9 @@ public sealed class ReplayOperatorEndpointTests
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAsync(foreign,id,default));
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>locator.FindPostAsync(foreign,"1-source",f.Command.JobId,default));
         Assert.AreEqual(0,wire.Requests);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-foreign",f.Command.JobId,target,new string('a',64),default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-source","bad-job",target,new string('a',64),default));
+        Assert.AreEqual(0,wire.Requests);
         var preview=await admission.PreviewAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,target,default);
         _=await admission.AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,target,preview.EvidenceSha256,default);
         var saved=await store.ReadAsync(owner,id,default);Assert.IsNotNull(saved);
@@ -158,6 +161,9 @@ public sealed class ReplayOperatorEndpointTests
         var changed=saved.Request with {Environment=other,ReplayId=Guid.NewGuid(),EvidenceSha256=""};
         changed=changed with {EvidenceSha256=ReplayLedger.Evidence(changed)};
         int before=wire.Requests;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-foreign",f.Command.JobId,target,preview.EvidenceSha256,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,"bad-target",preview.EvidenceSha256,default));
+        Assert.AreEqual(before,wire.Requests);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryCreateAsync(ReplayLedger.Initial(changed),default));
         Assert.AreEqual(before,wire.Requests);Assert.AreEqual(0,f.Sends);
     }

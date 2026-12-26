@@ -146,6 +146,33 @@ public sealed class ReplayExecutionTests
     }
 
     [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task SameOwnerCannotReadReplayCustodyForForeignSourceOrMalformedSelection(string stage)
+    {
+        var owner=Scope with {Environment=stage};var f=new Fixture(owner:owner);
+        var target=f.Plan.Targets[0].TargetKey;Guid id=Guid.NewGuid();string evidence=new string('a',64);
+        async Task Denials()
+        {
+            var before=(f.OriginalLookups,f.ReplayReads,f.AuditReads,f.ReplayCreates);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(owner,Actor,id,"fixture","1-foreign",f.Command.JobId,target,evidence,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(owner,Actor,id,"fixture","1-source","bad-job",target,evidence,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,"bad-target",evidence,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,target,"unverified",default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(owner,Actor,Guid.Empty,"fixture","1-source",f.Command.JobId,target,evidence,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().PreviewAsync(owner,Actor,id,"","1-source",f.Command.JobId,target,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().ReadStatusAsync(owner,Actor,Guid.Empty,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Coordinator().RunAsync(owner,Actor,Guid.Empty,default));
+            Assert.AreEqual(before,(f.OriginalLookups,f.ReplayReads,f.AuditReads,f.ReplayCreates));
+            Assert.IsEmpty(f.Sends);
+        }
+        await Denials();
+        evidence=(await f.Admit(id)).EvidenceSha256;
+        // Even an existing replay receipt cannot cause a read for a foreign query.
+        await Denials();
+    }
+
+    [TestMethod]
     [DataRow("TEST","PROD")]
     [DataRow("PROD","TEST")]
     public async Task KnownOwningCustodyLabelIsPartOfEvidenceAndForeignScopeCannotReadOrAdmit(string stage,string other)

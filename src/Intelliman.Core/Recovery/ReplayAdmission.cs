@@ -15,9 +15,16 @@ public sealed record ReplayStatus(Guid ReplayId,string OriginalJobId,string Targ
 
 public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditStore audits,IReplayExecutionStore store,TimeProvider clock)
 {
+    private static void RequireIntent(Guid replayId,string reason)
+    {
+        if(replayId==Guid.Empty||string.IsNullOrWhiteSpace(reason)||reason.Length>512||reason.Any(char.IsControl))
+            throw new InvalidOperationException("Invalid replay selection.");
+    }
+
     public async Task<ReplayPreview> PreviewAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,string reason,
         string source,string job,string target,CancellationToken token)
     {
+        RequireIntent(replayId,reason);
         var original=await originals.ReadAsync(scope,actor,source,job,target,token);
         var request=Build(scope,actor,replayId,reason,original,clock.GetUtcNow());
         return new(replayId,job,target,request.OperationCount,request.EvidenceSha256,
@@ -28,7 +35,9 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     {
         // Existing immutable custody readback is safe even after original
         // changes; never recreate or re-admit a conflicting replay ID.
-        originals.RequireScope(scope,actor);
+        originals.RequireOriginalScope(scope,actor,source,job,target);
+        RequireIntent(replayId,reason);
+        if(!ReplayLedger.Digest(expectedEvidence))throw new InvalidOperationException("Invalid replay preview evidence.");
         var saved=await store.ReadAsync(scope,replayId,token);
         if(saved!=null)
         {
@@ -59,6 +68,7 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     public async Task<ReplayStatus?> ReadStatusAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,CancellationToken token)
     {
         originals.RequireScope(scope,actor);
+        if(replayId==Guid.Empty)throw new InvalidOperationException("Invalid replay identity.");
         var row=await store.ReadAsync(scope,replayId,token);
         if(row==null)
         {

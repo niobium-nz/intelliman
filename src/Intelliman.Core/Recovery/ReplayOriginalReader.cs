@@ -30,13 +30,20 @@ public sealed class ReplayOriginalReader(IReplayOriginalLocator locator,IPublica
         OperatorRecovery.Authorize(owningScope,actor);
     }
 
+    internal void RequireOriginalScope(RecoveryScope scope,RecoveryActor actor,string sourceKey,string jobId,string targetKey)
+    {
+        RequireScope(scope,actor);
+        if(string.IsNullOrEmpty(sourceKey)||!(sourceKey.StartsWith("1-",StringComparison.Ordinal)||sourceKey.StartsWith("2-",StringComparison.Ordinal))
+            ||!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
+            ||!ReplayLedger.Digest(jobId)||!ReplayLedger.Digest(targetKey))
+            throw new InvalidOperationException("Replay original scope denied.");
+        SourceIdentity.RequireAlias(sourceKey[2..]);
+    }
+
     public async Task<ReplayOriginal> ReadAsync(RecoveryScope scope,RecoveryActor actor,string sourceKey,string jobId,
         string targetKey,CancellationToken token,string? postKey=null)
     {
-        RequireScope(scope,actor);
-        if(!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
-            ||!ReplayLedger.Digest(jobId)||!ReplayLedger.Digest(targetKey))
-            throw new InvalidOperationException("Replay original scope denied.");
+        RequireOriginalScope(scope,actor,sourceKey,jobId,targetKey);
         string post=postKey??await locator.FindPostAsync(scope,sourceKey,jobId,token)
             ??throw new InvalidOperationException("Original publication not found.");
         if(!ReplayLedger.Digest(post))throw new InvalidOperationException("Invalid original post key.");

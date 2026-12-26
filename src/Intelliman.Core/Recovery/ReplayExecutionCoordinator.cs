@@ -15,6 +15,7 @@ public sealed class ReplayExecutionCoordinator(ReplayOriginalReader originals,IR
     public async Task<ReplayStatus> RunAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,CancellationToken token)
     {
         originals.RequireScope(scope,actor);
+        if(replayId==Guid.Empty)throw new InvalidOperationException("Invalid replay identity.");
         var state=await ReadAsync(scope,replayId,token);
         if(state.Request.Actor!=actor)throw new InvalidOperationException("Replay actor differs.");
         await ReplayAdmission.RequireAuditAsync(audits,scope,state.Request,token);

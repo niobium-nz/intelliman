@@ -5,7 +5,11 @@ Recognizing both hosted schema labels in the pure ledger does not authorize
 a different identity, account, source, or execution. The original reader,
 replay admission/status, execution coordinator, and Table replay/lookup
 adapters use one registered owning recovery scope. Foreign scope, actor,
-source, or account cannot reach their owned storage or mutate custody.
+source, or account cannot reach their owned storage or mutate custody. Admission
+checks the exact requested source and logical job/target digests, bounded reason,
+replay identity and preview digest before its first custody read, including
+when a receipt for the specified ID already exists. Malformed or foreign
+selections never become a storage probe.
 The exact TEST partition, request hash, conditional ETag, original immutable
 state and replay receipt formats stay unchanged; equivalent PROD-shaped
 fictional stores use their own partition and evidence. No storage fallback
