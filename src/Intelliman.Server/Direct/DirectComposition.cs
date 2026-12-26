@@ -122,7 +122,7 @@ internal static class DirectComposition
                     sp.GetRequiredService<PublicationOutbox>(), routesSnapshot.Admits));
                 services.AddHostedService<PublicationRecoveryHostedService>();
             }
-            builder.AddSenderRuntime(root, nativeAppName);
+            builder.AddSenderRuntime(root, profile, nativeAppName);
             return true;
         }
 

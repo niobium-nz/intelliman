@@ -2,6 +2,7 @@ using Azure.Data.Tables;
 using Azure.Identity;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
 using Intelliman.Server.Onboarding;
 using Intelliman.Server.Recovery;
 using Niobium.Messaging;
@@ -29,7 +30,7 @@ internal static class SenderRuntime
     internal static bool ValidCredentials(string guard, string op)
         => guard.Length == 64 && guard.All(char.IsAsciiHexDigitLower) && guard != op && SessionOperator.IsSecret(op);
 
-    public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root, Func<string?>? nativeAppName = null)
+    public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         bool consuming = root.GetValue<bool>("Dispatch:Enabled");
         if (!root.GetValue<bool>("WhatsApp:Runtime:Enabled"))
@@ -67,12 +68,13 @@ internal static class SenderRuntime
         if (consuming)
         {
             services.AddSingleton(TimeProvider.System);
-            services.AddSingleton(new DispatchSubscription(root, nativeAppName is null
-                ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName()));
+            var subscription = new DispatchSubscription(root, nativeAppName is null
+                ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName());
+            services.AddSingleton(subscription);
             if (durable)
             {
                 services.AddDurableDispatchRuntime(root, fingerprint!, key);
-                RecoveryAdmissionEndpoint.Register(services, root, op);
+                RecoveryAdmissionEndpoint.Register(services, root, op, profile, subscription);
                 SessionNoticeRegistration.Register(builder,root,Intelliman.Core.Recovery.RecoveryRole.Sender,
                     root["WhatsApp:AccountAlias"] ?? "",
                     Enum.GetValues<SourceKind>().SelectMany(kind=>root.GetSection($"Routes:{kind}").GetChildren()

@@ -28,11 +28,11 @@ internal sealed class RecoveryReplayEndpoint(string key,RecoveryScope scope,Reco
         var root=builder.Configuration.GetSection("Intelliman");
         if(!root.GetValue<bool>("Relay:RecoveryControl:Enabled"))return false;
         string key=builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"]??"";
-        if(!direct||profile.Environment!=DeploymentEnvironment.Test||profile.Role!=HostRole.Dispatcher
+        if(!direct||profile.Environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)||profile.Role!=HostRole.Dispatcher
             ||!root.GetValue<bool>("Relay:DurableDispatch:Enabled")||!SessionOperator.IsSecret(key)
             ||builder.Services.Count(d=>d.ServiceType==typeof(RecoveryScope))!=1
-            ||!builder.Services.Any(d=>d.ServiceType==typeof(IDispatchAdmissionGate)))
-            throw new InvalidOperationException("Replay requires the owning gated TEST Dispatcher.");
+            ||builder.Services.Count(d=>d.ServiceType==typeof(IDispatchAdmissionGate))!=1)
+            throw new InvalidOperationException("Replay requires the owning configured gated Dispatcher.");
         var services=builder.Services;
         services.AddRepository<ReplayExecutionRecord>(ReplayExecutionRecord.Table);
         services.AddTransient<IReplayExecutionStore,TableReplayExecutionStore>();
