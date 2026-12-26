@@ -81,6 +81,13 @@ role-bound accounts sharing a logical group alias. It covers stored
 Page and WhatsApp sources, Destination and Queue projections,
 preview-without-save, one immutable draft and prepared revision,
 independent physical readback and new application reopening; no
-provider/runtime operation. Queue projection acceptance is not
-deployed AI runtime acceptance. Actual owner-selected PROD revision
+provider/runtime operation. The same isolated fixture also supplies
+six exact post-reopen SDK rows to the actual protected deployment
+reader and planner, checking revision identity, role-separated
+bindings, standby sender parameters and both initially stopped Edge
+profiles. The selected fictional columns pass only through private
+runner tmpfs; CI emits a fixed aggregate pass or failure, never row
+contents or private projections. This is cross-language offline
+acceptance, not a real Azure deployment. Queue projection acceptance
+is not deployed AI runtime acceptance. Actual owner-selected PROD revision
 and separately authorized native preparation/activation remain distinct.
