@@ -111,6 +111,24 @@ public sealed class HostedRoutingStorageFixtureTests
         return count;
     }
 
+    // Export only selected string columns of the six point-read fictional
+    // rows, not credentials, arbitrary table contents or emulator metadata.
+    private static async Task<object> HandoffRow(TableClient table, string role, string partition,
+        string key, params string[] columns)
+    {
+        TableEntity row = (await table.GetEntityAsync<TableEntity>(partition, key, cancellationToken: Token)).Value;
+        Assert.AreEqual(partition, row.PartitionKey);
+        Assert.AreEqual(key, row.RowKey);
+        Dictionary<string, string> values = new()
+        {
+            ["PartitionKey"] = row.PartitionKey,
+            ["RowKey"] = row.RowKey
+        };
+        foreach (string column in columns)
+            values.Add(column, row.GetString(column) ?? throw new InvalidOperationException("Missing fictional fixture column."));
+        return new { role, values };
+    }
+
     private static Task Stage(string stage) => File.WriteAllTextAsync("/tmp/routing-storage-stage", stage, Token);
 
     [TestMethod]
@@ -224,6 +242,27 @@ public sealed class HostedRoutingStorageFixtureTests
         Assert.AreEqual(2, await Count(freshReaderTable));
         Assert.AreEqual(0, runtime.NewStarts + runtime.ExistingStarts + runtime.PauseRequests + runtime.SlowGroupReads);
         Assert.IsEmpty(runtime.Accounts);
+        // These point reads are from the real SDK/emulator after the hosted
+        // endpoints and idempotent reopen. The isolated host feeds this exact
+        // fixture wire data to the real deployment verifier/planner.
+        await Stage("planner-handoff");
+        object[] rows =
+        [
+            await HandoffRow(freshSenderTable, "Sender", "Test-Sender-prepared-routing-revisions",
+                revision, "Environment", "State", "CreatedUtc", "DraftId", "PayloadJson"),
+            await HandoffRow(freshSenderTable, "Sender", "Test-Sender-routing-drafts",
+                draftId, "Environment", "State", "CreatedUtc", "DraftJson"),
+            await HandoffRow(freshSenderTable, "Sender", "Test-Sender-accounts",
+                "shared", "LinkState", "RuntimeSlot", "VerifiedAccountId"),
+            await HandoffRow(freshReaderTable, "Reader", "Test-Reader-accounts",
+                "shared", "LinkState", "RuntimeSlot", "VerifiedAccountId"),
+            await HandoffRow(freshReaderTable, "Reader", "Test-Reader-groups-shared", "same", "GroupAddress"),
+            await HandoffRow(freshSenderTable, "Sender", "Test-Sender-groups-shared", "same", "GroupAddress")
+        ];
+        string handoff = JsonSerializer.Serialize(new { revision, rows });
+        Assert.IsTrue(Encoding.UTF8.GetByteCount(handoff) <= 16384);
+        Assert.IsFalse(handoff.Contains('\n') || handoff.Contains('\r'));
+        await File.WriteAllTextAsync("/tmp/routing-storage-handoff", handoff + "\n", Token);
         await File.WriteAllTextAsync("/tmp/routing-storage-result",
             "PASS hosted routing Table SDK: two roles, Page and WhatsApp, direct and queue, one immutable draft/revision, independent reopen, zero runtime operations.\n", Token);
     }
