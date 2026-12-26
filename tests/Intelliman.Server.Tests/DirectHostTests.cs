@@ -158,11 +158,14 @@ public sealed class DirectHostTests
     internal sealed class TableTransport(string account = "exampletest") : HttpMessageHandler, IAzureTableClientFactory
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> rows = new();
+        private int clientRequests;
         public int Count => rows.Count;
+        public int ClientRequests => Volatile.Read(ref clientRequests);
 
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,
             string table, string? partition = null, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref clientRequests);
             Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress");
             return Task.FromResult(new TableServiceClient(new Uri($"https://{account}.table.core.windows.net"), new TableSharedKeyCredential(account, Convert.ToBase64String(new byte[32])),
                 new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)) }));

@@ -455,9 +455,21 @@ public sealed partial class PagePollingTests
             settings["Intelliman:Storage:ApplicationState"] = $"https://example{environment.ToLowerInvariant()}.table.core.windows.net";
             settings["Intelliman:Storage:Media"] = $"https://example{environment.ToLowerInvariant()}.blob.core.windows.net";
             foreach (var item in legacy) settings[Watch + item.Key] = item.Value;
+            using Provider source = new();
+            using DirectHostTests.TableTransport tables = new("example" + environment.ToLowerInvariant());
+            MemoryFiles files = new();
+            Sink sink = new();
             await using ScaffoldServerFactory factory = new("Staging", settings);
-            var refusal = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+            await using var app = Create(factory, source, tables, files, sink);
+            var refusal = Assert.Throws<InvalidOperationException>(() => app.CreateClient());
             StringAssert.Contains(refusal.Message, "Historical Page trial settings");
+            Assert.IsEmpty(source.FeedQueries);
+            Assert.AreEqual(0, source.ProfileReads);
+            Assert.AreEqual(0, source.Photos);
+            Assert.AreEqual(0, tables.ClientRequests);
+            Assert.AreEqual(0, tables.Count);
+            Assert.AreEqual(0, files.Count);
+            Assert.IsEmpty(sink.Messages);
         }
     }
 
@@ -488,12 +500,20 @@ public sealed partial class PagePollingTests
             // isolate all provider/storage/message dependencies even if the
             // assertion unexpectedly fails in a future regression.
             using Provider source = new();
-            using DirectHostTests.TableTransport tables = new();
+            using DirectHostTests.TableTransport tables = new("example" + environment.ToLowerInvariant());
+            MemoryFiles files = new();
+            Sink sink = new();
             await using ScaffoldServerFactory factory = new("Staging", settings);
-            await using var app = Create(factory, source, tables, new MemoryFiles(), new Sink());
+            await using var app = Create(factory, source, tables, files, sink);
             var hosted = Assert.Throws<InvalidOperationException>(() => app.CreateClient(), legacy);
             StringAssert.Contains(hosted.Message, "Historical Page trial settings");
-            Assert.AreEqual(0, source.FeedQueries.Count);
+            Assert.IsEmpty(source.FeedQueries);
+            Assert.AreEqual(0, source.ProfileReads);
+            Assert.AreEqual(0, source.Photos);
+            Assert.AreEqual(0, tables.ClientRequests);
+            Assert.AreEqual(0, tables.Count);
+            Assert.AreEqual(0, files.Count);
+            Assert.IsEmpty(sink.Messages);
         }
     }
 
