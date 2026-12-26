@@ -21,7 +21,7 @@ internal static class DirectComposition
     private static readonly Lazy<IServiceCollection> Blob = new(() => new ServiceCollection().AddFile());
     private static readonly Lazy<IServiceCollection> Table = new(() => new ServiceCollection().AddDatabase());
 
-    public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile)
+    public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
@@ -121,7 +121,7 @@ internal static class DirectComposition
                     sp.GetRequiredService<PublicationOutbox>(), routesSnapshot.Admits));
                 services.AddHostedService<PublicationRecoveryHostedService>();
             }
-            builder.AddSenderRuntime(root);
+            builder.AddSenderRuntime(root, nativeAppName);
             return true;
         }
 

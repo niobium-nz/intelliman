@@ -74,7 +74,7 @@ public sealed class DurableDispatchRuntimeTests
         var targets = new TargetStore();
         var vendor = new Vendor();
         var builder = Builder();
-        Assert.IsTrue(builder.AddDirect(Profile));
+        Assert.IsTrue(builder.AddDirect(Profile, () => builder.Configuration["CONTAINER_APP_NAME"]));
         source.Register(builder.Services);
         builder.Services.AddSingleton<IFileService>(files);
         builder.Services.AddSingleton<ITargetDeliveryStore>(targets);
@@ -244,7 +244,7 @@ public sealed class DurableDispatchRuntimeTests
             ["Intelliman:Relay:DurableDispatch:InitialRetryBackoffSeconds"]="9",
             ["Intelliman:Relay:DurableDispatch:MaximumRetryBackoffSeconds"]="18"
         });
-        Assert.IsTrue(builder.AddDirect(Profile));
+        Assert.IsTrue(builder.AddDirect(Profile, () => builder.Configuration["CONTAINER_APP_NAME"]));
         using var services=builder.Services.BuildServiceProvider();
         Assert.AreEqual(new TargetRetryPolicy(2,9,18),services.GetRequiredService<TargetRetryPolicy>());
         var invalid=Builder();
@@ -252,7 +252,7 @@ public sealed class DurableDispatchRuntimeTests
         {
             ["Intelliman:Relay:DurableDispatch:MaximumAttemptsPerOperation"]="11"
         });
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>invalid.AddDirect(Profile));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(()=>invalid.AddDirect(Profile, () => invalid.Configuration["CONTAINER_APP_NAME"]));
     }
 
     [TestMethod]
@@ -279,15 +279,15 @@ public sealed class DurableDispatchRuntimeTests
     public void DisabledLegacyPathAndInvalidOptIns()
     {
         var ordinary = Builder(durable: false, recover: false);
-        Assert.IsTrue(ordinary.AddDirect(Profile));
+        Assert.IsTrue(ordinary.AddDirect(Profile, () => ordinary.Configuration["CONTAINER_APP_NAME"]));
         Assert.IsFalse(ordinary.Services.Any(d => d.ServiceType == typeof(ITargetDeliveryStore)));
         Assert.IsTrue(ordinary.Services.Any(d => d.ImplementationType == typeof(DirectDispatch)));
-        Assert.ThrowsExactly<InvalidOperationException>(() => Builder(recover: false).AddDirect(Profile));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Builder(recover: false).AddDirect(Profile, () => "intelliman-sender-test"));
         var invalid = Builder();
         invalid.Configuration["Intelliman:WhatsApp:CatalogAccountFingerprint"] = "";
-        Assert.ThrowsExactly<InvalidOperationException>(() => invalid.AddDirect(Profile));
+        Assert.ThrowsExactly<InvalidOperationException>(() => invalid.AddDirect(Profile, () => invalid.Configuration["CONTAINER_APP_NAME"]));
         var active = Builder();
-        Assert.IsTrue(active.AddDirect(Profile));
+        Assert.IsTrue(active.AddDirect(Profile, () => active.Configuration["CONTAINER_APP_NAME"]));
         Assert.IsTrue(active.Services.Any(d => d.ImplementationType == typeof(DurableTargetRecoveryHostedService)));
         Assert.IsTrue(active.Services.Any(d => d.ServiceType == typeof(IAcknowledgedPublicationScan)));
         Assert.IsTrue(active.Services.Any(d => d.ServiceType == typeof(ITargetRecoveryScan)));
@@ -325,7 +325,7 @@ public sealed class DurableDispatchRuntimeTests
     public async Task ActualHostedRecoveryResolvesBothLanesAndCancelsAnInProgressTargetScanOnStop()
     {
         var builder = Builder();
-        Assert.IsTrue(builder.AddDirect(Profile));
+        Assert.IsTrue(builder.AddDirect(Profile, () => builder.Configuration["CONTAINER_APP_NAME"]));
         var source = new SourceOutboxFixture();
         source.Register(builder.Services);
         var scans = new HostedRecoveryScans();
@@ -423,7 +423,7 @@ public sealed class DurableDispatchRuntimeTests
         Vendor vendor, DispatchPostCommand command, string revision = "rev1", DeploymentEnvironment environment = DeploymentEnvironment.Test)
     {
         var builder = Builder(revision: revision, environment:environment);
-        Assert.IsTrue(builder.AddDirect(For(environment)));
+        Assert.IsTrue(builder.AddDirect(For(environment), () => builder.Configuration["CONTAINER_APP_NAME"]));
         source.Register(builder.Services);
         builder.Services.AddSingleton<IFileService>(files);
         builder.Services.AddSingleton<ITargetDeliveryStore>(targets);

@@ -10,6 +10,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Server.Direct;
+using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -51,6 +52,9 @@ public sealed class PublicationRecoveryCompositionTests
         return builder;
     }
 
+    private static bool AddFixtureDirect(WebApplicationBuilder builder, HostProfile profile)
+        => builder.AddDirect(profile, () => builder.Configuration["CONTAINER_APP_NAME"]);
+
     private static HostProfile Profile(HostRole role = HostRole.Dispatcher, DeploymentEnvironment environment = DeploymentEnvironment.Test)
         => HostProfile.Create(new IntellimanOptions { Environment = environment, Role = role });
 
@@ -73,7 +77,7 @@ public sealed class PublicationRecoveryCompositionTests
             var row = await prior.CaptureAsync(original, default);
 
             WebApplicationBuilder builder = Builder(true, changed ? "rev2" : "rev1", environment:environment);
-            Assert.IsTrue(builder.AddDirect(Profile(environment:environment)));
+            Assert.IsTrue(AddFixtureDirect(builder, Profile(environment:environment)));
             state.Register(builder.Services);
             builder.Services.AddSingleton<IFileService>(corrupted ? new MemoryFiles(read: () => new MemoryStream([42])) : media);
             builder.Services.AddSingleton<IPublicationScanStore>(new Scan(row));
@@ -105,11 +109,11 @@ public sealed class PublicationRecoveryCompositionTests
     public void DisabledOrNonConsumingDoesNotScheduleRecovery(DeploymentEnvironment environment)
     {
         var standby = Builder(false, dispatch: false, environment:environment);
-        Assert.IsTrue(standby.AddDirect(Profile(environment:environment)));
+        Assert.IsTrue(AddFixtureDirect(standby, Profile(environment:environment)));
         Assert.IsFalse(standby.Services.Any(d => d.ImplementationType == typeof(PublicationRecoveryHostedService)));
         Assert.IsFalse(standby.Services.Any(d => d.ServiceType == typeof(IPublicationScanStore)));
-        Assert.Throws<InvalidOperationException>(() => Builder(true, dispatch: false, environment:environment).AddDirect(Profile(environment:environment)));
-        Assert.Throws<InvalidOperationException>(() => Builder(true,environment:environment).AddDirect(Profile(HostRole.Edge,environment)));
+        Assert.Throws<InvalidOperationException>(() => AddFixtureDirect(Builder(true, dispatch: false, environment:environment), Profile(environment:environment)));
+        Assert.Throws<InvalidOperationException>(() => AddFixtureDirect(Builder(true,environment:environment), Profile(HostRole.Edge,environment)));
         foreach (var (key,value) in new (string,string?)[]
         {
             ("Intelliman:Dapr:RecoveryPublisherAppId","wrong"),
@@ -121,10 +125,10 @@ public sealed class PublicationRecoveryCompositionTests
         {
             var wrongPair=Builder(true,environment:environment);
             wrongPair.Configuration[key]=value;
-            Assert.Throws<InvalidOperationException>(()=>wrongPair.AddDirect(Profile(environment:environment)),key);
+            Assert.Throws<InvalidOperationException>(()=>AddFixtureDirect(wrongPair, Profile(environment:environment)),key);
         }
-        Assert.Throws<InvalidOperationException>(()=>Builder(true,environment:DeploymentEnvironment.Local)
-            .AddDirect(Profile(environment:DeploymentEnvironment.Local)));
+        Assert.Throws<InvalidOperationException>(()=>AddFixtureDirect(Builder(true,environment:DeploymentEnvironment.Local),
+            Profile(environment:DeploymentEnvironment.Local)));
     }
 
     [TestMethod]
@@ -170,6 +174,41 @@ public sealed class PublicationRecoveryCompositionTests
         }
         Assert.HasCount(2,capture.Messages);
         Assert.IsTrue(capture.Messages.All(message=>message.JobId==command.JobId));
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void MergedConfigurationCannotSubstituteForNativeContainerAppIdentity(DeploymentEnvironment environment)
+    {
+        var builder=Builder(true,environment:environment);
+        const string alternate="fictional-native-metadata-not-the-current-app";
+        string fake=Environment.GetEnvironmentVariable("CONTAINER_APP_NAME")==alternate ? alternate+"-other" : alternate;
+        builder.Configuration["CONTAINER_APP_NAME"]=fake;
+        builder.Configuration["Intelliman:Dapr:RecoveryPublisherAppId"]=fake;
+        // No injected fixture: the actual production composition must read the process environment.
+        Assert.ThrowsExactly<InvalidOperationException>(()=>builder.AddDirect(Profile(environment:environment)));
+    }
+
+    [TestMethod]
+    public void OptionalPreprocessorCannotShareEitherOwningRecoveryIdentityOrComponent()
+    {
+        var builder=Builder(true);
+        var root=builder.Configuration.GetSection("Intelliman");
+        root["Relay:PreprocessorDispatch:Enabled"]="true";
+        root["Relay:DurableDispatch:Enabled"]="true";
+        root["Dapr:PreprocessorPublisherAppId"]=PreprocessRegistration.AppId;
+        root["Dapr:PreprocessorPublisherComponent"]=PreprocessRegistration.Component;
+        string nativeName=builder.Configuration["CONTAINER_APP_NAME"]!;
+        string originalOwnComponent=root["Dapr:PubSubName"]!;
+        Assert.IsNotNull(new DispatchSubscription(root,nativeName));
+        root["Dapr:RecoveryPublisherAppId"]=PreprocessRegistration.AppId;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,PreprocessRegistration.AppId));
+        root["Dapr:RecoveryPublisherAppId"]=nativeName;
+        root["Dapr:PubSubName"]=PreprocessRegistration.Component;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,nativeName));
+        root["Dapr:PubSubName"]=originalOwnComponent;
+        Assert.IsNotNull(new DispatchSubscription(root,nativeName));
     }
 
     private sealed class SubscriptionCapture : IMessageHandler<DispatchPostCommand>

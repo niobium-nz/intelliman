@@ -41,7 +41,9 @@ internal sealed class DispatchSubscription
             if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root)
                 || root["Dapr:PreprocessorPublisherAppId"]!=PreprocessRegistration.AppId 
                 || root["Dapr:PreprocessorPublisherComponent"]!=PreprocessRegistration.Component
-                || publisher==PreprocessRegistration.AppId || component==PreprocessRegistration.Component)
+                || publisher==PreprocessRegistration.AppId || component==PreprocessRegistration.Component
+                || root["Dapr:RecoveryPublisherAppId"]==PreprocessRegistration.AppId
+                || root["Dapr:PubSubName"]==PreprocessRegistration.Component)
                 throw new InvalidOperationException("Configure the exact independent TEST Preprocessor publisher.");
             preprocessPublisher=new(PreprocessRegistration.AppId,PreprocessRegistration.Component);
         }
