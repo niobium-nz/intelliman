@@ -43,7 +43,6 @@ class Plan:
     previous_revision: str
     needs_secret: bool
     needs_native_policy: bool
-    canonical_origin_repair: bool = False
 
     def summary(self):
         # No raw account, group, hostname, principal, credential, secret bearer,
@@ -53,7 +52,7 @@ class Plan:
 
 
 def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog, current_model=None,
-         legacy_bootstrap=False, allow_canonical_origin_repair=False, report_phase=lambda _: None):
+         legacy_bootstrap=False, report_phase=lambda _: None):
     report_phase("plan-target-provenance")
     require(type(reader_catalog) is bool and isinstance(bootstrap, str)
             and hashlib.sha256(bootstrap.encode()).hexdigest() == model.vendor_bootstrap_sha256)
@@ -104,8 +103,8 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         host = selected_host(current_ingress, old_model)
         require(selected_host(current_ingress, model) == host)
     # A same-stage canonical origin is required by native cookie-backed writes.
-    # Permit only absent or the previously selected same-stage origin during this
-    # one-time stopped migration; do not silently override unrelated redirects.
+    # An established exposed model must already have its exact verified origin;
+    # never silently override absent or unrelated redirects during an upgrade.
     current_exact = False
     redirects = None
     if current_native:
@@ -123,8 +122,6 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     report_phase("plan-existing-native-client-reference")
     needs_secret = CLIENT_SECRET not in present
     require(current_ingress is None or not needs_secret)
-    repairing_origin = False
-    projected_current_auth = auth
     if current_model is not None:
         if legacy_bootstrap:
             report_phase("plan-legacy-bootstrap-boundary")
@@ -135,33 +132,13 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             # and native scope before any mutation. Do not compare only desired
             # template or plan from a drifting live/previous revision.
             report_phase("plan-established-exact-canonical-origin")
-            if allow_canonical_origin_repair:
-                # A separate, protected, repair-only operation is admitted
-                # exclusively for the observed legacy -> common transition
-                # where the selected bound stable origin alone is missing.
-                # No unrelated redirect, name, permission or native policy
-                # drift is repairable. The app's actual stopped model and
-                # existing auth excluding this single field were verified.
-                report_phase("plan-missing-stable-origin-repair")
-                require(schema_change and old_model.schema == LEGACY and model.schema == COMMON
-                        and current_native and current_ingress is not None and not needs_secret
-                        and host == model.stable_host and redirects in (None, [])
-                        and isinstance(auth["properties"].get("login"), dict))
-                repairing_origin = True
-                projected_current_auth = deepcopy(auth)
-                projected_current_auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + host]
-                # This is a projection of a one-field repair, never evidence
-                # that the actual current native return origin is correct.
-                report_phase("plan-current-active-template-with-only-canonical-origin-projected")
-            else:
-                require(current_ingress is not None and current_exact and not needs_secret)
-                report_phase("plan-current-active-template")
-            validate(app, projected_current_auth, revisions, old_model, stopped=True,
+            require(current_ingress is not None and current_exact and not needs_secret)
+            report_phase("plan-current-active-template")
+            validate(app, auth, revisions, old_model, stopped=True,
                      report_phase=lambda phase: report_phase("current-" + phase))
-    require(not allow_canonical_origin_repair or repairing_origin)
     if schema_change:
         report_phase("plan-legacy-to-common-exact-migration")
-        require(current_model is not None and not legacy_bootstrap and (current_exact or repairing_origin)
+        require(current_model is not None and not legacy_bootstrap and current_exact
                 and not needs_secret and current_ingress is not None)
 
     report_phase("plan-existing-container-images")
@@ -258,12 +235,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     patch = {"properties": {"configuration": {"ingress": ingress},
         "template": {"containers": [operator_new, vendor_new],
                      "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
-    # A repair-only body preserves the observed existing auth properties
-    # exactly, including disabled provider defaults and noncredential settings.
-    # Only the one missing canonical return origin is different. Other
-    # installation/bootstrap paths retain their previous exact policy builder.
-    desired = ({"properties": deepcopy(projected_current_auth["properties"])}
-               if repairing_origin else policy(model, host))
+    desired = policy(model, host)
     # Independently pass the same native window admission checks on the planned
     # model, not a second set of relaxed checks. The actual installer must pass
     # them again on real ARM readback before allowing the window to open.
@@ -280,4 +252,4 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     report_phase("plan-target-projected-validation")
     validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True,
              report_phase=lambda phase:report_phase("projected-" + phase))
-    return Plan(patch, desired, host, previous, needs_secret, not current_exact, repairing_origin)
+    return Plan(patch, desired, host, previous, needs_secret, not current_exact)
