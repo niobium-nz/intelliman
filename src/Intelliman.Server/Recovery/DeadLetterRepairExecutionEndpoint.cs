@@ -37,12 +37,18 @@ internal sealed class DeadLetterRepairExecutionEndpoint(string operatorKey,DeadL
         var registrations = services.Where(d => d.ServiceType == typeof(DispatchSubscription)).ToArray();
         var scopes = services.Where(d => d.ServiceType == typeof(RecoveryScope)).ToArray();
         var gates = services.Where(d => d.ServiceType == typeof(IDispatchAdmissionGate)).ToArray();
+        var admissions = services.Where(d => d.ServiceType == typeof(RecoveryAdmissionEndpoint)).ToArray();
+        var sessions = services.Where(d => d.ServiceType == typeof(SessionOperator)).ToArray();
         if (custodyRegistrations.Length != 1 || custodyRegistrations[0].ImplementationInstance is not ConfiguredDeadLetterCustody admittedCustody
             || admittedCustody != custody
             || registrations.Length != 1 || registrations[0].ImplementationInstance is not DispatchSubscription subscription
             || !subscription.MatchesVerifiedRecoveryOwner(root)
             || scopes.Length != 1 || scopes[0].ImplementationInstance is not RecoveryScope owner
             || gates.Length != 1 || gates[0].ImplementationType != typeof(TableDispatchAdmissionGate)
+            || admissions.Length != 1 || admissions[0].ImplementationInstance is not RecoveryAdmissionEndpoint admission
+            || !admission.MatchesOwner(owner, key)
+            || sessions.Length != 1 || sessions[0].ImplementationInstance is not SessionOperator session
+            || !session.MatchesOwner(owner.AccountAlias, key)
             || services.Any(d => d.ServiceType == typeof(DeadLetterExecutionAuthority)
                 || d.ServiceType == typeof(IDeadLetterRepairIntentStore)
                 || d.ServiceType == typeof(DeadLetterRepairExecutionEndpoint))

@@ -16,6 +16,8 @@ internal sealed class DispatchSubscription
     private readonly string? verifiedRecoveryApp;
     private readonly string? verifiedRecoveryComponent;
     private readonly DaprPublisherSource? preprocessPublisher;
+    private readonly string? verifiedPreprocessApp;
+    private readonly string? verifiedPreprocessComponent;
     public string RoutingRevision { get; }
 
     public DispatchSubscription(IConfiguration root, string? nativeAppName)
@@ -48,6 +50,8 @@ internal sealed class DispatchSubscription
             preprocess.RequireIndependent(publisher,component);
             preprocess.RequireIndependent(root["Dapr:RecoveryPublisherAppId"],root["Dapr:PubSubName"]);
             preprocessPublisher=new(preprocess.AppId,preprocess.Component);
+            verifiedPreprocessApp=preprocess.AppId;
+            verifiedPreprocessComponent=preprocess.Component;
         }
     }
 
@@ -60,7 +64,10 @@ internal sealed class DispatchSubscription
             && verifiedRecoveryComponent == root["Dapr:PubSubName"]
             && publisher == root["Dapr:PublisherAppId"]
             && component == root["Dapr:PublisherComponent"]
-            && RoutingRevision == RelaySettings.RoutingRevision(root);
+            && RoutingRevision == RelaySettings.RoutingRevision(root)
+            && root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled") == (preprocessPublisher is not null)
+            && (preprocessPublisher is null || verifiedPreprocessApp == root["Dapr:PreprocessorPublisherAppId"]
+                && verifiedPreprocessComponent == root["Dapr:PreprocessorPublisherComponent"]);
 
     public void Map(WebApplication app)
     {

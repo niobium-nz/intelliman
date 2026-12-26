@@ -195,8 +195,12 @@ as the separate inspector must be provided and independently qualified by the
 protected deployment. No additional actor or credential. The explicit opt-in must qualify before
 role precedence, and the initial configured custody projection is retained
 by Direct composition; a changed post-composition namespace/storage/actor
-refuses. Register only after exact native publisher admission and one real
-conditional gate; the Core gets
+refuses. Register only after exact native publisher admission (including any
+configured independent Preprocessor pair), the one real conditional gate,
+and the same existing composed admission and session credentials/owner. A
+post-composition credential or publisher change or duplicate registration
+refuses before installing the repair intent store; credentials are compared
+privately, never exposed or replaced. The Core gets
 an immutable owner scope/actor authority, so a different caller scope or actor
 cannot even read a repair grant. The existing scope and ownership key format is
 unchanged; no historical record migration, no automatic execution or new grant. Grant the Dispatcher read-only access to the approved

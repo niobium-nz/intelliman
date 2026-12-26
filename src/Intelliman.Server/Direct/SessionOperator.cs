@@ -26,6 +26,10 @@ internal sealed class SessionOperator
     internal static bool IsSecret(string value)
         => value.Length is >= 32 and <= 128 && value.All(c => c is >= '!' and <= '~');
 
+    // Compare only against the already admitted private role credential; never expose or replace it.
+    internal bool MatchesOwner(string account, string key) => alias == account && IsSecret(key)
+        && CryptographicOperations.FixedTimeEquals(authorization, Encoding.ASCII.GetBytes("Bearer " + key));
+
     public void Map(WebApplication app)
     {
         foreach (string operation in new[] { "status", "qr" })

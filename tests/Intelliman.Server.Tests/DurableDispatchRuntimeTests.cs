@@ -172,22 +172,55 @@ public sealed class DurableDispatchRuntimeTests
         builder.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]=RepairScope(environment).NamespaceAlias+".servicebus.windows.net";
     }
 
+    private static void ConfigurePreprocessor(WebApplicationBuilder builder)
+    {
+        builder.Configuration["Intelliman:Relay:PreprocessorDispatch:Enabled"]="true";
+        builder.Configuration["Intelliman:Dapr:PreprocessorPublisherAppId"]="fixture-processor";
+        builder.Configuration["Intelliman:Dapr:PreprocessorPublisherComponent"]="fixture-processor-bus";
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void ExplicitRepairReusesAdmittedPreprocessorAndRoleCredential(DeploymentEnvironment environment)
+    {
+        var b=Builder(environment:environment);
+        var tenant=Guid.NewGuid();var subject=Guid.NewGuid();
+        ConfigureRepair(b,environment,tenant,subject);ConfigurePreprocessor(b);
+        Assert.IsTrue(b.AddDirect(For(environment),()=>b.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsTrue(b.Services.Any(d=>d.ServiceType==typeof(Intelliman.Core.Preprocessing.PreprocessDispatchCustody)));
+        Assert.IsTrue(DeadLetterRepairExecutionEndpoint.Register(b,For(environment),true));
+        Assert.AreEqual(new DeadLetterExecutionAuthority(RepairScope(environment),tenant,subject),
+            b.Services.Single(d=>d.ServiceType==typeof(DeadLetterExecutionAuthority)).ImplementationInstance);
+        Assert.HasCount(1,b.Services.Where(d=>d.ServiceType==typeof(IDeadLetterRepairIntentStore)).ToArray());
+    }
+
     [TestMethod]
     [DataRow(DeploymentEnvironment.Test)]
     [DataRow(DeploymentEnvironment.Prod)]
     public void ExplicitRepairRejectsAmbiguousOwnerOrGateBeforeRegistration(DeploymentEnvironment environment)
     {
         var tenant=Guid.NewGuid();var subject=Guid.NewGuid();
-        foreach(string mismatch in new[]{"gate","owner","publisher","namespace","namespace-drift","storage-drift","label","actor","authority","custody"})
+        foreach(string mismatch in new[]{"gate","owner","publisher","namespace","namespace-drift","storage-drift","label","actor","authority","custody",
+            "credential","session","admission","preprocess-enable","preprocess-disable","preprocess-app","preprocess-component"})
         {
             var b=Builder(environment:environment);
             ConfigureRepair(b,environment,tenant,subject);
+            if(mismatch.StartsWith("preprocess-",StringComparison.Ordinal)&&mismatch!="preprocess-enable") ConfigurePreprocessor(b);
             Assert.IsTrue(b.AddDirect(For(environment),()=>b.Configuration["CONTAINER_APP_NAME"]));
             switch(mismatch)
             {
                 case "gate": b.Services.AddSingleton<IDispatchAdmissionGate>(new RepairGate(TimeProvider.System));break;
                 case "owner": b.Services.AddSingleton(new RecoveryScope(environment.ToString().ToUpperInvariant(),RecoveryRole.Sender,"sender",[new(tenant,subject)],["1-source"]));break;
                 case "publisher": b.Configuration["Intelliman:Dapr:RecoveryPublisherAppId"]="foreign-fixture";break;
+                case "credential": b.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"]=new string('d',48);break;
+                case "session": b.Services.AddSingleton(new SessionOperator("sender",new string('b',48)));break;
+                case "admission": b.Services.AddSingleton(new RecoveryAdmissionEndpoint(new string('b',48),
+                    (RecoveryScope)b.Services.Single(d=>d.ServiceType==typeof(RecoveryScope)).ImplementationInstance!,new(tenant,subject),TimeProvider.System));break;
+                case "preprocess-enable": ConfigurePreprocessor(b);break;
+                case "preprocess-disable": b.Configuration["Intelliman:Relay:PreprocessorDispatch:Enabled"]="false";break;
+                case "preprocess-app": b.Configuration["Intelliman:Dapr:PreprocessorPublisherAppId"]="foreign-fixture-app";break;
+                case "preprocess-component": b.Configuration["Intelliman:Dapr:PreprocessorPublisherComponent"]="foreign-fixture-bus";break;
                 case "namespace": b.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]=null;break;
                 case "namespace-drift": b.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]="foreign-fixture-bus.servicebus.windows.net";break;
                 case "storage-drift": b.Configuration["Intelliman:Storage:ApplicationState"]="https://foreignfixture.table.core.windows.net";break;

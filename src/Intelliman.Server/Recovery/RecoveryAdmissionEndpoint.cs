@@ -51,6 +51,12 @@ internal sealed class RecoveryAdmissionEndpoint(string operatorKey, RecoveryScop
         services.AddScoped<IDispatchAdmissionGate, TableDispatchAdmissionGate>();
     }
 
+    // A later optional endpoint must reuse this exact composed scope and
+    // credential, not bind a second value read from changed configuration.
+    internal bool MatchesOwner(RecoveryScope owner, string key) => ReferenceEquals(owner, scope)
+        && owner.Operators.Length == 1 && owner.Operators[0] == actor && SessionOperator.IsSecret(key)
+        && CryptographicOperations.FixedTimeEquals(authorization, Encoding.ASCII.GetBytes("Bearer " + key));
+
     internal void Map(WebApplication app)
     {
         const string path = "/operator/recovery/admission";
