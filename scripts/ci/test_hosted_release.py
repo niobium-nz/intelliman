@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from hosted_release import installed_release, installed_release_record, KEYS, REPO, WORKFLOW
+from hosted_release import installed_release, installed_release_record, legacy_bootstrap_image, KEYS, REPO, WORKFLOW
 from onboarding_release_schema import COMMON, LEGACY, DIRECTORY, MARKER
 from test_onboarding_release_schema import fixture as source_fixture, SOURCE as TEST_SOURCE
 
@@ -84,6 +84,12 @@ class InstalledReleaseTests(unittest.TestCase):
         with self.assertRaises(KeyError): installed_release_record(tags,"TEST",responses.__getitem__)
         responses[f"contents/{DIRECTORY}?ref="+"c"*40] = {"message":"Forbidden"}
         with self.assertRaises(ValueError): installed_release_record(tags,"TEST",responses.__getitem__)
+
+
+    def test_legacy_bootstrap_refuses_common_only_checked_image_source(self):
+        record={"source":TEST_SOURCE,"image":"docker.io/niobiumnz/intelliman@sha256:"+"a"*64}
+        self.assertEqual(record["image"],legacy_bootstrap_image(record,source_fixture(False).__getitem__))
+        with self.assertRaises(ValueError):legacy_bootstrap_image(record,source_fixture(True).__getitem__)
 
 
 if __name__ == "__main__":

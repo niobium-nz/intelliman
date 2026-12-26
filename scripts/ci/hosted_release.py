@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import json
 import re
 import subprocess
-from onboarding_release_schema import source_schema
+from onboarding_release_schema import LEGACY, source_schema
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/install-hosted-operator.yml"
@@ -107,3 +107,11 @@ def installed_release(tags, stage, fetch=gh):
     # controller migration adopts immutable installed_release_record.
     installed = installed_release_metadata(tags, stage, fetch)
     return None if installed is None else (installed[0]["image"], installed[1])
+
+
+def legacy_bootstrap_image(record, fetch=gh):
+    # Historical pre-hosted bootstrap/smoke templates contain the old staged
+    # configuration. They must not create a resource with a common-only image
+    # until the representative shared fresh-host model has been reviewed.
+    require(source_schema(record["source"], fetch) == LEGACY)
+    return record["image"]
