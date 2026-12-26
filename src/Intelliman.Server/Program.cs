@@ -70,7 +70,7 @@ if (args.Any(arg => arg.StartsWith("--reader-session", StringComparison.OrdinalI
     return;
 }
 
-// The private dashboard command attaches only to an existing TEST worker. Reject malformed commands
+// The private dashboard command attaches only to an existing configured owning hosted worker. Reject malformed commands
 // instead of falling through to normal host startup.
 if (args.Any(arg => arg.StartsWith(DashboardConsoleBridge.Command, StringComparison.OrdinalIgnoreCase)))
 {
@@ -101,7 +101,7 @@ if (args.Length == 1 && args[0] is OnboardingConsoleBridge.Command or Onboarding
 // worker. A malformed command or wrong profile cannot start a normal host.
 bool initializeGate = args.Any(arg => arg.StartsWith(RecoveryGateBootstrap.Command, StringComparison.OrdinalIgnoreCase));
 if (initializeGate && (args.Length != 1 || args[0] != RecoveryGateBootstrap.Command
-    || !DashboardConsoleBridge.ValidProfile(Environment.GetEnvironmentVariable)))
+    || !RecoveryGateBootstrap.ExpectedHistoricalProfile(Environment.GetEnvironmentVariable)))
 {
     await Console.Out.WriteLineAsync("Recovery gate initialization rejected: expected the owning TEST recovery Dispatcher.");
     Environment.ExitCode = 2;

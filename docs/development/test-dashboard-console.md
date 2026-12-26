@@ -1,7 +1,7 @@
-# Private TEST recovery dashboard console (#31)
+# Private recovery dashboard console (#31, #183)
 
 The existing dashboard and recovery actions operate only on the owning,
-already-active durable recovery TEST Dispatcher. This source-only console
+already-active durable recovery Dispatcher, when explicitly configured. The historical local TEST wrapper remains TEST-only; the common source profile does not authorize a new PROD transport or operation. This source-only console
 does not deploy, start, wake, reconfigure, or scale a worker. It does not create
 a public ingress, general HTTP tunnel, new secret, or alternate provider path.
 It is distinct from the existing TEST/PROD onboarding and no-send smoke
@@ -17,11 +17,17 @@ python3 scripts/direct/dashboard_test_proxy.py --subscription TEST_SUBSCRIPTION_
 The CLI requires an explicit TEST subscription, binds only to
 `127.0.0.1`, and prints one local URL. It execs only the existing
 `rg-intelliman-test/intelliman-sender-test` Dispatcher container, with the
-fixed `--dashboard-console-bridge` command. The command checks the exact
-TEST durable publication/recovery/gate and current sender/Edge Dapr profile,
+fixed `--dashboard-console-bridge` command. The command checks the explicitly
+configured durable publication/recovery/gate, native owning app, route revision
+and independent Dapr publisher/component pairs using the same role metadata in
+either supported hosted label,
 and exits instead of starting the ordinary host if that profile is unavailable
-or the command is malformed. An inactive app is not started or otherwise
-altered. Closing the console ends the local bridge, not the worker.
+or the command is malformed. The fixed nonsecret role projection also refuses
+competing role switches and known probe markers, including malformed switches.
+This preflight does not prove the current listener exists or that its effective
+configuration equals the local metadata; the mapped private endpoints remain
+responsible for all actual authorization and durable checks. An inactive app
+is not started or otherwise altered. Closing the console ends the local bridge, not the worker.
 
 Enter the existing recovery operator bearer in the browser dashboard as
 already required. The console never retrieves it from Azure or the container
@@ -44,7 +50,7 @@ and any method/path/operation not in this explicit table:
 
 The four replay suffixes above all belong to `/operator/recovery/replay`.
 No onboarding/QR/session, group administration, dead-letter repair, Dapr,
-health, arbitrary provider, or PROD path is exposed by this bridge.
+health, arbitrary provider, or arbitrary path is exposed by this bridge. The historical TEST wrapper does not target PROD.
 
 Gate pause/resume accepts the endpoint's existing 1 KiB JSON body budget (the Server separately validates the reason);
 dashboard/status and replay/resume accept the existing 4 KiB JSON budget.

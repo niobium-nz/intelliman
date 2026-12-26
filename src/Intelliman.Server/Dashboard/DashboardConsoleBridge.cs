@@ -2,12 +2,13 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Intelliman.Contracts.Direct;
 using Intelliman.Server.Direct;
 
 namespace Intelliman.Server.Dashboard;
 
 // This bridge runs only as an explicit command inside the already-running owning
-// TEST recovery Dispatcher. It never reads/injects the operator key, creates a
+// configured hosted recovery Dispatcher. It never reads/injects the operator key, creates a
 // host, starts a replica, or relays an arbitrary local HTTP request.
 internal sealed class DashboardConsoleBridge(HttpClient client)
 {
@@ -25,13 +26,13 @@ internal sealed class DashboardConsoleBridge(HttpClient client)
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true, PropertyNameCaseInsensitive = false
     };
 
-    internal static bool ValidProfile(Func<string, string?> setting)
+    internal static bool ValidRoleProfile(Func<string, string?> setting)
     {
         string? Get(string name) => setting("Intelliman__" + name);
         bool IsEnabled(string name) => bool.TryParse(Get(name), out bool enabled) && enabled;
         bool IsAbsentOrOff(string name) => Get(name) is null
             || bool.TryParse(Get(name), out bool enabled) && !enabled;
-        return string.Equals(Get("Environment"), "TEST", StringComparison.OrdinalIgnoreCase)
+        return (Get("Environment")?.ToUpperInvariant() is "TEST" or "PROD")
             && Get("Role") == "Dispatcher" && Get("PipelineMode") is null or "Direct"
             && IsEnabled("Relay__Enabled")
             && (Get("Direct__Enabled") is null || IsEnabled("Direct__Enabled"))
@@ -41,11 +42,47 @@ internal sealed class DashboardConsoleBridge(HttpClient client)
             && IsEnabled("Dispatch__Enabled") && IsEnabled("WhatsApp__Runtime__Enabled")
             && IsAbsentOrOff("WhatsApp__LegacyCatalog__Enabled")
             && IsAbsentOrOff("WhatsAppOnboarding__Enabled") && IsAbsentOrOff("SenderSignIn__Enabled")
-            && IsAbsentOrOff("OperatorProbe__Enabled")
-            && Get("Dapr__PubSubName") == "intelliman-sender-test-bus"
-            && Get("Dapr__RecoveryPublisherAppId") == "intelliman-sender-test"
-            && Get("Dapr__PublisherAppId") == "intelliman-edge-test"
-            && Get("Dapr__PublisherComponent") == "intelliman-edge-queues";
+            && IsAbsentOrOff("OperatorProbe__Enabled");
+    }
+
+    // Qualify the local nonsecret configuration using the same publisher/receiver
+    // and route metadata contract as the owning Dispatcher. Verify the native local app
+    // name and independent pairs before opening the console. This projection
+    // deliberately reads only a fixed allowlist of nonsecret role metadata. It
+    // cannot prove the current listener exists or its configuration is identical;
+    // the downstream mapped private endpoints remain the actual authority.
+    internal static bool ValidProfile(Func<string, string?> setting)
+    {
+        if (!ValidRoleProfile(setting)) return false;
+        // A console is not an alternate startup path for an incompatible role.
+        // Do not enumerate process environment or read probe/operator secrets.
+        string[] competing = ["Invitation__Enabled", "GroupAdministration__Enabled",
+            "Preprocessing__Enabled", "DeadLetterOperator__Enabled", "Relay__PreprocessSource__Enabled"];
+        if (competing.Any(name =>
+            setting("Intelliman__" + name) is string value && (!bool.TryParse(value, out bool enabled) || enabled)))
+            return false;
+        string[] probes = ["StartupProbeRunId", "TransportProbeRunId", "DirectProbe",
+            "DirectProbe__RunId", "DirectProbe__Target"];
+        if (probes.Any(name => setting("Intelliman__" + name) is not null)) return false;
+        var fields = new[] { "RoutingRevision", "ConfigurationVersion",
+            "Dapr:PubSubName", "Dapr:PublisherAppId", "Dapr:PublisherComponent",
+            "Dapr:RecoveryPublisherAppId", "Relay:PublicationRecovery:Enabled",
+            "Relay:DurableDispatch:Enabled", "Relay:PreprocessorDispatch:Enabled",
+            "Dapr:PreprocessorPublisherAppId", "Dapr:PreprocessorPublisherComponent" };
+        var root = new ConfigurationBuilder().AddInMemoryCollection(fields.Select(name =>
+            KeyValuePair.Create(name, setting("Intelliman__" + name.Replace(":", "__"))))).Build();
+        try
+        {
+            string ownComponent = SourceIdentity.RequireAlias(root["Dapr:PubSubName"] ?? "");
+            string incomingComponent = SourceIdentity.RequireAlias(root["Dapr:PublisherComponent"] ?? "");
+            if (string.Equals(ownComponent, incomingComponent, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(root["Dapr:RecoveryPublisherAppId"], root["Dapr:PublisherAppId"], StringComparison.OrdinalIgnoreCase))
+                return false;
+            var subscription = new DispatchSubscription(root, setting("CONTAINER_APP_NAME"));
+            return subscription.MatchesVerifiedRecoveryOwner(root);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        { return false; }
     }
 
     internal static async Task<int> RunAsync(TextReader input, TextWriter output, CancellationToken token)
