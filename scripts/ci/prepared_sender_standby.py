@@ -10,6 +10,18 @@ from catalog_test_models import selected_sender, replace_one
 from hosted_operator_policy import VENDOR_IMAGE, exact_env, guid, same_name, secret, value, westus2
 
 
+# Fixed public metadata only; never include raw Azure errors or private values.
+OPTIONAL_QUEUE_STATES = frozenset(("PresentEmpty", "VerifiedAbsent"))
+SENDER_ADMISSION_CODES = frozenset((
+    "scope-unconfirmed", "direct-revision-unconfirmed", "sender-stopped-unconfirmed",
+    "onboarding-stopped-unconfirmed", "dispatch-queue-unconfirmed",
+    "optional-queue-state-unconfirmed", "optional-queue-changed",
+    "existing-runtime-keys-unconfirmed", "prepared-template-unconfirmed",
+    "sender-what-if-unconfirmed", "stopped-deployment-unconfirmed",
+    "stopped-readback-unconfirmed",
+))
+
+
 def require(condition):
     if not condition:
         raise ValueError("Exact stopped prepared sender admission or readback failed.")

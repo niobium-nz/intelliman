@@ -40,6 +40,47 @@ records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
 account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
 
+## Stopped Direct preparation and optional queue inventory
+
+The combined protected stopped-route preparation binds the exact optional
+queue observation in its schema-two reviewed plan and stopped sender receipt.
+The dispatch queue must be Active and entirely empty, with all five counts
+verified. A present optional preprocessor queue must satisfy the same empty
+check. For a verified Direct-only revision, an unavailable optional queue point
+read is not proof of absence: only a complete exact same-namespace collection
+that includes the dispatch queue and omits the optional queue plus a complete
+same-resource-group app inventory showing the existing stopped sender/operator
+and no preprocessor can establish `VerifiedAbsent`. Both collection responses
+must contain exactly `value` plus an absent or null `nextLink`; any extra/error
+metadata, contradictory child name/type/identity or unsupported continuation
+refuses. Explicit returned dispatch queue status/counts and sender/operator
+power/provisioning/minimum replicas must not contradict their mandatory point
+and replica reads; legitimate omission of optional collection fields is
+accepted, malformed or conflicting supplied values are not. A foreign or
+malformed successful point response (including an error member) is not an
+unavailable point read and cannot use the absence path.
+An inaccessible/incomplete list, foreign/duplicate resource identity, nonempty
+queue, any queue route, or any change in the reviewed optional state blocks
+preparation. These predicates are
+identical for both environments and do not grant additional roles or create a
+resource. No raw resource response, secret, selected group/alias or diagnostic
+exception appears in the public receipt.
+
+The existing protected plan's fixed failing substage and a finite stopped
+sender admission reason identify where read-only checks failed, without exposing
+private child stderr. Do not retry an uncertain deployment. The native protected
+write job still repeats the whole exact plan, passes its approved optional
+queue observation only into the fixed stopped-sender install child, requires
+that state on the child's very first native admission before reading keys or
+what-if, verifies the same state before any write and on terminal stopped
+readback, and holds immediately on a mismatch once the exact stopped sender
+model is observed (no eventual-consistency retry of that disagreement). The
+older standalone install lane has no
+immutable approved plan and retains the original present-and-empty optional
+queue requirement; it cannot use the new verified-absence admission.
+An actual separately reviewed command is still required; this preparation never
+activates a route or starts a sender, provider or Edge worker.
+
 ## Public repository: outbound-only native health path
 
 The actual repository is public and has no registered runners. A persistent

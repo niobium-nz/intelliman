@@ -1,11 +1,15 @@
 import copy
+from contextlib import redirect_stderr
+from io import StringIO
+import subprocess
+from unittest.mock import patch
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from stopped_routing_preparation import context,canonical,preview,prepare,read_plan
+from stopped_routing_preparation import context,canonical,preview,prepare,read_plan,run_native
 
 CTX=context("TEST","r-"+"b"*64,"a"*40,"docker.io/niobiumnz/intelliman@sha256:"+"c"*64,123)
 REV=CTX["revision"]
@@ -16,17 +20,28 @@ def results(ctx=CTX):
         "readerCount":1,"destinationCount":1,"runtimeStarted":False,"activated":False,"edgeProfiles":2,
         "pageProfiles":1,"queueRoutes":0,"requiresInstalledPreprocessor":False,"stoppedPlanPrepared":True}
     sender={"environment":stage,"revision":rev,"change":"Modify","dispatcherStoppedVerified":False,"edgeStaged":False,
-        "destinationCount":1,"sourceProfiles":2,"deploymentAlreadyMatched":False,"activation":False}
+        "destinationCount":1,"sourceProfiles":2,"deploymentAlreadyMatched":False,"optionalPreprocessQueue":"PresentEmpty","activation":False}
     edge={"environment":stage,"routingRevision":rev,"serverImage":ctx["image"],"handoffDigest":"d"*64,"profileCount":2,
         "privateHandoffVerified":False,"nativeStagingVerified":False,"activated":False}
     return {"verify":check,"sender-preview":sender,"edge-preview":edge,
         "sender-install":dict(sender,dispatcherStoppedVerified=True),"edge-stage":dict(edge,privateHandoffVerified=True)}
 
 class Fake:
-    def __init__(self):self.rows=results();self.calls=[];self.fail=None
-    def __call__(self,key):
+    def __init__(self):
+        self.rows=results();self.calls=[];self.fail=None
+        self.install_observed=None;self.approved=[];self.writes=[]
+    def __call__(self,key,expected_optional_queue=None):
         self.calls.append(key)
         if key==self.fail:raise RuntimeError("uncertain fixed operation")
+        if key=="sender-install":
+            self.approved.append(expected_optional_queue)
+            if self.install_observed is not None and self.install_observed!=expected_optional_queue:
+                raise ValueError("first native state changed before write")
+            self.writes.append(key)
+        elif key=="edge-stage":
+            if expected_optional_queue is not None:raise AssertionError("not a sender prerequisite")
+            self.writes.append(key)
+        elif expected_optional_queue is not None:raise AssertionError("unexpected reviewed state on read")
         return copy.deepcopy(self.rows[key])
 
 class PreparationTests(unittest.TestCase):
@@ -83,3 +98,71 @@ class PreparationTests(unittest.TestCase):
         bad=copy.deepcopy(approved);bad["results"]["edge-preview"]["routingRevision"]="r-"+"e"*64
         encoded=canonical(bad)
         with self.assertRaises(ValueError):read_plan(encoded,hashlib.sha256(encoded).hexdigest(),CTX)
+
+    def test_optional_queue_state_is_bound_to_exact_plan_and_stopped_write_receipt(self):
+        for state in ("PresentEmpty", "VerifiedAbsent"):
+            fixture=Fake()
+            for key in ("sender-preview", "sender-install"):
+                fixture.rows[key]["optionalPreprocessQueue"]=state
+            approved=preview(CTX,fixture)
+            raw=canonical(approved)
+            self.assertEqual(2, approved["schema"])
+            self.assertEqual(approved,read_plan(raw,hashlib.sha256(raw).hexdigest(),CTX))
+            with tempfile.TemporaryDirectory() as t:
+                self.assertTrue(prepare(CTX,approved,fixture,Path(t)/"paired")["stages"][0]["status"]=="verified")
+                drift=Fake()
+                drift.rows["sender-preview"]["optionalPreprocessQueue"]=state
+                drift.rows["sender-install"]["optionalPreprocessQueue"]="VerifiedAbsent" if state=="PresentEmpty" else "PresentEmpty"
+                with self.assertRaises(ValueError):prepare(CTX,approved,drift,Path(t)/"changed")
+                self.assertEqual("sender-install",drift.calls[-1])
+                self.assertNotIn("edge-stage",drift.calls)
+        for value in ("unknown", "", None, [], True):
+            fixture=Fake();fixture.rows["sender-preview"]["optionalPreprocessQueue"]=value
+            with self.subTest(value=value),self.assertRaises(ValueError):preview(CTX,fixture)
+        fixture=Fake();del fixture.rows["sender-preview"]["optionalPreprocessQueue"]
+        with self.assertRaises(ValueError):preview(CTX,fixture)
+
+    def test_child_failure_emits_fixed_substage_and_allowlisted_reason_only(self):
+        for key, stderr, expected in (("sender-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed\nfictional secret", "optional-queue-state-unconfirmed"),
+                                      ("sender-preview", b"STOP - stopped sender admission: fictional secret", "unconfirmed"),
+                                      ("sender-preview", b"STOP - stopped sender admission: scope-unconfirmed\nSTOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed"),
+                                      ("edge-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed")):
+            out=StringIO()
+            with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
+                    patch("stopped_routing_preparation.subprocess.run", side_effect=[subprocess.CompletedProcess([],0,CTX["source"].encode(),b""),
+                            subprocess.CompletedProcess([],1,b"fictional private stdout",stderr)]),redirect_stderr(out),self.assertRaises(ValueError):
+                run_native(key)
+            self.assertEqual("STOP - stopped routing substage: "+key+" / "+expected+"\n",out.getvalue())
+
+    def test_parent_binds_approved_state_before_child_first_observation_or_edge_write(self):
+        for stage in ("TEST","PROD"):
+            ctx=dict(CTX,environment=stage)
+            for state in ("PresentEmpty","VerifiedAbsent"):
+                f=Fake();f.rows=results(ctx)
+                f.rows["sender-preview"]["optionalPreprocessQueue"]=state
+                f.rows["sender-install"]["optionalPreprocessQueue"]=state
+                f.install_observed="VerifiedAbsent" if state=="PresentEmpty" else "PresentEmpty"
+                approved=preview(ctx,f)
+                with self.subTest(stage=stage,state=state),tempfile.TemporaryDirectory() as t:
+                    path=Path(t)/"journal"
+                    with self.assertRaises(ValueError):prepare(ctx,approved,f,path)
+                    self.assertEqual([state],f.approved)
+                    self.assertEqual([],f.writes)
+                    self.assertNotIn("edge-stage",f.calls)
+                    self.assertEqual([{"stage":"sender-install","status":"intent"}],json.loads(path.read_bytes())["stages"])
+
+    def test_fixed_child_environment_passes_only_reviewed_state_to_sender_install(self):
+        for key, expected in (("sender-install","VerifiedAbsent"),("sender-install","PresentEmpty"),("sender-preview",None),("edge-stage",None)):
+            with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"],"GH_TOKEN":"fictional",
+                    "APPROVED_OPTIONAL_PREPROCESS_QUEUE":"unexpected-inherited-value"}), \
+                    patch("stopped_routing_preparation.subprocess.run",side_effect=[subprocess.CompletedProcess([],0,CTX["source"].encode(),b""),
+                        subprocess.CompletedProcess([],0,b"{}",b"")]) as run:
+                self.assertEqual({},run_native(key,expected))
+                env=run.call_args.kwargs["env"]
+                self.assertNotIn("GH_TOKEN",env)
+                self.assertEqual(expected,env.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE"))
+        for key,expected in (("sender-install",None),("sender-install","unknown"),("sender-preview","PresentEmpty")):
+            with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
+                    patch("stopped_routing_preparation.subprocess.run",return_value=subprocess.CompletedProcess([],0,CTX["source"].encode(),b"")) as run:
+                with self.assertRaises(ValueError):run_native(key,expected)
+                self.assertEqual(1,run.call_count)  # only exact main lookup, no child process
