@@ -84,13 +84,17 @@ function validJob(j){
     ||(t.acceptedOperations!==null&&(!count(t.acceptedOperations)||t.acceptedOperations>t.operationCount))))return false;
   return new Set(j.targets.map(t=>t.targetKey)).size===j.targets.length;
 }
-function validStatus(v,c){
+function validStatus(v,c,q){
+  if((q.jobId!==null&&!hex(q.jobId))||(q.targetKey!==null&&(q.jobId===null||!hex(q.targetKey))))return false;
   return obj(v)&&v.environment===c.environment&&v.sourceKey===c.sourceKey&&v.routeId===c.routeId&&v.sourceKind===c.sourceKind
     &&obj(v.source)&&typeof v.source.available==='boolean'&&timeOrNull(v.source.lastObservedAt)&&timeOrNull(v.source.lastPagePollCompletedAt)
     &&typeof v.sourceObservationListingComplete==='boolean'&&typeof v.jobListingComplete==='boolean'
     &&hostStates.includes(v.cloudDispatcher)&&hostStates.includes(v.edgeRoleSource)&&sessionStates.includes(v.sender)
     &&(c.sourceKind==='WhatsApp'?sessionStates.includes(v.reader):v.reader===null)
-    &&Array.isArray(v.jobs)&&v.jobs.length<=50&&v.jobs.every(validJob)&&new Set(v.jobs.map(j=>j.jobId)).size===v.jobs.length;
+    &&Array.isArray(v.jobs)&&v.jobs.length<=50&&v.jobs.every(j=>validJob(j)
+      &&(q.jobId===null||j.jobId===q.jobId)
+      &&(q.targetKey===null||(j.stage==='Dispatch'&&j.targets.length===1&&j.targets[0].targetKey===q.targetKey)))
+    &&new Set(v.jobs.map(j=>j.jobId)).size===v.jobs.length;
 }
 function state(v){return v==null?'Not applicable':v;}
 async function call(path,body,purpose='dashboard'){
@@ -123,7 +127,7 @@ bind('refresh',async()=>{clear();const c=catalog[Number(route.value)];if(!c)retu
     if(e instanceof Error&&/^Unavailable \([0-9]{3}\)$/.test(e.message))clearGate();else clearScope();
     throw e;
   }
-  if(!validStatus(v,c)){clearScope();throw Error();}
+  if(!validStatus(v,c,q)){clearScope();throw Error();}
   $('notice').textContent='';
   for(const [k,value] of Object.entries({'Source storage':v.source.available?'Verified read':'Unavailable','Latest observed post':v.sourceObservationListingComplete?(v.source.lastObservedAt||'No observation'):'Unavailable (bounded scan incomplete)','Page checkpoint':v.sourceKind==='FacebookPage'?(v.source.lastPagePollCompletedAt||'Unavailable'):'Not applicable','Cloud Dispatcher host':state(v.cloudDispatcher),'Source workload host':state(v.edgeRoleSource),'Sender session':state(v.sender),'Reader session':state(v.reader)}))text($('summary'),k+': '+value);
   $('listing').textContent=v.jobListingComplete?'Bounded query complete.':'Partial or unavailable listing; not evidence of absence.';

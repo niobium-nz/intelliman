@@ -152,3 +152,32 @@ test('ordinary unavailable status preserves catalog but clears stale admission a
   assert.ok(f.$('pause').disabled&&f.$('resume-job').disabled);
   assert.equal(f.$('admission').disabled,false);assert.deepEqual(f.failures,[]);
 });
+
+test('status receipt must match exact optional requested job and target filters before enabling controls',async()=>{
+  const cases=[
+    {job, target:null, rows:f=>[f.jobView(job2,target2)], valid:false},
+    {job, target, rows:f=>[f.jobView(job,target2)], valid:false},
+    {job, target, rows:f=>[{...f.jobView(job,target),status:{state:'Pending',completedTargets:0,totalTargets:2},targets:[...f.jobView(job,target).targets,...f.jobView(job,target2).targets]}], valid:false},
+    {job, target, rows:f=>[f.jobView(job,target,'Preprocess')], valid:false},
+    {job:null, target, rows:f=>[], valid:false},
+    {job:'bad', target:null, rows:f=>[], valid:false},
+    {job, target:'bad', rows:f=>[], valid:false},
+    {job, target:null, rows:f=>[f.jobView(job,target2)], valid:true, choices:1},
+    {job, target, rows:f=>[f.jobView(job,target)], valid:true, choices:1},
+    {job, target, rows:f=>[], valid:true, choices:0},
+  ];
+  for(const scenario of cases){
+    const f=fixture();await f.load();
+    f.future(recovery+'admission',undefined,undefined,{paused:false,version:3});await f.click('admission');
+    await f.change('job',scenario.job||'');await f.change('target',scenario.target||'');
+    f.future(base+'status',{environment:'TEST',sourceKey:'1-source',routeId:'route',jobId:scenario.job,targetKey:scenario.target},'dashboard',f.statusView('TEST',scenario.rows(f)));
+    await f.click('refresh');
+    assert.equal(f.$('route').children.length,scenario.valid?1:0,JSON.stringify(scenario));
+    assert.equal(f.$('action-target').children.length,scenario.valid?scenario.choices:0);
+    if(!scenario.valid){
+      assert.equal(f.$('jobs').children.length,0);
+      assert.ok(f.$('resume-job').disabled&&f.$('pause').disabled&&f.$('admission').disabled);
+    }
+    assert.deepEqual(f.failures,[]);
+  }
+});

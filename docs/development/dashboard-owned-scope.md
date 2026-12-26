@@ -9,7 +9,8 @@ authority: the endpoint qualifies each route against the registered sender,
 reader alias and complete configured destination fanout before exposing it.
 The browser validates the returned source key/kind and logical identifiers,
 a single coherent authenticated catalog, and the full render/action-critical
-status shape before presenting any target choices. Missing or malformed status
+status shape, including exact optional requested job and target filters,
+before presenting any target choices. Missing or malformed status
 clears scope-specific eligibility; ordinary unavailable status clears stale
 admission and choices without treating a valid catalog as false evidence.
 
