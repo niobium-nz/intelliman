@@ -115,7 +115,7 @@ jobs:
       - name: Apply only exact stopped operator upgrade
         env:
           GH_TOKEN: ${{ github.token }}
-          ORIGIN_REPAIR_COMMITMENT_KEY: ${{ (inputs.operation == 'preview-origin-repair' || inputs.operation == 'repair-origin') && secrets.SENDER_GUARD_KEY || '' }}
+          ORIGIN_REPAIR_COMMITMENT_KEY: ${{ (inputs.operation == 'preview-origin-repair' || inputs.operation == 'repair-origin') && secrets.HOSTED_ORIGIN_REPAIR_RECEIPT_KEY || '' }}
         run: |
           set -euo pipefail
           umask 077

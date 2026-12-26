@@ -427,10 +427,12 @@ def main(report_phase=public_phase):
     require(bool(re.fullmatch(r"[1-9][0-9]{0,17}", repair_preview)
                  and re.fullmatch(r"[a-f0-9]{64}", preview_commitment))
             if operation == "repair-origin" else not repair_preview and not preview_commitment)
-    # Existing environment credential, supplied only to this step in the two
-    # exceptional modes. Remove it before *any* GH/Azure subprocess and retain
-    # only a domain-separated HMAC key in memory.
+    # A purpose-specific, environment-scoped temporary receipt key, supplied
+    # only to this step in the two exceptional modes. Never fall back to any
+    # product/runtime credential. Remove it before *any* GH/Azure subprocess
+    # and retain only a domain-separated HMAC key in memory.
     raw = os.environ.pop("ORIGIN_REPAIR_COMMITMENT_KEY", "")
+    report_phase("repair-receipt-key-admission")
     key = derive_commitment_key(raw) if repair_operation else None
     require(repair_operation or not raw)
     del raw
