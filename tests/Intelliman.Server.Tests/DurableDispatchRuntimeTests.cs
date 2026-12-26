@@ -145,6 +145,8 @@ public sealed class DurableDispatchRuntimeTests
         Assert.AreEqual("1-source",scope.SourceKeys.Single());
         Assert.HasCount(1,configured.Services.Where(x=>x.ServiceType==typeof(IDispatchAdmissionGate)).ToArray());
         Assert.IsTrue(RecoveryReplayEndpoint.Register(configured,profile,true));
+        var replayGate=configured.Services.Single(x=>x.ServiceType==typeof(IReplayAdmissionGate));
+        Assert.AreEqual(typeof(TableReplayAdmissionGate),replayGate.ImplementationType);
 
         var wrongOwner=Builder(environment:environment);Enable(wrongOwner);
         Assert.ThrowsExactly<InvalidOperationException>(()=>wrongOwner.AddDirect(profile,()=>"fixture-foreign-native-app"));

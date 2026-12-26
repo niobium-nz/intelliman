@@ -85,11 +85,17 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
-    public async Task PrivateOperatorPauseResumeAuditsExactActionAndReadsBackLostResponse()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task PrivateOperatorPauseResumeAuditsExactActionAndReadsBackLostResponse(string stage)
     {
-        var store = new OperatorFixture();
+        var owner=Scope with {Environment=stage};
+        var store = new OperatorFixture(stage);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
+        // In this isolated mapped fixture only, admit the fictional host at the outer HTTP filter.
+        // The endpoint itself must refuse it before reading the recovery store.
+        builder.Configuration["AllowedHosts"] = "localhost;fictional-external.invalid";
         builder.Services.AddSingleton<IRecoveryGateControl>(store);
         await using var app = builder.Build();
         app.Use((context, continuation) =>
@@ -97,14 +103,34 @@ public sealed class RecoveryGateStorageTests
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
             return continuation(context);
         });
-        new RecoveryAdmissionEndpoint(new string('a', 64), Scope, Actor, new Clock()).Map(app);
+        new RecoveryAdmissionEndpoint(new string('a', 64), owner, Actor, new Clock()).Map(app);
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         const string path = "/operator/recovery/admission";
+        client.BaseAddress = new Uri("http://localhost");
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new string('a', 64));
-        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(path)).StatusCode);
         Guid actionId = Guid.NewGuid();
+        foreach(var (host,header) in new (string,string?)[]{
+            ("fictional-external.invalid",null),("localhost","X-Forwarded-Host"),
+            ("localhost","Forwarded"),("localhost","X-Forwarded-For")})
+        foreach(string method in new[]{"GET","POST"})
+        {
+            // Use a consistent fictional in-memory request authority.
+            using var rejected=new HttpRequestMessage(new HttpMethod(method),new Uri("http://"+host+(method=="GET"?path:path+"/pause")));
+            rejected.Headers.Host=host;
+            if(header is not null)rejected.Headers.TryAddWithoutValidation(header,"localhost");
+            if(method=="POST")
+            {
+                rejected.Headers.Add("X-Intelliman-Operation","pause");
+                rejected.Content=new StringContent(JsonSerializer.Serialize(new {actionId=actionId.ToString("D"),reason="fictional"}),
+                    Encoding.UTF8,"application/json");
+            }
+            using var denied=await client.SendAsync(rejected);
+            Assert.AreEqual(HttpStatusCode.NotFound,denied.StatusCode,host+"/"+header+"/"+method);
+        }
+        Assert.AreEqual(0,store.GateReads);Assert.AreEqual(0,store.AuditReads);Assert.AreEqual(0,store.Writes);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(path)).StatusCode);
         async Task<HttpStatusCode> Action(string operation, Guid id, string reason, bool forwarded = false)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, path + "/" + operation)
@@ -120,6 +146,7 @@ public sealed class RecoveryGateStorageTests
         Assert.AreEqual(HttpStatusCode.OK, await Action("pause", actionId, "fixture"));
         Assert.IsTrue(store.Gate.Paused);
         Assert.AreEqual(Actor, store.Audits[actionId].Action.Actor);
+        Assert.AreEqual(stage,store.Audits[actionId].Action.Environment);
         Assert.AreEqual(HttpStatusCode.OK, await Action("pause", actionId, "fixture"));
         Assert.AreEqual(HttpStatusCode.Conflict, await Action("pause", actionId, "different"));
         Assert.HasCount(1, store.Audits);
@@ -129,9 +156,12 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
-    public async Task PrivateGateEndpointNeverClaimsAnUnavailableOrUnconfirmedPause()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task PrivateGateEndpointNeverClaimsAnUnavailableOrUnconfirmedPause(string stage)
     {
-        var store = new OperatorFixture();
+        var owner=Scope with {Environment=stage};
+        var store = new OperatorFixture(stage);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<IRecoveryGateControl>(store);
@@ -141,7 +171,7 @@ public sealed class RecoveryGateStorageTests
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
             return continuation(context);
         });
-        new RecoveryAdmissionEndpoint(new string('a', 64), Scope, Actor, new Clock()).Map(app);
+        new RecoveryAdmissionEndpoint(new string('a', 64), owner, Actor, new Clock()).Map(app);
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         const string path = "/operator/recovery/admission";
@@ -507,18 +537,31 @@ public sealed class RecoveryGateStorageTests
         public Task<bool> TryApplyAsync(RecoveryGate old,RecoveryGate next,RecoveryActionAudit audit,CancellationToken token)=>throw new AssertFailedException("No write");
     }
 
-    private sealed class OperatorFixture : IRecoveryGateControl
+    private sealed class OperatorFixture(string stage) : IRecoveryGateControl
     {
-        internal RecoveryGate Gate = new("TEST", "sender", 0, false) { StoreETag = "tag-0" };
+        internal RecoveryGate Gate = new(stage, "sender", 0, false) { StoreETag = "tag-0" };
         internal Dictionary<Guid, RecoveryActionAudit> Audits = [];
         internal bool LoseReply, GateMissing, GateReadFailure, UnconfirmedWrite;
+        internal int GateReads, AuditReads, Writes;
         public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope, CancellationToken token)
-            => GateReadFailure ? Task.FromException<RecoveryGate?>(new IOException("fixture read unavailable"))
+        {
+            GateReads++;
+            Assert.AreEqual(stage,scope.Environment);
+            return GateReadFailure ? Task.FromException<RecoveryGate?>(new IOException("fixture read unavailable"))
                 : Task.FromResult<RecoveryGate?>(GateMissing ? null : Gate);
+        }
         public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope, Guid actionId, CancellationToken token)
-            => Task.FromResult(Audits.GetValueOrDefault(actionId));
+        {
+            AuditReads++;
+            Assert.AreEqual(stage,scope.Environment);
+            return Task.FromResult(Audits.GetValueOrDefault(actionId));
+        }
         public Task<bool> TryApplyAsync(RecoveryGate expected, RecoveryGate replacement, RecoveryActionAudit audit, CancellationToken token)
         {
+            Writes++;
+            Assert.AreEqual(stage,expected.Environment);
+            Assert.AreEqual(stage,replacement.Environment);
+            Assert.AreEqual(stage,audit.Action.Environment);
             if (UnconfirmedWrite || expected.StoreETag != Gate.StoreETag || !Audits.TryAdd(audit.Action.ActionId, audit))
                 return Task.FromResult(false);
             Gate = replacement with { StoreETag = "tag-" + replacement.Version };

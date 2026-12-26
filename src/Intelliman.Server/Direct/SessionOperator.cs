@@ -84,6 +84,13 @@ internal sealed class SessionOperator
             && !context.Request.Headers.ContainsKey("X-Forwarded-For");
     }
 
+    // The private recovery/dashboard surfaces additionally bind the exact
+    // loopback request authority; the general sender/onboarding peer contract
+    // is intentionally unchanged.
+    internal static bool PrivateLoopbackAuthority(HttpContext context) => PrivatePeer(context)
+        && !context.Request.Headers.ContainsKey("X-Forwarded-Host")
+        && (context.Request.Host.Host is "localhost" or "127.0.0.1" or "[::1]");
+
     private async Task<IResult> ObserveAsync(HttpContext context, IWahaSession session, string operation, CancellationToken token)
     {
         if (!Authorized(context))

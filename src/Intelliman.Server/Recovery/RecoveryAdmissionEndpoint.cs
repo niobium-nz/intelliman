@@ -98,6 +98,6 @@ internal sealed class RecoveryAdmissionEndpoint(string operatorKey, RecoveryScop
         });
     }
 
-    private bool Authorized(HttpContext http) => SessionOperator.PrivatePeer(http)
+    private bool Authorized(HttpContext http) => SessionOperator.PrivateLoopbackAuthority(http)
         && CryptographicOperations.FixedTimeEquals(authorization, Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString()));
 }
