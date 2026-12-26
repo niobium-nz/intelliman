@@ -1,9 +1,14 @@
 from copy import deepcopy
+from contextlib import redirect_stdout
+from io import StringIO
 import json
+import os
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
+import edge_handoff_reconciliation as reconciliation
 from edge_handoff_reconciliation import (
     WORKFLOW_ID, WORKFLOW_PATH, REPOSITORY, observe, one_file, prior, reconcile
 )
@@ -175,3 +180,62 @@ class ReconciliationTests(unittest.TestCase):
             extra.unlink()
             with self.assertRaises(ValueError):one_file(root,"run.json")
 
+
+
+    def test_real_entrypoint_keeps_finite_receipt_separate_from_scope_diagnostics(self):
+        for stage in ("TEST","PROD"):
+            for state in ("present","absent","invalid-prior"):
+                with self.subTest(stage=stage,state=state),tempfile.TemporaryDirectory() as temp:
+                    root=Path(temp).resolve()
+                    meta,plan,journal,expected,verified=scope(stage)
+                    custody=root/"edge-reconciliation"
+                    custody.mkdir()
+                    for name in ("metadata","plan","journal"):
+                        (custody/name).mkdir()
+                    (custody/"metadata"/"run.json").write_text(json.dumps(meta))
+                    (custody/"plan"/"stopped-routing-plan.json").write_bytes(canonical(plan))
+                    if state=="invalid-prior":
+                        journal["stages"][0]["status"]="intent"
+                    (custody/"journal"/"stopped-routing-preparation.json").write_bytes(canonical(journal))
+                    output=root/"output";output.touch()
+                    summary=root/"summary";summary.touch()
+                    env={"GITHUB_REPOSITORY":REPOSITORY,"GITHUB_REF":"refs/heads/main","GITHUB_REF_PROTECTED":"true",
+                         "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"456",
+                         "PRIOR_RUN":"123","STAGE":stage,"RUNNER_TEMP":str(root),"GITHUB_SHA":"b"*40,
+                         "GITHUB_OUTPUT":str(output),"GITHUB_STEP_SUMMARY":str(summary)}
+                    calls=[]
+                    response=SyntheticResponse(200,raw=expected) if state=="present" else SyntheticResponse(404,"BlobNotFound")
+                    def loader(actual_stage,revision):
+                        self.assertEqual(stage,actual_stage)
+                        self.assertEqual(verified["revision"],revision)
+                        # Representative fixed existing scope helper stdout;
+                        # even an unexpected diagnostic must not enter public evidence.
+                        print("PASS scope fixture diagnostic; unrelated private marker")
+                        return verified
+                    def store(actual_stage):
+                        self.assertEqual(stage,actual_stage)
+                        return Store(stage,"fictional",lambda host,timeout:FakeConnection(response,calls))
+                    captured=StringIO()
+                    with patch.dict(os.environ,env,clear=True),patch.object(reconciliation,"publication",return_value={"image":IMAGE}), \
+                         patch.object(reconciliation,"load",side_effect=loader),patch.object(reconciliation,"storage",side_effect=store),redirect_stdout(captured):
+                        if state=="invalid-prior":
+                            with self.assertRaises(ValueError):reconciliation.main()
+                        elif state=="absent":
+                            with self.assertRaises(SystemExit):reconciliation.main()
+                        else:
+                            reconciliation.main()
+                    self.assertEqual("",captured.getvalue())
+                    artifact=root/"edge-reconciliation-result.json"
+                    if state=="invalid-prior":
+                        self.assertFalse(artifact.exists())
+                        self.assertEqual("",output.read_text())
+                        self.assertEqual([],calls)
+                    else:
+                        raw=artifact.read_bytes()
+                        value=json.loads(raw)
+                        self.assertEqual(canonical(value),raw)
+                        self.assertEqual("ExactPresent" if state=="present" else "VerifiedAbsent",value["observation"])
+                        self.assertEqual("receiptWritten=true\n",output.read_text())
+                        self.assertIn(raw.decode("utf-8"),summary.read_text())
+                        self.assertNotIn("unrelated private marker",summary.read_text())
+                        self.assertEqual(1,len(calls))

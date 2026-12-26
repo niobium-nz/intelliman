@@ -1,5 +1,5 @@
 name: Reconcile one halted private Edge handoff
-run-name: Read-only private Edge reconciliation (${{ inputs.target_environment }} / prior ${{ inputs.prior_run }})
+run-name: Read-only private Edge reconciliation (${{ inputs.target_environment }})
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
         default: test
         required: true
       prior_run:
-        description: Original failed stopped routing preparation workflow run ID (sender verified, handoff intent)
+        description: Public numeric GitHub Actions run ID only (failed stopped preparation with verified sender and handoff intent; no secrets)
         type: string
         required: true
 
@@ -115,9 +115,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/edge_handoff_reconciliation.py > "$RUNNER_TEMP/edge-reconciliation-result.json"
+          python3 -B -E -s scripts/ci/edge_handoff_reconciliation.py
       - name: Preserve the redacted read-only observation
-        if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
+        if: always() && steps.reconcile.outputs.receiptWritten == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: private-edge-reconciliation-${{ github.run_id }}-${{ github.run_attempt }}

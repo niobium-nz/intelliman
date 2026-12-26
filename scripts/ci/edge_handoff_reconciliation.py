@@ -7,6 +7,7 @@ storage-audience identity for the current prepared catalog and one bounded
 Blob GET only. Return finite aggregate status; never disclose private bytes,
 credential values, native error body or raw scope identifiers.
 """
+from contextlib import redirect_stdout
 import hashlib
 import http.client
 import json
@@ -176,6 +177,14 @@ def one_file(root, name):
     return raw
 
 
+def quiet_load(stage, revision):
+    # Existing scope guard emits a fixed human confirmation to stdout in
+    # TEST. Suppress that diagnostic at its source boundary; never redirect
+    # raw native output into a public log or the structured receipt.
+    with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
+        return load(stage, revision)
+
+
 def storage(stage):
     # load() has already verified the same environment/tenant/subscription
     # boundary before requesting a data-plane token. Never export it.
@@ -200,13 +209,24 @@ def main():
     journal = one_file(files / "journal", "stopped-routing-preparation.json")
     pin = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
     record = prior(meta, plan, journal, stage, pin["image"], prior_run)
-    result = reconcile(record, run, load, storage)
+    result = reconcile(record, run, quiet_load, storage)
     result["reconciliationSource"] = env["GITHUB_SHA"]
     require(SHA.fullmatch(result["reconciliationSource"]))
-    output = json.dumps(result, sort_keys=True, separators=(",", ":"))
-    print(output, flush=True)
+    # Produce exactly one bounded canonical receipt, only after complete
+    # prior evidence validation and a finite observation. Do not precreate
+    # an empty artifact on an earlier failure or use mixed process stdout.
+    raw = canonical(result)
+    path = temp / "edge-reconciliation-result.json"
+    require(not path.exists() and not path.is_symlink())
+    with path.open("xb") as output:
+        output.write(raw)
+        output.flush()
+        os.fsync(output.fileno())
+    require(path.read_bytes() == raw)
+    with open(env["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
+        output.write("receiptWritten=true\n")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
-        stream.write("\n~~~json\n" + output + "\n~~~\n")
+        stream.write("\n~~~json\n" + raw.decode("utf-8") + "~~~\n")
     # Preserve honest diagnostic results even when absent/unavailable; only
     # a positively exact private handoff can qualify the operation.
     if result["observation"] != "ExactPresent":
