@@ -41,7 +41,7 @@ class PreparedInstallTests(unittest.TestCase):
         mount={'properties':{'azureFile':{'shareName':'onboarding-sender-prod','accountName':catalog.hosting.ACCOUNT,'accessMode':'ReadWrite'}}}
         with (patch.dict(os.environ,{'RELEASE_REVISION':'same','GITHUB_SHA':'same'}),
             patch.object(catalog.preview,'policy'),patch.object(catalog.preview,'checked_group',return_value=SCOPE),
-            patch.object(catalog.standby,'publication',return_value={'image':IMAGE}),patch.object(Path,'read_bytes',return_value=b'fixture'),
+            patch.object(catalog.standby,'publication',return_value={'image':IMAGE}),patch.object(catalog,'legacy_bootstrap_image',return_value=IMAGE),patch.object(Path,'read_bytes',return_value=b'fixture'),
             patch.object(catalog,'zero',return_value=('template','config','revision')),patch.object(catalog,'empty_queue'),
             patch.object(catalog,'verify_prepared_catalog',return_value=ROLE_PATH) as checked,patch.object(catalog,'plan') as preview,
             patch.object(catalog,'submit') as submit,patch.object(catalog,'stopped_operator') as stopped,
@@ -56,5 +56,16 @@ class PreparedInstallTests(unittest.TestCase):
             self.assertEqual(submit.call_args.args[2],Path('/fixture/OnboardingHostProd.json'))
             self.assertFalse(submit.call_args.args[3]['openOperator']['value'])
             stopped.assert_called_once_with(SCOPE,IMAGE)
+
+
+    def test_common_release_cannot_enter_old_bootstrap(self):
+        with (patch.dict(os.environ,{"RELEASE_REVISION":"same","GITHUB_SHA":"same"}),
+              patch.object(catalog.preview,"policy"),patch.object(catalog.preview,"checked_group",return_value=SCOPE),
+              patch.object(Path,"read_bytes",return_value=b"fixture"),
+              patch.object(catalog.standby,"publication",return_value={"image":IMAGE,"source":"a"*40}),
+              patch.object(catalog,"legacy_bootstrap_image",side_effect=ValueError("common schema requires representative model")),
+              patch.object(catalog,"submit") as submit,patch.object(catalog,"plan") as plan):
+            with self.assertRaises(ValueError):catalog.run(Path('/fixture'))
+            submit.assert_not_called();plan.assert_not_called()
 
 if __name__=='__main__': unittest.main()

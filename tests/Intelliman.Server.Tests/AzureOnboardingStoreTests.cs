@@ -46,10 +46,10 @@ public sealed class AzureOnboardingStoreTests
         {
             ["Intelliman:Environment"] = "Test", ["Intelliman:Role"] = "Dispatcher",
             ["Intelliman:WhatsAppOnboarding:Enabled"] = "true",
-            ["Intelliman:WhatsAppOnboarding:Test:TableEndpoint"] = "https://onboardingtest.table.core.windows.net",
-            ["Intelliman:WhatsAppOnboarding:Test:ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
-            ["Intelliman:WhatsAppOnboarding:Test:OperatorKey"] = Key,
-            ["Intelliman:WhatsAppOnboarding:Test:RuntimeKey"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32))
+            ["Intelliman:WhatsAppOnboarding:TableEndpoint"] = "https://onboardingtest.table.core.windows.net",
+            ["Intelliman:WhatsAppOnboarding:ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
+            ["Intelliman:WhatsAppOnboarding:OperatorKey"] = Key,
+            ["Intelliman:WhatsAppOnboarding:RuntimeKey"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32))
         });
         await using WebApplicationFactory<Program> app = origin.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {

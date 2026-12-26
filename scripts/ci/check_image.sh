@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # IM-103 and IM-107. Check one local image without exposing ports or contacting providers.
 set -euo pipefail
+# Bind image qualification to the exact checked-in runtime schema marker.
+# The common profile below exercises the actual matching runtime settings.
+# Missing, altered or noncanonical metadata cannot pass image verification.
+schema_marker="$(dirname "${BASH_SOURCE[0]}")/onboarding-runtime-schema.json"
+cmp -s "$schema_marker" <(printf '%s\n' '{"schema":"common-v2"}') || {
+    echo "Missing or unrecognized checked onboarding runtime schema." >&2
+    exit 1
+}
 # Pin local tag inputs once too. Use this immutable ID for every profile.
 image=$(docker image inspect "${1:?Pass the local Server image reference}" | jq -er '
   select(length == 1) | .[0]
@@ -153,13 +161,11 @@ fi
 for operator_profile in "${operator_profiles[@]}"; do
     operator_stage=${operator_profile%:*}
     operator_role=${operator_profile#*:}
-    operator_section=Test
-    [[ "$operator_stage" != PROD ]] || operator_section=Prod
-    operator_options="Intelliman__WhatsAppOnboarding__${operator_section}__"
+    operator_options="Intelliman__WhatsAppOnboarding__"
     role_settings=()
     if [[ "$operator_role" == Edge ]]; then
-        role_settings+=(--env Intelliman__WhatsAppOnboarding__Test__TenantId=1ffd0eff-5fe3-420e-8d89-d6196e215659
-            --env Intelliman__WhatsAppOnboarding__Test__TokenFile=/tmp/no-token-is-mounted)
+        role_settings+=(--env Intelliman__WhatsAppOnboarding__TenantId=1ffd0eff-5fe3-420e-8d89-d6196e215659
+            --env Intelliman__WhatsAppOnboarding__TokenFile=/tmp/no-token-is-mounted)
     fi
     container=$(docker run --detach --rm --pull=never --network none --read-only \
         --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt no-new-privileges \
@@ -179,13 +185,13 @@ for operator_profile in "${operator_profiles[@]}"; do
     get_endpoint dapr/subscribe 404 >/dev/null
     get_endpoint events/whatsapp/reader 404 >/dev/null
     get_endpoint operator/whatsapp/sender/status 404 >/dev/null
-    if [[ "$operator_stage" == PROD ]]; then
+    if [[ "$operator_role" == Dispatcher ]]; then
         # Same actual nonlegacy private console bridge used by the owner (no live credentials).
         frame=$(printf '%s' '{"method":"GET","path":"/operator/whatsapp/onboarding","authorization":null,"body":null,"requestId":"eeeeeeeeeeeeeeeeeeeeeeee"}' | base64 -w0)
         bridge=$(printf '%s\n' "$frame" | docker exec -i "$container" dotnet /app/Intelliman.Server.dll --onboarding-console-bridge)
         grep -Fxq INTELLIMAN_171_BRIDGE_READY <<< "$bridge"
         sed -n 's/^I171 //p' <<< "$bridge" | base64 -d | jq -e '.status == 200 and .requestId == "eeeeeeeeeeeeeeeeeeeeeeee" and .type == "text/html; charset=utf-8"' >/dev/null
-        echo 'PASS - isolated PROD private console bridge served the real operator page.'
+        echo "PASS - isolated $operator_stage private console bridge served the real operator page."
     fi
     stop_role
     echo "PASS - isolated $operator_stage $operator_role embedded onboarding UI, authenticated catalog and no delivery endpoints"

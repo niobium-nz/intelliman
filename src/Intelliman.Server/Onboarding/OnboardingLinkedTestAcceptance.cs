@@ -17,10 +17,10 @@ internal static class OnboardingLinkedTestAcceptance
     private const string FailurePrefix = "INTELLIMAN_LINKED_TEST_UNCONFIRMED ";
     internal const string ReceiptPrefix = "INTELLIMAN_LINKED_TEST_RECEIPT ";
     private const string Api = OnboardingEndpoint.Page + "/api";
-    private const string Section = "Intelliman__WhatsAppOnboarding__Test__";
+    private const string Section = "Intelliman__WhatsAppOnboarding__";
     private const int Limit = 1024 * 1024;
 
-    internal static bool ValidProfile(Func<string, string?> read)
+    internal static bool ValidProfile(Func<string, string?> read, string expectedHost)
     {
         bool FalseOrAbsent(string name) => read(name) is null
             || bool.TryParse(read(name), out bool value) && !value;
@@ -28,7 +28,8 @@ internal static class OnboardingLinkedTestAcceptance
             && read("Intelliman__Role") == "Dispatcher"
             && bool.TryParse(read("Intelliman__WhatsAppOnboarding__Enabled"), out bool enabled) && enabled
             && bool.TryParse(read(Section + "HostedAccess__Enabled"), out bool hosted) && hosted
-            && read(Section + "HostedAccess__Host") == "test.intelliman.niobium.co.nz"
+            && HostedOperatorAccess.IsCanonicalHost(expectedHost)
+            && read(Section + "HostedAccess__Host") == expectedHost
             && SessionOperator.IsSecret(read(Section + "OperatorKey") ?? "")
             && new[] { "Intelliman__Dispatch__Enabled", "Intelliman__Relay__Enabled",
                 "Intelliman__WhatsApp__Runtime__Enabled", "Intelliman__Watchers__WhatsApp__Enabled",
@@ -36,9 +37,9 @@ internal static class OnboardingLinkedTestAcceptance
                 "Intelliman__OperatorProbe__Enabled" }.All(FalseOrAbsent);
     }
 
-    internal static async Task<int> RunAsync(TextWriter output, CancellationToken token, bool groupsOnly = false)
+    internal static async Task<int> RunAsync(TextWriter output, CancellationToken token, string expectedHost, bool groupsOnly = false)
     {
-        if (!ValidProfile(Environment.GetEnvironmentVariable))
+        if (!ValidProfile(Environment.GetEnvironmentVariable, expectedHost))
         {
             await Failure(output, new Unconfirmed("profile"));
             return 2;

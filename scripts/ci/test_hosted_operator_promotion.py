@@ -176,10 +176,15 @@ class PromotionTests(unittest.TestCase):
     def test_strict_stopped_readback_requires_same_install_source_no_lease_and_native_auth(self):
         with tempfile.TemporaryDirectory() as t:
             path=Path(t)/"catalog-release.json";path.write_text(json.dumps(RECORD))
-            model=SimpleNamespace(stage="TEST",server_image=RECORD["image"])
+            model=SimpleNamespace(stage="TEST",server_image=RECORD["image"],vendor_bootstrap_sha256="a"*64)
             result=SimpleNamespace(power="Stopped",replicas=0,native_verified=True,tags={"intelliman-hosted-release-record":SOURCE})
-            installed=lambda *_:(RECORD["image"],"a"*64)
+            installed=lambda *_:SimpleNamespace(image=RECORD["image"],vendor="a"*64,image_source=RECORD["source"],
+                         image_id=RECORD["image_id"],install_kind="install")
             self.assertTrue(require_stopped_release(model,result,None,record_path=path,parent_source=SOURCE,read_installed=installed))
+            def repaired(*args):
+                value=installed(*args);value.install_kind="reconcile-stopped";return value
+            with self.assertRaises(ValueError):
+                require_stopped_release(model,result,None,record_path=path,parent_source=SOURCE,read_installed=repaired)
             with self.assertRaises(ValueError):require_stopped_release(model,result,object(),record_path=path,parent_source=SOURCE,read_installed=installed)
             result.power="Running"
             with self.assertRaises(ValueError):require_stopped_release(model,result,None,record_path=path,parent_source=SOURCE,read_installed=installed)

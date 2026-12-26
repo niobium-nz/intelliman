@@ -1,6 +1,9 @@
 import json
 import os
 import unittest
+from dataclasses import replace
+from onboarding_release_schema import COMMON
+from hosted_release import VerifiedOnboardingRelease
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -154,6 +157,35 @@ class AzureWindowTests(unittest.TestCase):
                                                                     {"Authorization": "Bearer fictional-only"})
             connection.return_value.close.assert_called_once()
 
+
+    def test_linked_test_preflight_requires_configured_stable_host_before_start(self):
+        expected=replace(expect(),schema=COMMON,configured_stable_host="qa.fixture.invalid")
+        runner=MagicMock();runner.inspect.return_value=Snapshot("Stopped",0,REV,{},True)
+        installed=VerifiedOnboardingRelease(expected.server_image,expected.vendor_bootstrap_sha256,"a"*40,"sha256:"+"b"*64,COMMON)
+        runner.host=expected.name+".fixture.westus2.azurecontainerapps.io"
+        with self.assertRaises(ValueError):native.require_linked_preflight(expected,runner,lambda *_: installed)
+        runner.start.assert_not_called()
+        runner.host=expected.stable_host
+        self.assertEqual("Stopped",native.require_linked_preflight(expected,runner,lambda *_: installed).power)
+        with self.assertRaises(ValueError):native.require_linked_preflight(expected,runner,lambda *_:replace(installed,image="other"))
+        with self.assertRaises(ValueError):
+            native.require_linked_preflight(expected,runner,lambda *_:replace(installed,install_kind="reconcile-stopped"))
+        runner.start.assert_not_called()
+
+
+    def test_linked_claim_guard_binds_host_revision_and_prior_receipt(self):
+        expected=replace(expect(),schema=COMMON,configured_stable_host="qa.fixture.invalid")
+        runner=MagicMock();runner.host=expected.stable_host
+        tags={"intelliman-hosted-release-record":"fictional","intelliman-hosted-install-run":"123/1"}
+        previous=Snapshot("Stopped",0,REV,tags,True)
+        lease=Lease("123/1",START,REV,SOURCE)
+        claimed=Snapshot("Stopped",0,REV,{**tags,**lease.tags},True)
+        self.assertTrue(native.linked_preflight_guard(expected,runner,previous,claimed))
+        for changed in (replace(claimed,active_revision=REV+"-another"),replace(claimed,native_verified=False),
+                        replace(claimed,tags={**claimed.tags,"intelliman-hosted-install-run":"124/1"})):
+            self.assertFalse(native.linked_preflight_guard(expected,runner,previous,changed))
+        runner.host=expected.name+".fixture.westus2.azurecontainerapps.io"
+        self.assertFalse(native.linked_preflight_guard(expected,runner,previous,claimed))
 
 if __name__ == "__main__":
     unittest.main()

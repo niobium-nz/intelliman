@@ -1,8 +1,12 @@
 import copy
+from dataclasses import replace
 import unittest
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model
+from hosted_release import VerifiedOnboardingRelease
+from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
+from hosted_operator_install_plan import plan
 from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
 
 
@@ -10,11 +14,12 @@ RECEIPT = {RELEASE_TAG: "a" * 40, RUN_TAG: "1234/1", VENDOR_TAG: "b" * 64}
 
 
 class Fake:
-    def __init__(self, *, secret=True, installed=False, wakes=False):
+    def __init__(self, *, secret=True, installed=False, wakes=False, replicas=0):
         self.model, self.app, self.auth, self.revisions, self.environment = upgrade() if installed else legacy()
         self.tag_values = {"existing-unrelated-tag": "retain"}
         self.actions = []
         self.wakes = wakes
+        self.replica_count=replicas
         self.fail = None
         if not installed and secret:
             self.app["properties"]["configuration"]["secrets"].append({"name": "onboarding-entra-client"})
@@ -39,13 +44,16 @@ class Fake:
         p["template"].update(body["properties"]["template"])
         name = self.model.name + "--newfixture"
         self.revisions = [{"name": name, "id": self.model.app_id + "/revisions/" + name,
-            "properties": {"active": True, "replicas": 0}}]
+            "properties": {"active": True, "replicas": self.replica_count, "template":copy.deepcopy(p["template"])}}]
+        p["latestRevisionName"]=name
+        p["latestReadyRevisionName"]=name
         if self.wakes:
             p["runningStatus"] = "Running"
 
     def stop(self):
         self.actions.append("stop")
         self.app["properties"]["runningStatus"] = "Stopped"
+        for row in self.revisions:row["properties"]["replicas"]=0
 
     def tags(self, receipt):
         self.actions.append("tags")
@@ -99,6 +107,135 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual(["auth", "patch"], fake.actions)
         self.assertNotIn(RELEASE_TAG, fake.tag_values)
 
+
+    def test_migration_uses_verified_current_release_and_exact_target_not_env_shape(self):
+        fake = Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        prior=VerifiedOnboardingRelease(old.server_image,old.vendor_bootstrap_sha256,"a"*40,"sha256:"+"b"*64,LEGACY)
+        current=current_release_model(fake.inspect(),target,prior=prior)
+        self.assertEqual(old.server_image,current.server_image);self.assertEqual(LEGACY,current.schema)
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=current)
+        result=controller.run("install", RECEIPT)
+        self.assertTrue(result["verifiedStopped"])
+        self.assertEqual(["patch","tags"],fake.actions)
+        with self.assertRaises(ValueError):current_release_model(fake.inspect(),target,prior=prior)
+        with self.assertRaises(ValueError):current_release_model(Fake(installed=True).inspect(),target)
+        untagged = Fake(installed=True).inspect()
+        with self.assertRaises(ValueError):
+            current_release_model(untagged,target,legacy_image=old.server_image,
+                                  legacy_vendor=old.vendor_bootstrap_sha256)
+        fallback = current_release_model(untagged,old,legacy_image=old.server_image,
+                                         legacy_vendor=old.vendor_bootstrap_sha256)
+        self.assertEqual(LEGACY,fallback.schema)
+
+
+    def test_changed_installed_provenance_before_patch_refuses(self):
+        fake=Fake(installed=True)
+        control=Controller(fake.model,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                           sleep=lambda _:None,expected_receipt=RECEIPT)
+        with self.assertRaises(ValueError):control.run("install", RECEIPT)
+        self.assertEqual([],fake.actions)
+
+
+    def test_unexpected_provider_replica_is_closed_without_successful_install_receipt(self):
+        fake=Fake(wakes=True,replicas=1)
+        with self.assertRaises(ReplicaObserved):fake.controller().run("install",RECEIPT)
+        self.assertEqual(["auth","patch","stop"],fake.actions)
+        self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
+        self.assertEqual(0,sum(row["properties"]["replicas"] for row in fake.revisions))
+        self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+
+    def test_transitional_or_missing_inventory_cannot_produce_zero_observed_receipt(self):
+        for variant, failure in (("two-active-positive",ReplicaObserved),("two-replicas",ReplicaObserved),
+                                 ("inactive-replica",ReplicaObserved),("two-active-zero",ReplicaObservationUnconfirmed),
+                                 ("missing",ReplicaObservationUnconfirmed),("read-failed",ReplicaObservationUnconfirmed)):
+            with self.subTest(variant=variant):
+                fake=Fake(wakes=True)
+                original=fake.inspect
+                sampled=False
+                def inspect():
+                    nonlocal sampled
+                    current=original()
+                    if "patch" not in fake.actions or sampled:
+                        return current
+                    sampled=True
+                    if variant=="read-failed":
+                        raise OSError("fictional metadata read failed")
+                    if variant=="missing":
+                        current.revisions.clear()
+                    elif variant=="two-replicas":
+                        current.revisions[0]["properties"]["replicas"]=2
+                    else:
+                        extra=copy.deepcopy(current.revisions[0])
+                        extra["name"]=fake.model.name+"--oldfixture"
+                        extra["id"]=fake.model.app_id+"/revisions/"+extra["name"]
+                        extra["properties"]["active"]=variant!="inactive-replica"
+                        extra["properties"]["replicas"]=0 if variant=="two-active-zero" else 1
+                        current.revisions.append(extra)
+                        if variant=="two-active-positive":
+                            current.revisions[0]["properties"]["replicas"]=1
+                    return current
+                controller=Controller(fake.model,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                                      sleep=lambda _:None)
+                with self.assertRaises(failure):
+                    controller.run("install",RECEIPT)
+                self.assertTrue(sampled)
+                self.assertEqual(["auth","patch","stop"],fake.actions)
+                self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
+                self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+
+    def test_reconcile_exact_already_stopped_common_revision_is_tag_only_not_qualification(self):
+        fake=Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"f"*64)
+        desired=plan(fake.app,fake.auth,fake.revisions,fake.environment,fake.tag_values,
+                     target,BOOTSTRAP,reader_catalog=True,current_model=old)
+        fake.patch(desired.patch);fake.actions.clear()
+        fake.model=target
+        previous={RELEASE_TAG:"c"*40,RUN_TAG:"2345/1",VENDOR_TAG:"a"*64}
+        fake.tag_values.update(previous)
+        def control(expected, **kwargs):
+            return Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,expected_receipt=expected,**kwargs)
+        receipt=control(previous).reconcile(RECEIPT)
+        self.assertEqual(["tags"],fake.actions)
+        self.assertEqual("reconciled-stopped-only",receipt["status"])
+        self.assertTrue(receipt["verifiedStopped"])
+        self.assertFalse(receipt["installQualified"])
+        self.assertFalse(receipt["promotionQualified"])
+        self.assertFalse(receipt["operatorStartRequested"])
+        self.assertEqual("retain", fake.tag_values["existing-unrelated-tag"])
+        fake.actions.clear()
+        self.assertFalse(control(RECEIPT).reconcile(RECEIPT,already_reconciled=True)["recoveryReceiptWritten"])
+        self.assertEqual([],fake.actions)
+        ctl=control(RECEIPT,current_model=target,reconciled_same_target=True)
+        self.assertTrue(ctl.run("preview",RECEIPT)["reconciledReleaseRequiresNewImage"])
+        with self.assertRaises(ValueError):ctl.run("install",RECEIPT)
+        self.assertEqual([],fake.actions)
+        fake.app["properties"]["runningStatus"]="Running";fake.revisions[0]["properties"]["replicas"]=1
+        with self.assertRaises(ValueError):control(RECEIPT).reconcile(RECEIPT)
+        self.assertEqual([],fake.actions)
+        fake.app["properties"]["runningStatus"]="Stopped";fake.revisions[0]["properties"]["replicas"]=0
+        with self.assertRaises(ValueError):control(previous).reconcile(RECEIPT)
+        self.assertEqual([],fake.actions)
+        # A lost selective recovery tag acknowledgement is never retried
+        # and cannot report a terminal receipt. The next explicitly scoped
+        # reconciliation reopens that failed workflow's exact tag.
+        def uncertain(values):
+            fake.tags(values)
+            raise TimeoutError("fictional recovery tag acknowledgement lost")
+        uncertain_control=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,uncertain,
+                                     sleep=lambda _:None,expected_receipt=RECEIPT)
+        changed={**RECEIPT,RUN_TAG:"8765/1"}
+        with self.assertRaises(TimeoutError):uncertain_control.reconcile(changed)
+        self.assertEqual(["tags"],fake.actions)
+        self.assertEqual("8765/1",fake.tag_values[RUN_TAG])
 
 if __name__ == "__main__":
     unittest.main()

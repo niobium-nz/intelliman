@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 from uuid import UUID
+from onboarding_release_schema import COMMON, LEGACY, PREFIX, configuration_prefix
 
 APP_API = "2025-07-01"
 AUTH_API = "2025-07-01"
@@ -68,8 +69,29 @@ def exact_env(container):
     entries = container.get("env")
     require(isinstance(entries, list) and all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries))
     values = {entry["name"]: entry for entry in entries}
-    require(len(values) == len(entries))
+    require(len(values) == len(entries) == len({key.casefold() for key in values}))
     return values
+
+
+ONBOARDING_FIELDS = {"TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "TenantId", "TokenFile",
+                     "LegacyLinksJson", "LegacyLinks", "RoutingDrafts", "HostedAccess"}
+
+
+def canonical_host(host):
+    return isinstance(host, str) and 3 <= len(host) <= 253 and bool(re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", host))
+
+
+def onboarding_namespace(env, expected):
+    prefix = expected.prefix
+    for name in env:
+        if not name.casefold().startswith(PREFIX.casefold()):
+            continue
+        if name == PREFIX + "Enabled":
+            continue
+        require(name.startswith(prefix) and name[len(prefix):].split("__", 1)[0] in ONBOARDING_FIELDS)
+    require(prefix+"LegacyLinks" not in env)
+    return prefix
 
 
 def value(env, key):
@@ -95,6 +117,8 @@ class Expected:
     operator_principals: tuple[str, ...]
     managed_client: str
     vendor_bootstrap_sha256: str
+    schema: str = LEGACY
+    configured_stable_host: str | None = None
 
     def __post_init__(self):
         require(self.stage in ("TEST", "PROD") and
@@ -106,6 +130,23 @@ class Expected:
         require(all(guid(item) == item for item in (self.tenant, self.application_client, self.managed_client)))
         require(self.operator_principals == exact_operator_ids(self.operator_principals))
         require(isinstance(self.vendor_bootstrap_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", self.vendor_bootstrap_sha256))
+
+        # Legacy immutable images had an embedded alias mapping. It is valid
+        # only for that verified legacy schema. New runtime image admission
+        # requires an explicit control-plane configured canonical alias.
+        require(self.schema in (LEGACY, COMMON))
+        if self.schema == COMMON:
+            require(canonical_host(self.configured_stable_host) and not self.valid_host.fullmatch(self.configured_stable_host))
+        elif self.configured_stable_host is not None:
+            require(self.configured_stable_host == PERMANENT_HOSTS[self.stage])
+
+    @property
+    def prefix(self):
+        return configuration_prefix(self.schema, self.stage)
+
+    @property
+    def stable_host(self):
+        return self.configured_stable_host if self.schema == COMMON else PERMANENT_HOSTS[self.stage]
 
     @property
     def name(self):
@@ -140,7 +181,7 @@ def selected_host(ingress, expected):
     require(isinstance(host, str) and expected.valid_host.fullmatch(host))
     domains = ingress.get("customDomains") or []
     require(isinstance(domains, list) and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in domains))
-    alias = PERMANENT_HOSTS[expected.stage]
+    alias = expected.stable_host
     matches = [row for row in domains if row["name"].casefold() == alias]
     require(len(matches) <= 1)
     if not matches:
@@ -188,19 +229,115 @@ def native_policy(auth, expected, host=None):
             and policy.get("allowedApplications") in (None, [], [expected.application_client])
             and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
     if host is not None:
-        require(isinstance(host, str) and (host == PERMANENT_HOSTS[expected.stage] or expected.valid_host.fullmatch(host))
+        require(isinstance(host, str) and (host == expected.stable_host or expected.valid_host.fullmatch(host))
                 and p.get("login", {}).get("allowedExternalRedirectUrls") == ["https://" + host])
 
 
-def validate(app, auth, revisions, expected, *, stopped):
+def validate(app, auth, revisions, expected, *, stopped, require_ready=True):
     try:
-        return checked_metadata(app, auth, revisions, expected, stopped=stopped)
+        return checked_metadata(app, auth, revisions, expected, stopped=stopped, require_ready=require_ready)
     except (AttributeError, KeyError, TypeError) as error:
         raise ValueError("Hosted operator metadata or native authentication is not verified.") from error
 
 
-def checked_metadata(app, auth, revisions, expected, *, stopped):
-    require(type(stopped) is bool)
+def checked_template(template, expected, host):
+    require(isinstance(template, dict))
+    scale = template.get("scale", {})
+    require(type(scale.get("minReplicas")) is int and scale["minReplicas"] in (0, 1)
+            and type(scale.get("maxReplicas")) is int and scale["maxReplicas"] == 1 and scale.get("rules") in (None, []))
+    containers = template.get("containers")
+    require(isinstance(containers, list) and len(containers) == 2 and all(isinstance(item, dict) for item in containers))
+    by_name = {item.get("name"): item for item in containers}
+    require(set(by_name) == {"operator", "onboarding-waha"} and by_name["operator"].get("image") == expected.server_image
+            and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
+    operator, vendor = by_name["operator"], by_name["onboarding-waha"]
+    require(template.get("initContainers") in (None, []) and operator.get("command") in (None, []) and operator.get("args") in (None, []))
+    env = exact_env(operator)
+    prefix = onboarding_namespace(env, expected)
+    require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
+            and value(env, "AllowedHosts") == allowed_hosts(host)
+            and value(env, "Intelliman__Environment") == expected.stage and value(env, "Intelliman__Role") == "Dispatcher"
+            and value(env, "Intelliman__WhatsAppOnboarding__Enabled") == "true"
+            and guid(value(env, prefix + "ClientId")) == expected.managed_client
+            and value(env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net"
+            and value(env, prefix + "HostedAccess__Enabled") == "true"
+            and value(env, prefix + "HostedAccess__Host") == host
+            and operator_ids(value(env, prefix + "HostedAccess__OperatorPrincipals")) == expected.operator_principals
+            and prefix + "HostedAccess__OperatorPrincipal" not in env)
+    # The dedicated operator template is generated by the installer. Match
+    # its admitted configuration, not arbitrary overrides that happen to be
+    # identical on desired/active revisions. Other roles, watchers, probes
+    # or runtime configuration require their own explicit reviewed model.
+    config_keys = {"ASPNETCORE_URLS", "ASPNETCORE_ENVIRONMENT", "DOTNET_CLI_TELEMETRY_OPTOUT",
+                   "AllowedHosts", "Intelliman__Environment", "Intelliman__Role", PREFIX + "Enabled"}
+    config_keys |= {prefix + suffix for suffix in ("TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey",
+                    "HostedAccess__Enabled", "HostedAccess__Host", "HostedAccess__OperatorPrincipals",
+                    "RoutingDrafts__Enabled", "RoutingDrafts__ReaderCatalogEnabled",
+                    "RoutingDrafts__PreprocessingEnabled", "LegacyLinksJson")}
+    disabled_flags = {"Intelliman__" + suffix for suffix in (
+        "Dispatch__Enabled", "Relay__Enabled", "WhatsApp__Runtime__Enabled", "SenderSignIn__Enabled",
+        "OperatorProbe__Enabled", "Watchers__WhatsApp__Enabled", "Watchers__FacebookPage__Enabled",
+        "GroupAdministration__Enabled", "Preprocessing__Enabled", "DeadLetterOperator__Enabled",
+        "Relay__RecoveryControl__Enabled")}
+    structured_links = [name for name in env if re.fullmatch(re.escape(prefix)
+                       + r"LegacyLinks__[A-Za-z0-9_.-]{1,128}__(?:VerifiedAtUtc|GroupAliases__[0-9]{1,4})", name)]
+    require(len(structured_links) <= 1024 and not (structured_links and prefix + "LegacyLinksJson" in env)
+            and set(env) <= config_keys | disabled_flags | set(structured_links))
+    for flag in disabled_flags | {prefix + "RoutingDrafts__PreprocessingEnabled"}:
+        require(flag not in env or value(env, flag) == "false")
+    for name, expected_value in (("ASPNETCORE_ENVIRONMENT", "Production"), ("DOTNET_CLI_TELEMETRY_OPTOUT", "1")):
+        require(name not in env or value(env, name) == expected_value)
+    for name in ("RoutingDrafts__Enabled", "RoutingDrafts__ReaderCatalogEnabled"):
+        require(prefix + name not in env or value(env, prefix + name) in ("true", "false"))
+    require(prefix + "RoutingDrafts__ReaderCatalogEnabled" not in env
+            or value(env, prefix + "RoutingDrafts__ReaderCatalogEnabled") == "false"
+            or (prefix + "RoutingDrafts__Enabled" in env and value(env, prefix + "RoutingDrafts__Enabled") == "true"))
+    for name in structured_links + ([prefix + "LegacyLinksJson"] if prefix + "LegacyLinksJson" in env else []):
+        value(env, name)
+    secret(env, prefix + "OperatorKey", "onboarding-operator")
+    secret(env, prefix + "RuntimeKey", "onboarding-runtime")
+    args = vendor.get("args")
+    require(vendor.get("command") == ["/usr/local/bin/node"] and isinstance(args, list) and len(args) == 2
+            and args[0] == "--eval" and isinstance(args[1], str)
+            and hashlib.sha256(args[1].encode()).hexdigest() == expected.vendor_bootstrap_sha256)
+    waha = exact_env(vendor)
+    require(set(waha) <= {"WHATSAPP_API_PORT", "WHATSAPP_DEFAULT_ENGINE", "WAHA_DASHBOARD_ENABLED",
+                          "WHATSAPP_SWAGGER_ENABLED", "WAHA_PRINT_QR", "WAHA_API_KEY"}
+            and ("WHATSAPP_DEFAULT_ENGINE" not in waha or value(waha, "WHATSAPP_DEFAULT_ENGINE") == "NOWEB"))
+    require(value(waha, "WHATSAPP_API_PORT") == "3108" and value(waha, "WAHA_DASHBOARD_ENABLED") == "False"
+            and value(waha, "WHATSAPP_SWAGGER_ENABLED") == "False" and value(waha, "WAHA_PRINT_QR") == "False")
+    secret(waha, "WAHA_API_KEY", "onboarding-runtime")
+    volumes = template.get("volumes")
+    mounts = vendor.get("volumeMounts")
+    require(isinstance(volumes, list) and len(volumes) == 1 and isinstance(volumes[0], dict)
+            and volumes[0].get("name") == "onboarding-auth" and volumes[0].get("storageType") == "AzureFile"
+            and volumes[0].get("storageName") == f"onboarding-sender-{expected.stage.lower()}"
+            and not volumes[0].get("secrets") and not operator.get("volumeMounts")
+            and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
+            and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
+            and not mounts[0].get("subPath"))
+    # Compare the actual active revision to the desired app template without
+    # exposing values or comparing cosmetic provider defaults. Normalize only
+    # masked secret references; plain configuration remains exactly equal.
+    def env_binding(container):
+        fields = exact_env(container)
+        result = {}
+        for name, entry in fields.items():
+            ref = entry.get("secretRef")
+            if ref in (None, ""):
+                result[name] = ("value", value(fields, name))
+            else:
+                require(isinstance(ref, str) and bool(ref))
+                secret(fields, name, ref)
+                result[name] = ("secretRef", ref)
+        return result
+    return (scale["minReplicas"], scale["maxReplicas"],
+            {name: (part["image"], env_binding(part), part.get("resources"),
+                    tuple(part.get("command") or []), tuple(part.get("args") or [])) for name,part in by_name.items()})
+
+
+def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=True):
+    require(type(stopped) is bool and type(require_ready) is bool)
     require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
             and same_name(app.get("name"), expected.name) and westus2(app.get("location")))
     p = props(app)
@@ -225,52 +362,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
     require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
             and len({item["name"] for item in names}) == len(names)
             and {"onboarding-operator", "onboarding-runtime", "onboarding-entra-client"} <= {item["name"] for item in names})
-    scale = template.get("scale", {})
-    require(type(scale.get("minReplicas")) is int and scale["minReplicas"] in (0, 1)
-            and type(scale.get("maxReplicas")) is int and scale["maxReplicas"] == 1 and scale.get("rules") in (None, []))
-    containers = template.get("containers")
-    require(isinstance(containers, list) and len(containers) == 2 and all(isinstance(item, dict) for item in containers))
-    by_name = {item.get("name"): item for item in containers}
-    require(set(by_name) == {"operator", "onboarding-waha"} and by_name["operator"].get("image") == expected.server_image
-            and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
-    operator, vendor = by_name["operator"], by_name["onboarding-waha"]
-    env = exact_env(operator)
-    stage = expected.stage.title()
-    prefix = f"Intelliman__WhatsAppOnboarding__{stage}__"
-    require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
-            and value(env, "AllowedHosts") == allowed_hosts(host)
-            and value(env, "Intelliman__Environment") == expected.stage and value(env, "Intelliman__Role") == "Dispatcher"
-            and value(env, "Intelliman__WhatsAppOnboarding__Enabled") == "true"
-            and guid(value(env, prefix + "ClientId")) == expected.managed_client
-            and value(env, prefix + "TableEndpoint").rstrip("/") == f"https://intellimanstd{expected.stage.lower()}.table.core.windows.net"
-            and value(env, prefix + "HostedAccess__Enabled") == "true"
-            and value(env, prefix + "HostedAccess__Host") == host
-            and operator_ids(value(env, prefix + "HostedAccess__OperatorPrincipals")) == expected.operator_principals
-            and prefix + "HostedAccess__OperatorPrincipal" not in env)
-    for flag in ("Intelliman__Dispatch__Enabled", "Intelliman__Relay__Enabled", "Intelliman__WhatsApp__Runtime__Enabled",
-                 "Intelliman__SenderSignIn__Enabled", "Intelliman__OperatorProbe__Enabled"):
-        require(flag not in env or value(env, flag) == "false")
-    for other in env:
-        require(not other.startswith(f"Intelliman__WhatsAppOnboarding__{'Prod' if stage == 'Test' else 'Test'}__"))
-    secret(env, prefix + "OperatorKey", "onboarding-operator")
-    secret(env, prefix + "RuntimeKey", "onboarding-runtime")
-    args = vendor.get("args")
-    require(vendor.get("command") == ["/usr/local/bin/node"] and isinstance(args, list) and len(args) == 2
-            and args[0] == "--eval" and isinstance(args[1], str)
-            and hashlib.sha256(args[1].encode()).hexdigest() == expected.vendor_bootstrap_sha256)
-    waha = exact_env(vendor)
-    require(value(waha, "WHATSAPP_API_PORT") == "3108" and value(waha, "WAHA_DASHBOARD_ENABLED") == "False"
-            and value(waha, "WHATSAPP_SWAGGER_ENABLED") == "False" and value(waha, "WAHA_PRINT_QR") == "False")
-    secret(waha, "WAHA_API_KEY", "onboarding-runtime")
-    volumes = template.get("volumes")
-    mounts = vendor.get("volumeMounts")
-    require(isinstance(volumes, list) and len(volumes) == 1 and isinstance(volumes[0], dict)
-            and volumes[0].get("name") == "onboarding-auth" and volumes[0].get("storageType") == "AzureFile"
-            and volumes[0].get("storageName") == f"onboarding-sender-{expected.stage.lower()}"
-            and not volumes[0].get("secrets") and not operator.get("volumeMounts")
-            and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
-            and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
-            and not mounts[0].get("subPath"))
+    configured = checked_template(template, expected, host)
     native_policy(auth, expected, host)
     require(isinstance(revisions, list) and revisions)
     known = []
@@ -283,12 +375,20 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
         known.append((item["name"], details["active"], details["replicas"]))
     require(len({item[0] for item in known}) == len(known) and sum(item[1] for item in known) == 1)
     active, = [item[0] for item in known if item[1]]
+    # The desired app template can be updated before the actual active
+    # revision. An installed receipt/window requires the latter's independently
+    # reported versioned template and matching latest revision identity.
+    require(p.get("latestRevisionName") == active)
+    active_row, = [item for item in revisions if item["name"] == active]
+    require(checked_template(props(active_row).get("template"), expected, host) == configured)
     replicas = sum(item[2] for item in known)
-    require(replicas <= 1)
+    require(replicas <= 1 and not any(count for _, selected, count in known if not selected))
     if stopped:
-        require(p.get("runningStatus") == "Stopped" and replicas == 0 and scale["minReplicas"] == 0)
+        require(p.get("runningStatus") == "Stopped" and replicas == 0 and configured[0] == 0)
     else:
         require(p.get("runningStatus") in ("Running", "Progressing"))
+        if require_ready and p.get("runningStatus") == "Running" and replicas == 1:
+            require(p.get("latestReadyRevisionName") == active)
     # Only logical custody/known public image, no principal, host, credential or
     # provider identity is published by a public Actions receipt.
     return {"environment": expected.stage, "runningStatus": p["runningStatus"], "replicas": replicas,

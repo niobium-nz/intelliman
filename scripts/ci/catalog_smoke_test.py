@@ -25,6 +25,7 @@ from azure_direct_standby import write_once
 import catalog_worker_inputs as inputs
 import prod_catalog_setup as shared
 import standby_candidate as standby
+from hosted_release import legacy_bootstrap_image
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'direct'))
 import onboarding_test_proxy as proxy
@@ -628,7 +629,7 @@ def run(root,subscription,account,alias,resume_revision=None,diagnostic=False,re
     scope=scope_for(subscription)
     before=snapshot(scope)
     existing=APP in own_apps(subscription)
-    image=standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    image=legacy_bootstrap_image(standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes()))
     if recover:
         require(existing and not diagnostic and resume_revision is not None,'Recovery requires existing exact stopped TEST diagnostic.')
         recover_stale_claim(scope,subscription,image,account,alias,resume_revision,before)

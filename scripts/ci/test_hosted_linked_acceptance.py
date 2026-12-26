@@ -8,12 +8,13 @@ from unittest.mock import Mock
 
 import hosted_linked_acceptance as linked
 from onboarding_window import Lease, Snapshot
+from onboarding_release_schema import COMMON, LEGACY
 
 START = datetime(2026, 12, 26, 0, 0, tzinfo=timezone.utc)
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "a" * 64
 RECORD={"source": "b" * 40, "run": 123, "attempt": 1, "image": IMAGE,
         "image_id": "sha256:" + "c" * 64}
-MODEL=SimpleNamespace(stage="TEST", name="intelliman-onboarding-test", server_image=IMAGE,
+MODEL=SimpleNamespace(stage="TEST", name="intelliman-onboarding-test", server_image=IMAGE, schema=LEGACY,
                       scope="/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-intelliman-test/providers/")
 LEASE=Lease("567/1",START+timedelta(minutes=30),"intelliman-onboarding-test--fixture","d"*40)
 SNAPSHOT=Snapshot("Running",1,LEASE.revision,LEASE.tags,True)
@@ -123,6 +124,19 @@ class LinkedAcceptanceTests(unittest.TestCase):
                 linked.run(MODEL,LEASE,inspect,report,record_path=record,now=lambda:START,execute=execute)
             execute.assert_called_once()
             report.assert_not_called()
+
+
+    def test_common_release_uses_verified_configured_host_legacy_command_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record=Path(folder)/"record.json";record.write_text(json.dumps(RECORD))
+            common=SimpleNamespace(**{**vars(MODEL),"schema":COMMON,"stable_host":"qa.fixture.invalid"})
+            execute=Mock(return_value=RESULT); report=Mock()
+            linked.run(common,LEASE,lambda:SNAPSHOT,report,record_path=record,now=lambda:START,execute=execute)
+            execute.assert_called_once_with(MODEL.scope.split("/")[2],900,False,expected_host="qa.fixture.invalid")
+            self.assertEqual(linked.COMMAND,linked.acceptance_command(False))
+            self.assertEqual(linked.GROUPS_COMMAND+" qa.fixture.invalid",linked.acceptance_command(True,"qa.fixture.invalid"))
+            for host in ("https://fixture.invalid","fixture.invalid;echo", "127.0.0.1"):
+                with self.assertRaises(ValueError):linked.acceptance_command(False,host)
 
 
 if __name__=="__main__":
