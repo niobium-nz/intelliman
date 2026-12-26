@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Intelliman.Server.Dashboard;
+using Intelliman.Server.Recovery;
 
 namespace Intelliman.Server.Tests;
 
@@ -13,53 +14,89 @@ public sealed class DashboardConsoleBridgeTests
     private const string Id = "0123456789abcdef01234567";
     private static string Bearer => "Bearer " + new string('a', 64);
 
-    private static Dictionary<string, string?> Profile() => new()
+    private static string Name(string stage, string name) => "fixture-" + stage.ToLowerInvariant() + "-" + name;
+
+    private static Dictionary<string, string?> Profile(string stage) => new()
     {
-        ["Intelliman__Environment"] = "TEST", ["Intelliman__Role"] = "Dispatcher",
+        ["Intelliman__Environment"] = stage, ["Intelliman__Role"] = "Dispatcher",
         ["Intelliman__Relay__Enabled"] = "true", ["Intelliman__Relay__PublicationRecovery__Enabled"] = "true",
         ["Intelliman__Relay__DurableDispatch__Enabled"] = "true", ["Intelliman__Relay__RecoveryControl__Enabled"] = "true",
         ["Intelliman__Dispatch__Enabled"] = "true", ["Intelliman__WhatsApp__Runtime__Enabled"] = "true",
-        ["Intelliman__Dapr__PubSubName"] = "intelliman-sender-test-bus",
-        ["Intelliman__Dapr__RecoveryPublisherAppId"] = "intelliman-sender-test",
-        ["Intelliman__Dapr__PublisherAppId"] = "intelliman-edge-test",
-        ["Intelliman__Dapr__PublisherComponent"] = "intelliman-edge-queues"
+        ["Intelliman__RoutingRevision"] = "fictional-revision",
+        ["Intelliman__Dapr__PubSubName"] = Name(stage,"own-bus"),
+        ["Intelliman__Dapr__RecoveryPublisherAppId"] = Name(stage,"dispatcher"),
+        ["Intelliman__Dapr__PublisherAppId"] = Name(stage,"edge"),
+        ["Intelliman__Dapr__PublisherComponent"] = Name(stage,"ingress"),
+        ["CONTAINER_APP_NAME"] = Name(stage,"dispatcher")
     };
 
     [TestMethod]
-    public void OnlyExistingTestDurableRecoveryDispatcherIsEligibleWithoutReadingASecret()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public void OnlyExistingConfiguredHostedRecoveryDispatcherIsEligibleWithoutReadingSecrets(string stage)
     {
-        var profile = Profile();
+        var profile = Profile(stage);
         Assert.IsTrue(DashboardConsoleBridge.ValidProfile(name =>
         {
-            Assert.IsTrue(name.StartsWith("Intelliman__", StringComparison.Ordinal));
+            Assert.IsTrue(name.StartsWith("Intelliman__", StringComparison.Ordinal) || name == "CONTAINER_APP_NAME");
+            Assert.IsFalse(name.Contains("Key", StringComparison.OrdinalIgnoreCase));
             return profile.GetValueOrDefault(name);
         }));
         foreach (var (key, value) in profile.ToArray())
         {
-            var missing = Profile();
+            var missing = Profile(stage);
             missing.Remove(key);
             Assert.IsFalse(DashboardConsoleBridge.ValidProfile(name => missing.GetValueOrDefault(name)), key);
             if (value == "true")
             {
-                var disabled = Profile();
+                var disabled = Profile(stage);
                 disabled[key] = "false";
                 Assert.IsFalse(DashboardConsoleBridge.ValidProfile(name => disabled.GetValueOrDefault(name)), key);
             }
         }
         foreach (var (name, value) in new[] {
-            ("Environment", "PROD"), ("Environment", "LOCAL"), ("Role", "Edge"), ("Role", "Preprocessor"),
+            ("Environment", "LOCAL"), ("Role", "Edge"), ("Role", "Preprocessor"),
             ("PipelineMode", "NotDirect"), ("Direct__Enabled", "false"),
             ("WhatsApp__LegacyCatalog__Enabled", "true"), ("WhatsAppOnboarding__Enabled", "true"),
             ("SenderSignIn__Enabled", "true"), ("OperatorProbe__Enabled", "true"),
-            ("Dapr__PubSubName", "intelliman-sender-prod-bus"),
-            ("Dapr__RecoveryPublisherAppId", "intelliman-catalog-smoke-test"),
-            ("Dapr__PublisherAppId", "intelliman-edge-prod"), ("Dapr__PublisherComponent", "another-queue")
+            ("Dapr__PubSubName", Name(stage,"ingress")), ("Dapr__PublisherComponent", Name(stage,"own-bus")),
+            ("Dapr__RecoveryPublisherAppId", Name(stage,"alternate")), ("Dapr__PublisherAppId", Name(stage,"dispatcher")),
+            ("Dapr__PublisherAppId", "not/alias"), ("Dapr__PublisherComponent", "not/alias"),
+            ("ConfigurationVersion", "different"), ("Relay__PreprocessorDispatch__Enabled", "true")
         })
         {
-            var wrong = Profile();
+            var wrong = Profile(stage);
             wrong["Intelliman__" + name] = value;
             Assert.IsFalse(DashboardConsoleBridge.ValidProfile(key => wrong.GetValueOrDefault(key)), name);
         }
+        profile["CONTAINER_APP_NAME"] = Name(stage,"alternate");
+        Assert.IsFalse(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
+        profile["CONTAINER_APP_NAME"] = Name(stage,"dispatcher");
+        profile.Remove("Intelliman__RoutingRevision");
+        profile["Intelliman__ConfigurationVersion"]="fictional-revision";
+        Assert.IsTrue(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
+        profile["Intelliman__Relay__PreprocessorDispatch__Enabled"]="true";
+        profile["Intelliman__Dapr__PreprocessorPublisherAppId"]=Name(stage,"preprocessor");
+        profile["Intelliman__Dapr__PreprocessorPublisherComponent"]=Name(stage,"preprocessor")+"-bus";
+        Assert.IsTrue(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
+        profile["Intelliman__Dapr__PreprocessorPublisherComponent"]=Name(stage,"own-bus");
+        Assert.IsFalse(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
+    }
+
+    [TestMethod]
+    public void CommonConsoleProfileDoesNotChangeHistoricalTestGateBootstrapEligibility()
+    {
+        var profile = Profile("TEST");
+        Assert.IsTrue(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
+        Assert.IsFalse(RecoveryGateBootstrap.ExpectedHistoricalProfile(name=>profile.GetValueOrDefault(name)));
+        profile["Intelliman__Dapr__PubSubName"]="intelliman-sender-test-bus";
+        profile["Intelliman__Dapr__RecoveryPublisherAppId"]="intelliman-sender-test";
+        profile["Intelliman__Dapr__PublisherAppId"]="intelliman-edge-test";
+        profile["Intelliman__Dapr__PublisherComponent"]="intelliman-edge-queues";
+        profile["CONTAINER_APP_NAME"]="intelliman-sender-test";
+        Assert.IsTrue(RecoveryGateBootstrap.ExpectedHistoricalProfile(name=>profile.GetValueOrDefault(name)));
+        profile["Intelliman__Environment"]="PROD";
+        Assert.IsFalse(RecoveryGateBootstrap.ExpectedHistoricalProfile(name=>profile.GetValueOrDefault(name)));
     }
 
     [TestMethod]

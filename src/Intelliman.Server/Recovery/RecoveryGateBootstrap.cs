@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Intelliman.Core.Recovery;
+using Intelliman.Server.Dashboard;
 
 namespace Intelliman.Server.Recovery;
 
@@ -8,6 +9,19 @@ namespace Intelliman.Server.Recovery;
 internal static class RecoveryGateBootstrap
 {
     internal const string Command = "--initialize-test-recovery-gate";
+
+    // The original TEST-only maintenance action remains separately scoped.
+    // Common console eligibility above must never authorize gate creation.
+    internal static bool ExpectedHistoricalProfile(Func<string, string?> setting)
+    {
+        string? Get(string name) => setting("Intelliman__" + name);
+        return DashboardConsoleBridge.ValidRoleProfile(setting)
+            && string.Equals(Get("Environment"), "TEST", StringComparison.OrdinalIgnoreCase)
+            && Get("Dapr__PubSubName") == "intelliman-sender-test-bus"
+            && Get("Dapr__RecoveryPublisherAppId") == "intelliman-sender-test"
+            && Get("Dapr__PublisherAppId") == "intelliman-edge-test"
+            && Get("Dapr__PublisherComponent") == "intelliman-edge-queues";
+    }
 
     internal static bool ExpectedStorage(IConfiguration configuration)
         => configuration["Intelliman:Storage:ApplicationState"] is
