@@ -128,18 +128,15 @@ def main():
     require(env["GITHUB_REPOSITORY"]==REPOSITORY and env["GITHUB_REF"]=="refs/heads/main"
             and env["GITHUB_RUN_ATTEMPT"]=="1")
     if sys.argv[1:]==["emit"]:
-        # This anonymous-source CI output is metadata only. Existing
-        # owner-dispatched temporary direct-main candidate policy remains
-        # possible; protected-main policy is still required for promotion.
+        # This anonymous-source CI output is metadata only. Protected
+        # main is required before any fresh publication or promotion.
         result=create(repository=env["GITHUB_REPOSITORY"],ref=env["GITHUB_REF"],source=env["GITHUB_SHA"],
              event=env["GITHUB_EVENT_NAME"],run=env["GITHUB_RUN_ID"],attempt=env["GITHUB_RUN_ATTEMPT"],
              ordinary=env["ORDINARY_IMAGE"],ordinary_archive=env["ORDINARY_ARCHIVE"],
              optional=env["OPTIONAL_IMAGE"],optional_archive=env["OPTIONAL_ARCHIVE"])
     elif sys.argv[1:]==["qualify"]:
         require(env["GITHUB_EVENT_NAME"]=="workflow_dispatch"
-                and (env["GITHUB_REF_PROTECTED"]=="true" or (
-                    env.get("TEST_CANDIDATE_SHA")==env["GITHUB_SHA"] and
-                    env.get("GITHUB_ACTOR")==env.get("GITHUB_REPOSITORY_OWNER")=="niobium-nz")))
+                and env["GITHUB_REF_PROTECTED"]=="true")
         from checked_release_pin import Native,exec_checked
         require(exec_checked(["git","rev-parse","HEAD"]).decode().strip()==env["GITHUB_SHA"])
         result=qualify(Native(),env["GITHUB_SHA"])

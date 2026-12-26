@@ -1,8 +1,8 @@
-"""Select and optionally pin one already-authorized checked public Server image.
+"""Prepare a reviewable record for one already-authorized public Server image.
 
-No publication, Azure login, account/route inputs or deployment. Native Git
-non-force update can change one known release-record file only. A stale head,
-unknown receipt or ambiguous result stops rather than re-publishing/retrying.
+Read-only GitHub and public registry custody checks. Never create a Git
+object/ref, dispatch a write, submit a review, merge or deploy. Agents submit
+the exact proposed record through the normal independently reviewed PR process.
 """
 import hashlib
 import json
@@ -18,7 +18,6 @@ from standby_candidate import publication
 
 FILES = {"ordinary": "scripts/ci/direct-release.json", "optional": "scripts/ci/catalog-release.json"}
 MAX_API = 4 * 1024 * 1024
-VERIFY_EVENT = "checked-release-pin"
 
 
 def require(ok):
@@ -47,11 +46,8 @@ def exec_checked(args, *, body=None, timeout=45):
 
 
 class Native:
-    def api(self, path, *, method="GET", payload=None, raw=False):
-        args = ["gh", "api", "--method", method, f"/repos/{REPOSITORY}/" + path]
-        if payload is not None:
-            args += ["--input", "-"]
-        value = exec_checked(args, body=None if payload is None else json.dumps(payload).encode())
+    def api(self, path, *, raw=False):
+        value = exec_checked(["gh", "api", "--method", "GET", f"/repos/{REPOSITORY}/" + path])
         return value if raw else (json.loads(value) if value else None)
 
     def compatible(self, source, head):
@@ -123,32 +119,18 @@ def choose(profile, head, native):
     raise ValueError("No compatible checked public receipt in the bounded recent main run inventory.")
 
 
-def apply(plan, native, *, approved_record):
-    require(plan["recordSha256"] == approved_record and plan["path"] == FILES[plan["profile"]])
-    old = sha(plan["base"])
-    require(native.current_head() == old)
-    if not plan["changed"]:
-        return {"status": "already-pinned", "source": old, "activation": False}
-    tree = sha(native.api(f"git/commits/{old}")["tree"]["sha"])
-    content = normalized(plan["record"]).decode()
-    updated = sha(native.api("git/trees", method="POST", payload={"base_tree": tree, "tree": [
-        {"path": plan["path"], "mode": "100644", "type": "blob", "content": content}]} )["sha"])
-    new = sha(native.api("git/commits", method="POST", payload={"tree": updated, "parents": [old],
-        "message": "Pin one independently checked public Server release (#175)"})["sha"])
-    delta = native.api(f"compare/{old}...{new}")
-    require(delta["behind_by"] == 0 and delta["ahead_by"] == 1 and len(delta["files"]) == 1
-            and delta["files"][0]["filename"] == plan["path"] and delta["files"][0]["status"] == "modified")
-    import base64
-    readback = native.api(f"contents/{plan['path']}?ref={new}")
-    require(base64.b64decode(readback["content"]) == content.encode() and native.current_head() == old)
-    # The platform must admit the exact normal fast-forward. Never force or retry an uncertain write.
-    result = native.api("git/refs/heads/main", method="PATCH", payload={"sha": new, "force": False})
-    require(result["object"]["sha"] == new and native.current_head() == new)
-    # GITHUB_TOKEN pushes do not trigger ordinary workflows. Explicit dispatch is a
-    # supported exception, and the verifier independently admits the exact main SHA.
-    native.api("dispatches", method="POST", payload={"event_type": VERIFY_EVENT,
-                                                       "client_payload": {"sha": new}})
-    return {"status": "pinned-verification-dispatched", "source": new, "activation": False}
+def proposal(plan, head, *, origin_run="", origin_source=""):
+    require(plan["base"] == sha(head) and plan["path"] == FILES[plan["profile"]]
+            and plan["recordSha256"] == digest(plan["record"]))
+    require(bool(origin_run) == bool(origin_source))
+    if origin_run:
+        from release_receipt import identifier
+        require(plan["record"]["run"] == identifier(origin_run)
+                and plan["record"]["source"] == sha(origin_source)
+                and plan["record"]["attempt"] == 1)
+    return {"schema": 1, "base": head, "profile": plan["profile"], "path": plan["path"],
+            "record": plan["record"], "recordSha256": plan["recordSha256"],
+            "changed": plan["changed"], "activation": False, "repositoryMutation": False}
 
 
 def main():
@@ -159,38 +141,23 @@ def main():
     require(exec_checked(["git", "rev-parse", "HEAD"]).decode().strip() == head)
     native = Native()
     require(native.current_head() == head)
-    origin_run = os.environ.get("BOUND_ORIGIN_RUN", "")
-    origin_source = os.environ.get("BOUND_ORIGIN_SOURCE", "")
-    require(bool(origin_run) == bool(origin_source))
-    if origin_run:
-        from checked_publication_pin_handoff import verify_bound_origin
-        from release_receipt import identifier
-        require(origin_source == head and os.environ["REQUESTED_OPERATION"] == "pin")
-        # The originating server-image publication submits this exact child
-        # before its own run is terminal. Wait read-only; failure, lost
-        # response or another child identity cannot authorize a pin.
-        verify_bound_origin(native, identifier(origin_run), head, os.environ["PROFILE"],
-                            identifier(os.environ["GITHUB_RUN_ID"]))
     plan = choose(os.environ["PROFILE"], head, native)
-    if origin_run:
-        require(plan["record"]["run"] == int(origin_run) and plan["record"]["source"] == head
-                and plan["record"]["attempt"] == 1)
-    operation = os.environ["PIN_OPERATION"]
-    require(operation in ("preview", "apply"))
-    if operation == "preview":
-        report = {"profile": plan["profile"], "base": plan["base"], "record": plan["record"], "changed": plan["changed"],
-                  "recordSha256": plan["recordSha256"], "activation": False}
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
-            output.write(f"record_digest={plan['recordSha256']}\nchanged={str(plan['changed']).lower()}\n")
-    else:
-        report = apply(plan, native, approved_record=os.environ["EXPECTED_RECORD_DIGEST"])
+    report = proposal(plan, head, origin_run=os.environ.get("BOUND_ORIGIN_RUN", ""),
+                      origin_source=os.environ.get("BOUND_ORIGIN_SOURCE", ""))
+    require(native.current_head() == head)
+    # Exclusive create; only an immutable metadata artifact, never Git state.
+    target = Path(os.environ["RUNNER_TEMP"]) / "checked-release-proposal.json"
+    raw = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
+    require(0 < len(raw) <= 64 * 1024)
+    with target.open("xb") as output:
+        output.write(raw)
     print(json.dumps(report, sort_keys=True), flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
-        output.write("\n~~~json\n" + json.dumps(report, indent=2, sort_keys=True) + "\n~~~\n")
+        output.write("\n~~~json\n" + raw.decode() + "~~~\n")
 
 
 if __name__ == "__main__":
     try:
         main()
     except (KeyError, ValueError, TypeError, OSError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError):
-        sys.exit("STOP - reconcile exact current main/publication/verification; do not repeat an uncertain publication or pin. No deployment requested.")
+        sys.exit("STOP - reconcile exact current main/publication/verification; no record merge or publication attempted. No deployment requested.")
