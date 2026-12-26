@@ -150,10 +150,15 @@ existing reader. Preserve current parent composition/receipt package graph.
 Do not copy scratch restored locks, binaries or generated artifacts.
 
 
-## Explicit TEST operator command (source candidate)
+## Explicit owning hosted-scope operator command (source candidate)
 
 Inside the existing opted-in reader container only, use the same private
-container exec authority as the Page history command:
+container exec authority as the Page history command. The explicit TEST or
+PROD custody label must match the configured owning Edge runtime; the same
+role, account fingerprint and capability checks apply. LOCAL and mismatched
+scope reject before any history scan. The current native staging restriction
+on durable source deployment remains until #185 common infrastructure
+qualification; there is no PROD activation from this source change:
 
 `dotnet Intelliman.Server.dll --recover-whatsapp-history TEST <source-alias> <from-UTC> <through-UTC> <max-pages> <max-items> <seconds>`
 

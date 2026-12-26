@@ -29,11 +29,11 @@ internal static class DirectComposition
         bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
         bool whatsAppHistory = root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled");
         bool targetHistory = root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled");
-        if (whatsAppHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Edge
+        if (whatsAppHistory && (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Edge
             || !profile.WhatsAppWatcherConfigured || !RelaySettings.Enabled(root)
             || !root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled")
             || !root.GetValue<bool>("Relay:PublicationOutbox:Enabled")))
-            throw new InvalidOperationException("WhatsApp history recovery requires the isolated durable TEST reader.");
+            throw new InvalidOperationException("WhatsApp history recovery requires the independently configured durable hosted reader.");
         if (targetHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
             || !RelaySettings.Enabled(root) || !DurableDispatchRegistration.Enabled(root) || !recovery
             || !root.GetValue<bool>("Dispatch:Enabled") || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))

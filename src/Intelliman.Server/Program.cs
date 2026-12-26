@@ -159,9 +159,9 @@ if (historyRequested && !historyCommand!.IsAdmissible(profile, builder.Configura
     return;
 }
 #if INTELLIMAN_WAHA_HISTORY
-if (whatsappHistoryRequested && !WhatsAppHistoryCommand.IsAdmissible(profile, builder.Configuration))
+if (whatsappHistoryRequested && !whatsappHistoryCommand!.IsAdmissible(profile, builder.Configuration))
 {
-    await Console.Out.WriteLineAsync("WhatsApp history recovery requires the opted-in TEST Edge reader.");
+    await Console.Out.WriteLineAsync("WhatsApp history recovery requires the owning opted-in Edge reader and matching hosted scope.");
     Environment.ExitCode = 2;
     return;
 }
