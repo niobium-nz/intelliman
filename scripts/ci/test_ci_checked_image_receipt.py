@@ -2,10 +2,13 @@ import copy
 import hashlib
 import io
 import json
+import os
+import sys
 import unittest
 import zipfile
+from unittest.mock import patch
 
-from ci_checked_image_receipt import JOBS,REPOSITORY,VERIFY,create,selected,extract,qualify
+from ci_checked_image_receipt import JOBS,REPOSITORY,VERIFY,create,selected,extract,qualify,main
 
 
 class CheckedImageCiTests(unittest.TestCase):
@@ -49,6 +52,18 @@ class CheckedImageCiTests(unittest.TestCase):
                     ("source","x"),("ordinary","bad"),("optional_archive","bad")):
             with self.subTest(k=k),self.assertRaises(ValueError): create(**dict(self.args,**{k:v}))
         self.assertEqual(create(**dict(self.args,event="repository_dispatch"))["event"],"repository_dispatch")
+
+    def test_current_cli_refuses_retired_emission_and_unprotected_publication_exception(self):
+        base=dict(GITHUB_REPOSITORY=REPOSITORY,GITHUB_REF="refs/heads/main",GITHUB_RUN_ATTEMPT="1",
+                  GITHUB_SHA=self.source,GITHUB_EVENT_NAME="repository_dispatch")
+        with patch.dict(os.environ,base,clear=True),patch.object(sys,"argv",["tool","emit"]),self.assertRaises(ValueError):
+            main()
+        old_exception=dict(base,GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_REF_PROTECTED="false",
+                           TEST_CANDIDATE_SHA=self.source,GITHUB_ACTOR="niobium-nz",GITHUB_REPOSITORY_OWNER="niobium-nz")
+        with patch.dict(os.environ,old_exception,clear=True),patch.object(sys,"argv",["tool","qualify"]),self.assertRaises(ValueError):
+            main()
+        # Old receipt bytes remain supported for historical verification.
+        self.assertEqual("repository_dispatch",create(**dict(self.args,event="repository_dispatch"))["event"])
 
     def test_stale_failed_fork_or_rerun_rejected(self):
         for k,v in (("head_sha","f"*40),("head_branch","feature/x"),("run_attempt",2),

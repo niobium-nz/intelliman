@@ -130,6 +130,9 @@ def main():
     if sys.argv[1:]==["emit"]:
         # This anonymous-source CI output is metadata only. Protected
         # main is required before any fresh publication or promotion.
+        # Old repository-dispatch receipts remain parseable but no fresh
+        # receipt is emitted through the retired direct-pin verification lane.
+        require(env["GITHUB_EVENT_NAME"]=="push")
         result=create(repository=env["GITHUB_REPOSITORY"],ref=env["GITHUB_REF"],source=env["GITHUB_SHA"],
              event=env["GITHUB_EVENT_NAME"],run=env["GITHUB_RUN_ID"],attempt=env["GITHUB_RUN_ATTEMPT"],
              ordinary=env["ORDINARY_IMAGE"],ordinary_archive=env["ORDINARY_ARCHIVE"],

@@ -124,6 +124,12 @@ class ReviewProposal(unittest.TestCase):
         self.assertIn("checked-release-proposal.json",preview)
         self.assertNotIn("PIN_OPERATION",preview)
         self.assertFalse((root.parent.parent/"scripts"/"ci"/"checked_publication_pin_handoff.py").exists())
+        verify=(root/"verify.yml").read_text()
+        self.assertNotIn("repository_dispatch",verify)
+        self.assertNotIn("post-pin-inventory",verify)
+        self.assertNotIn("id-token: write",verify)
+        inventory=(root/"azure-test-feature.yml").read_text()
+        self.assertIn("github.event.workflow_run.event == 'push'",inventory)
 
 
 if __name__ == '__main__':
