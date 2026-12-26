@@ -46,6 +46,9 @@ public sealed class GroupAdminDurableCompositionTests
         private readonly string directory = System.IO.Directory.CreateTempSubdirectory("im-admin-fixture-").FullName;
         internal string Row => Path.Combine(directory, "one-fictional-row.json");
         internal Guid Id { get; } = Guid.NewGuid();
+        internal string ScopeName { get; init; } = "TEST";
+        internal string OwningAppName => ScopeName=="TEST" ? "qa-admin-fixture-a" : "fiction-owned-b";
+        internal string StorageAccount => "fictionalcontract"+ScopeName.ToLowerInvariant();
         internal readonly ManualClock Clock = new();
         internal Loss LossMode;
         internal bool LoseProvider, RevokeOnReserve, RaceFinalOnExpiry;
@@ -83,7 +86,7 @@ public sealed class GroupAdminDurableCompositionTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.AreEqual("fixture.table.invalid", request.RequestUri!.Host);
+            Assert.AreEqual(fixture.StorageAccount+".table.core.windows.net", request.RequestUri!.Host);
             string path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
             var prior = fixture.Saved();
             if (request.Method == HttpMethod.Post)
@@ -91,14 +94,14 @@ public sealed class GroupAdminDurableCompositionTests
                 Assert.AreEqual("/GroupAdminAudits", path);
                 if (prior is not null) return Error(HttpStatusCode.Conflict, "EntityAlreadyExists");
                 var row = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();
-                Assert.AreEqual("TEST", row["PartitionKey"]!.GetValue<string>());
+                Assert.AreEqual(fixture.ScopeName, row["PartitionKey"]!.GetValue<string>());
                 Assert.AreEqual(fixture.Id.ToString("D"), row["RowKey"]!.GetValue<string>());
                 fixture.Persist(row);
                 Assert.AreEqual(0L, fixture.Saved()!.Version);
                 fixture.Creates++;
                 return new(HttpStatusCode.NoContent);
             }
-            Assert.AreEqual($"/GroupAdminAudits(PartitionKey='TEST',RowKey='{fixture.Id:D}')", path);
+            Assert.AreEqual($"/GroupAdminAudits(PartitionKey='{fixture.ScopeName}',RowKey='{fixture.Id:D}')", path);
             if (request.Method == HttpMethod.Get)
             {
                 if (prior is null) return Error(HttpStatusCode.NotFound, "ResourceNotFound");
@@ -202,8 +205,9 @@ public sealed class GroupAdminDurableCompositionTests
         private readonly WebApplication app;
         private readonly HttpClient http;
         private readonly RouteEndpoint commandEndpoint;
-        private Host(WebApplication app, HttpClient http, RouteEndpoint commandEndpoint)
-        { this.app=app; this.http=http; this.commandEndpoint=commandEndpoint; }
+        private readonly string scopeName;
+        private Host(WebApplication app, HttpClient http, RouteEndpoint commandEndpoint, string scopeName)
+        { this.app=app; this.http=http; this.commandEndpoint=commandEndpoint; this.scopeName=scopeName; }
 
         internal static Host Create(Fixture fixture, AdminActor? actor=null, string groupAddress="100-10@g.us")
         {
@@ -211,6 +215,7 @@ public sealed class GroupAdminDurableCompositionTests
             var builder = WebApplication.CreateSlimBuilder();
             builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?> {
                 ["Intelliman:GroupAdministration:Enabled"]="true",
+                ["Intelliman:GroupAdministration:OwningAppName"]=fixture.OwningAppName,
                 ["WHATSAPP_SENDER_GUARD_KEY"]=new string('a',64),["WHATSAPP_SENDER_OPERATOR_KEY"]=OperatorKey,
                 ["Intelliman:GroupAdministration:Operator:TenantId"]=actor.TenantId.ToString(),
                 ["Intelliman:GroupAdministration:Operator:SubjectId"]=actor.SubjectId.ToString(),
@@ -222,28 +227,36 @@ public sealed class GroupAdminDurableCompositionTests
                 ["Intelliman:Destinations:fixture-group:GroupId"]=groupAddress,
                 ["Intelliman:GroupAdministration:Groups:fixture-group:OwnerAdminIds:0"]="900@c.us",
                 ["Intelliman:GroupAdministration:Groups:fixture-group:OwnerAdminIds:1"]="901@lid",
-                ["Intelliman:GroupAdministration:TableEndpoint"]="https://intellimanstdtest.table.core.windows.net/"
+                ["Intelliman:Storage:ApplicationState"]=$"https://{fixture.StorageAccount}.table.core.windows.net/"
             });
-            var profile = HostProfile.Create(new IntellimanOptions { Environment=DeploymentEnvironment.Test, Role=HostRole.Dispatcher });
-            Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile));
-            // Keep the real typed client, existing proof delegating handler, role
-            // registration and actual endpoint; terminal transports cannot network.
+            var profile = HostProfile.Create(new IntellimanOptions { Environment=Enum.Parse<DeploymentEnvironment>(fixture.ScopeName,true), Role=HostRole.Dispatcher });
+            var http = new HttpClient(new TableWire(fixture));
+            var constructed=0;
+            Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile,()=>fixture.OwningAppName,(uri,name,identity,options)=>
+            {
+                constructed++;
+                Assert.AreEqual($"https://{fixture.StorageAccount}.table.core.windows.net/",uri.AbsoluteUri);
+                Assert.AreEqual("GroupAdminAudits",name);
+                Assert.AreEqual(Guid.Parse("30000000-0000-0000-0000-000000000001"),identity);
+                Assert.AreEqual(0,options.Retry.MaxRetries);
+                Assert.IsFalse(options.Diagnostics.IsLoggingContentEnabled);
+                options.Transport=new HttpClientTransport(http);
+                return new TableClient(uri,name,new TableSharedKeyCredential(fixture.StorageAccount,
+                    Convert.ToBase64String(new byte[32])),options);
+            }));
+            // Keep the actual registered audit store, real typed client and
+            // role/endpoint; only their terminal transports are fictional.
             builder.Services.AddHttpClient(typeof(IWahaGroupAdmin).FullName!)
                 .AddHttpMessageHandler(()=>new ProviderWire(fixture));
-            var http = new HttpClient(new TableWire(fixture));
-            var options = new TableClientOptions{Transport=new HttpClientTransport(http),Retry={MaxRetries=0}};
-            options.Diagnostics.IsLoggingContentEnabled=false;
-            var client = new TableClient(new Uri("https://fixture.table.invalid"),"GroupAdminAudits",
-                new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),options);
             builder.Services.RemoveAll<TimeProvider>();
             builder.Services.AddSingleton<TimeProvider>(fixture.Clock);
-            builder.Services.RemoveAll<IGroupAdminAuditStore>();
-            builder.Services.AddSingleton<IGroupAdminAuditStore>(new TableGroupAdminAuditStore(client));
             var app=builder.Build();
+            Assert.IsInstanceOfType<TableGroupAdminAuditStore>(app.Services.GetRequiredService<IGroupAdminAuditStore>());
+            Assert.AreEqual(1,constructed);
             app.Services.GetRequiredService<GroupAdminEndpoint>().Map(app);
             var route=((IEndpointRouteBuilder)app).DataSources.SelectMany(x=>x.Endpoints).OfType<RouteEndpoint>()
                 .Single(x=>x.RoutePattern.RawText=="/operator/group-administration/{group}/commands");
-            return new(app,http,route);
+            return new(app,http,route,fixture.ScopeName);
         }
 
         internal async Task<(int Code,string Body)> CommandAsync(string body, string key=OperatorKey,string group="fixture-group")
@@ -266,7 +279,7 @@ public sealed class GroupAdminDurableCompositionTests
         internal async Task<AdminAudit?> ReadAsync(Guid id)
         {
             await using var scope=app.Services.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<IGroupAdminAuditStore>().ReadAsync("TEST",id,default);
+            return await scope.ServiceProvider.GetRequiredService<IGroupAdminAuditStore>().ReadAsync(scopeName,id,default);
         }
 
         public async ValueTask DisposeAsync()
@@ -274,9 +287,11 @@ public sealed class GroupAdminDurableCompositionTests
     }
 
     [TestMethod]
-    public async Task RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts(string scopeName)
     {
-        using var f=new Fixture();
+        using var f=new Fixture{ScopeName=scopeName};
         await using(var host=Host.Create(f))
         {
             Assert.AreEqual(404,(await host.CommandAsync(f.Command(),key:"not-the-owner")).Code);
@@ -286,7 +301,7 @@ public sealed class GroupAdminDurableCompositionTests
         }
         var saved=f.Saved();Assert.IsNotNull(saved);
         Assert.AreEqual(AdminAuditPhase.Recorded,saved.Phase);Assert.AreEqual(2L,saved.Version);
-        Assert.AreEqual(Actor,saved.Command.Actor);Assert.AreEqual("fictional reason",saved.Command.Reason);
+        Assert.AreEqual(scopeName,saved.Command.Environment);Assert.AreEqual(Actor,saved.Command.Actor);Assert.AreEqual("fictional reason",saved.Command.Reason);
         CollectionAssert.AreEqual(new[]{AdminDecision.Protected,AdminDecision.Accepted,AdminDecision.Unknown,AdminDecision.AlreadyCompleted},
             saved.Targets.Select(x=>x.Decision).ToArray());
         int before=f.InventoryCalls;
@@ -323,11 +338,13 @@ public sealed class GroupAdminDurableCompositionTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task LostProviderOrCommittedFinalResponseDoesNotReplayAfterRestart(bool providerLoss)
+    [DataRow(true,"TEST")]
+    [DataRow(false,"TEST")]
+    [DataRow(true,"PROD")]
+    [DataRow(false,"PROD")]
+    public async Task LostProviderOrCommittedFinalResponseDoesNotReplayAfterRestart(bool providerLoss,string scopeName)
     {
-        using var f=new Fixture{LoseProvider=providerLoss,LossMode=providerLoss?Loss.None:Loss.FinalCommitted};
+        using var f=new Fixture{ScopeName=scopeName,LoseProvider=providerLoss,LossMode=providerLoss?Loss.None:Loss.FinalCommitted};
         await using(var host=Host.Create(f))
             Assert.AreEqual(providerLoss?200:503,(await host.CommandAsync(f.Command())).Code);
         var saved=f.Saved();Assert.IsNotNull(saved);Assert.AreEqual(AdminAuditPhase.Recorded,saved.Phase);

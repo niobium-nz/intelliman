@@ -173,7 +173,7 @@ internal static class RoutingDraftValidator
             pages.Add("Pages:Polling:TimeoutSeconds", Number(settings.TimeoutSeconds));
             pages.Add("Pages:Polling:BatchLimit", Number(settings.BatchLimit));
             _ = PagePolling.ReadConfiguration(new ConfigurationBuilder().AddInMemoryCollection(pages).Build().GetSection("Pages"),
-                environment, readerAccounts.Count > 0, projections);
+                projections);
             foreach (var item in pages)
                 workerSettings.Add("Watchers:FacebookPage" + item.Key["Pages".Length..], item.Value!);
         }

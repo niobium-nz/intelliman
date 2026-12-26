@@ -1,0 +1,125 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provision": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "managedEnvironmentName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "dispatcherIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "senderStorageAccountName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24
+    },
+    "senderShareName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 63
+    },
+    "senderMountName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    }
+  },
+  "resources": [
+    {
+      "condition": "[parameters('provision')]",
+      "type": "Microsoft.App/managedEnvironments",
+      "apiVersion": "2025-07-01",
+      "name": "[parameters('managedEnvironmentName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "workloadProfiles": [
+          {
+            "name": "Consumption",
+            "workloadProfileType": "Consumption"
+          }
+        ],
+        "appLogsConfiguration": {}
+      }
+    },
+    {
+      "condition": "[parameters('provision')]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2024-11-30",
+      "name": "[parameters('dispatcherIdentityName')]",
+      "location": "[parameters('location')]"
+    },
+    {
+      "condition": "[parameters('provision')]",
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2024-01-01",
+      "name": "[parameters('senderStorageAccountName')]",
+      "location": "[parameters('location')]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "tags": {
+        "purpose": "intelliman-direct-sender"
+      },
+      "properties": {
+        "allowSharedKeyAccess": true,
+        "allowBlobPublicAccess": false,
+        "allowCrossTenantReplication": false,
+        "minimumTlsVersion": "TLS1_2",
+        "supportsHttpsTrafficOnly": true
+      }
+    },
+    {
+      "condition": "[parameters('provision')]",
+      "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('senderStorageAccountName'), 'default', parameters('senderShareName'))]",
+      "properties": {
+        "enabledProtocols": "SMB",
+        "shareQuota": 1,
+        "accessTier": "TransactionOptimized"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', parameters('senderStorageAccountName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('provision')]",
+      "type": "Microsoft.App/managedEnvironments/storages",
+      "apiVersion": "2025-07-01",
+      "name": "[format('{0}/{1}', parameters('managedEnvironmentName'), parameters('senderMountName'))]",
+      "properties": {
+        "azureFile": {
+          "accessMode": "ReadWrite",
+          "accountName": "[parameters('senderStorageAccountName')]",
+          "accountKey": "[if(parameters('provision'), listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('senderStorageAccountName')), '2024-01-01').keys[0].value, '')]",
+          "shareName": "[parameters('senderShareName')]"
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.App/managedEnvironments', parameters('managedEnvironmentName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', parameters('senderStorageAccountName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', parameters('senderStorageAccountName'), 'default', parameters('senderShareName'))]"
+      ]
+    }
+  ]
+}

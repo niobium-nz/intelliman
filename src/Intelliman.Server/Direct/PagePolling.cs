@@ -3,18 +3,16 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
-using Intelliman.Core.Hosting;
 using Niobium.SNS.Facebook;
 
 namespace Intelliman.Server.Direct;
 
 internal static class PagePolling
 {
-    public static void AddPagePolling(this WebApplicationBuilder builder, HostProfile profile, IReadOnlyList<DirectRoute> routes)
+    public static void AddPagePolling(this WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
     {
         IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:FacebookPage");
-        var (schedule, provider, keyName) = ReadConfiguration(watcher, profile.Environment,
-            profile.WhatsAppWatcherConfigured, routes);
+        var (schedule, provider, keyName) = ReadConfiguration(watcher, routes);
         IServiceCollection services = builder.Services;
         services.AddSingleton(schedule);
         services.AddFacebookSocialFeed(provider, builder.Configuration[keyName] ?? "");
@@ -25,8 +23,7 @@ internal static class PagePolling
     // Shared by the actual runtime and the offline operator routing preview.
     // This validates settings without creating a provider client or starting a watcher.
     internal static (PageSchedule Schedule, FacebookPageProvider Provider, string KeyName) ReadConfiguration(
-        IConfigurationSection watcher, DeploymentEnvironment environment, bool whatsappConfigured,
-        IReadOnlyList<DirectRoute> routes)
+        IConfigurationSection watcher, IReadOnlyList<DirectRoute> routes)
     {
         IConfigurationSection poll = watcher.GetSection("Polling");
         TimeSpan interval = ReadInterval(poll.GetSection("IntervalSeconds"), TimeSpan.FromMinutes(30));
@@ -43,15 +40,17 @@ internal static class PagePolling
             throw new InvalidOperationException("Select a supported public Page backend and bounded polling settings.");
         }
 
-        IConfigurationSection trialId = watcher.GetSection("TrialPostId");
-        bool trialEnabled = watcher.GetValue<bool>("TrialEnabled");
-        string? trialPostId = trialId.Value;
-        if ((trialEnabled || trialId.Exists()) && (!trialEnabled || environment != DeploymentEnvironment.Test
-            || whatsappConfigured || routes.Count != 1 || routes[0].Destinations.Count != 1
-            || limit > 8 || trialPostId is null || trialId.GetChildren().Any()
-            || !Regex.IsMatch(trialPostId, @"\A[A-Za-z0-9_.:-]{1,256}\z")))
+        // The old live one-post trial was a distinct historical rehearsal,
+        // not a product capability. Refuse old enabled/selected settings in
+        // any owning environment; never convert a bounded old trial to an
+        // ordinary continuous watch. Explicit legacy false remains compatible.
+        var children = watcher.GetChildren().ToArray();
+        IConfigurationSection? trial = children.SingleOrDefault(child =>
+            string.Equals(child.Key, "TrialEnabled", StringComparison.OrdinalIgnoreCase));
+        if (children.Any(child => string.Equals(child.Key, "TrialPostId", StringComparison.OrdinalIgnoreCase))
+            || trial is not null && (trial.GetChildren().Any() || !bool.TryParse(trial.Value, out bool enabled) || enabled))
         {
-            throw new InvalidOperationException("A public Page trial requires TEST, one Page, one destination and a bounded post selection.");
+            throw new InvalidOperationException("Historical Page trial settings are not admitted in the continuous watcher.");
         }
 
         List<ScheduledPage> pages = [];
@@ -68,7 +67,7 @@ internal static class PagePolling
                 throw new InvalidOperationException("A routed Page and explicit WatchStartUtc are required.");
             }
 
-            var selection = new PageSelection(source.Key, source["PageId"] ?? "", url, start, trialPostId);
+            var selection = new PageSelection(source.Key, source["PageId"] ?? "", url, start);
             pages.Add(new ScheduledPage(selection, ReadInterval(source.GetSection("IntervalSeconds"), interval)));
         }
 
@@ -138,11 +137,6 @@ internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory sc
                 // publish may already have succeeded. Stop this source for manual review.
                 logger.LogError("Page {Source} stopped after an incomplete poll. Check the handoff before restarting.",
                     page.Source.SourceId);
-                return;
-            }
-
-            if (page.TrialPostId is not null)
-            {
                 return;
             }
 

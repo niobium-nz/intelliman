@@ -82,15 +82,10 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(self.visited, self.items.keys() | self.collections.keys())
         self.assertIn("Verified main commit", self.log.getvalue())
 
-    def test_checked_pin_inventory_is_direct_exact_main_read_only(self):
-        with patch.dict(os.environ, GITHUB_EVENT_NAME="repository_dispatch", GITHUB_RUN_ATTEMPT="1",
-                        VERIFIED_SHA="a"*40, VERIFIED_LANE="main"):
-            feature.run()
-        self.assertEqual(self.visited, self.items.keys() | self.collections.keys())
-
-    def test_checked_pin_rejects_feature_stale_or_replayed_before_cli(self):
-        for changes in ({"VERIFIED_LANE":"feature"},{"VERIFIED_SHA":"b"*40},{"GITHUB_RUN_ATTEMPT":"2"}):
-            context=dict(GITHUB_EVENT_NAME="repository_dispatch",GITHUB_RUN_ATTEMPT="1",VERIFIED_SHA="a"*40,VERIFIED_LANE="main")
+    def test_retired_direct_pin_inventory_event_is_rejected_before_cli(self):
+        for changes in ({},{"VERIFIED_LANE":"feature"},{"VERIFIED_SHA":"b"*40},{"GITHUB_RUN_ATTEMPT":"2"}):
+            context=dict(GITHUB_EVENT_NAME="repository_dispatch", GITHUB_RUN_ATTEMPT="1",
+                         VERIFIED_SHA="a"*40, VERIFIED_LANE="main")
             context.update(changes)
             with self.subTest(changes=changes),patch.dict(os.environ,context),self.assertRaises(RuntimeError):
                 feature.run()

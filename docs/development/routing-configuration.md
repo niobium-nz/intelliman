@@ -52,9 +52,12 @@ App configuration also accepts the old `ConfigurationVersion` and
 See the [Edge example](../examples/mvp-edge-settings.illustrative.json).
 A Facebook watcher chooses its backend at watcher level. Each Facebook source
 sets its own `WatchStartUtc`, the inclusive cutoff on **publication time**,
-not its polling time. Leave it fixed across restarts. `TrialPostId` exists only
-for one bounded TEST route. Keep the current source alias when changing harmless
-settings so its tracked history survives.
+not its polling time. Leave it fixed across restarts. The historical
+`TrialPostId`/enabled-trial settings are not accepted by the current product
+watcher in either environment; an explicit legacy `TrialEnabled=false` is
+compatible. Never reinterpret a bounded trial as ordinary continuous polling.
+Keep the current source alias when changing harmless settings so its tracked
+history survives.
 
 Set the WhatsApp `AccountAlias` on each source. If a host receives a shared
 catalog with more than one reader account, an already-bound reader runtime can

@@ -11,17 +11,17 @@ namespace Intelliman.Server.Direct;
 // The authority is access to the existing private Edge container exec.
 // Read the existing routed source configuration; no provider/account/route,
 // key, post ID, or arbitrary destination is accepted through command input.
-internal sealed record WhatsAppHistoryCommand(string SourceAlias, DateTimeOffset FromUtc,
+internal sealed record WhatsAppHistoryCommand(DeploymentEnvironment Scope, string SourceAlias, DateTimeOffset FromUtc,
     DateTimeOffset ThroughUtc, int Pages, int Items, int Seconds)
 {
     internal const string Command = "--recover-whatsapp-history";
     internal const string Usage =
-        "Usage: --recover-whatsapp-history TEST <source-alias> <from-UTC> <through-UTC> <max-pages:1-8> <max-items:1-200> <seconds:1-120>. UTC format yyyy-MM-ddTHH:mm:ssZ.";
+        "Usage: --recover-whatsapp-history <TEST|PROD> <source-alias> <from-UTC> <through-UTC> <max-pages:1-8> <max-items:1-200> <seconds:1-120>. UTC format yyyy-MM-ddTHH:mm:ssZ.";
 
     internal static WhatsAppHistoryCommand? Parse(string[] args)
     {
-        if (args is not [Command, "TEST", string alias, string from, string through,
-            string pages, string items, string seconds]) return null;
+        if (args is not [Command, string scope, string alias, string from, string through,
+            string pages, string items, string seconds] || scope is not ("TEST" or "PROD")) return null;
         try { _ = SourceIdentity.RequireAlias(alias); }
         catch (ArgumentException) { return null; }
 
@@ -32,17 +32,17 @@ internal sealed record WhatsAppHistoryCommand(string SourceAlias, DateTimeOffset
             || start == default || end <= start || end-start>TimeSpan.FromHours(24)
             || !TryBound(pages, 8, out int p) || !TryBound(items, 200, out int i)
             || !TryBound(seconds, 120, out int s)) return null;
-        return new(alias, start, end, p, i, s);
+        return new(Enum.Parse<DeploymentEnvironment>(scope, ignoreCase: true), alias, start, end, p, i, s);
     }
 
     private static bool TryBound(string input, int maximum, out int value)
         => int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out value)
             && value >= 1 && value <= maximum;
 
-    internal static bool IsAdmissible(HostProfile profile, IConfiguration config)
+    internal bool IsAdmissible(HostProfile profile, IConfiguration config)
     {
         var root = config.GetSection("Intelliman");
-        return profile.Environment == DeploymentEnvironment.Test && profile.Role == HostRole.Edge
+        return Scope != DeploymentEnvironment.Local && Scope == profile.Environment && profile.Role == HostRole.Edge
             && profile.WhatsAppWatcherConfigured && RelaySettings.Enabled(root)
             && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled")
             && root.GetValue<bool>("Relay:PublicationOutbox:Enabled")

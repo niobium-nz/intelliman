@@ -148,7 +148,8 @@ class Controller:
             require({key: observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags} == self.expected_receipt)
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
                     self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model,
-                    legacy_bootstrap=self.legacy_bootstrap, report_phase=self.report_phase)
+                    legacy_bootstrap=self.legacy_bootstrap,
+                    report_phase=self.report_phase)
 
     def wait_auth(self, previous, host):
         for _ in range(24):
@@ -333,6 +334,12 @@ def main(report_phase=public_phase):
             and re.fullmatch(r"[1-9][0-9]{0,17}", os.environ["GITHUB_RUN_ID"]))
     failed_run = os.environ.get("RECONCILE_FAILED_INSTALL_RUN", "")
     require(bool(re.fullmatch(r"[1-9][0-9]{0,17}",failed_run)) if operation == "reconcile-stopped" else not failed_run)
+    # Obsolete repair inputs cannot activate any ordinary operation or reach
+    # a subprocess in a stale caller. No current workflow supplies them.
+    retired = [os.environ.pop(name, "") for name in (
+        "REPAIR_PREVIEW_RUN", "REPAIR_PREVIEW_COMMITMENT", "ORIGIN_REPAIR_COMMITMENT_KEY")]
+    require(not any(retired))
+    del retired
     report_phase("deployment-scope")
     scope = require_scope(stage)
     short = stage.lower()
@@ -390,7 +397,8 @@ def main(report_phase=public_phase):
         report_phase("installed-release-model")
         current_model = current_release_model(observed, model, prior=installed,
             legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
-        controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
+        controller = Controller(model, bootstrap, reader_catalog, native.inspect,
+                                native.auth_put, native.patch,
                                 native.stop, native.tags, current_model=current_model, expected_receipt=tag_receipt,
                                 legacy_bootstrap=(installed is None and model.schema == LEGACY
                                                   and observed.app["properties"]["configuration"].get("ingress") is None),
