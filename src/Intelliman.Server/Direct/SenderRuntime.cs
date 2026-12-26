@@ -67,7 +67,7 @@ internal static class SenderRuntime
         if (consuming)
         {
             services.AddSingleton(TimeProvider.System);
-            services.AddSingleton(new DispatchSubscription(root));
+            services.AddSingleton(new DispatchSubscription(root, builder.Configuration["CONTAINER_APP_NAME"]));
             if (durable)
             {
                 services.AddDurableDispatchRuntime(root, fingerprint!, key);

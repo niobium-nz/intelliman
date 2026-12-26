@@ -28,34 +28,37 @@ namespace Intelliman.Server.Tests;
 public sealed class DurableDispatchRuntimeTests
 {
     private static string Fingerprint => new('f', 64);
-    private static HostProfile Profile => HostProfile.Create(new IntellimanOptions
-        { Environment = DeploymentEnvironment.Test, Role = HostRole.Dispatcher });
+    private static HostProfile Profile => For(DeploymentEnvironment.Test);
+    private static HostProfile For(DeploymentEnvironment environment) => HostProfile.Create(new IntellimanOptions
+        { Environment = environment, Role = HostRole.Dispatcher });
 
-    private static WebApplicationBuilder Builder(bool durable = true, bool recover = true, string revision = "rev1")
+    private static WebApplicationBuilder Builder(bool durable = true, bool recover = true, string revision = "rev1", DeploymentEnvironment environment = DeploymentEnvironment.Test)
     {
         var builder = WebApplication.CreateSlimBuilder();
+        string suffix=environment.ToString().ToLowerInvariant();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Intelliman:Relay:Enabled"] = "true",
             ["Intelliman:Relay:PublicationRecovery:Enabled"] = recover.ToString(),
             ["Intelliman:Relay:DurableDispatch:Enabled"] = durable.ToString(),
-            ["Intelliman:Environment"] = "TEST",
+            ["Intelliman:Environment"] = environment.ToString(),
             ["Intelliman:Dispatch:Enabled"] = "true",
             ["Intelliman:WhatsApp:Runtime:Enabled"] = "true",
             ["Intelliman:WhatsApp:AccountAlias"] = "sender",
             ["Intelliman:WhatsApp:CatalogAccountFingerprint"] = Fingerprint,
             ["Intelliman:RoutingRevision"] = revision,
-            ["Intelliman:Storage:Media"] = "https://fixturemedia.blob.core.windows.net",
-            ["Intelliman:Storage:ApplicationState"] = "https://fixturestate.table.core.windows.net",
+            ["Intelliman:Storage:Media"] = $"https://fixturemedia{suffix}.blob.core.windows.net",
+            ["Intelliman:Storage:ApplicationState"] = $"https://fixturestate{suffix}.table.core.windows.net",
             ["Intelliman:Destinations:north:GroupId"] = "111@g.us",
             ["Intelliman:Destinations:south:GroupId"] = "222@g.us",
             ["Intelliman:Routes:WhatsApp:route:SourceId"] = "source",
             ["Intelliman:Routes:WhatsApp:route:Destinations:0"] = "north",
             ["Intelliman:Routes:WhatsApp:route:Destinations:1"] = "south",
-            ["Intelliman:Dapr:PubSubName"] = "intelliman-sender-test-bus",
-            ["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test",
+            ["Intelliman:Dapr:PubSubName"] = $"intelliman-sender-{suffix}-bus",
+            ["Intelliman:Dapr:PublisherAppId"] = $"intelliman-edge-{suffix}",
             ["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues",
-            ["Intelliman:Dapr:RecoveryPublisherAppId"] = "intelliman-sender-test",
+            ["Intelliman:Dapr:RecoveryPublisherAppId"] = $"intelliman-sender-{suffix}",
+            ["CONTAINER_APP_NAME"]=$"intelliman-sender-{suffix}",
             ["WHATSAPP_SENDER_GUARD_KEY"] = new string('a', 64),
             ["WHATSAPP_SENDER_OPERATOR_KEY"] = new string('b', 48)
         });
@@ -164,7 +167,9 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
-    public async Task ActualReceiptClientResumesUnfinishedAlbumWithoutResendingCompletedGroup()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ActualReceiptClientResumesUnfinishedAlbumWithoutResendingCompletedGroup(DeploymentEnvironment environment)
     {
         SourceOutboxFixture source = new();
         MemoryFiles files = new();
@@ -176,14 +181,14 @@ public sealed class DurableDispatchRuntimeTests
 
         // The real shared SDK uses the actual guard/account handlers with a
         // fictional HTTP transport. No production or network client is reached.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => HandleAsync(source, files, targets, vendor, command));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HandleAsync(source, files, targets, vendor, command,environment:environment));
         Assert.AreEqual(3, vendor.Sends.Count);
         Assert.AreEqual(2, targets.States.Values.Single(x => x.Target.GroupAlias == "north").Receipts.Length);
         Assert.AreEqual(TargetState.Uncertain, targets.States.Values.Single(x => x.Target.GroupAlias == "south").State);
 
         source.Clock.Now += TimeSpan.FromMinutes(6);
         vendor.RejectGroup = null;
-        await HandleAsync(source, files, targets, vendor, command);
+        await HandleAsync(source, files, targets, vendor, command,environment:environment);
         Assert.AreEqual(5, vendor.Sends.Count); // prior accepted north is never repeated
         Assert.AreEqual(2, vendor.Sends.Count(x => x.Group == "111@g.us"));
         Assert.AreEqual(3, vendor.Sends.Count(x => x.Group == "222@g.us"));
@@ -195,12 +200,14 @@ public sealed class DurableDispatchRuntimeTests
         Assert.AreEqual("", vendor.Sends[4].Caption);
         CollectionAssert.AreEqual(new byte[] {255, 216, 255, 1}, vendor.Sends[3].Bytes!);
         CollectionAssert.AreEqual(new byte[] {255, 216, 255, 2}, vendor.Sends[4].Bytes!);
-        await HandleAsync(source, files, targets, vendor, command);
+        await HandleAsync(source, files, targets, vendor, command,environment:environment);
         Assert.AreEqual(5, vendor.Sends.Count);
     }
 
     [TestMethod]
-    public async Task ActualDaprHandlerDefersProvenPreSubmitMediaFailureWithoutProviderCallUntilPersistedDue()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ActualDaprHandlerDefersProvenPreSubmitMediaFailureWithoutProviderCallUntilPersistedDue(DeploymentEnvironment environment)
     {
         SourceOutboxFixture source=new();
         var mediaBytes=new byte[]{255,216,255,1};
@@ -210,7 +217,7 @@ public sealed class DurableDispatchRuntimeTests
         var files=new MemoryFiles();
         var targets=new TargetStore();
         var vendor=new Vendor();
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command,environment:environment));
         Assert.IsEmpty(vendor.Sends);
         Assert.IsTrue(targets.States.Values.All(t=>t.Attempts==1&&t.State==TargetState.Ready&&
             t.RetryNotBefore==source.Clock.Now.AddSeconds(30)&&t.RetryPolicy==TargetRetryPolicy.Default));
@@ -218,11 +225,11 @@ public sealed class DurableDispatchRuntimeTests
         Assert.AreEqual(reference.Sha256,restored.Sha256);
         Assert.AreEqual(reference.ContentType,restored.ContentType);
         source.Clock.Now+=TimeSpan.FromSeconds(29);
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>HandleAsync(source,files,targets,vendor,command,environment:environment));
         Assert.IsEmpty(vendor.Sends);
         Assert.IsTrue(targets.States.Values.All(t=>t.Attempts==1));
         source.Clock.Now+=TimeSpan.FromSeconds(1);
-        await HandleAsync(source,files,targets,vendor,command);
+        await HandleAsync(source,files,targets,vendor,command,environment:environment);
         Assert.HasCount(2,vendor.Sends);
         Assert.IsTrue(targets.States.Values.All(t=>t.State==TargetState.Complete&&t.Receipts.Single().Attempt==2&&t.RetryNotBefore==null));
     }
@@ -413,10 +420,10 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     private static async Task HandleAsync(SourceOutboxFixture source, MemoryFiles files, TargetStore targets,
-        Vendor vendor, DispatchPostCommand command, string revision = "rev1")
+        Vendor vendor, DispatchPostCommand command, string revision = "rev1", DeploymentEnvironment environment = DeploymentEnvironment.Test)
     {
-        var builder = Builder(revision: revision);
-        Assert.IsTrue(builder.AddDirect(Profile));
+        var builder = Builder(revision: revision, environment:environment);
+        Assert.IsTrue(builder.AddDirect(For(environment)));
         source.Register(builder.Services);
         builder.Services.AddSingleton<IFileService>(files);
         builder.Services.AddSingleton<ITargetDeliveryStore>(targets);

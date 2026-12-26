@@ -182,9 +182,9 @@ internal static class DurableDispatchRegistration
     internal static void AddDurableDispatchRuntime(this IServiceCollection services, IConfiguration root, string fingerprint, string? guardKey=null)
     {
         if (!root.GetValue<bool>("Relay:PublicationRecovery:Enabled")
-            || !root.GetValue<bool>("Dispatch:Enabled") || !string.Equals(root["Environment"], "TEST", StringComparison.OrdinalIgnoreCase)
+            || !root.GetValue<bool>("Dispatch:Enabled") || root["Environment"]?.ToUpperInvariant() is not ("TEST" or "PROD")
             || root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
-            throw new InvalidOperationException("Durable dispatch requires the isolated TEST cloud recovery and named sender.");
+            throw new InvalidOperationException("Durable dispatch requires configured hosted recovery and named sender.");
         fingerprint = CatalogAccountProof.RequireFingerprint(fingerprint);
         // New targets freeze this bounded configuration; existing target
         // snapshots remain authoritative across configuration changes.

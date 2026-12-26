@@ -53,10 +53,10 @@ internal static class DirectComposition
             (profile.Role == HostRole.Dispatcher && !DurableDispatchRegistration.Enabled(root)
                 || profile.Role == HostRole.Edge && !profile.WhatsAppWatcherConfigured))
             throw new InvalidOperationException("Session notifications require the owning configured WhatsApp runtime.");
-        if (recovery && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+        if (recovery && (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Dispatcher
             || !RelaySettings.Enabled(root) || !root.GetValue<bool>("Dispatch:Enabled")
             || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))
-            throw new InvalidOperationException("Publication recovery requires an explicitly consuming TEST Dispatcher.");
+            throw new InvalidOperationException("Publication recovery requires an explicitly consuming hosted Dispatcher.");
 
         if (!RelaySettings.Enabled(root))
         {

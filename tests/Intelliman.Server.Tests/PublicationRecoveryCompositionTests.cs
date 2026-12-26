@@ -1,3 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
+using Niobium.Messaging;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
@@ -15,38 +22,42 @@ namespace Intelliman.Server.Tests;
 [TestClass]
 public sealed class PublicationRecoveryCompositionTests
 {
-    private static WebApplicationBuilder Builder(bool recovery, string revision = "rev1", bool dispatch = true)
+    private static WebApplicationBuilder Builder(bool recovery, string revision = "rev1", bool dispatch = true, DeploymentEnvironment environment = DeploymentEnvironment.Test)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        string suffix = environment.ToString().ToLowerInvariant();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Intelliman:Relay:Enabled"] = "true",
             ["Intelliman:Relay:PublicationRecovery:Enabled"] = recovery.ToString(),
-            ["Intelliman:Environment"] = "Test",
+            ["Intelliman:Environment"] = environment.ToString(),
             ["Intelliman:Dispatch:Enabled"] = dispatch.ToString(),
             ["Intelliman:WhatsApp:Runtime:Enabled"] = dispatch.ToString(),
             ["Intelliman:WhatsApp:AccountAlias"] = "sender",
             ["Intelliman:RoutingRevision"] = revision,
-            ["Intelliman:Storage:Media"] = "https://fixturemedia.blob.core.windows.net",
-            ["Intelliman:Storage:ApplicationState"] = "https://fixturestate.table.core.windows.net",
+            ["Intelliman:Storage:Media"] = $"https://fixturemedia{suffix}.blob.core.windows.net",
+            ["Intelliman:Storage:ApplicationState"] = $"https://fixturestate{suffix}.table.core.windows.net",
             ["Intelliman:Destinations:group:GroupId"] = "12345@g.us",
             ["Intelliman:Routes:WhatsApp:route:SourceId"] = "source",
             ["Intelliman:Routes:WhatsApp:route:Destinations:0"] = "group",
-            ["Intelliman:Dapr:PubSubName"] = "intelliman-sender-test-bus",
-            ["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test",
-            ["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues",
-            ["Intelliman:Dapr:RecoveryPublisherAppId"] = "intelliman-sender-test",
+            ["Intelliman:Dapr:PubSubName"] = $"fixture-sender-{suffix}-bus",
+            ["Intelliman:Dapr:PublisherAppId"] = $"fixture-edge-{suffix}",
+            ["Intelliman:Dapr:PublisherComponent"] = $"fixture-edge-{suffix}-queues",
+            ["Intelliman:Dapr:RecoveryPublisherAppId"] = $"fixture-sender-{suffix}",
+            ["CONTAINER_APP_NAME"] = $"fixture-sender-{suffix}",
             ["WHATSAPP_SENDER_GUARD_KEY"] = new string('a', 64),
             ["WHATSAPP_SENDER_OPERATOR_KEY"] = new string('b', 48)
         });
         return builder;
     }
 
-    private static HostProfile Profile(HostRole role = HostRole.Dispatcher)
-        => HostProfile.Create(new IntellimanOptions { Environment = DeploymentEnvironment.Test, Role = role });
+    private static HostProfile Profile(HostRole role = HostRole.Dispatcher, DeploymentEnvironment environment = DeploymentEnvironment.Test)
+        => HostProfile.Create(new IntellimanOptions { Environment = environment, Role = role });
 
     [TestMethod]
-    public async Task DispatcherSweepsPersistedWorkWithoutEdgeAndRefusesChangedRevision()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task DispatcherSweepsPersistedWorkWithoutEdgeAndRefusesChangedRevision(DeploymentEnvironment environment)
     {
         foreach (var (changed, corrupted) in new[] { (false, false), (true, false), (false, true) })
         {
@@ -61,8 +72,8 @@ public sealed class PublicationRecoveryCompositionTests
                 (_, _) => throw new InvalidOperationException(), state.Clock);
             var row = await prior.CaptureAsync(original, default);
 
-            WebApplicationBuilder builder = Builder(true, changed ? "rev2" : "rev1");
-            Assert.IsTrue(builder.AddDirect(Profile()));
+            WebApplicationBuilder builder = Builder(true, changed ? "rev2" : "rev1", environment:environment);
+            Assert.IsTrue(builder.AddDirect(Profile(environment:environment)));
             state.Register(builder.Services);
             builder.Services.AddSingleton<IFileService>(corrupted ? new MemoryFiles(read: () => new MemoryStream([42])) : media);
             builder.Services.AddSingleton<IPublicationScanStore>(new Scan(row));
@@ -89,17 +100,83 @@ public sealed class PublicationRecoveryCompositionTests
     }
 
     [TestMethod]
-    public void DisabledOrNonConsumingDoesNotScheduleRecovery()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void DisabledOrNonConsumingDoesNotScheduleRecovery(DeploymentEnvironment environment)
     {
-        var standby = Builder(false, dispatch: false);
-        Assert.IsTrue(standby.AddDirect(Profile()));
+        var standby = Builder(false, dispatch: false, environment:environment);
+        Assert.IsTrue(standby.AddDirect(Profile(environment:environment)));
         Assert.IsFalse(standby.Services.Any(d => d.ImplementationType == typeof(PublicationRecoveryHostedService)));
         Assert.IsFalse(standby.Services.Any(d => d.ServiceType == typeof(IPublicationScanStore)));
-        Assert.Throws<InvalidOperationException>(() => Builder(true, dispatch: false).AddDirect(Profile()));
-        Assert.Throws<InvalidOperationException>(() => Builder(true).AddDirect(Profile(HostRole.Edge)));
-        var wrongPair = Builder(true);
-        wrongPair.Configuration["Intelliman:Dapr:RecoveryPublisherAppId"] = "wrong";
-        Assert.Throws<InvalidOperationException>(() => wrongPair.AddDirect(Profile()));
+        Assert.Throws<InvalidOperationException>(() => Builder(true, dispatch: false, environment:environment).AddDirect(Profile(environment:environment)));
+        Assert.Throws<InvalidOperationException>(() => Builder(true,environment:environment).AddDirect(Profile(HostRole.Edge,environment)));
+        foreach (var (key,value) in new (string,string?)[]
+        {
+            ("Intelliman:Dapr:RecoveryPublisherAppId","wrong"),
+            ("CONTAINER_APP_NAME","foreign-host"),
+            ("CONTAINER_APP_NAME",null),
+            ("Intelliman:Dapr:PublisherAppId",$"fixture-sender-{environment.ToString().ToLowerInvariant()}"),
+            ("Intelliman:Dapr:PublisherComponent",$"fixture-sender-{environment.ToString().ToLowerInvariant()}-bus")
+        })
+        {
+            var wrongPair=Builder(true,environment:environment);
+            wrongPair.Configuration[key]=value;
+            Assert.Throws<InvalidOperationException>(()=>wrongPair.AddDirect(Profile(environment:environment)),key);
+        }
+        Assert.Throws<InvalidOperationException>(()=>Builder(true,environment:DeploymentEnvironment.Local)
+            .AddDirect(Profile(environment:DeploymentEnvironment.Local)));
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ActualDaprSubscriptionAcceptsOnlyTheConfiguredEdgeAndOwningRecoveryPairs(DeploymentEnvironment environment)
+    {
+        var builder=Builder(true,environment:environment);
+        builder.WebHost.UseTestServer();builder.Logging.ClearProviders();
+        var capture=new SubscriptionCapture();
+        builder.Services.AddSingleton<IMessageHandler<DispatchPostCommand>>(capture);
+        var root=builder.Configuration.GetSection("Intelliman");
+        var subscription=new DispatchSubscription(root,builder.Configuration["CONTAINER_APP_NAME"]);
+        await using var host=builder.Build();
+        host.Use(async (context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;await next();});
+        subscription.Map(host);
+        await host.StartAsync();
+        using var client=host.GetTestClient();
+        string suffix=environment.ToString().ToLowerInvariant();
+        string other=environment==DeploymentEnvironment.Test?"prod":"test";
+        string own=$"fixture-sender-{suffix}", ownComponent=$"fixture-sender-{suffix}-bus";
+        string source=$"fixture-edge-{suffix}", sourceComponent=$"fixture-edge-{suffix}-queues";
+        var routes=await client.GetFromJsonAsync<JsonElement>("/dapr/subscribe");
+        Assert.HasCount(1,routes.EnumerateArray().ToArray());
+        Assert.AreEqual(ownComponent,routes[0].GetProperty("pubsubname").GetString());
+        var command=DispatchPostCommand.Create("route","rev1",new RelayPost(new(SourceKind.WhatsApp,"source"),
+            "fictional",DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch,"fixture",[]),[new DestinationReference("group")]);
+        foreach(var (app,component,expected) in new[]
+        {
+            (source,sourceComponent,"SUCCESS"),(own,ownComponent,"SUCCESS"),
+            (source,ownComponent,"RETRY"),(own,sourceComponent,"RETRY"),
+            ($"fixture-sender-{other}",$"fixture-sender-{other}-bus","RETRY"),
+            ($"fixture-edge-{other}",$"fixture-edge-{other}-queues","RETRY")
+        })
+        {
+            using var reply=await client.PostAsJsonAsync(routes[0].GetProperty("route").GetString(),new
+            {
+                specversion="1.0",type="com.dapr.event.sent",id=Guid.NewGuid().ToString("D"),
+                source=app,pubsubname=component,topic="dispatchpostcommand",datacontenttype="application/json",data=command
+            });
+            Assert.AreEqual(HttpStatusCode.OK,reply.StatusCode);
+            Assert.AreEqual(expected,(await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+        }
+        Assert.HasCount(2,capture.Messages);
+        Assert.IsTrue(capture.Messages.All(message=>message.JobId==command.JobId));
+    }
+
+    private sealed class SubscriptionCapture : IMessageHandler<DispatchPostCommand>
+    {
+        internal List<DispatchPostCommand> Messages {get;}=[];
+        public Task HandleAsync(DispatchPostCommand command,CancellationToken token)
+        { Messages.Add(command);return Task.CompletedTask; }
     }
 
     private sealed class Scan(PublicationIntent intent) : IPublicationScanStore
