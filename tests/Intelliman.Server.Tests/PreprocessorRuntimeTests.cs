@@ -9,6 +9,7 @@ using Intelliman.Contracts.Preprocessing;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Core.Preprocessing;
+using Intelliman.Server.Direct;
 using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -101,7 +102,8 @@ public sealed class PreprocessorRuntimeTests
         builder.Services.AddSingleton<IMessageHandler<PreprocessPostCommand>>(handler);
         await using var app=builder.Build();
         app.Use(async(context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;await next(context);});
-        new PreprocessorSubscription(config).Map(app);
+        new PreprocessorSubscription(PreprocessorAuthority.Require("fixture-preprocessor","fixture-preprocessor-bus"),
+            config["Dapr:PublisherAppId"]!,config["Dapr:PublisherComponent"]!).Map(app);
         await app.StartAsync();
         using var client=app.GetTestClient();
         async Task<string> deliver(string source,string component)
@@ -129,31 +131,94 @@ public sealed class PreprocessorRuntimeTests
     [DataRow("Relay:RecoveryControl:Enabled", "true")]
     [DataRow("Dapr:AppId", "edge-test")]
     [DataRow("Dapr:PubSubName", "edge-test-bus")]
+    [DataRow("Dapr:PublisherAppId", "fixture-preprocessor")]
+    [DataRow("Dapr:PublisherComponent", "fixture-preprocessor-bus")]
     public void HostRejectsMixedRoleAndCrossedComponentsBeforeRegisteringWorkers(string key, string value)
     {
         var host = Host();
         host.Configuration["Intelliman:" + key] = value;
-        var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile()));
-        StringAssert.Contains(error.Message, "isolated TEST-only role");
+        Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile(), () => "fixture-preprocessor"));
         Assert.IsFalse(host.Services.Any(x => x.ServiceType == typeof(PreprocessorWorker)));
     }
 
     [TestMethod]
-    public void DisabledPreprocessingIsInertAndNonTestOrNonPreprocessorHostCannotEnableIt()
+    public void DisabledPreprocessingIsInertAndLocalOrNonPreprocessorHostCannotEnableIt()
     {
         var disabled = Host();
         disabled.Configuration["Intelliman:Preprocessing:Enabled"] = "false";
         Assert.IsFalse(PreprocessorHost.Register(disabled, Profile(DeploymentEnvironment.Prod, HostRole.Dispatcher)));
         Assert.IsFalse(disabled.Services.Any(x => x.ServiceType == typeof(PreprocessorSubscription)));
 
-        foreach (var profile in new[] { Profile(DeploymentEnvironment.Prod), Profile(DeploymentEnvironment.Local),
+        foreach (var profile in new[] { Profile(DeploymentEnvironment.Local),
             Profile(role: HostRole.Edge), Profile(role: HostRole.Dispatcher) })
         {
             var enabled = Host();
-            var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(enabled, profile));
-            StringAssert.Contains(error.Message, "isolated TEST-only role");
+            var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(enabled, profile, () => "fixture-preprocessor"));
+            StringAssert.Contains(error.Message, "isolated hosted role");
             Assert.IsFalse(enabled.Services.Any(x => x.ServiceType == typeof(PreprocessorSubscription)));
         }
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void HostRequiresNativeAppMetadataRatherThanMergedConfiguration(DeploymentEnvironment environment)
+    {
+        var host=Host();
+        host.Configuration["CONTAINER_APP_NAME"]="fixture-preprocessor";
+        foreach(string? native in new string?[]{null,"fixture-other-app"})
+        {
+            var error=Assert.Throws<InvalidOperationException>(()=>PreprocessorHost.Register(host,Profile(environment),()=>native));
+            StringAssert.Contains(error.Message,"native hosted app identity");
+            Assert.IsFalse(host.Services.Any(x=>x.ServiceType==typeof(PreprocessorWorker)));
+        }
+        const string alternate="fixture-claimed-app-not-native";
+        string fake=Environment.GetEnvironmentVariable("CONTAINER_APP_NAME")==alternate ? alternate+"-other" : alternate;
+        var substituted=Host(fake);
+        substituted.Configuration["CONTAINER_APP_NAME"]=fake;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>PreprocessorHost.Register(substituted,Profile(environment)));
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void SourceRegistrationUsesSameDurableQueueProjectionWithoutStartingProvider(DeploymentEnvironment environment)
+    {
+        var profile=HostProfile.Create(new IntellimanOptions
+        {
+            Environment=environment,Role=HostRole.Edge,
+            Watchers=new(){FacebookPage=new(){Enabled=true}}
+        });
+        WebApplicationBuilder Source(bool outbox)
+        {
+            var source=WebApplication.CreateSlimBuilder();
+            source.Configuration.Sources.Clear();
+            var settings=PagePollingTests.Settings();
+            settings["Intelliman:Environment"]=environment.ToString();
+            settings.Remove("Intelliman:Direct:Enabled");
+            settings["Intelliman:Relay:Enabled"]="true";
+            settings["Intelliman:Relay:PublicationOutbox:Enabled"]=outbox.ToString();
+            settings["Intelliman:Relay:PreprocessSource:Enabled"]="true";
+            const string route="Intelliman:Routes:FacebookPage:pages:";
+            settings.Remove(route+"Destinations:0");
+            settings[route+"NextHop:Kind"]="Queue";
+            settings[route+"NextHop:Queue"]="preprocesspostcommand";
+            settings[route+"Preprocess:ProfileId"]="caption";
+            settings[route+"Preprocess:ProfileVersion"]="v1";
+            settings[route+"Preprocess:Destinations:0:AccountAlias"]="sender";
+            settings[route+"Preprocess:Destinations:0:GroupAlias"]="group";
+            source.Configuration.AddInMemoryCollection(settings);
+            return source;
+        }
+        var missing=Source(false);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>missing.AddDirect(profile));
+        Assert.IsFalse(missing.Services.Any(x=>x.ServiceType==typeof(PreprocessSourceOutbox)));
+        var configured=Source(true);
+        Assert.IsTrue(configured.AddDirect(profile));
+        Assert.IsTrue(configured.Services.Any(x=>x.ServiceType==typeof(PreprocessSourceOutbox)));
+        Assert.IsTrue(configured.Services.Any(x=>x.ServiceType==typeof(IMessagePublisher<PreprocessPostCommand>)));
+        Assert.IsFalse(configured.Services.Any(x=>x.ServiceType==typeof(PreprocessorWorker)));
+        // Deliberately no Build/Start, model request, actual source call or queue submission.
     }
 
     [TestMethod]
@@ -428,7 +493,7 @@ public sealed class PreprocessorRuntimeTests
     private static HostProfile Profile(DeploymentEnvironment environment = DeploymentEnvironment.Test,
         HostRole role = HostRole.Preprocessor) => HostProfile.Create(new() { Environment = environment, Role = role });
 
-    private static WebApplicationBuilder Host()
+    private static WebApplicationBuilder Host(string appId="fixture-preprocessor")
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.Sources.Clear();
@@ -437,8 +502,8 @@ public sealed class PreprocessorRuntimeTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Intelliman:Preprocessing:Enabled"] = "true",
-            ["Intelliman:Dapr:AppId"] = PreprocessRegistration.AppId,
-            ["Intelliman:Dapr:PubSubName"] = PreprocessRegistration.Component,
+            ["Intelliman:Dapr:AppId"] = appId,
+            ["Intelliman:Dapr:PubSubName"] = appId+"-bus",
             ["Intelliman:Storage:Media"] = "https://fixture.blob.core.windows.net",
             ["Intelliman:Storage:ApplicationState"] = "https://fixture.table.core.windows.net",
             ["OPENAI_API_KEY"] = null
@@ -511,16 +576,18 @@ public sealed class PreprocessorRuntimeTests
 
 #if INTELLIMAN_NIOBIUM_AI
     [TestMethod]
-    public void HostRequiresAnExplicitCredentialAndDisablesContentAndNonTextCapabilities()
+    [DataRow(DeploymentEnvironment.Test,"fixture-qa-processor")]
+    [DataRow(DeploymentEnvironment.Prod,"fixture-live-processor")]
+    public void HostRequiresAnExplicitCredentialAndDisablesContentAndNonTextCapabilities(DeploymentEnvironment environment,string appId)
     {
-        var host = Host();
-        var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile()));
+        var host = Host(appId);
+        var error = Assert.Throws<InvalidOperationException>(() => PreprocessorHost.Register(host, Profile(environment), () => appId));
         StringAssert.Contains(error.Message, "provider credential is unavailable");
         Assert.IsFalse(host.Services.Any(x => x.ServiceType == typeof(PreprocessorWorker)));
         host.Configuration["OPENAI_API_KEY"] = "fixture-only-not-a-real-credential";
         host.Services.Configure<HttpClientTraceInstrumentationOptions>(options =>
             options.FilterHttpRequestMessage = request => request.Method == HttpMethod.Get);
-        Assert.IsTrue(PreprocessorHost.Register(host, Profile()));
+        Assert.IsTrue(PreprocessorHost.Register(host, Profile(environment), () => appId));
         Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IHostedService) &&
             x.ImplementationType == typeof(PreprocessRecoveryHostedService)));
         Assert.IsTrue(host.Services.Any(x => x.ServiceType == typeof(IMessageHandler<PreprocessPostCommand>) &&

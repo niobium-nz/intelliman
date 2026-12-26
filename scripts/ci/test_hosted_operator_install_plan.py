@@ -43,6 +43,22 @@ def upgrade(stage="TEST", reader=True):
     return model, after, {"id": model.app_id + "/authConfigs/current", **result.policy}, rev, env
 
 
+
+def stable_upgrade(stage):
+    model, app, auth, revs, env = upgrade(stage)
+    ingress = app["properties"]["configuration"]["ingress"]
+    default = ingress["fqdn"]
+    ingress["customDomains"] = [{"name": model.stable_host, "bindingType": "SniEnabled",
+                                  "certificateId": model.environment_id + "/managedCertificates/fixture"}]
+    selected = plan(app, auth, revs, env, {}, model, BOOTSTRAP, reader_catalog=True)
+    p = app["properties"]
+    p["configuration"]["ingress"] = {**selected.patch["properties"]["configuration"]["ingress"], "fqdn": default}
+    p["template"].update(selected.patch["properties"]["template"])
+    auth = {"id": model.app_id + "/authConfigs/current", **selected.policy}
+    revs[0]["properties"]["template"] = copy.deepcopy(p["template"])
+    return model, app, auth, revs, env
+
+
 class InstallPlanTests(unittest.TestCase):
     def test_patch_only_owned_operator_listener_image_and_exact_guard_not_shared_storage_or_secrets(self):
         for stage in ("TEST", "PROD"):
@@ -76,6 +92,69 @@ class InstallPlanTests(unittest.TestCase):
             self.assertNotIn("Intelliman__Relay__Enabled", values)
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
+
+    def test_stopped_existing_common_migration_accepts_documented_read_only_provider_omission(self):
+        for stage in ("TEST","PROD"):
+            old,app,auth,revs,env=upgrade(stage)
+            target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                           server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+            for container in app["properties"]["template"]["containers"]:
+                container["resources"]["ephemeralStorage"]="8Gi"
+            original=copy.deepcopy(app);original_revs=copy.deepcopy(revs)
+            result=plan(app,auth,revs,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+            self.assertTrue(result.patch)
+            self.assertEqual(original,app);self.assertEqual(original_revs,revs)
+            for container in result.patch["properties"]["template"]["containers"]:
+                self.assertNotIn("ephemeralStorage",container["resources"])
+
+    def test_established_migration_reports_precise_fixed_failure_without_relaxing_guard(self):
+        for stage in ("TEST", "PROD"):
+            for fault, phase in (("duplicate", "plan-existing-secret-reference-shape"),
+                    ("malformed", "plan-existing-secret-reference-shape"),
+                    ("runtime", "plan-existing-operator-runtime-references"),
+                    ("native", "plan-existing-native-client-reference"),
+                    ("redirect", "plan-established-exact-canonical-origin")):
+                old, app, auth, revs, env = upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                entries = app["properties"]["configuration"]["secrets"]
+                if fault == "duplicate":
+                    entries.append(copy.deepcopy(entries[0]))
+                elif fault == "malformed":
+                    entries.append({"name": 123})
+                elif fault == "runtime":
+                    entries[:] = [entry for entry in entries if entry["name"] != "onboarding-runtime"]
+                elif fault == "native":
+                    entries[:] = [entry for entry in entries if entry["name"] != "onboarding-entra-client"]
+                else:
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = []
+                original = copy.deepcopy((app, auth, revs, env))
+                phases = []
+                with self.assertRaises(ValueError):
+                    plan(app, auth, revs, env, {}, target, BOOTSTRAP, reader_catalog=True,
+                         current_model=old, report_phase=phases.append)
+                self.assertEqual(phase, phases[-1])
+                self.assertEqual(original, (app, auth, revs, env))
+
+    def test_established_stable_origin_drift_never_plans_an_ordinary_upgrade(self):
+        for stage in ("TEST","PROD"):
+            for fault in ("missing",None,[],"default","foreign"):
+                old, app, auth, revs, env = stable_upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                login=auth["properties"]["login"]
+                if fault=="missing":
+                    login.pop("allowedExternalRedirectUrls")
+                elif fault=="default":
+                    login["allowedExternalRedirectUrls"]=["https://"+app["properties"]["configuration"]["ingress"]["fqdn"]]
+                elif fault=="foreign":
+                    login["allowedExternalRedirectUrls"]=["https://other.invalid"]
+                else:
+                    login["allowedExternalRedirectUrls"]=fault
+                original=copy.deepcopy((app,auth,revs,env))
+                with self.subTest(stage=stage,fault=fault), self.assertRaises(ValueError):
+                    plan(app,auth,revs,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+                self.assertEqual(original,(app,auth,revs,env))
 
     def test_both_operator_ids_derive_from_same_protected_configuration(self):
         model, app, auth, rev, env = legacy()

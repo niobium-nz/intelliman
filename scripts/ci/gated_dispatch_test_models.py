@@ -75,7 +75,7 @@ def materialize(output, preprocessing=False):
     base = mixed.sender_model(raw) if preprocessing else direct.model(raw)
     (path / (MIXED_MODEL if preprocessing else MODEL)).write_text(gate_model(base))
     if preprocessing:
-        (path / mixed.PREPROCESS_MODEL).write_text(mixed.preprocessor_model((models.ROOT / 'PreprocessorTest.bicep').read_text()))
+        (path / mixed.PREPROCESS_MODEL).write_text(mixed.preprocessor_model((models.ROOT / mixed.PREPROCESS_SOURCE).read_text()))
     shutil.copyfile(models.ROOT / direct.SCALE, path / direct.SCALE)
     (path / 'catalog-worker-bundle.cjs').write_text(direct.bundler.bundle('./catalog-worker-runtime.cjs'))
 
