@@ -38,14 +38,12 @@ internal sealed class DispatchSubscription
         }
         if(root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled"))
         {
-            if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root)
-                || root["Dapr:PreprocessorPublisherAppId"]!=PreprocessRegistration.AppId 
-                || root["Dapr:PreprocessorPublisherComponent"]!=PreprocessRegistration.Component
-                || publisher==PreprocessRegistration.AppId || component==PreprocessRegistration.Component
-                || root["Dapr:RecoveryPublisherAppId"]==PreprocessRegistration.AppId
-                || root["Dapr:PubSubName"]==PreprocessRegistration.Component)
-                throw new InvalidOperationException("Configure the exact independent TEST Preprocessor publisher.");
-            preprocessPublisher=new(PreprocessRegistration.AppId,PreprocessRegistration.Component);
+            if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root))
+                throw new InvalidOperationException("Preprocessor dispatch requires independently configured durable recovery.");
+            var preprocess=PreprocessorAuthority.Require(root["Dapr:PreprocessorPublisherAppId"],root["Dapr:PreprocessorPublisherComponent"]);
+            preprocess.RequireIndependent(publisher,component);
+            preprocess.RequireIndependent(root["Dapr:RecoveryPublisherAppId"],root["Dapr:PubSubName"]);
+            preprocessPublisher=new(preprocess.AppId,preprocess.Component);
         }
     }
 

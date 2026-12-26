@@ -10,7 +10,6 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Hosting;
 using Intelliman.Server.Direct;
-using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,23 +131,33 @@ public sealed class PublicationRecoveryCompositionTests
     }
 
     [TestMethod]
-    [DataRow(DeploymentEnvironment.Test)]
-    [DataRow(DeploymentEnvironment.Prod)]
-    public async Task ActualDaprSubscriptionAcceptsOnlyTheConfiguredEdgeAndOwningRecoveryPairs(DeploymentEnvironment environment)
+    [DataRow(DeploymentEnvironment.Test,false)]
+    [DataRow(DeploymentEnvironment.Prod,false)]
+    [DataRow(DeploymentEnvironment.Test,true)]
+    [DataRow(DeploymentEnvironment.Prod,true)]
+    public async Task ActualDaprSubscriptionAcceptsOnlyConfiguredIndependentPublisherPairs(DeploymentEnvironment environment,bool withPreprocessing)
     {
         var builder=Builder(true,environment:environment);
         builder.WebHost.UseTestServer();builder.Logging.ClearProviders();
         var capture=new SubscriptionCapture();
         builder.Services.AddSingleton<IMessageHandler<DispatchPostCommand>>(capture);
         var root=builder.Configuration.GetSection("Intelliman");
+        string suffix=environment.ToString().ToLowerInvariant();
+        string other=environment==DeploymentEnvironment.Test?"prod":"test";
+        string preprocess=$"fixture-processor-{suffix}", preprocessComponent=preprocess+"-bus";
+        if(withPreprocessing)
+        {
+            root["Relay:PreprocessorDispatch:Enabled"]="true";
+            root["Relay:DurableDispatch:Enabled"]="true";
+            root["Dapr:PreprocessorPublisherAppId"]=preprocess;
+            root["Dapr:PreprocessorPublisherComponent"]=preprocessComponent;
+        }
         var subscription=new DispatchSubscription(root,builder.Configuration["CONTAINER_APP_NAME"]);
         await using var host=builder.Build();
         host.Use(async (context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;await next();});
         subscription.Map(host);
         await host.StartAsync();
         using var client=host.GetTestClient();
-        string suffix=environment.ToString().ToLowerInvariant();
-        string other=environment==DeploymentEnvironment.Test?"prod":"test";
         string own=$"fixture-sender-{suffix}", ownComponent=$"fixture-sender-{suffix}-bus";
         string source=$"fixture-edge-{suffix}", sourceComponent=$"fixture-edge-{suffix}-queues";
         var routes=await client.GetFromJsonAsync<JsonElement>("/dapr/subscribe");
@@ -161,7 +170,11 @@ public sealed class PublicationRecoveryCompositionTests
             (source,sourceComponent,"SUCCESS"),(own,ownComponent,"SUCCESS"),
             (source,ownComponent,"RETRY"),(own,sourceComponent,"RETRY"),
             ($"fixture-sender-{other}",$"fixture-sender-{other}-bus","RETRY"),
-            ($"fixture-edge-{other}",$"fixture-edge-{other}-queues","RETRY")
+            ($"fixture-edge-{other}",$"fixture-edge-{other}-queues","RETRY"),
+            (preprocess,preprocessComponent,withPreprocessing?"SUCCESS":"RETRY"),
+            (preprocess,ownComponent,"RETRY"),(own,preprocessComponent,"RETRY"),
+            (source,preprocessComponent,"RETRY"),(preprocess,sourceComponent,"RETRY"),
+            ($"fixture-processor-{other}",$"fixture-processor-{other}-bus","RETRY")
         })
         {
             using var reply=await client.PostAsJsonAsync(routes[0].GetProperty("route").GetString(),new
@@ -172,7 +185,7 @@ public sealed class PublicationRecoveryCompositionTests
             Assert.AreEqual(HttpStatusCode.OK,reply.StatusCode);
             Assert.AreEqual(expected,(await reply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
         }
-        Assert.HasCount(2,capture.Messages);
+        Assert.HasCount(withPreprocessing?3:2,capture.Messages);
         Assert.IsTrue(capture.Messages.All(message=>message.JobId==command.JobId));
     }
 
@@ -191,23 +204,36 @@ public sealed class PublicationRecoveryCompositionTests
     }
 
     [TestMethod]
-    public void OptionalPreprocessorCannotShareEitherOwningRecoveryIdentityOrComponent()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void OptionalPreprocessorCannotShareEitherOwningRoleIdentityOrComponent(DeploymentEnvironment environment)
     {
-        var builder=Builder(true);
+        var builder=Builder(true,environment:environment);
         var root=builder.Configuration.GetSection("Intelliman");
         root["Relay:PreprocessorDispatch:Enabled"]="true";
         root["Relay:DurableDispatch:Enabled"]="true";
-        root["Dapr:PreprocessorPublisherAppId"]=PreprocessRegistration.AppId;
-        root["Dapr:PreprocessorPublisherComponent"]=PreprocessRegistration.Component;
+        const string preprocessor="fixture-processor", preprocessComponent=preprocessor+"-bus";
+        root["Dapr:PreprocessorPublisherAppId"]=preprocessor;
+        root["Dapr:PreprocessorPublisherComponent"]=preprocessComponent;
         string nativeName=builder.Configuration["CONTAINER_APP_NAME"]!;
         string originalOwnComponent=root["Dapr:PubSubName"]!;
+        string originalEdgeApp=root["Dapr:PublisherAppId"]!, originalEdgeComponent=root["Dapr:PublisherComponent"]!;
         Assert.IsNotNull(new DispatchSubscription(root,nativeName));
-        root["Dapr:RecoveryPublisherAppId"]=PreprocessRegistration.AppId;
-        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,PreprocessRegistration.AppId));
+        root["Dapr:RecoveryPublisherAppId"]=preprocessor;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,preprocessor));
         root["Dapr:RecoveryPublisherAppId"]=nativeName;
-        root["Dapr:PubSubName"]=PreprocessRegistration.Component;
+        root["Dapr:PubSubName"]=preprocessComponent;
         Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,nativeName));
         root["Dapr:PubSubName"]=originalOwnComponent;
+        root["Dapr:PublisherAppId"]=preprocessor;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,nativeName));
+        root["Dapr:PublisherAppId"]=originalEdgeApp;
+        root["Dapr:PublisherComponent"]=preprocessComponent;
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,nativeName));
+        root["Dapr:PublisherComponent"]=originalEdgeComponent;
+        root["Dapr:PreprocessorPublisherComponent"]="fixture-other-bus";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(root,nativeName));
+        root["Dapr:PreprocessorPublisherComponent"]=preprocessComponent;
         Assert.IsNotNull(new DispatchSubscription(root,nativeName));
     }
 
