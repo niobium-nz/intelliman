@@ -246,7 +246,7 @@ public sealed class SessionNoticeHostedTests
         Assert.IsFalse(db.Monitor(Sender).AuthenticationIncidentOpen);
     }
     [TestMethod]
-    public void RegistrationRejectsCrossEnvironmentAndUnconfiguredRecipientOrReaderScope()
+    public void RegistrationRejectsUnrecognizedScopeAndUnconfiguredRecipientOrReaderScope()
     {
         var valid=new Dictionary<string,string?>
         {
@@ -261,7 +261,7 @@ public sealed class SessionNoticeHostedTests
         };
         foreach(var (key,value) in new (string,string?)[]
         {
-            ("Intelliman:Environment","PROD"),("Intelliman:Dispatch:Enabled","false"),
+            ("Intelliman:Environment","LOCAL"),("Intelliman:Environment",""),("Intelliman:Dispatch:Enabled","false"),
             ("Intelliman:Relay:RecoveryControl:OperatorSubjectId",Guid.Empty.ToString("D")),
             ("Intelliman:Relay:SessionNotices:To","Other <other@example.invalid>"),
             ("Intelliman:Relay:SessionNotices:ResendApiKey",null),
@@ -272,13 +272,26 @@ public sealed class SessionNoticeHostedTests
             b.Configuration.AddInMemoryCollection(input);
             Assert.ThrowsExactly<InvalidOperationException>(()=>SessionNoticeRegistration.Register(b,b.Configuration.GetSection("Intelliman"),RecoveryRole.Sender,"sender",["1-source"]),key);
         }
-        var reader=WebApplication.CreateSlimBuilder();reader.Configuration.AddInMemoryCollection(valid);
-        SessionNoticeRegistration.Register(reader,reader.Configuration.GetSection("Intelliman"),RecoveryRole.Reader,"reader",["1-source"]);
-        using var services=reader.Services.BuildServiceProvider();
-        Assert.HasCount(0,services.GetRequiredService<SessionNoticeSettings>().DeliveryScopes);
-        Assert.IsNull(services.GetService<IEmailNotificationClient>());
-        Assert.IsNull(services.GetService<ISessionNoticeHandoff>());
-        Assert.IsNotNull(services.GetService<IHostedService>());
+        foreach (string environment in new[] { "TEST", "PROD" })
+        {
+            var reader=WebApplication.CreateSlimBuilder();
+            reader.Configuration.AddInMemoryCollection(new Dictionary<string,string?>(valid)
+            {
+                ["Intelliman:Environment"]=environment,
+                ["Intelliman:Relay:SessionNotices:From"]=null,
+                ["Intelliman:Relay:SessionNotices:To"]=null,
+                ["Intelliman:Relay:SessionNotices:ResendApiKey"]=null
+            });
+            SessionNoticeRegistration.Register(reader,reader.Configuration.GetSection("Intelliman"),RecoveryRole.Reader,"reader",["1-source"]);
+            using var services=reader.Services.BuildServiceProvider();
+            var settings=services.GetRequiredService<SessionNoticeSettings>();
+            Assert.AreEqual(environment,settings.Scope.Environment);
+            Assert.AreEqual(RecoveryRole.Reader,settings.Scope.Role);
+            Assert.HasCount(0,settings.DeliveryScopes);
+            Assert.IsNull(services.GetService<IEmailNotificationClient>());
+            Assert.IsNull(services.GetService<ISessionNoticeHandoff>());
+            Assert.IsNotNull(services.GetService<IHostedService>());
+        }
     }
 
     private sealed class MailClient:IEmailNotificationClient

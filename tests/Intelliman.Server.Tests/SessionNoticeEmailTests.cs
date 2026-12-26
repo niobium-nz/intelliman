@@ -14,14 +14,16 @@ namespace Intelliman.Server.Tests;
 public sealed class SessionNoticeEmailTests
 {
     [TestMethod]
-    public async Task ExistingNiobiumClientUsesOneAttemptAndCloudAloneReceivesReaderNotice()
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task ExistingNiobiumClientUsesOneAttemptAndCloudAloneReceivesReaderNotice(string environment,string foreign)
     {
         var builder = WebApplication.CreateSlimBuilder();
         var tenant = Guid.NewGuid();
         var subject = Guid.NewGuid();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
         {
-            ["Intelliman:Environment"]="TEST",
+            ["Intelliman:Environment"]=environment,
             ["Intelliman:Dispatch:Enabled"]="true",
             ["Intelliman:Relay:DurableDispatch:Enabled"]="true",
             ["Intelliman:Relay:RecoveryControl:OperatorTenantId"]=tenant.ToString("D"),
@@ -39,10 +41,12 @@ public sealed class SessionNoticeEmailTests
         await using var scope = services.CreateAsyncScope();
         var settings = scope.ServiceProvider.GetRequiredService<SessionNoticeSettings>();
         Assert.HasCount(2,settings.DeliveryScopes);
+        Assert.AreEqual(environment,settings.Scope.Environment);
+        Assert.IsTrue(settings.DeliveryScopes.All(s=>s.Environment==environment));
         var sender = scope.ServiceProvider.GetRequiredService<ISessionNoticeHandoff>();
         DateTimeOffset now = new(2026,12,25,0,0,0,TimeSpan.Zero);
         var noticeScope = settings.DeliveryScopes.Single(s=>s.Role==RecoveryRole.Reader);
-        var monitor = new SessionMonitor("TEST",RecoveryRole.Reader,"reader",0,0,false,RecoveryObservedSession.Unavailable,null);
+        var monitor = new SessionMonitor(environment,RecoveryRole.Reader,"reader",0,0,false,RecoveryObservedSession.Unavailable,null);
         var intent = SessionNotifications.Observe(noticeScope,monitor,null,new("weekly",now,7),now).Intents.Single();
         var claim = SessionNotifications.Advance(intent,Guid.NewGuid(),now);
         wire.Fail = true;
@@ -55,6 +59,8 @@ public sealed class SessionNoticeEmailTests
         Assert.AreEqual(2,wire.Calls);
         await Assert.ThrowsExactlyAsync<NoticeNotSubmittedException>(()=>sender.HandoffAsync(claim with
         { AccountAlias="unconfigured" },default));
+        await Assert.ThrowsExactlyAsync<NoticeNotSubmittedException>(()=>sender.HandoffAsync(claim with
+        { Environment=foreign },default));
         Assert.AreEqual(2,wire.Calls);
     }
 
