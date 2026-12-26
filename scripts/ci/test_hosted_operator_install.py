@@ -6,6 +6,7 @@ from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, 
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
+from hosted_operator_install_plan import plan
 from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
 
 
@@ -122,7 +123,11 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual(["patch","tags"],fake.actions)
         with self.assertRaises(ValueError):current_release_model(fake.inspect(),target,prior=prior)
         with self.assertRaises(ValueError):current_release_model(Fake(installed=True).inspect(),target)
-        fallback = current_release_model(Fake(installed=True).inspect(),target,legacy_image=old.server_image,
+        untagged = Fake(installed=True).inspect()
+        with self.assertRaises(ValueError):
+            current_release_model(untagged,target,legacy_image=old.server_image,
+                                  legacy_vendor=old.vendor_bootstrap_sha256)
+        fallback = current_release_model(untagged,old,legacy_image=old.server_image,
                                          legacy_vendor=old.vendor_bootstrap_sha256)
         self.assertEqual(LEGACY,fallback.schema)
 
@@ -183,6 +188,54 @@ class NativeInstallTests(unittest.TestCase):
                 self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
                 self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
+
+    def test_reconcile_exact_already_stopped_common_revision_is_tag_only_not_qualification(self):
+        fake=Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"f"*64)
+        desired=plan(fake.app,fake.auth,fake.revisions,fake.environment,fake.tag_values,
+                     target,BOOTSTRAP,reader_catalog=True,current_model=old)
+        fake.patch(desired.patch);fake.actions.clear()
+        fake.model=target
+        previous={RELEASE_TAG:"c"*40,RUN_TAG:"2345/1",VENDOR_TAG:"a"*64}
+        fake.tag_values.update(previous)
+        def control(expected, **kwargs):
+            return Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,expected_receipt=expected,**kwargs)
+        receipt=control(previous).reconcile(RECEIPT)
+        self.assertEqual(["tags"],fake.actions)
+        self.assertEqual("reconciled-stopped-only",receipt["status"])
+        self.assertTrue(receipt["verifiedStopped"])
+        self.assertFalse(receipt["installQualified"])
+        self.assertFalse(receipt["promotionQualified"])
+        self.assertFalse(receipt["operatorStartRequested"])
+        self.assertEqual("retain", fake.tag_values["existing-unrelated-tag"])
+        fake.actions.clear()
+        self.assertFalse(control(RECEIPT).reconcile(RECEIPT,already_reconciled=True)["recoveryReceiptWritten"])
+        self.assertEqual([],fake.actions)
+        ctl=control(RECEIPT,current_model=target,reconciled_same_target=True)
+        self.assertTrue(ctl.run("preview",RECEIPT)["reconciledReleaseRequiresNewImage"])
+        with self.assertRaises(ValueError):ctl.run("install",RECEIPT)
+        self.assertEqual([],fake.actions)
+        fake.app["properties"]["runningStatus"]="Running";fake.revisions[0]["properties"]["replicas"]=1
+        with self.assertRaises(ValueError):control(RECEIPT).reconcile(RECEIPT)
+        self.assertEqual([],fake.actions)
+        fake.app["properties"]["runningStatus"]="Stopped";fake.revisions[0]["properties"]["replicas"]=0
+        with self.assertRaises(ValueError):control(previous).reconcile(RECEIPT)
+        self.assertEqual([],fake.actions)
+        # A lost selective recovery tag acknowledgement is never retried
+        # and cannot report a terminal receipt. The next explicitly scoped
+        # reconciliation reopens that failed workflow's exact tag.
+        def uncertain(values):
+            fake.tags(values)
+            raise TimeoutError("fictional recovery tag acknowledgement lost")
+        uncertain_control=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,uncertain,
+                                     sleep=lambda _:None,expected_receipt=RECEIPT)
+        changed={**RECEIPT,RUN_TAG:"8765/1"}
+        with self.assertRaises(TimeoutError):uncertain_control.reconcile(changed)
+        self.assertEqual(["tags"],fake.actions)
+        self.assertEqual("8765/1",fake.tag_values[RUN_TAG])
 
 if __name__ == "__main__":
     unittest.main()

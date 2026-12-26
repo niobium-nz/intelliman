@@ -51,7 +51,8 @@ class Plan:
                 "operatorPatchPrepared": bool(self.patch), "runtimeStarted": False}
 
 
-def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog, current_model=None):
+def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog, current_model=None,
+         legacy_bootstrap=False):
     require(type(reader_catalog) is bool and isinstance(bootstrap, str)
             and hashlib.sha256(bootstrap.encode()).hexdigest() == model.vendor_bootstrap_sha256)
     old_model = current_model or model
@@ -62,7 +63,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     schema_change = old_model.schema != model.schema
     state, replicas, previous = power(app, revisions, model)
     require(state == "Stopped" and replicas == 0 and isinstance(tags, dict)
-            and not any(key.startswith("intelliman-operator-") for key in tags))
+            and not any(key.lower().startswith("intelliman-operator-") for key in tags))
     p = app["properties"]
     cfg, template = p["configuration"], p["template"]
     require(cfg["activeRevisionsMode"] == "Single" and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False)
@@ -107,11 +108,19 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require({"onboarding-operator", "onboarding-runtime"} <= present)
     needs_secret = CLIENT_SECRET not in present
     require(current_ingress is None or not needs_secret)
+    if current_model is not None:
+        if legacy_bootstrap:
+            require(not schema_change and old_model.schema == LEGACY and current_ingress is None)
+        else:
+            # Every established installed model, including same-schema upgrades
+            # and repairs, must independently verify its real active revision
+            # and native scope before any mutation. Do not compare only desired
+            # template or plan from a drifting live/previous revision.
+            require(current_ingress is not None and current_exact and not needs_secret)
+            validate(app, auth, revisions, old_model, stopped=True)
     if schema_change:
-        # Only the proven same-account fully authenticated stopped old revision
-        # can migrate. Never combine migration with initial native auth setup.
-        require(current_model is not None and current_exact and not needs_secret and current_ingress is not None)
-        validate(app, auth, revisions, old_model, stopped=True)
+        require(current_model is not None and not legacy_bootstrap and current_exact
+                and not needs_secret and current_ingress is not None)
 
     containers = template["containers"]
     require(isinstance(containers, list) and len(containers) == 2)

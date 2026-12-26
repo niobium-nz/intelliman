@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from hosted_release import installed_release, installed_release_record, legacy_bootstrap_image, KEYS, REPO, WORKFLOW
+from hosted_release import installed_release, installed_release_record, legacy_bootstrap_image, failed_install_record, reconciliation_prior, KEYS, REPO, WORKFLOW
 from onboarding_release_schema import COMMON, LEGACY, DIRECTORY, MARKER
 from test_onboarding_release_schema import fixture as source_fixture, SOURCE as TEST_SOURCE
 
@@ -28,6 +28,30 @@ def fixture(stage="TEST"):
             "size": len(body), "content": b64encode(body).decode()}
     return tags, {base: run, base + "/jobs?per_page=100": {"total_count": 1, "jobs": [job]},
                   "contents/scripts/ci/catalog-release.json?ref=" + source: file}, record["image"]
+
+
+def marker_responses(source, common=True):
+    values={path.replace(TEST_SOURCE,source):item for path,item in source_fixture(common).items()}
+    for path,item in values.items():
+        if path.startswith("compare/"):
+            item["base_commit"]["sha"]=item["merge_base_commit"]["sha"]=source
+    return values
+
+
+def attempt_fixture(responses, run_id, source, stage, record, mode, successful):
+    original=responses["actions/runs/1234/attempts/1"]
+    page=responses["actions/runs/1234/attempts/1/jobs?per_page=100"]
+    path=f"actions/runs/{run_id}/attempts/1"
+    result="success" if successful else "failure"
+    responses[path]={**original,"id":run_id,"head_sha":source,"conclusion":result,
+                     "display_title":f"Hosted operator installation ({stage.lower()} / {mode})"}
+    jobs=copy.deepcopy(page);job=jobs["jobs"][0]
+    job.update({"head_sha":source,"run_id":run_id,"conclusion":result})
+    job["steps"][1]["conclusion"]=result
+    responses[path+"/jobs?per_page=100"]=jobs
+    body=json.dumps(record).encode()
+    responses["contents/scripts/ci/catalog-release.json?ref="+source]={"path":"scripts/ci/catalog-release.json","type":"file",
+        "encoding":"base64","size":len(body),"content":b64encode(body).decode()}
 
 
 class InstalledReleaseTests(unittest.TestCase):
@@ -70,6 +94,9 @@ class InstalledReleaseTests(unittest.TestCase):
                 tags, responses, image = fixture(stage)
                 inputs = source_fixture(common)
                 inputs = {path.replace(TEST_SOURCE, "c" * 40): item for path, item in inputs.items()}
+                for path,item in inputs.items():
+                    if path.startswith("compare/"):
+                        item["base_commit"]["sha"]=item["merge_base_commit"]["sha"]="c"*40
                 responses.update(inputs)
                 result=installed_release_record(tags,stage,responses.__getitem__)
                 self.assertEqual(image,result.image)
@@ -85,6 +112,46 @@ class InstalledReleaseTests(unittest.TestCase):
         responses[f"contents/{DIRECTORY}?ref="+"c"*40] = {"message":"Forbidden"}
         with self.assertRaises(ValueError): installed_release_record(tags,"TEST",responses.__getitem__)
 
+
+    def test_reconcile_only_exact_failed_install_and_recovery_receipts_not_ordinary_success(self):
+        for stage in ("TEST","PROD"):
+            tags,responses,_=fixture(stage)
+            responses.update(marker_responses("c"*40,False))
+            target={"source":"7"*40,"run":999,"attempt":1,"image":"docker.io/niobiumnz/intelliman@sha256:"+"8"*64,
+                    "image_id":"sha256:"+"9"*64}
+            vendor="e"*64
+            failed_source="f"*40
+            attempt_fixture(responses,2345,failed_source,stage,target,"install",False)
+            responses.update(marker_responses(target["source"]))
+            fetch=responses.__getitem__
+            self.assertEqual(failed_source,failed_install_record(2345,stage,target,fetch))
+            failed_job=responses["actions/runs/2345/attempts/1/jobs?per_page=100"]["jobs"][0]
+            failed_job["conclusion"]="success";failed_job["steps"][1]["conclusion"]="success"
+            self.assertEqual(failed_source,failed_install_record(2345,stage,target,fetch))
+            failed_job["conclusion"]="failure";failed_job["steps"][1]["conclusion"]="failure"
+            self.assertFalse(reconciliation_prior(tags,stage,target,vendor,2345,fetch))
+            failed_tags=dict(zip(KEYS,[failed_source,"2345/1",vendor],strict=True))
+            with self.assertRaises(ValueError):installed_release_record(failed_tags,stage,fetch)
+            self.assertFalse(reconciliation_prior(failed_tags,stage,target,vendor,2345,fetch))
+            # A prior uncertain recovery tag write can be reconciled again only
+            # against the same exact checked target and selected failed install.
+            attempt_fixture(responses,3456,"6"*40,stage,target,"reconcile-stopped",False)
+            retry_tags=dict(zip(KEYS,["6"*40,"3456/1",vendor],strict=True))
+            self.assertFalse(reconciliation_prior(retry_tags,stage,target,vendor,2345,fetch))
+            attempt_fixture(responses,4567,"5"*40,stage,target,"reconcile-stopped",True)
+            recovered_tags=dict(zip(KEYS,["5"*40,"4567/1",vendor],strict=True))
+            recovered=installed_release_record(recovered_tags,stage,fetch)
+            self.assertEqual("reconcile-stopped",recovered.install_kind)
+            self.assertEqual(target["image"],recovered.image)
+            self.assertTrue(reconciliation_prior(recovered_tags,stage,target,vendor,2345,fetch))
+            for wrong in (dict(failed_tags,**{KEYS[0]:"4"*40}),dict(failed_tags,**{KEYS[2]:"4"*64}),
+                          dict(failed_tags,**{KEYS[1]:"1234/1"}),{}):
+                with self.assertRaises((ValueError,KeyError)):reconciliation_prior(wrong,stage,target,vendor,2345,fetch)
+            with self.assertRaises(ValueError):failed_install_record(1234,stage,target,fetch)
+            with self.assertRaises(ValueError):failed_install_record(2345,"PROD" if stage=="TEST" else "TEST",target,fetch)
+            with self.assertRaises(ValueError):failed_install_record(2345,stage,{**target,"image_id":"sha256:"+"4"*64},fetch)
+            responses["actions/runs/2345/attempts/1/jobs?per_page=100"]["jobs"][0]["steps"][1]["conclusion"]="skipped"
+            with self.assertRaises(ValueError):failed_install_record(2345,stage,target,fetch)
 
     def test_legacy_bootstrap_refuses_common_only_checked_image_source(self):
         record={"source":TEST_SOURCE,"image":"docker.io/niobiumnz/intelliman@sha256:"+"a"*64}

@@ -21,8 +21,8 @@ from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, plan
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
-from hosted_release import installed_release_record, resolve_release
-from onboarding_release_schema import LEGACY
+from hosted_release import installed_release_record, resolve_release, reconciliation_prior
+from onboarding_release_schema import COMMON, LEGACY
 
 REPOSITORY = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/install-hosted-operator.yml"
@@ -72,7 +72,7 @@ class Observed:
 def admitted(model, observed, reader_catalog, *, stopped, require_ready=True):
     result = validate(observed.app, observed.auth, observed.revisions, model, stopped=stopped, require_ready=require_ready)
     op = [c for c in observed.app["properties"]["template"]["containers"] if c["name"] == "operator"]
-    require(len(op) == 1 and not any(key.startswith("intelliman-operator-") for key in observed.tags))
+    require(len(op) == 1 and not any(key.lower().startswith("intelliman-operator-") for key in observed.tags))
     env = exact_env(op[0])
     prefix = model.prefix + "RoutingDrafts__"
     require(value(env, prefix + "Enabled") == "true"
@@ -94,7 +94,10 @@ def current_release_model(observed, target, *, prior=None, legacy_image=None, le
         require(old_image == prior.image)
         return replace(target, server_image=prior.image, vendor_bootstrap_sha256=prior.vendor, schema=prior.schema)
     # The original explicitly pinned hosting profile did not have install
-    # receipt tags. Never admit an arbitrary untagged public digest.
+    # receipt tags. Untagged legacy compatibility never establishes schema
+    # provenance for a common-image migration. Require an independently
+    # verified current install receipt even if configured fallback pins match.
+    require(target.schema == LEGACY)
     if old_image == SDK_IMAGE:
         require(target.schema == LEGACY and target.stage == "TEST"
                 and observed.app["properties"]["configuration"].get("ingress") is None)
@@ -112,24 +115,27 @@ class ReplicaObservationUnconfirmed(RuntimeError):
 
 
 class Controller:
-    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None):
+    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None, legacy_bootstrap=False, reconciled_same_target=False):
         self.model, self.bootstrap, self.reader_catalog = model, bootstrap, reader_catalog
         self.inspect, self.auth_put, self.patch, self.stop, self.tags, self.sleep = inspect, auth_put, patch, stop, tags, sleep
         self.current_model = current_model
         self.expected_receipt = expected_receipt
+        self.legacy_bootstrap = legacy_bootstrap
+        self.reconciled_same_target = reconciled_same_target
 
     def planned(self, observed):
         if self.expected_receipt is not None:
             require({key: observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags} == self.expected_receipt)
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
-                    self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model)
+                    self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model,
+                    legacy_bootstrap=self.legacy_bootstrap)
 
     def wait_auth(self, previous, host):
         for _ in range(24):
             state = self.inspect()
             power_state, replicas, revision = power(state.app, state.revisions, self.model)
             require(power_state == "Stopped" and replicas == 0 and revision == previous
-                    and not any(key.startswith("intelliman-operator-") for key in state.tags))
+                    and not any(key.lower().startswith("intelliman-operator-") for key in state.tags))
             try:
                 native_policy(state.auth, self.model, host)
                 return state
@@ -187,8 +193,11 @@ class Controller:
         before = self.inspect()
         first = self.planned(before)
         summary = {"environment": self.model.stage, **first.summary(), "activation": False}
+        if self.reconciled_same_target:
+            summary["reconciledReleaseRequiresNewImage"] = True
         if operation == "preview":
             return summary
+        require(not self.reconciled_same_target)
         # A missing one-time secret is a prerequisite; the ordinary release
         # job never lists or exports secrets and does not invent new identities.
         if first.needs_secret:
@@ -217,6 +226,32 @@ class Controller:
                 "nativeAuthenticationVerified": True, "hostedAccessVerified": True,
                 "readerCatalogEnabled": self.reader_catalog, "relayActivationRequested": False, "activation": False,
                 "operatorStartRequested":False,"providerRunningObserved":provider_running,"observedReplicaMaximum":0}
+
+
+    def reconcile(self, receipt, *, already_reconciled=False):
+        # This is not installation or acceptance of the failed attempt. Only
+        # the exact already-stopped verified target can acquire a separately
+        # typed recovery receipt. Never apply another template/power/auth change.
+        require(self.model.schema == COMMON and set(receipt) == set(RECEIPT_TAGS) and self.expected_receipt is not None)
+        before = self.inspect()
+        require({key: before.tags.get(key) for key in RECEIPT_TAGS} == self.expected_receipt)
+        result = admitted(self.model, before, self.reader_catalog, stopped=True)
+        after = self.inspect()
+        confirmed = admitted(self.model, after, self.reader_catalog, stopped=True)
+        require(after.tags == before.tags and confirmed["privateRevision"] == result["privateRevision"]
+                and confirmed["privateHost"] == result["privateHost"])
+        wanted = dict(after.tags)
+        if not already_reconciled:
+            wanted.update(receipt)
+            self.tags(receipt)
+        final = self.inspect()
+        readback = admitted(self.model, final, self.reader_catalog, stopped=True)
+        require(final.tags == wanted and readback["privateRevision"] == result["privateRevision"]
+                and readback["privateHost"] == result["privateHost"])
+        return {"environment": self.model.stage, "status":"reconciled-stopped-only",
+                "verifiedStopped":True, "replicas":0, "nativeAuthenticationVerified":True,
+                "installQualified":False, "promotionQualified":False, "operatorStartRequested":False,
+                "recoveryReceiptWritten":not already_reconciled, "activation":False}
 
 
 class Native:
@@ -248,9 +283,11 @@ def main():
     stage, operation = os.environ["STAGE"], os.environ["OPERATION"]
     require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
-            and stage in ("TEST", "PROD") and operation in ("preview", "install")
+            and stage in ("TEST", "PROD") and operation in ("preview", "install", "reconcile-stopped")
             and re.fullmatch(r"[a-f0-9]{40}", os.environ["GITHUB_SHA"])
             and re.fullmatch(r"[1-9][0-9]{0,17}", os.environ["GITHUB_RUN_ID"]))
+    failed_run = os.environ.get("RECONCILE_FAILED_INSTALL_RUN", "")
+    require(bool(re.fullmatch(r"[1-9][0-9]{0,17}",failed_run)) if operation == "reconcile-stopped" else not failed_run)
     scope = require_scope(stage)
     short = stage.lower()
     mid = azure.read_resource(scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + short + "-identity",
@@ -280,14 +317,25 @@ def main():
         pass
     native = Native(model)
     observed = native.inspect()
-    installed = installed_release_record(observed.tags, stage)
-    current_model = current_release_model(observed, model, prior=installed,
-        legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
-    controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
-                            native.stop, native.tags, current_model=current_model,
-                            expected_receipt={key:observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags})
+    tag_receipt = {key:observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags}
     receipt = {RELEASE_TAG: os.environ["GITHUB_SHA"], RUN_TAG: os.environ["GITHUB_RUN_ID"] + "/1", VENDOR_TAG: vendor_hash}
-    result = controller.run(operation, receipt)
+    if operation == "reconcile-stopped":
+        require(model.schema == COMMON)
+        already = reconciliation_prior(observed.tags, stage, release, vendor_hash, int(failed_run))
+        controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
+                                native.stop, native.tags, expected_receipt=tag_receipt)
+        result = controller.reconcile(receipt,already_reconciled=already)
+    else:
+        installed = installed_release_record(observed.tags, stage)
+        current_model = current_release_model(observed, model, prior=installed,
+            legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
+        controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
+                                native.stop, native.tags, current_model=current_model, expected_receipt=tag_receipt,
+                                legacy_bootstrap=(installed is None and model.schema == LEGACY
+                                                  and observed.app["properties"]["configuration"].get("ingress") is None),
+                                reconciled_same_target=(installed is not None and installed.install_kind == "reconcile-stopped"
+                                                        and installed.image == model.server_image))
+        result = controller.run(operation, receipt)
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:

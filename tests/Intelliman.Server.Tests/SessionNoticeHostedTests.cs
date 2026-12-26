@@ -55,14 +55,14 @@ public sealed class SessionNoticeHostedTests
         public Task StartAsync(CancellationToken token=default)=>throw new AssertFailedException("no start");
         public Task StopAsync(CancellationToken token=default)=>throw new AssertFailedException("no stop");
     }
-    private sealed class Handoff : ISessionNoticeHandoff
+    private sealed class Handoff(string environment) : ISessionNoticeHandoff
     {
         public readonly List<SessionNotice> Calls=[];
         public bool Refuse,Unknown;
         public Task<string?> HandoffAsync(SessionNotice claim,CancellationToken token)
         {
             Assert.AreEqual(SessionNoticeState.Claimed,claim.State);
-            Assert.AreEqual("TEST",claim.Environment);
+            Assert.AreEqual(environment,claim.Environment);
             Calls.Add(claim);
             if(Refuse)throw new NoticeNotSubmittedException();
             if(Unknown)throw new IOException("fictional possible acceptance");
@@ -71,7 +71,7 @@ public sealed class SessionNoticeHostedTests
     }
     // Real Table SDK requests are intercepted in-process. Preserve actual
     // transaction JSON, ETags, partition queries and notice projections.
-    private sealed class Database(Clock clock) : IAzureTableClientFactory
+    private sealed class Database(Clock clock, params RecoveryScope[] allowedScopes) : IAzureTableClientFactory
     {
         private sealed record Stored(Dictionary<string,JsonElement> Payload,int Version);
         private readonly Dictionary<(string Partition,string Row),Stored> rows=[];
@@ -88,7 +88,7 @@ public sealed class SessionNoticeHostedTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? scope=null,CancellationToken cancellationToken=default)
         {
             Assert.AreEqual(TableSessionNoticeStore.Table,table);
-            Assert.IsTrue(scope==Partition(Sender)||scope==Partition(Reader));
+            Assert.IsTrue(allowedScopes.Any(allowed=>scope==Partition(allowed)));
             return Task.FromResult(new TableServiceClient(new Uri("https://notice.fixture.invalid"),
                 new TableSharedKeyCredential("fictional",Convert.ToBase64String(new byte[32])),
                 new TableClientOptions{Transport=new HttpClientTransport(new HttpClient(new Wire(this,scope!))),Retry={MaxRetries=0}}));
@@ -119,6 +119,7 @@ public sealed class SessionNoticeHostedTests
             {
                 if(path.Contains("RowKey=",StringComparison.Ordinal))
                 {
+                    StringAssert.Contains(path,"PartitionKey='"+partition+"'");
                     string row=path.Split("RowKey='",StringSplitOptions.None)[1].Split('\'')[0];
                     return rows.TryGetValue((partition,row),out var saved)?Entity(saved):new(HttpStatusCode.NotFound);
                 }
@@ -186,67 +187,108 @@ public sealed class SessionNoticeHostedTests
         clock.Now=clock.Now.AddMinutes(1);
     }
     [TestMethod]
-    public async Task OwnedSenderTransitionsDurablyAndNeverResendsLostAcceptedReceipt()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task OwnedSenderTransitionsDurablyAndNeverResendsLostAcceptedReceipt(string environment)
     {
-        var clock=new Clock();var db=new Database(clock){LoseAcceptedReceipt=true};var session=new Session();var output=new Handoff();
-        var settings=new SessionNoticeSettings(Sender,"fiction@example.invalid","operator@example.invalid",null,[Sender]);
+        var senderScope=Sender with{Environment=environment};var readerScope=Reader with{Environment=environment};
+        var clock=new Clock();var db=new Database(clock,senderScope,readerScope){LoseAcceptedReceipt=true};var session=new Session();var output=new Handoff(environment);
+        var settings=new SessionNoticeSettings(senderScope,"fiction@example.invalid","operator@example.invalid",null,[senderScope]);
         await Sweep(clock,db,session,settings,output);
-        var first=db.Notices(Sender).Single();
+        var first=db.Notices(senderScope).Single();
         Assert.IsTrue(db.Queries>0);
         Assert.IsTrue(db.Replacements>0);
         Assert.AreEqual(SessionNoticeKind.AuthenticationNeeded,first.Kind);Assert.AreEqual(SessionNoticeState.HandedOff,first.State);
-        Assert.IsTrue(db.Monitor(Sender).AuthenticationIncidentOpen);Assert.HasCount(1,output.Calls);
+        Assert.IsTrue(db.Monitor(senderScope).AuthenticationIncidentOpen);Assert.HasCount(1,output.Calls);
         session.Fail=true;
         await Sweep(clock,db,session,settings,output);
-        Assert.AreEqual(RecoveryObservedSession.Unavailable,db.Monitor(Sender).LastObservedState);
-        Assert.IsTrue(db.Monitor(Sender).AuthenticationIncidentOpen);Assert.HasCount(1,db.Notices(Sender));Assert.HasCount(1,output.Calls);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,db.Monitor(senderScope).LastObservedState);
+        Assert.IsTrue(db.Monitor(senderScope).AuthenticationIncidentOpen);Assert.HasCount(1,db.Notices(senderScope));Assert.HasCount(1,output.Calls);
         session.Fail=false;session.State=WahaSessionState.Working;
         await Sweep(clock,db,session,settings,output);
-        Assert.IsFalse(db.Monitor(Sender).AuthenticationIncidentOpen);
-        Assert.IsTrue(db.Notices(Sender).All(n=>n.State==SessionNoticeState.HandedOff));
+        Assert.IsFalse(db.Monitor(senderScope).AuthenticationIncidentOpen);
+        Assert.IsTrue(db.Notices(senderScope).All(n=>n.State==SessionNoticeState.HandedOff));
         CollectionAssert.AreEqual(new[]{SessionNoticeKind.AuthenticationNeeded,SessionNoticeKind.AuthenticationRecovered},output.Calls.Select(x=>x.Kind).ToArray());
         await Sweep(clock,db,session,settings,output);
-        Assert.HasCount(2,output.Calls);Assert.HasCount(2,db.Notices(Sender));
-        Assert.IsTrue(db.DuePartitions.All(p=>p=="TEST-sender-sender"));Assert.IsTrue(db.Batches>=3);Assert.AreEqual(4,db.Replacements);
+        Assert.HasCount(2,output.Calls);Assert.HasCount(2,db.Notices(senderScope));
+        Assert.IsTrue(db.DuePartitions.All(p=>p==environment+"-sender-sender"));Assert.IsTrue(db.Batches>=3);Assert.AreEqual(4,db.Replacements);
     }
     [TestMethod]
-    public async Task ReaderPersistsReminderOnlyAndCloudRetriesOnlyKnownUnsubmittedNotice()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ReaderPersistsReminderOnlyAndCloudRetriesOnlyKnownUnsubmittedNotice(string environment)
     {
-        var clock=new Clock();var db=new Database(clock);var session=new Session();var output=new Handoff{Refuse=true};
-        var reader=new SessionNoticeSettings(Reader,"","",new("weekly",Start,7),[]);
+        var senderScope=Sender with{Environment=environment};var readerScope=Reader with{Environment=environment};
+        var clock=new Clock();var db=new Database(clock,senderScope,readerScope);var session=new Session();var output=new Handoff(environment){Refuse=true};
+        var reader=new SessionNoticeSettings(readerScope,"","",new("weekly",Start,7),[]);
         await Sweep(clock,db,session,reader,null);
-        Assert.AreEqual(RecoveryObservedSession.Unavailable,db.Monitor(Reader).LastObservedState);
-        var pending=db.Notices(Reader).Single();Assert.AreEqual(SessionNoticeKind.MaintenanceReminder,pending.Kind);
+        Assert.AreEqual(RecoveryObservedSession.Unavailable,db.Monitor(readerScope).LastObservedState);
+        var pending=db.Notices(readerScope).Single();Assert.AreEqual(SessionNoticeKind.MaintenanceReminder,pending.Kind);
         Assert.AreEqual(SessionNoticeState.Ready,pending.State);Assert.AreEqual(0,db.Queries);
         // Cloud delivering the configured reader lane can retry a proven refusal,
         // but an ambiguous failure becomes uncertain. No cross-role incident.
         session.State=WahaSessionState.Working;
-        var sender=new SessionNoticeSettings(Sender,"fiction@example.invalid","operator@example.invalid",null,[Reader]);
+        var sender=new SessionNoticeSettings(senderScope,"fiction@example.invalid","operator@example.invalid",null,[readerScope]);
         await Sweep(clock,db,session,sender,output);
-        Assert.AreEqual(SessionNoticeState.Ready,db.Notices(Reader).Single().State);
+        Assert.AreEqual(SessionNoticeState.Ready,db.Notices(readerScope).Single().State);
         output.Refuse=false;output.Unknown=true;
         await Sweep(clock,db,session,sender,output);
-        Assert.AreEqual(SessionNoticeState.Uncertain,db.Notices(Reader).Single().State);
-        Assert.AreEqual(2,db.Notices(Reader).Single().Attempts);
+        Assert.AreEqual(SessionNoticeState.Uncertain,db.Notices(readerScope).Single().State);
+        Assert.AreEqual(2,db.Notices(readerScope).Single().Attempts);
         await Sweep(clock,db,session,sender,output);
         Assert.HasCount(2,output.Calls);Assert.IsTrue(output.Calls.All(n=>n.Role==RecoveryRole.Reader&&n.AccountAlias=="reader"&&n.NoticeId==pending.NoticeId));
-        Assert.HasCount(0,db.Notices(Sender));Assert.IsTrue(db.DuePartitions.All(p=>p=="TEST-reader-reader"));
+        Assert.HasCount(0,db.Notices(senderScope));Assert.IsTrue(db.DuePartitions.All(p=>p==environment+"-reader-reader"));
     }
     [TestMethod]
-    public async Task CancellationStopsObservationAndNeverDeliversOrStartsSession()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task CancellationStopsObservationAndNeverDeliversOrStartsSession(string environment)
     {
-        var clock=new Clock();var db=new Database(clock);var session=new Session{Block=true};var output=new Handoff();
-        var settings=new SessionNoticeSettings(Sender,"fiction@example.invalid","operator@example.invalid",null,[Sender]);
+        var senderScope=Sender with{Environment=environment};var readerScope=Reader with{Environment=environment};
+        var clock=new Clock();var db=new Database(clock,senderScope,readerScope);var session=new Session{Block=true};var output=new Handoff(environment);
+        var settings=new SessionNoticeSettings(senderScope,"fiction@example.invalid","operator@example.invalid",null,[senderScope]);
         await using var host=Host(clock,db,session,settings,output);
         var worker=host.GetRequiredService<IHostedService>();
         await worker.StartAsync(default);
         await session.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
         await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(8));
         Assert.AreEqual(0,db.Batches);Assert.AreEqual(0,db.Queries);Assert.HasCount(0,output.Calls);
-        Assert.IsFalse(db.Monitor(Sender).AuthenticationIncidentOpen);
+        Assert.IsFalse(db.Monitor(senderScope).AuthenticationIncidentOpen);
     }
     [TestMethod]
-    public void RegistrationRejectsCrossEnvironmentAndUnconfiguredRecipientOrReaderScope()
+    public async Task SameAliasOnBothScopesNeverScansClaimsOrMutatesTheOtherNotice()
+    {
+        var clock=new Clock();
+        var qaReader=Reader with{Environment="TEST"};var prodReader=Reader with{Environment="PROD"};
+        var qaSender=Sender with{Environment="TEST"};var prodSender=Sender with{Environment="PROD"};
+        var db=new Database(clock,qaReader,prodReader,qaSender,prodSender);
+        var session=new Session{State=WahaSessionState.Working};
+        foreach(var reader in new[]{qaReader,prodReader})
+            await Sweep(clock,db,session,new SessionNoticeSettings(reader,"","",new("weekly",Start,7),[]),null);
+        var qa=db.Notices(qaReader).Single();var prod=db.Notices(prodReader).Single();
+        Assert.AreEqual(SessionNoticeState.Ready,qa.State);Assert.AreEqual(SessionNoticeState.Ready,prod.State);
+        Assert.AreNotEqual(qa.NoticeId,prod.NoticeId);
+        var store=new TableSessionNoticeStore(db);
+        Assert.IsNull(await store.ReadNoticeAsync(qaReader,prod.NoticeId,default));
+        Assert.IsNull(await store.ReadNoticeAsync(prodReader,qa.NoticeId,default));
+        var qaOutput=new Handoff("TEST");
+        await Sweep(clock,db,session,new SessionNoticeSettings(qaSender,"fixture@example.invalid","operator@example.invalid",null,[qaReader]),qaOutput);
+        Assert.AreEqual(SessionNoticeState.HandedOff,db.Notices(qaReader).Single().State);
+        Assert.AreEqual(prod,db.Notices(prodReader).Single());
+        Assert.HasCount(1,qaOutput.Calls);
+        Assert.AreEqual(qa.NoticeId,qaOutput.Calls[0].NoticeId);
+        Assert.IsTrue(db.DuePartitions.All(p=>p=="TEST-reader-reader"));
+        var qaCompleted=db.Notices(qaReader).Single();db.DuePartitions.Clear();
+        var prodOutput=new Handoff("PROD");
+        await Sweep(clock,db,session,new SessionNoticeSettings(prodSender,"fixture@example.invalid","operator@example.invalid",null,[prodReader]),prodOutput);
+        Assert.AreEqual(SessionNoticeState.HandedOff,db.Notices(prodReader).Single().State);
+        Assert.AreEqual(qaCompleted,db.Notices(qaReader).Single());
+        Assert.HasCount(1,prodOutput.Calls);
+        Assert.AreEqual(prod.NoticeId,prodOutput.Calls[0].NoticeId);
+        Assert.IsTrue(db.DuePartitions.All(p=>p=="PROD-reader-reader"));
+    }
+    [TestMethod]
+    public void RegistrationRejectsUnrecognizedScopeAndUnconfiguredRecipientOrReaderScope()
     {
         var valid=new Dictionary<string,string?>
         {
@@ -261,7 +303,7 @@ public sealed class SessionNoticeHostedTests
         };
         foreach(var (key,value) in new (string,string?)[]
         {
-            ("Intelliman:Environment","PROD"),("Intelliman:Dispatch:Enabled","false"),
+            ("Intelliman:Environment","LOCAL"),("Intelliman:Environment",""),("Intelliman:Dispatch:Enabled","false"),
             ("Intelliman:Relay:RecoveryControl:OperatorSubjectId",Guid.Empty.ToString("D")),
             ("Intelliman:Relay:SessionNotices:To","Other <other@example.invalid>"),
             ("Intelliman:Relay:SessionNotices:ResendApiKey",null),
@@ -272,13 +314,26 @@ public sealed class SessionNoticeHostedTests
             b.Configuration.AddInMemoryCollection(input);
             Assert.ThrowsExactly<InvalidOperationException>(()=>SessionNoticeRegistration.Register(b,b.Configuration.GetSection("Intelliman"),RecoveryRole.Sender,"sender",["1-source"]),key);
         }
-        var reader=WebApplication.CreateSlimBuilder();reader.Configuration.AddInMemoryCollection(valid);
-        SessionNoticeRegistration.Register(reader,reader.Configuration.GetSection("Intelliman"),RecoveryRole.Reader,"reader",["1-source"]);
-        using var services=reader.Services.BuildServiceProvider();
-        Assert.HasCount(0,services.GetRequiredService<SessionNoticeSettings>().DeliveryScopes);
-        Assert.IsNull(services.GetService<IEmailNotificationClient>());
-        Assert.IsNull(services.GetService<ISessionNoticeHandoff>());
-        Assert.IsNotNull(services.GetService<IHostedService>());
+        foreach (string environment in new[] { "TEST", "PROD" })
+        {
+            var reader=WebApplication.CreateSlimBuilder();
+            reader.Configuration.AddInMemoryCollection(new Dictionary<string,string?>(valid)
+            {
+                ["Intelliman:Environment"]=environment,
+                ["Intelliman:Relay:SessionNotices:From"]=null,
+                ["Intelliman:Relay:SessionNotices:To"]=null,
+                ["Intelliman:Relay:SessionNotices:ResendApiKey"]=null
+            });
+            SessionNoticeRegistration.Register(reader,reader.Configuration.GetSection("Intelliman"),RecoveryRole.Reader,"reader",["1-source"]);
+            using var services=reader.Services.BuildServiceProvider();
+            var settings=services.GetRequiredService<SessionNoticeSettings>();
+            Assert.AreEqual(environment,settings.Scope.Environment);
+            Assert.AreEqual(RecoveryRole.Reader,settings.Scope.Role);
+            Assert.HasCount(0,settings.DeliveryScopes);
+            Assert.IsNull(services.GetService<IEmailNotificationClient>());
+            Assert.IsNull(services.GetService<ISessionNoticeHandoff>());
+            Assert.IsNotNull(services.GetService<IHostedService>());
+        }
     }
 
     private sealed class MailClient:IEmailNotificationClient

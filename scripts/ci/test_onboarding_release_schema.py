@@ -3,12 +3,14 @@ import copy
 import hashlib
 import unittest
 
+from pathlib import Path
 from onboarding_release_schema import (source_schema, configuration_prefix,
-    COMMON, LEGACY, MARKER, DIRECTORY, PREFIX)
+    COMMON, LEGACY, MARKER, DIRECTORY, PREFIX, LEGACY_CUTOFF, CANONICAL_MARKER)
 
 SOURCE = "a" * 40
 DIRECTORY_PATH = f"contents/{DIRECTORY}?ref={SOURCE}"
 MARKER_PATH = f"contents/{MARKER}?ref={SOURCE}"
+HISTORY_PATH = f"compare/{SOURCE}...{LEGACY_CUTOFF}?per_page=1&page=2"
 
 
 def marker(data=b'{"schema":"common-v2"}\n'):
@@ -20,7 +22,8 @@ def marker(data=b'{"schema":"common-v2"}\n'):
 def fixture(common=True, body=None):
     anchor = {"name":"check_image.sh", "path":DIRECTORY+"/check_image.sh", "type":"file", "sha":"b"*40}
     entry, file = marker() if body is None else marker(body)
-    return {DIRECTORY_PATH: [anchor, entry] if common else [anchor], MARKER_PATH:file}
+    return {DIRECTORY_PATH: [anchor, entry] if common else [anchor], MARKER_PATH:file,
+            HISTORY_PATH:{"base_commit":{"sha":SOURCE},"merge_base_commit":{"sha":SOURCE},"status":"ahead","behind_by":0}}
 
 
 class SchemaSourceTests(unittest.TestCase):
@@ -31,7 +34,7 @@ class SchemaSourceTests(unittest.TestCase):
                 calls.append(path)
                 return responses[path]
             self.assertEqual(COMMON if common else LEGACY, source_schema(SOURCE, fetch))
-            self.assertEqual([DIRECTORY_PATH, MARKER_PATH] if common else [DIRECTORY_PATH], calls)
+            self.assertEqual([DIRECTORY_PATH, MARKER_PATH] if common else [DIRECTORY_PATH,HISTORY_PATH], calls)
 
     def test_source_not_branch_and_errors_never_infer_legacy(self):
         for bad in ("main", "a"*39, None):
@@ -39,6 +42,18 @@ class SchemaSourceTests(unittest.TestCase):
         for directory in (None, {}, [], [fixture()[DIRECTORY_PATH][1]], fixture()[DIRECTORY_PATH]*500):
             with self.assertRaises(ValueError): source_schema(SOURCE, lambda _: directory)
         with self.assertRaises(RuntimeError): source_schema(SOURCE, lambda _: (_ for _ in ()).throw(RuntimeError("read failed")))
+
+    def test_actual_checked_source_contains_the_required_canonical_marker(self):
+        self.assertEqual(CANONICAL_MARKER,Path(__file__).with_name("onboarding-runtime-schema.json").read_bytes())
+
+    def test_absent_marker_requires_proven_legacy_lineage(self):
+        for changed in ({"status":"behind","behind_by":10},{"status":"diverged","behind_by":1},
+                        {"base_commit":{"sha":"c"*40}},{"merge_base_commit":{"sha":"c"*40}},{"behind_by":False}):
+            responses=fixture(False);responses[HISTORY_PATH].update(changed)
+            with self.assertRaises(ValueError):
+                source_schema(SOURCE,responses.__getitem__)
+        responses=fixture(False);responses.pop(HISTORY_PATH)
+        with self.assertRaises(KeyError):source_schema(SOURCE,responses.__getitem__)
 
     def test_marker_bytes_schema_and_exact_git_blob_are_bound(self):
         for body in (b'{"schema":"common-v3"}\n', b'{"schema":"common-v2","schema":"common-v2"}\n',

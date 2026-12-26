@@ -222,6 +222,26 @@ class InstallPlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"9"*64))
 
 
+    def test_verified_prior_same_schema_must_match_real_active_revision(self):
+        for stage in ("TEST","PROD"):
+            old,app,auth,rev,env=upgrade(stage)
+            target=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"f"*64)
+            self.assertTrue(plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old).patch)
+            for changed in ("image","environment","replica","latest","missing-ingress"):
+                altered=copy.deepcopy(app);actual=copy.deepcopy(rev)
+                if changed=="image":
+                    actual[0]["properties"]["template"]["containers"][0]["image"]=target.server_image
+                elif changed=="environment":
+                    actual[0]["properties"]["template"]["containers"][0]["env"].append({"name":"Intelliman__Relay__Enabled","value":"true"})
+                elif changed=="replica":
+                    actual[0]["properties"]["replicas"]=1
+                elif changed=="latest":
+                    altered["properties"]["latestRevisionName"]=target.name+"--other"
+                else:
+                    altered["properties"]["configuration"]["ingress"]=None
+                with self.subTest(stage=stage,changed=changed),self.assertRaises(ValueError):
+                    plan(altered,auth,actual,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+
     def test_structured_legacy_settings_preserved_without_packed_mixing(self):
         old,app,auth,rev,env=upgrade()
         target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,

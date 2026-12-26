@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # IM-103 and IM-107. Check one local image without exposing ports or contacting providers.
 set -euo pipefail
+# Bind image qualification to the exact checked-in runtime schema marker.
+# The common profile below exercises the actual matching runtime settings.
+# Missing, altered or noncanonical metadata cannot pass image verification.
+schema_marker="$(dirname "${BASH_SOURCE[0]}")/onboarding-runtime-schema.json"
+cmp -s "$schema_marker" <(printf '%s\n' '{"schema":"common-v2"}') || {
+    echo "Missing or unrecognized checked onboarding runtime schema." >&2
+    exit 1
+}
 # Pin local tag inputs once too. Use this immutable ID for every profile.
 image=$(docker image inspect "${1:?Pass the local Server image reference}" | jq -er '
   select(length == 1) | .[0]

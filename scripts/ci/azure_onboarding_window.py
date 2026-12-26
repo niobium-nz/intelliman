@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
-from hosted_release import installed_release, installed_release_record
+from hosted_release import installed_release_record
 from onboarding_release_schema import LEGACY
 from hosted_certificate_renewal import Renewal
 from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
@@ -240,18 +240,21 @@ def report(value):
         summary.write("\n~~~json\n" + json.dumps(value, indent=2, sort_keys=True) + "\n~~~\n")
 
 
-def require_stopped_release(model,result,lease,*,record_path=None,parent_source=None,read_installed=installed_release):
+def require_stopped_release(model,result,lease,*,record_path=None,parent_source=None,read_installed=installed_release_record):
     from standby_candidate import publication
     record=publication((record_path or Path(__file__).with_name("catalog-release.json")).read_bytes())
     installed=read_installed(result.tags,model.stage)
-    require(installed is not None and installed[0]==record["image"]==model.server_image
+    require(installed is not None and installed.install_kind == "install"
+            and installed.image == record["image"] == model.server_image
+            and installed.image_source == record["source"] and installed.image_id == record["image_id"]
+            and installed.vendor == model.vendor_bootstrap_sha256
             and Window.stopped(result) and result.native_verified and lease is None
             and (not parent_source or result.tags["intelliman-hosted-release-record"]==parent_source))
     return True
 
 
 
-def require_linked_preflight(model, runner, read_installed=installed_release):
+def require_linked_preflight(model, runner, read_installed=installed_release_record):
     # Deliberately qualify the configured stable operator host, not the
     # temporary native FQDN used during first-time certificate setup. Refuse
     # before opening/pausing an account if the selected alias is not ready.
@@ -259,7 +262,9 @@ def require_linked_preflight(model, runner, read_installed=installed_release):
     require(model.stage == "TEST" and previous.native_verified and Window.stopped(previous)
             and Lease.from_tags(previous.tags) is None and runner.host == model.stable_host)
     installed=read_installed(previous.tags,model.stage)
-    require(installed == (model.server_image, model.vendor_bootstrap_sha256))
+    require(installed is not None and installed.install_kind == "install"
+            and installed.image == model.server_image and installed.vendor == model.vendor_bootstrap_sha256
+            and installed.schema == model.schema)
     return previous
 
 

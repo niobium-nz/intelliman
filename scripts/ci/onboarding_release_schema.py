@@ -2,7 +2,7 @@
 
 Never infer schema from mutable tags, app configuration, a branch name, or a
 failed API read. Historical checked sources have no marker; a complete exact
-source directory listing proves absence. Current/future sources use an exact
+source directory listing plus verified historical lineage proves absence. Current/future sources use an exact
 marker committed with the runtime and exercised by the checked image smoke.
 """
 from base64 import b64decode
@@ -13,6 +13,11 @@ LEGACY = "legacy-stage-v1"
 COMMON = "common-v2"
 MARKER = "scripts/ci/onboarding-runtime-schema.json"
 DIRECTORY = "scripts/ci"
+# Verified main still containing the legacy-stage onboarding runtime before
+# the common migration. Only ancestors of this immutable cutoff may lack the
+# marker. A future or unrelated source without it must fail closed.
+LEGACY_CUTOFF = "d2ffc467e746d7e3064e5adb8b91dcc72c3b72fd"
+CANONICAL_MARKER = b'{"schema":"common-v2"}\n'
 PREFIX = "Intelliman__WhatsAppOnboarding__"
 
 
@@ -51,6 +56,15 @@ def source_schema(source, fetch):
     # of the existing publish/installer provenance checks at the caller.
     require(anchor)
     if selected is None:
+        # The compare endpoint paginates commits; avoid the potentially large
+        # first-page file diff while retaining base/merge-base metadata.
+        history = fetch(f"compare/{source}...{LEGACY_CUTOFF}?per_page=1&page=2")
+        require(isinstance(history, dict) and isinstance(history.get("base_commit"), dict)
+                and isinstance(history.get("merge_base_commit"), dict)
+                and history["base_commit"].get("sha") == source
+                and history["merge_base_commit"].get("sha") == source
+                and history.get("status") in ("ahead", "identical")
+                and type(history.get("behind_by")) is int and history["behind_by"] == 0)
         return LEGACY
     require(selected["type"] == "file" and type(selected.get("size")) is int and 0 < selected["size"] <= 100)
     file = fetch(f"contents/{MARKER}?ref={source}")
@@ -65,5 +79,5 @@ def source_schema(source, fetch):
     require(len(data) == selected["size"]
             and sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == selected["sha"])
     # Canonical exact marker prevents extra policy keys and duplicate fields.
-    require(data == b'{"schema":"common-v2"}\n')
+    require(data == CANONICAL_MARKER)
     return COMMON
