@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_promotion import (GitHub,Checkpoint,SEQUENCES,child_spec,checked_run,checked_job,exact_dispatch,
-                                      orchestrate,TemporaryRead,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive)
+                                      orchestrate,TemporaryRead,ChildEvidenceError,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive)
 from azure_onboarding_window import require_stopped_release
 
 SOURCE="a"*40
@@ -112,6 +112,48 @@ class PromotionTests(unittest.TestCase):
             with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
             self.assertEqual(["test-preview"],api.dispatches)
 
+    def test_report_exact_child_mismatch_without_redispatch_or_provider_values(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            api.run=lambda i:run(i,"test-preview",display_title="fictional-private-title")
+            reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual({"stage":"test-preview","status":"submitted","run":1},check.data["stages"][0])
+            self.assertEqual({"stage":"test-preview","status":"child-evidence-unconfirmed","run":1,
+                              "phase":"child-run-evidence","reason":"run-title"},reports[-1])
+            self.assertNotIn("fictional-private-title",repr(reports))
+            self.assertEqual("unclassified",ChildEvidenceError("fictional-private-title").public_reason)
+
+    def test_report_terminal_preview_failure_without_later_install_or_prod(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            api.fail="test-preview";reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual({"stage":"test-preview","status":"child-terminal-not-success","run":1,
+                              "conclusion":"failure"},reports[-2])
+            self.assertEqual("run-not-success",reports[-1]["reason"])
+            self.assertEqual("submitted",check.data["stages"][0]["status"])
+
+    def test_read_transport_uncertainty_retries_only_exact_child_get_then_stops_on_mismatch(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            called=[]
+            def observed(i):
+                called.append(i)
+                if len(called)==1:raise TemporaryRead("fictional-private-response")
+                return run(i,"test-preview",run_attempt=2)
+            api.run=observed;reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual([1,1],called)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual("run-attempt",reports[-1]["reason"])
+            self.assertNotIn("fictional-private-response",repr(reports))
+
     def test_child_wrong_source_title_repo_attempt_or_skipped_step_refused(self):
         spec=child_spec("prod-install",SOURCE)
         checked_run(run(1,"prod-install"),1,SOURCE,spec)
@@ -146,6 +188,29 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual("success",result["observations"][0]["conclusion"])
             self.assertEqual("unconfirmed-no-returned-run-id",result["observations"][1]["status"])
             with self.assertRaises(ValueError):checkpoint_archive(raw,{**artifact,"digest":"sha256:"+"f"*64},999,SOURCE,"test-install-and-verify")
+
+    def test_inspect_origin_unknown_terminal_conclusion_is_not_disclosed(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"preview-test")
+            check.intent("test-preview");check.dispatched("test-preview",1)
+            stream=io.BytesIO()
+            with zipfile.ZipFile(stream,"w") as z:z.writestr("operator-promotion-checkpoint.json",check.path.read_bytes())
+            raw=stream.getvalue()
+            artifact={"id":789,"name":"hosted-operator-promotion-999-1","expired":False,
+                      "size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+            old=run(999,"test-preview",path=".github/workflows/promote-stopped-hosted-operator.yml",
+                    display_title="Hosted operator promotion (preview-test)",conclusion="failure")
+            class ReadApi:
+                def run(self,i):return old if i==999 else run(i,"test-preview",conclusion="fictional-private-conclusion")
+                def jobs(self,i):raise AssertionError("unknown conclusion is not success")
+                def call(self,method,path):
+                    assert method=="GET" and path==f"/repos/{REPO}/actions/runs/999/artifacts?per_page=10"
+                    return {"total_count":1,"artifacts":[artifact]}
+                def dispatch(self,*_):raise AssertionError("read-only inspection")
+            result=inspect_original(ReadApi(),999,lambda aid:raw if aid==789 else b"")
+            self.assertEqual("unrecognized",result["observations"][0]["conclusion"])
+            self.assertNotIn("fictional-private-conclusion",repr(result))
+            self.assertFalse(result["newDispatch"])
 
     def test_checkpoint_failure_shape_and_legacy_exact_readback(self):
         def reopen(value):
@@ -208,6 +273,46 @@ class Wire:
     def close(self):pass
 
 class ApiTests(unittest.TestCase):
+    def test_real_read_classifier_uses_only_bounded_status_and_never_response_body(self):
+        class Response(WireResponse):
+            def __init__(self,status,raw):self.status,self.raw=status,raw
+            def read(self,n):return self.raw[:n]
+        class ReadWire(Wire):
+            def __init__(self,status,raw,error=None):
+                super().__init__();self.status,self.raw,self.error=status,raw,error
+            def request(self,method,path,payload,headers):
+                self.calls.append((method,path))
+                if self.error:raise self.error
+            def getresponse(self):return Response(self.status,self.raw)
+        for status in (404,429,502,503,504):
+            w=ReadWire(status,b"fictional-private-response")
+            with self.assertRaises(TemporaryRead):
+                GitHub("fictional",connect=w.connect).run(321)
+            self.assertEqual(1,len(w.calls))
+        for status in (401,403,500):
+            w=ReadWire(status,b"fictional-private-response")
+            with self.assertRaises(ChildEvidenceError) as e:
+                GitHub("fictional",connect=w.connect).run(321)
+            self.assertEqual("read-http-"+str(status),e.exception.public_reason)
+            self.assertNotIn("fictional-private-response",str(e.exception))
+            self.assertEqual(1,len(w.calls))
+        for raw in (b"",b"x"*(4*1024*1024+1)):
+            w=ReadWire(200,raw)
+            with self.assertRaises(ChildEvidenceError) as e:
+                GitHub("fictional",connect=w.connect).run(321)
+            self.assertEqual("read-body-size",e.exception.public_reason)
+        w=ReadWire(200,b"fictional-private-response")
+        with self.assertRaises(ValueError):
+            GitHub("fictional",connect=w.connect).run(321)
+        w=ReadWire(200,b"",error=OSError("fictional-private-transport"))
+        with self.assertRaises(TemporaryRead):
+            GitHub("fictional",connect=w.connect).run(321)
+        self.assertEqual(1,len(w.calls))
+        for w in (ReadWire(503,b"fictional-private-response"),ReadWire(200,b"",error=OSError("fictional-private-transport"))):
+            with self.assertRaises((ValueError,RuntimeError)):
+                GitHub("fictional",connect=w.connect).dispatch("test-preview",SOURCE)
+            self.assertEqual([("POST",f"/repos/{REPO}/actions/workflows/{INSTALL}/dispatches")],w.calls)
+
     def test_new_dispatch_response_exact_identity_and_fixed_operation(self):
         w=Wire();api=GitHub("fictional",connect=w.connect)
         self.assertEqual(321,api.dispatch("test-linked",SOURCE));self.assertEqual(1,len(w.calls))

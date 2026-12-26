@@ -1,8 +1,12 @@
 import copy
+import contextlib
+import io
+import json
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, Native, public_phase
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
@@ -65,12 +69,53 @@ class Fake:
 
 
 class NativeInstallTests(unittest.TestCase):
+    def test_failed_preview_reports_fixed_phase_without_mutating_or_exposing_metadata(self):
+        fake = Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        phases=[]
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=old,report_phase=phases.append)
+        # Deliberately different actual active template; the preview must not
+        # attempt to repair/recreate it or report private configuration.
+        fake.revisions[0]["properties"]["template"]["containers"][0]["image"] = "fictional-private-identity"
+        original = fake.inspect()
+        with self.assertRaises(ValueError):
+            controller.run("preview",RECEIPT)
+        self.assertEqual("current-active-template-containers",phases[-1])
+        self.assertEqual(original,fake.inspect())
+        self.assertEqual([],fake.actions)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            for phase in phases:public_phase(phase)
+        self.assertEqual([{"installPhase":phase} for phase in phases],
+                         [json.loads(line) for line in output.getvalue().splitlines()])
+        self.assertNotIn("fictional-private-identity",output.getvalue())
+        self.assertNotIn(PRINCIPAL,output.getvalue())
+
+    def test_successful_common_preview_reports_projection_without_actual_writes(self):
+        fake=Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        phases=[]
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=old,report_phase=phases.append)
+        previous=fake.inspect()
+        result=controller.run("preview",RECEIPT)
+        self.assertTrue(result["operatorPatchPrepared"])
+        self.assertFalse(result["activation"])
+        self.assertEqual("projected-metadata-power-and-replicas",phases[-1])
+        self.assertEqual(previous,fake.inspect())
+        self.assertEqual([],fake.actions)
+
     def test_preview_and_missing_secret_leave_everything_unchanged(self):
         fake = Fake(secret=False)
         info = fake.controller().run("preview", RECEIPT)
         self.assertTrue(info["requiresClientSecretSetup"])
         self.assertEqual([], fake.actions)
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(NativeClientSecretMissing):
             fake.controller().run("install", RECEIPT)
         self.assertEqual([], fake.actions)
 
@@ -92,6 +137,47 @@ class NativeInstallTests(unittest.TestCase):
         result = fake.controller().run("install", RECEIPT)
         self.assertTrue(result["verifiedStopped"])
         self.assertEqual([], fake.actions)
+
+    def test_diagnostic_failure_after_native_patch_cannot_skip_exact_stop_or_custody(self):
+        for replicas in (0,1):
+            fake=Fake(wakes=True,replicas=replicas)
+            emitted=[]
+            def sink(phase):
+                emitted.append(phase)
+                if "patch" in fake.actions:
+                    raise BrokenPipeError("fictional unavailable diagnostic stream")
+            controller=Controller(fake.model,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                                  sleep=lambda _:None,report_phase=sink)
+            if replicas:
+                with self.assertRaises(ReplicaObserved):
+                    controller.run("install",RECEIPT)
+                self.assertEqual(["auth","patch","stop"],fake.actions)
+                self.assertNotIn(RELEASE_TAG,fake.tag_values)
+            else:
+                result=controller.run("install",RECEIPT)
+                self.assertTrue(result["verifiedStopped"])
+                self.assertEqual(["auth","patch","stop","tags"],fake.actions)
+            self.assertIn("install-template-readback",emitted)
+            self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
+            self.assertEqual(0,sum(row["properties"]["replicas"] for row in fake.revisions))
+
+    def test_closed_diagnostic_stream_cannot_prevent_native_inventory_reads(self):
+        fake=Fake(installed=True)
+        phases=[]
+        def sink(phase):
+            phases.append(phase)
+            raise ValueError("fictional closed diagnostic stream")
+        native=Native(fake.model,report_phase=sink)
+        with patch("hosted_operator_install.azure.read_resource",
+                   side_effect=[{"properties":{"tags":fake.tag_values}},fake.app,fake.environment]) as read, \
+             patch("hosted_operator_install.optional_auth",return_value=fake.auth) as auth, \
+             patch("hosted_operator_install.azure.get_list",return_value=fake.revisions) as revisions:
+            result=native.inspect()
+            self.assertEqual(fake.inspect(),result)
+            self.assertEqual(3,read.call_count)
+            auth.assert_called_once_with(fake.model.app_id)
+            revisions.assert_called_once()
+            self.assertEqual(["read-native-tags","read-native-app","read-native-auth","read-native-revisions","read-native-environment"],phases)
 
     def test_uncertain_native_failure_does_not_retry_or_enable_ingress_without_verified_auth(self):
         fake = Fake()
