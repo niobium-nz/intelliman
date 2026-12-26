@@ -121,6 +121,41 @@ class TemporaryRead(RuntimeError):
     """Only GET polling may repeat after this temporary response."""
 
 
+def checked_progress(data,i,source,spec):
+    """A newly returned exact run can be temporarily incomplete before an
+    attempt record exists. Retry only this same GET; never admit a child until
+    all expected repository/source/workflow/attempt metadata agrees.
+    """
+    require(isinstance(data,dict))
+    expected={"id":i,"head_sha":source,"head_branch":"main","path":spec["path"],
+              "event":"workflow_dispatch","run_attempt":1,"display_title":spec["title"]}
+    incomplete=False
+    for key,value in expected.items():
+        observed=data.get(key)
+        if observed is None or observed=="":incomplete=True
+        else:require(type(observed) is type(value) and observed==value)
+    repo_ids=[]
+    for key in ("repository","head_repository"):
+        repo=data.get(key)
+        if repo is None:
+            incomplete=True;continue
+        require(isinstance(repo,dict))
+        full_name=repo.get("full_name");repo_id=repo.get("id")
+        if full_name in (None,""):incomplete=True
+        else:require(full_name==REPO)
+        if repo_id is None:incomplete=True
+        else:
+            require(type(repo_id) is int and repo_id>0);repo_ids.append(repo_id)
+    require(len(set(repo_ids))<=1)
+    state=data.get("status")
+    if state in (None,""):incomplete=True
+    else:require(state in ("queued","in_progress","waiting","pending","requested","completed"))
+    if incomplete:
+        require(state!="completed")
+        raise TemporaryRead("Exact returned run metadata not materialized.")
+    return checked_run(data,i,source,spec)
+
+
 class GitHub:
     def __init__(self,token,connect=http.client.HTTPSConnection):
         require(isinstance(token,str) and bool(token));self.token=token;self.connect=connect
@@ -144,7 +179,11 @@ class GitHub:
             conn.request(method,path,payload,headers)
             with conn.getresponse() as response:
                 raw=response.read(MAX+1)
-                if method=="GET" and response.status in (404,429,502,503,504):raise TemporaryRead("Temporary GitHub read status.")
+                if method=="GET" and (response.status in (202,404,409,429,502,503,504)
+                        or response.status==403 and (response.getheader("X-RateLimit-Remaining")=="0"
+                            or (isinstance(response.getheader("Retry-After"),str)
+                                and re.fullmatch(r"[0-9]{1,6}",response.getheader("Retry-After"))))):
+                    raise TemporaryRead("Temporary GitHub read status.")
                 require(len(raw)<=MAX and response.status==200 and len(raw)>0)
                 return json.loads(raw,object_pairs_hook=unique)
         except (OSError,http.client.HTTPException) as error:
@@ -162,6 +201,7 @@ class GitHub:
         return exact_dispatch(self.call("POST","/repos/"+REPO+"/actions/workflows/"+s["workflow"]+"/dispatches",
                                         {"ref":"main","inputs":s["inputs"]}))
 
+    def current_run(self,i):return self.call("GET",f"/repos/{REPO}/actions/runs/{run_id(i)}")
     def run(self,i):return self.call("GET",f"/repos/{REPO}/actions/runs/{run_id(i)}/attempts/1")
     def jobs(self,i):return self.call("GET",f"/repos/{REPO}/actions/runs/{run_id(i)}/attempts/1/jobs?per_page=10")
 
@@ -235,8 +275,14 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
         deadline=min(total_deadline,now()+(60 if key.startswith("prod-") else 45)*60)
         while now()<deadline:
             try:
-                data=checked_run(api.run(i),i,source,spec)
+                # During GitHub's initial queued phase the attempt endpoint
+                # may not be readable. Poll only the exact returned current
+                # run ID, still requiring first-attempt provenance. At terminal
+                # re-open attempt 1 separately before admitting any next step.
+                data=checked_progress(api.current_run(i),i,source,spec)
                 if data["status"]=="completed":
+                    exact=checked_run(api.run(i),i,source,spec)
+                    require(exact["status"]=="completed" and exact["conclusion"]==data["conclusion"])
                     if key in FAILURE_INSPECTION and data["conclusion"] in TERMINAL_FAILURES:
                         check.terminal_failure(key,i,data["conclusion"])
                         failed_window=key
@@ -250,7 +296,10 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
             except TemporaryRead:
                 # Read-only eventual visibility of this exact returned run
                 # may be retried. Never resubmit the POST.
-                pass
+                report({"stage":key,"status":"exact-child-read-pending","run":i,"newDispatch":False})
+            except (ValueError,TypeError,KeyError):
+                report({"stage":key,"status":"exact-child-proof-refused","run":i,"newDispatch":False})
+                raise
             sleep(30)
         else:raise RuntimeError("Exact child workflow still unconfirmed. Inspect the recorded run; never redispatch it.")
         require(api.main()==source)

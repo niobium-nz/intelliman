@@ -115,3 +115,26 @@ failure, and read-only origin reconciliation. No actual child workflow
 has been dispatched, published, installed, started or promoted by
 this source branch. Actual independent TEST linked-account acceptance
 and stopped PROD gate evidence remain required.
+
+### Actual first coordinator checkpoint and readback correction
+
+The first actual protected parent [51876796388](https://github.com/niobium-nz/intelliman/actions/runs/51876796388)
+recorded exactly one returned child ID for a stopped TEST preview, then
+failed before recording its completion. Its immutable checkpoint was
+reopened independently; the exact child [51876833328](https://github.com/niobium-nz/intelliman/actions/runs/51876833328)
+completed successfully with the checked pinned source and no activation.
+The separate read-only [inspect-origin run 51877082147](https://github.com/niobium-nz/intelliman/actions/runs/51877082147)
+verified that same terminal observation without any new dispatch. The
+precise initial API response was not retained; do not claim the
+hypothesized attempt-visibility problem was directly observed. To reduce
+fresh-run materialization races, the corrected source polls only the
+exact returned current run ID with first-attempt and full provenance
+constraints, tolerates only missing (not conflicting) preterminal
+metadata, and independently reopens attempt 1 and its required job after
+terminal status. A disagreement, unknown dispatch or foreign source
+still refuses; only exact GET polling may repeat. Fixed phase and
+run-only diagnostics replace an opaque readback refusal. The existing
+protected individual child workflows remain the emergency continuation
+path after an independently reconciled parent, never reissuing an
+already-submitted or uncertain operation. No new live test or PROD
+mutation is implied by this source correction.

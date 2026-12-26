@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_promotion import (GitHub,Checkpoint,SEQUENCES,child_spec,checked_run,checked_job,exact_dispatch,
-                                      orchestrate,TemporaryRead,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive)
+                                      orchestrate,TemporaryRead,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive,checked_progress)
 from azure_onboarding_window import require_stopped_release
 
 SOURCE="a"*40
@@ -38,6 +38,7 @@ class Fake:
         self.children[i]=key
         if self.lost==key:raise RuntimeError("lost POST")
         return i
+    def current_run(self,i):return self.run(i)
     def run(self,i):
         key=self.children[i]
         if key=="test-install" and i not in self.read_once:
@@ -111,6 +112,46 @@ class PromotionTests(unittest.TestCase):
             check,api=self.fixture(t,"promote-stopped-prod");api.drift="test-preview"
             with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
             self.assertEqual(["test-preview"],api.dispatches)
+
+    def test_newly_returned_run_current_poll_then_terminal_exact_attempt(self):
+        class Startup(Fake):
+            def __init__(self):super().__init__();self.progress=set();self.exact=[]
+            def current_run(self,i):
+                key=self.children[i]
+                if i not in self.progress:
+                    self.progress.add(i)
+                    return {"id":i,"head_sha":SOURCE,"status":"queued"}
+                return run(i,key)
+            def run(self,i):
+                assert i in self.progress
+                self.exact.append(i)
+                return run(i,self.children[i])
+        with tempfile.TemporaryDirectory() as t:
+            check,_=self.fixture(t,"preview-test");api=Startup()
+            result=orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual([1],api.exact)
+            self.assertEqual("verified",result["stages"][0]["status"])
+
+    def test_partial_current_run_with_conflicting_source_or_repository_refuses(self):
+        spec=child_spec("test-preview",SOURCE)
+        for bad in ({"id":1,"head_sha":"f"*40,"status":"queued"},
+                    {"id":1,"head_sha":SOURCE,"status":"queued","repository":{"full_name":"foreign/repo","id":42}},
+                    {"id":1,"head_sha":SOURCE,"status":"queued","run_attempt":2},
+                    {"id":1,"head_sha":SOURCE,"status":"completed"}):
+            with self.assertRaises(ValueError):checked_progress(bad,1,SOURCE,spec)
+        with self.assertRaises(TemporaryRead):checked_progress({"id":1,"status":"queued"},1,SOURCE,spec)
+        checked_progress(run(1,"test-preview"),1,SOURCE,spec)
+
+    def test_terminal_current_and_exact_attempt_disagreement_refuses_before_next(self):
+        class Drift(Fake):
+            def current_run(self,i):return run(i,self.children[i])
+            def run(self,i):return run(i,self.children[i],conclusion="failure")
+        with tempfile.TemporaryDirectory() as t:
+            check,_=self.fixture(t,"promote-stopped-prod");api=Drift()
+            with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual("submitted",check.data["stages"][-1]["status"])
 
     def test_child_wrong_source_title_repo_attempt_or_skipped_step_refused(self):
         spec=child_spec("prod-install",SOURCE)
