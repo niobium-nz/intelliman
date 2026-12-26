@@ -159,26 +159,90 @@ public sealed class DurableDispatchRuntimeTests
         // Actual registration only; no client resolved, listener started or provider invoked.
     }
 
+    private static DeadLetterScope RepairScope(DeploymentEnvironment environment)
+        => new(environment,"fixture-"+environment.ToString().ToLowerInvariant()+"-bus",RelayQueue.Dispatch);
+
+    private static void ConfigureRepair(WebApplicationBuilder builder,DeploymentEnvironment environment,Guid tenant,Guid subject)
+    {
+        builder.Configuration["Intelliman:Relay:RecoveryControl:Enabled"]="true";
+        builder.Configuration["Intelliman:Relay:DurableDispatch:RepairExecution:Enabled"]="true";
+        builder.Configuration["Intelliman:Relay:RecoveryControl:OperatorTenantId"]=tenant.ToString("D");
+        builder.Configuration["Intelliman:Relay:RecoveryControl:OperatorSubjectId"]=subject.ToString("D");
+        builder.Configuration["Intelliman:Relay:RecoveryControl:CustodyEnvironment"]=environment.ToString();
+        builder.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]=RepairScope(environment).NamespaceAlias+".servicebus.windows.net";
+    }
+
     [TestMethod]
-    public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void ExplicitRepairRejectsAmbiguousOwnerOrGateBeforeRegistration(DeploymentEnvironment environment)
+    {
+        var tenant=Guid.NewGuid();var subject=Guid.NewGuid();
+        foreach(string mismatch in new[]{"gate","owner","publisher","namespace","namespace-drift","storage-drift","label","actor","authority","custody"})
+        {
+            var b=Builder(environment:environment);
+            ConfigureRepair(b,environment,tenant,subject);
+            Assert.IsTrue(b.AddDirect(For(environment),()=>b.Configuration["CONTAINER_APP_NAME"]));
+            switch(mismatch)
+            {
+                case "gate": b.Services.AddSingleton<IDispatchAdmissionGate>(new RepairGate(TimeProvider.System));break;
+                case "owner": b.Services.AddSingleton(new RecoveryScope(environment.ToString().ToUpperInvariant(),RecoveryRole.Sender,"sender",[new(tenant,subject)],["1-source"]));break;
+                case "publisher": b.Configuration["Intelliman:Dapr:RecoveryPublisherAppId"]="foreign-fixture";break;
+                case "namespace": b.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]=null;break;
+                case "namespace-drift": b.Configuration["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]="foreign-fixture-bus.servicebus.windows.net";break;
+                case "storage-drift": b.Configuration["Intelliman:Storage:ApplicationState"]="https://foreignfixture.table.core.windows.net";break;
+                case "custody": b.Services.AddSingleton(ConfiguredDeadLetterCustody.ReadExecution(b.Configuration.GetSection("Intelliman"),For(environment)));break;
+                case "label": b.Configuration["Intelliman:Relay:RecoveryControl:CustodyEnvironment"]=environment==DeploymentEnvironment.Test?"PROD":"TEST";break;
+                case "actor": b.Configuration["Intelliman:Relay:RecoveryControl:OperatorSubjectId"]=Guid.NewGuid().ToString("D");break;
+                case "authority": b.Services.AddSingleton(new DeadLetterExecutionAuthority(RepairScope(environment),tenant,subject));break;
+            }
+            Assert.ThrowsExactly<InvalidOperationException>(()=>DeadLetterRepairExecutionEndpoint.Register(b,For(environment),true),mismatch);
+            Assert.IsFalse(b.Services.Any(d=>d.ServiceType==typeof(DeadLetterRepairExecutionEndpoint)),mismatch);
+            Assert.IsFalse(b.Services.Any(d=>d.ServiceType==typeof(IDeadLetterRepairIntentStore)),mismatch);
+        }
+        foreach(string disabled in new[]{"Relay:Enabled","Relay:RecoveryControl:Enabled","Dispatch:Enabled","WhatsApp:Runtime:Enabled"})
+        {
+            var b=Builder(environment:environment);
+            ConfigureRepair(b,environment,tenant,subject);
+            b.Configuration["Intelliman:"+disabled]="false";
+            Assert.ThrowsExactly<InvalidOperationException>(()=>b.AddDirect(For(environment),
+                ()=>throw new AssertFailedException("Invalid repair opt-in read native metadata.")),disabled);
+            Assert.IsFalse(b.Services.Any(d=>d.ServiceType==typeof(ConfiguredDeadLetterCustody)));
+        }
+        var ordinary=Builder(environment:environment);
+        Assert.IsTrue(ordinary.AddDirect(For(environment),()=>ordinary.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsFalse(DeadLetterRepairExecutionEndpoint.Register(ordinary,For(environment),true));
+        Assert.IsFalse(ordinary.Services.Any(d=>d.ServiceType==typeof(ConfiguredDeadLetterCustody)));
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget(DeploymentEnvironment environment)
     {
         var source = new SourceOutboxFixture();
         var command = await CaptureAsync(source,[]);
         var files = new MemoryFiles();
         var targets = new TargetStore();
         var vendor = new Vendor();
-        var builder = Builder();
-        Assert.IsTrue(builder.AddDirect(Profile, () => builder.Configuration["CONTAINER_APP_NAME"]));
+        var builder = Builder(environment:environment);
+        Guid actorTenant=Guid.NewGuid(),actorSubject=Guid.NewGuid(),repairId=Guid.NewGuid();
+        ConfigureRepair(builder,environment,actorTenant,actorSubject);
+        Assert.IsTrue(builder.AddDirect(For(environment), () => builder.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsTrue(DeadLetterRepairExecutionEndpoint.Register(builder,For(environment),true));
+        var gateDescriptor=builder.Services.Single(d=>d.ServiceType==typeof(IDispatchAdmissionGate));
+        Assert.AreEqual(typeof(TableDispatchAdmissionGate),gateDescriptor.ImplementationType);
+        Assert.IsTrue(builder.Services.Remove(gateDescriptor));
+        builder.Services.AddSingleton<IDispatchAdmissionGate>(new RepairGate(source.Clock));
+        var authority=(DeadLetterExecutionAuthority)builder.Services.Single(d=>d.ServiceType==typeof(DeadLetterExecutionAuthority)).ImplementationInstance!;
+        Assert.AreEqual(new DeadLetterExecutionAuthority(RepairScope(environment),actorTenant,actorSubject),authority);
         source.Register(builder.Services);
         builder.Services.AddSingleton<IFileService>(files);
         builder.Services.AddSingleton<ITargetDeliveryStore>(targets);
         var repairStore = new RepairStore();
-        Guid actorTenant=Guid.NewGuid(),actorSubject=Guid.NewGuid(),repairId=Guid.NewGuid();
-        builder.Configuration["Intelliman:Relay:RecoveryControl:Enabled"]="true";
-        builder.Configuration["Intelliman:Relay:DurableDispatch:RepairExecution:Enabled"]="true";
-        builder.Services.AddSingleton(new RecoveryScope("TEST",RecoveryRole.Sender,"sender",[new(actorTenant,actorSubject)],["1-source"]));
-        builder.Services.AddSingleton<IDispatchAdmissionGate>(new RepairGate(source.Clock));
-        Assert.IsTrue(DeadLetterRepairExecutionEndpoint.Register(builder,Profile,true));
+        var storeDescriptor=builder.Services.Single(d=>d.ServiceType==typeof(IDeadLetterRepairIntentStore));
+        Assert.AreEqual(typeof(TableDeadLetterRepairIntentStore),storeDescriptor.ImplementationType);
+        Assert.IsTrue(builder.Services.Remove(storeDescriptor));
         builder.Services.AddSingleton<IDeadLetterRepairIntentStore>(repairStore);
         builder.Services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(()=>new VendorTransport(vendor));
         await using var services=builder.Services.BuildServiceProvider();
@@ -204,7 +268,7 @@ public sealed class DurableDispatchRuntimeTests
         }
         var selected=targets.States.Values.Single(t=>t.Target.GroupAlias=="south");
         var publication=source.Rows.Values.Single();
-        var dlqScope=new DeadLetterScope(DeploymentEnvironment.Test,"intelliman-sb-test",RelayQueue.Dispatch);
+        var dlqScope=RepairScope(environment);
         repairStore.Row=new DeadLetterRepairIntent{ ScopeKey=DeadLetterRepairAdmission.ScopeKey(dlqScope),OwnershipKey=new string('a',64),RepairId=repairId.ToString("N"),
             ETag="repair-fixture",Fingerprint=new string('b',64),JobId=plan.JobId,OwnershipSha256=DeadLetterOwnership.Compute(dlqScope,publication,plan,
                 plan.Targets.Select(t=>targets.States[(plan.JobId,t.TargetKey)]).ToArray()),ActorTenant=actorTenant,ActorSubject=actorSubject,Reason="fixture",
@@ -231,6 +295,12 @@ public sealed class DurableDispatchRuntimeTests
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new string('b',48));
         Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,
             new { ownershipKey=repairStore.Row.OwnershipKey,repairId,confirm=false })).StatusCode);
+        var ownRow=repairStore.Row!;
+        var other=environment==DeploymentEnvironment.Test?DeploymentEnvironment.Prod:DeploymentEnvironment.Test;
+        repairStore.Row=ownRow with { ScopeKey=DeadLetterRepairAdmission.ScopeKey(RepairScope(other)) };
+        Assert.AreEqual(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,request)).StatusCode);
+        Assert.HasCount(0,vendor.Sends);
+        repairStore.Row=ownRow;
         var response=await client.PostAsJsonAsync(DeadLetterRepairExecutionEndpoint.Path,request);
         Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
         var result=await response.Content.ReadFromJsonAsync<DurableDispatchRepairResult>();

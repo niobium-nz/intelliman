@@ -185,13 +185,21 @@ It establishes configuration continuity, not a live provider identity check.
 Extract this formula into the common binding helper when merging the two
 features so they cannot drift.
 
-## Explicit one-use execution on the normal gated TEST Dispatcher
+## Explicit one-use execution on the normal configured gated Dispatcher
 
-Opt in only on the existing consuming durable TEST Dispatcher with
+Opt in only on the existing consuming durable configured hosted Dispatcher with
 Relay:RecoveryControl:Enabled and Relay:DurableDispatch:RepairExecution:Enabled.
 Reuse its mapped owning RecoveryScope/actor and WHATSAPP_SENDER_OPERATOR_KEY.
-No additional actor or credential. Register only after the actual admission
-gate is available. Grant the Dispatcher read-only access to the approved
+The same configured custody label, namespace and canonical Table/Blob endpoints
+as the separate inspector must be provided and independently qualified by the
+protected deployment. No additional actor or credential. The explicit opt-in must qualify before
+role precedence, and the initial configured custody projection is retained
+by Direct composition; a changed post-composition namespace/storage/actor
+refuses. Register only after exact native publisher admission and one real
+conditional gate; the Core gets
+an immutable owner scope/actor authority, so a different caller scope or actor
+cannot even read a repair grant. The existing scope and ownership key format is
+unchanged; no historical record migration, no automatic execution or new grant. Grant the Dispatcher read-only access to the approved
 repair intent table; inspection host has create-if-absent access. Do not
 grant it broker DLQ settlement/send rights just for repair.
 

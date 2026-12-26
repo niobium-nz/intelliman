@@ -204,7 +204,7 @@ public sealed class BasicRepairFixtureTests
                 (command,plan)=>command.JobId==Command.JobId&&plan.PlanSha256==Plan.PlanSha256,Clock),this);
         }
         internal DeadLetterRepairAdmission Admission()=>new(Inspection(),this,Intents(),Clock);
-        internal DurableDispatchCoordinator Coordinator()=>new(Publications(),Payloads(),Targets(),this,this,this,Clock,this,Intents());
+        internal DurableDispatchCoordinator Coordinator()=>new(Publications(),Payloads(),Targets(),this,this,this,Clock,this,Intents(),repairAuthority:new(Scope,Tenant,Subject));
         internal async Task Seed(bool exhaust=true)
         {
             var ready=PublicationIntentTransitions.Create(Command,Bytes,Now);

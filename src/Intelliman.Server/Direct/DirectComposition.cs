@@ -5,6 +5,7 @@ using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Intelliman.Server.Preprocessing;
 using Intelliman.Server.Onboarding;
+using Intelliman.Server.Recovery;
 using Intelliman.Core.Hosting;
 using Niobium;
 using Niobium.Database.StorageTable;
@@ -27,6 +28,8 @@ internal static class DirectComposition
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
         if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
             LegacySenderCatalogScope.RequireCompatibleRole(root, profile, root.GetValue<bool>("Dispatch:Enabled"));
+        ConfiguredDeadLetterCustody? repairCustody = root.GetValue<bool>("Relay:DurableDispatch:RepairExecution:Enabled")
+            ? ConfiguredDeadLetterCustody.ReadExecution(root, profile) : null;
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
         bool preprocessSource=root.GetValue<bool>("Relay:PreprocessSource:Enabled");
         bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
@@ -75,6 +78,12 @@ internal static class DirectComposition
         }
 
         IServiceCollection services = builder.Services;
+        if (repairCustody is not null)
+        {
+            if (services.Any(s=>s.ServiceType==typeof(ConfiguredDeadLetterCustody)))
+                throw new InvalidOperationException("Repair custody registration must be unique.");
+            services.AddSingleton(repairCustody);
+        }
         services.AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>));
         string blob = Endpoint(root, "Media", "blob");
         foreach (ServiceDescriptor item in Blob.Value)

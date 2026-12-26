@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Recovery;
 using Intelliman.Core.Hosting;
+using Intelliman.Server.Direct;
 
 namespace Intelliman.Server.Recovery;
 
@@ -29,6 +30,23 @@ internal sealed record ConfiguredDeadLetterCustody(DeadLetterScope Scope, string
 
         return new(new(profile.Environment, ns[..^suffix.Length], RelayQueue.Dispatch), ns,
             Endpoint(root["Storage:ApplicationState"], "table"), Endpoint(root["Storage:Media"], "blob"));
+    }
+
+    // Explicit execution is part of the existing consuming sender only.
+    // This pure preflight must occur before role precedence or early returns.
+    internal static ConfiguredDeadLetterCustody ReadExecution(IConfiguration root, HostProfile profile)
+    {
+        string[] competing = ["Invitation:Enabled", "GroupAdministration:Enabled", "Preprocessing:Enabled",
+            "DeadLetterOperator:Enabled", "WhatsAppOnboarding:Enabled", "SenderSignIn:Enabled", "OperatorProbe:Enabled",
+            "WhatsApp:LegacyCatalog:Enabled", "Relay:PreprocessSource:Enabled"];
+        if (!root.GetValue<bool>("Relay:DurableDispatch:RepairExecution:Enabled") || !RelaySettings.Enabled(root)
+            || !root.GetValue<bool>("Relay:PublicationRecovery:Enabled") || !DurableDispatchRegistration.Enabled(root)
+            || !root.GetValue<bool>("Relay:RecoveryControl:Enabled") || !root.GetValue<bool>("Dispatch:Enabled")
+            || !root.GetValue<bool>("WhatsApp:Runtime:Enabled") || competing.Any(flag=>root.GetValue<bool>(flag))
+            || root.GetSection("DirectProbe").Exists() || root["StartupProbeRunId"] is not null
+            || root["TransportProbeRunId"] is not null)
+            throw new InvalidOperationException("Explicit repair execution requires the isolated configured consuming recovery role.");
+        return Read(root, profile);
     }
 
     internal void RequireDedicatedProjection(IConfiguration config)
