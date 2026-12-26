@@ -115,8 +115,19 @@ def validated_report(report):
                 and sorted(set(digests)) == digests)
     missing_code = "queue.preprocesspostcommand.missing-for-installed-preprocessor"
     if has_presence[0] and report["queues"]["preprocesspostcommand"]["presence"] == "VerifiedAbsent":
+        dispatch = report["queues"]["dispatchpostcommand"]
         preprocessor = report["apps"]["preprocessor"]
-        require(preprocessor.get("state") != "unknown"
+        # The reporting collector can establish this absence only after a
+        # complete exact dispatch point and matching complete app inventory.
+        # Reject impossible predecessor observations; they cannot suppress a
+        # new alert. Keep the historical report format accepted unchanged.
+        require(dispatch["presence"] == "Present" and dispatch["status"] is not None
+                and integer(dispatch["messageCount"]) and all(integer(v) for v in dispatch["countDetails"].values())
+                and "queue.dispatchpostcommand.metadata-unconfirmed" not in codes
+                and integer(report["otherAppCount"]) and "app.inventory.metadata-unconfirmed" not in codes
+                and all(app.get("state") != "unknown" for app in report["apps"].values())
+                and not any(code in codes for code in
+                            ("queue.preprocesspostcommand." + finding for finding in QUEUE_CODES))
                 and (missing_code in codes) is (preprocessor.get("state") != "not-installed"))
     else:
         require(missing_code not in codes)

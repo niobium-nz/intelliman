@@ -216,3 +216,23 @@ class OptionalPresenceReceiptTests(unittest.TestCase):
             value=self.current_absent()
             mutation(value)
             with self.assertRaises(Unconfirmed):validated_report(value)
+
+    def test_impossible_absent_predecessor_cannot_suppress_new_finding(self):
+        for change in (
+            lambda v:v["queues"]["dispatchpostcommand"].update(presence="Unknown",status=None,messageCount=None,
+                countDetails={k:None for k in COUNT_FIELDS}),
+            lambda v:v["queues"]["dispatchpostcommand"]["countDetails"].update(activeMessageCount=None),
+            lambda v:v.update(otherAppCount=None),
+            lambda v:v["apps"].update(onboarding={"state":"unknown"}),
+        ):
+            prior=self.current_absent()
+            change(prior)
+            with self.assertRaises(Unconfirmed):compare(self.current_absent(),prior,9)
+        for code in ("queue.dispatchpostcommand.metadata-unconfirmed","app.inventory.metadata-unconfirmed",
+                     "queue.preprocesspostcommand.not-active","queue.preprocesspostcommand.dead-letter",
+                     "queue.preprocesspostcommand.standby-not-empty"):
+            prior=self.current_absent()
+            prior["findings"]=[code]
+            prior["status"]="attention"
+            prior["findingSignature"]=hashlib.sha256(code.encode()).hexdigest()
+            with self.assertRaises(Unconfirmed):validated_report(prior)

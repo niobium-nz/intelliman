@@ -238,3 +238,13 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertEqual({"status","messageCount","countDetails"},set(result["queues"]["preprocesspostcommand"]))
         self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
         self.assertFalse(any(c[0]=="RAW" for c in self.calls))
+
+    def test_wrong_successful_optional_point_properties_are_unknown_without_fallback(self):
+        for properties in (None,[],42,"bad"):
+            with self.subTest(properties=properties):
+                self.setUp()
+                self.queues["preprocesspostcommand"]["properties"]=properties
+                result=self.report()
+                self.assertEqual("Unknown",result["queues"]["preprocesspostcommand"]["presence"])
+                self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+                self.assertFalse(any(c[0]=="RAW" for c in self.calls))

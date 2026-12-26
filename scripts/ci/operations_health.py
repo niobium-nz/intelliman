@@ -169,7 +169,9 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
         else:
             if report_presence:
                 try:
-                    resource = exact_child(raw, collection, queue, "Microsoft.ServiceBus/namespaces/queues")
+                    candidate = exact_child(raw, collection, queue, "Microsoft.ServiceBus/namespaces/queues")
+                    if isinstance(candidate.get("properties"), dict):
+                        resource = candidate
                 except ValueError:
                     pass
             else:
