@@ -3,6 +3,7 @@ from copy import deepcopy
 from contextlib import redirect_stdout
 from io import StringIO
 import http.client
+import hashlib
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_policy import VENDOR_IMAGE
-from prepared_sender_standby import COMPILED_CONTRACT, WhatIfRefused, active_sender_app, changed_sender, checked_sender_model, existing_keys, scoped_app, template, verify_model
+from prepared_sender_standby import COMPILED_CONTRACT, LEGACY_IMAGE, WhatIfRefused, active_sender_app, changed_sender, checked_sender_model, existing_keys, scoped_app, template, verify_model
 from azure_prepared_sender import AdmissionRefused, Native, QUEUE_API, APP_API, complete_rows, main as preview_main
 from test_prepared_routing import Fixture
 from prepared_routing import reopen
@@ -31,7 +32,7 @@ ROUTE = {"revision": "r-" + "d" * 64,
                      "accountFingerprint": "2" * 64, "destinationGroups": {"east": "123@g.us", "west": "456@g.us"}}}
 
 
-def fake(stage="TEST", role="sender"):
+def fake(stage="TEST", role="sender", worker=WORKER):
     short = stage.lower()
     name = f"intelliman-{role}-{short}"
     scope = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-intelliman-{short}/providers/"
@@ -66,7 +67,7 @@ def fake(stage="TEST", role="sender"):
                                                 "WHATSAPP_SENDER_GUARD_KEY": "guard-key", "WHATSAPP_SENDER_OPERATOR_KEY": "operator-key",
                                                 "Intelliman__Destinations__east__GroupId": "destination-0",
                                                 "Intelliman__Destinations__west__GroupId": "destination-1"})},
-                                           {"name": "supervisor", "image": VENDOR_IMAGE, "resources":{"cpu":1,"memory":"2Gi"}, "command": ["/usr/local/bin/node"], "args": ["--eval", WORKER],
+                                           {"name": "supervisor", "image": VENDOR_IMAGE, "resources":{"cpu":1,"memory":"2Gi"}, "command": ["/usr/local/bin/node"], "args": ["--eval", worker],
                                             "volumeMounts": [{"volumeName": "sender", "mountPath": "/mnt/sender"}],
                                             "env": values({"INTELLIMAN_SENDER_MODE": "standby"}) + secret({
                                                 "WHATSAPP_SENDER_GUARD_KEY": "guard-key", "INTELLIMAN_CATALOG_SLOT": "catalog-slot",
@@ -386,6 +387,7 @@ class StandbyTests(unittest.TestCase):
         queue = {"properties": {"status": "Active", "messageCount": 0, "countDetails": {key: 0 for key in COUNT_FIELDS}}}
         for stage in ("TEST", "PROD"):
             short = stage.lower()
+            worker = bundle("./catalog-worker-runtime.cjs")
             fixture = Fixture(stage)
             fixture.draft["sources"].pop()
             fixture.draft["routes"].pop()
@@ -409,7 +411,7 @@ class StandbyTests(unittest.TestCase):
                     if path.endswith("-identity"):
                         return {"properties": {"clientId": CLIENT}}
                     if "/revisions/" in path:
-                        _,app,rev,_=fake(stage);self.assertEqual(rev[0]["id"],path);return point(app,rev)
+                        _,app,rev,_=fake(stage,worker=worker);self.assertEqual(rev[0]["id"],path);return point(app,rev)
                     self.assertEqual(collection + "/dispatchpostcommand", path)
                     return deepcopy(queue)
 
@@ -456,7 +458,7 @@ class StandbyTests(unittest.TestCase):
                         "PREPARED_REVISION":fixture.rev,"PINNED_BICEP":"fixture-pinned-compiler","GITHUB_STEP_SUMMARY":str(summary)}
                     with patch.dict(os.environ,env),patch("azure_prepared_sender.require_scope",return_value=scope), \
                             patch("azure_prepared_sender.read_prepared",side_effect=lambda stage,revision:reopen(fixture.read,stage,revision)), \
-                            patch.object(Native,"read_app",side_effect=lambda role:fake(stage,role)[1:3]), \
+                            patch.object(Native,"read_app",side_effect=lambda role:fake(stage,role,worker)[1:3]), \
                             patch("azure_prepared_sender.azure.read_resource",side_effect=read), \
                             patch("azure_prepared_sender.azure.get_list",side_effect=listing), \
                             patch("azure_prepared_sender.azure.az",side_effect=cli), \
@@ -482,6 +484,16 @@ class StandbyTests(unittest.TestCase):
         cases=(
             ("deploy-different","Deploy","Deploy",1,None), ("modify-different","Modify","Modify",1,None),
             ("legacy-foundation-different","Deploy","Deploy",1,None),
+            ("legacy-not-unbound","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("old-foreign-env","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("old-reference-foreign","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("legacy-unrecognized-worker","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("old-secret-identity","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("old-unrecognized-worker","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("old-inventory-unexpected","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("explicit-resource-disagreement","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("missing-ephemeral","Deploy","Deploy",1,None),
+            ("same-revision-changed","Deploy","Deploy",1,"stopped-revision-unchanged"),
             ("deploy-to-modify","Deploy","Modify",0,"sender-what-if-changed"),
             ("modify-to-deploy","Modify","Deploy",0,"sender-what-if-changed"),
             ("nochange-different","NoChange","NoChange",0,"sender-what-if-current-model-unconfirmed"),
@@ -500,7 +512,7 @@ class StandbyTests(unittest.TestCase):
             route=route_plan(reopen(fixture.read,stage,fixture.rev))
             release=publication(Path(__file__).with_name("catalog-release.json").read_bytes())
             image=release["image"];worker=bundle("./catalog-worker-runtime.cjs")
-            scope,initial,initial_rev,_=fake(stage)
+            scope,initial,initial_rev,_=fake(stage,worker=worker)
             collection=scope+f"Microsoft.ServiceBus/namespaces/intelliman-sb-{short}/queues"
             app_collection=scope+"Microsoft.App/containerApps";app_id=app_collection+"/intelliman-sender-"+short
             optional_id=collection+"/preprocesspostcommand"
@@ -510,7 +522,11 @@ class StandbyTests(unittest.TestCase):
             standalone=case=="legacy-standalone"
 
             def selected_app():
-                _,app,rev,_=fake(stage)
+                _,app,rev,_=fake(stage,worker=worker)
+                if mutations and case!="same-revision-changed":
+                    old=rev[0]["name"];new=old.replace("--fake","--new")
+                    rev[0]["name"]=new;rev[0]["id"]=rev[0]["id"].replace(old,new)
+                    app["properties"]["latestRevisionName"]=new;app["properties"]["latestReadyRevisionName"]=new
                 binding=route["binding"];dispatcher,supervisor=app["properties"]["template"]["containers"]
                 dispatcher["image"]=image
                 for item in dispatcher["env"]:
@@ -526,24 +542,48 @@ class StandbyTests(unittest.TestCase):
                 return app,rev
 
             if matched:initial,initial_rev=selected_app()
-            if case=="legacy-foundation-different":
+            if case in ("legacy-foundation-different","legacy-not-unbound","legacy-unrecognized-worker"):
                 t=initial["properties"]["template"];t["terminationGracePeriodSeconds"]=30
                 revision,storage=("prod-standby-unbound-v1","direct-sender-prod") if stage=="PROD" else ("synthetic-check","im102-sender")
                 t["volumes"][0]["storageName"]=storage
-                dispatcher,supervisor=t["containers"]
+                dispatcher,supervisor=t["containers"];dispatcher["image"]=LEGACY_IMAGE
                 dispatcher["env"]=[item for item in dispatcher["env"] if item["name"] not in
-                    ("Intelliman__RoutingRevision","Intelliman__WhatsApp__Catalog__Enabled")]
-                dispatcher["env"].append({"name":"Intelliman__ConfigurationVersion","value":revision})
+                    ("Intelliman__RoutingRevision","Intelliman__WhatsApp__Catalog__Enabled","Intelliman__Relay__Enabled")
+                    and not item["name"].startswith("Intelliman__Destinations__")]
+                dispatcher["env"].extend([{"name":"Intelliman__ConfigurationVersion","value":revision},
+                    {"name":"Intelliman__Direct__Enabled","value":"false" if stage=="PROD" else "true"}])
+                next(item for item in dispatcher["env"] if item["name"]=="Intelliman__WhatsApp__AccountAlias")["value"]="sender"
+                for item in dispatcher["env"]:
+                    if item["name"] in ("Intelliman__WhatsApp__Runtime__Enabled","Intelliman__Dispatch__Enabled"):item["value"]="False"
                 supervisor["env"]=[item for item in supervisor["env"] if item["name"] not in
                     ("INTELLIMAN_CATALOG_SLOT","INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT")]
                 next(item for item in supervisor["env"] if item["name"]=="INTELLIMAN_SENDER_MODE")["value"]="operator"
-            _,_,fingerprint,_=active_sender_app(scope,stage,initial,initial_rev,CLIENT,point(initial,initial_rev),stopped=True)
+                supervisor["args"]=["--eval",WORKER]
+                initial["properties"]["configuration"]["secrets"]=[{"name":"guard-key"},{"name":"operator-key"}]
+            if case in ("explicit-resource-disagreement","missing-ephemeral"):
+                initial["properties"]["template"]["containers"][0]["resources"]["ephemeralStorage"]="4Gi"
+            with patch("prepared_sender_standby.LEGACY_GUARD_SHA256",hashlib.sha256(WORKER.encode()).hexdigest()):
+                _,_,fingerprint,_=active_sender_app(scope,stage,initial,initial_rev,CLIENT,point(initial,initial_rev),worker,stopped=True)
             model_state="VerifiedMatched" if matched else "VerifiedDifferent"
 
             def current_model(role):
-                if role!="sender":return fake(stage,role)[1:3]
+                if role!="sender":return fake(stage,role,worker)[1:3]
                 if mutations:return selected_app()
                 app,rev=deepcopy(initial),deepcopy(initial_rev)
+                if case=="old-foreign-env":
+                    app["properties"]["template"]["containers"][0]["env"].append({"name":"FOREIGN_CONFIG","value":"fixture"})
+                if case in ("old-unrecognized-worker","legacy-unrecognized-worker"):
+                    app["properties"]["template"]["containers"][1]["args"]=["--eval","arbitrary unknown fixture"]
+                if case=="old-inventory-unexpected":
+                    app["properties"]["configuration"]["secrets"].append({"name":"foreign"})
+                if case=="old-secret-identity":
+                    app["properties"]["configuration"]["secrets"][0]["identity"]="foreign"
+                if case=="old-reference-foreign":
+                    next(item for item in app["properties"]["template"]["containers"][0]["env"]
+                         if item["name"]=="Intelliman__Destinations__east__GroupId")["secretRef"]="foreign"
+                if case=="legacy-not-unbound":
+                    next(item for item in app["properties"]["template"]["containers"][0]["env"]
+                         if item["name"]=="Intelliman__WhatsApp__AccountAlias")["value"]="unexpected"
                 if case=="model-drift-after-preview" and whatifs:
                     app["properties"]["template"]["containers"][0]["image"]="docker.io/niobiumnz/intelliman@sha256:"+"e"*64
                 return app,rev
@@ -559,6 +599,10 @@ class StandbyTests(unittest.TestCase):
                     app,rev=current_model("sender");self.assertEqual(rev[0]["id"],path)
                     observed=point(app,rev)
                     if case=="active-drift":observed["properties"]["template"]["containers"][0]["image"]="docker.io/niobiumnz/intelliman@sha256:"+"e"*64
+                    if not mutations and case=="explicit-resource-disagreement":
+                        observed["properties"]["template"]["containers"][0]["resources"]["ephemeralStorage"]="8Gi"
+                    if not mutations and case=="missing-ephemeral":
+                        observed["properties"]["template"]["containers"][0]["resources"].pop("ephemeralStorage",None)
                     return observed
                 self.assertEqual(collection+"/dispatchpostcommand",path);return deepcopy(queue)
 
@@ -621,11 +665,14 @@ class StandbyTests(unittest.TestCase):
                         patch.object(Native,"read_app",side_effect=current_model),patch("azure_prepared_sender.azure.read_resource",side_effect=read), \
                         patch("azure_prepared_sender.azure.get_list",return_value=[]),patch("azure_prepared_sender.azure.az",side_effect=cli), \
                         patch("azure_prepared_sender.subprocess.run",side_effect=compiler),patch("azure_prepared_sender.once",side_effect=once) as mutate, \
-                        patch("azure_prepared_sender.time.sleep") as sleep,redirect_stdout(out):
+                        patch("azure_prepared_sender.time.sleep") as sleep, \
+                        patch("prepared_sender_standby.LEGACY_GUARD_SHA256",hashlib.sha256(WORKER.encode()).hexdigest()),redirect_stdout(out):
                     if refusal:
                         with self.assertRaisesRegex(AdmissionRefused,refusal):preview_main()
-                        self.assertEqual(0,mutate.call_count);self.assertEqual([],mutations)
-                        self.assertEqual(0 if case in ("unknown-point","active-drift","selected-secret-unavailable") else 1,len(whatifs))
+                        self.assertEqual(writes,mutate.call_count);self.assertEqual(writes,len(mutations))
+                        self.assertEqual(0 if case in ("unknown-point","active-drift","selected-secret-unavailable","legacy-not-unbound",
+                                "old-foreign-env","old-unrecognized-worker","legacy-unrecognized-worker","old-reference-foreign",
+                                "old-secret-identity","old-inventory-unexpected","explicit-resource-disagreement") else 1,len(whatifs))
                         self.assertFalse(summary.exists());self.assertEqual("",out.getvalue());continue
                     preview_main();result=json.loads(out.getvalue())
                     self.assertEqual(observed_change,result["change"]);self.assertEqual(model_state,result["currentModel"])
@@ -652,7 +699,7 @@ class StandbyTests(unittest.TestCase):
                     patch.object(native,"same_boundary",side_effect=[AdmissionRefused("optional-queue-changed"),None]) as boundary, \
                     patch("azure_prepared_sender.time.sleep") as sleep,patch("azure_prepared_sender.once") as mutate:
                 with self.assertRaisesRegex(AdmissionRefused,"optional-queue-changed"):
-                    native.wait_stopped({"queueRoutes":0},IMAGE,WORKER,KEYS,"PresentEmpty")
+                    native.wait_stopped({"queueRoutes":0},IMAGE,WORKER,KEYS,"PresentEmpty","previous-revision")
                 self.assertEqual(1,verify.call_count);self.assertEqual(1,boundary.call_count)
                 sleep.assert_not_called();mutate.assert_not_called()
 

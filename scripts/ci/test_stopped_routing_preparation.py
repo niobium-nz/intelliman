@@ -130,13 +130,15 @@ class PreparationTests(unittest.TestCase):
     def test_child_failure_emits_fixed_substage_and_allowlisted_reason_only(self):
         for key, stderr, expected in (("sender-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed\nfictional secret", "optional-queue-state-unconfirmed"),
                                       ("sender-preview", b"STOP - stopped sender admission: fictional secret", "unconfirmed"),
+                                      ("sender-install", b"STOP - stopped sender admission: stopped-revision-unchanged\nfictional secret", "stopped-revision-unchanged"),
                                       ("sender-preview", b"STOP - stopped sender admission: scope-unconfirmed\nSTOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed"),
                                       ("edge-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed")):
             out=StringIO()
             with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
                     patch("stopped_routing_preparation.subprocess.run", side_effect=[subprocess.CompletedProcess([],0,CTX["source"].encode(),b""),
                             subprocess.CompletedProcess([],1,b"fictional private stdout",stderr)]),redirect_stderr(out),self.assertRaises(ValueError):
-                run_native(key)
+                if key=="sender-install":run_native(key,"PresentEmpty","Deploy","VerifiedDifferent","e"*64)
+                else:run_native(key)
             self.assertEqual("STOP - stopped routing substage: "+key+" / "+expected+"\n",out.getvalue())
 
     def test_parent_binds_approved_state_before_child_first_observation_or_edge_write(self):

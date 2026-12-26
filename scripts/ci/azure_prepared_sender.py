@@ -179,13 +179,13 @@ class Native:
         require(set(values) == set(names))
         return values
 
-    def current_sender(self, *, stopped):
+    def current_sender(self, worker, *, stopped):
         app, rev = self.read_app("sender")
         scoped_app(self.scope, self.stage, "sender", app, rev, self.client, stopped=stopped)
         active, = [row for row in rev if row["properties"]["active"] is True]
         observed = azure.read_resource(active["id"], APP_API)
         state, model, fingerprint, actual_app = active_sender_app(self.scope, self.stage, app, rev,
-                                                                   self.client, observed, stopped=stopped)
+                                                                   self.client, observed, worker, stopped=stopped)
         if stopped:
             require(all(azure.get_list(row["id"] + "/replicas", APP_API) == [] for row in rev))
         return state, model, fingerprint, app, actual_app, rev
@@ -201,25 +201,34 @@ class Native:
         return state
 
     def observe_current(self, route, image, worker, keys):
-        state, model, fingerprint, app, actual_app, rev = self.current_sender(stopped=True)
+        state, model, fingerprint, app, actual_app, rev = self.current_sender(worker, stopped=True)
         require(existing_keys(self.secrets) == keys)
         # Only a positive, independently agreed and well-formed existing
         # image or route identity difference permits a selected replacement.
         # An exception in verification is never evidence of difference.
+        active = app["properties"]["latestReadyRevisionName"]
         if model["image"] != image or model["revision"] != route["revision"]:
-            return "VerifiedDifferent", fingerprint
+            return "VerifiedDifferent", fingerprint, active, model
         self.verify_current(state, app, actual_app, rev, route, image, worker, keys, stopped=True)
-        return "VerifiedMatched", fingerprint
+        return "VerifiedMatched", fingerprint, active, model
 
-    def verify(self, route, image, worker, keys, *, stopped):
-        state, _, _, app, actual_app, rev = self.current_sender(stopped=stopped)
-        return self.verify_current(state, app, actual_app, rev, route, image, worker, keys, stopped=stopped)
+    def verify(self, route, image, worker, keys, *, stopped, previous_revision=None):
+        state, _, _, app, actual_app, rev = self.current_sender(worker, stopped=stopped)
+        result = self.verify_current(state, app, actual_app, rev, route, image, worker, keys, stopped=stopped)
+        # A positively differing immutable model can only become selected
+        # through a newly ready revision. Same-ID changed exact content is
+        # contradictory even if both native template views report it.
+        if previous_revision is not None and app["properties"]["latestReadyRevisionName"] == previous_revision:
+            raise AdmissionRefused("stopped-revision-unchanged")
+        return result
 
-    def wait_stopped(self, route, image, worker, keys, queue_state):
+    def wait_stopped(self, route, image, worker, keys, queue_state, previous_revision):
         closed = False
         for _ in range(40):
             try:
-                self.verify(route, image, worker, keys, stopped=True)
+                self.verify(route, image, worker, keys, stopped=True, previous_revision=previous_revision)
+            except AdmissionRefused:
+                raise
             except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 pass
             else:
@@ -231,7 +240,9 @@ class Native:
                 # Apply may wake the resource's power state despite min=0;
                 # close only this exact independently verified no-runtime model.
                 try:
-                    state = self.verify(route, image, worker, keys, stopped=False)
+                    state = self.verify(route, image, worker, keys, stopped=False, previous_revision=previous_revision)
+                except AdmissionRefused:
+                    raise
                 except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                     state = None
                 if state == "Running":
@@ -288,7 +299,8 @@ def main():
         worker = bundle("./catalog-worker-runtime.cjs")
         params = sender_parameters(route, release["image"].rsplit(":", 1)[1], keys)
     with admission("sender-what-if-current-model-unconfirmed"):
-        model_state, fingerprint = native.observe_current(route, release["image"], worker, keys)
+        current_observation = native.observe_current(route, release["image"], worker, keys)
+        model_state, fingerprint, previous_revision, _ = current_observation
     with admission("sender-current-model-changed"):
         if operation == "install" and reviewed_queue:
             require((model_state, fingerprint) == (reviewed_model, reviewed_fingerprint))
@@ -342,7 +354,7 @@ def main():
         with admission("sender-what-if-current-model-unconfirmed"):
             require(change != "NoChange" or model_state == "VerifiedMatched")
         with admission("sender-current-model-changed"):
-            require(native.observe_current(route, release["image"], worker, keys) == (model_state, fingerprint))
+            require(native.observe_current(route, release["image"], worker, keys) == current_observation)
         if operation == "install":
             already = model_state == "VerifiedMatched"
             if not already:
@@ -359,7 +371,7 @@ def main():
                 with admission("existing-runtime-keys-unconfirmed"):
                     require(existing_keys(native.secrets) == keys)
                 with admission("sender-current-model-changed"):
-                    require(native.observe_current(route, release["image"], worker, keys) == (model_state, fingerprint))
+                    require(native.observe_current(route, release["image"], worker, keys) == current_observation)
                 # Exactly one native ARM PUT, then read-only poll. Never ask
                 # an SDK/CLI retry policy to repeat an uncertain deployment.
                 with admission("prepared-template-unconfirmed"):
@@ -377,11 +389,11 @@ def main():
                     else:
                         raise RuntimeError("Prepared sender deployment still pending.")
                 with admission("stopped-readback-unconfirmed"):
-                    native.wait_stopped(route, release["image"], worker, keys, queue_state)
+                    native.wait_stopped(route, release["image"], worker, keys, queue_state, previous_revision)
             else:
                 native.same_boundary(route, queue_state)
                 with admission("sender-current-model-changed"):
-                    require(native.observe_current(route, release["image"], worker, keys) == (model_state, fingerprint))
+                    require(native.observe_current(route, release["image"], worker, keys) == current_observation)
         else:
             already = False
         result = {"environment": stage, "revision": route["revision"], "change": change,

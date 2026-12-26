@@ -13,6 +13,7 @@ from pathlib import Path
 from catalog_test_models import selected_sender, replace_one
 from hosted_operator_policy import VENDOR_IMAGE, checked_resources, exact_env, guid, same_name, secret, value, westus2
 from prepared_routing import unique
+from azure_direct_preview import check_application as check_legacy_application, check_activation
 
 
 # Fixed public metadata only; never include raw Azure errors or private values.
@@ -25,6 +26,11 @@ REVISION = re.compile(r"r-[a-f0-9]{64}")
 HASH = re.compile(r"[a-f0-9]{64}")
 LEGACY_UNBOUND = {"prod-standby-unbound-v1": ("PROD", "direct-sender-prod"),
                   "synthetic-check": ("TEST", "im102-sender")}
+# Exact existing historical standby proof: protected successful inspection
+# 51269412108, public artifact 17635731635, independently reopened pinned
+# intelliman-direct.json SHA256 84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682.
+LEGACY_IMAGE = "docker.io/niobiumnz/intelliman@sha256:e71f939781cc88ea596f32db2e340792e5721a5d5375d7c4c86bcdb70b89e747"
+LEGACY_GUARD_SHA256 = "52ff45f994b8940d61fd58b933e25bb81836666942ac2b392ab7da10598f427d"
 
 SENDER_WHAT_IF_FAILURES = frozenset((
     "sender-what-if-response-unconfirmed", "sender-what-if-analysis-unconfirmed",
@@ -38,7 +44,7 @@ SENDER_ADMISSION_CODES = frozenset((
     "sender-what-if-unconfirmed", "sender-what-if-cli-unconfirmed",
     "sender-what-if-changed", "sender-what-if-current-model-unconfirmed", "sender-current-model-changed",
     "stopped-deployment-unconfirmed",
-    "stopped-readback-unconfirmed",
+    "stopped-readback-unconfirmed", "stopped-revision-unchanged",
 )) | SENDER_WHAT_IF_FAILURES
 
 
@@ -234,11 +240,14 @@ def native_template(template, stage):
     storage = volume["storageName"]
     require(volume["name"] == "sender" and volume["storageType"] == "AzureFile" and not volume.get("secrets")
             and not volume.get("mountOptions") and mount["volumeName"] == "sender" and mount["mountPath"] == "/mnt/sender"
-            and not mount.get("subPath"))
+            and not mount.get("subPath")
+            and all(not val or field in ("name","storageType","storageName") for field,val in volume.items())
+            and all(not val or field in ("volumeName","mountPath") for field,val in mount.items()))
     env, side = exact_env(dispatcher), exact_env(supervisor)
+    disabled = "false" if "Intelliman__RoutingRevision" in env else "False"
     require(value(env, "Intelliman__Environment") == stage and value(env, "Intelliman__Role") == "Dispatcher"
-            and value(env, "Intelliman__WhatsApp__Runtime__Enabled") == "false"
-            and value(env, "Intelliman__Dispatch__Enabled") == "false")
+            and value(env, "Intelliman__WhatsApp__Runtime__Enabled") == disabled
+            and value(env, "Intelliman__Dispatch__Enabled") == disabled)
     secret(env, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
     secret(env, "WHATSAPP_SENDER_OPERATOR_KEY", "operator-key")
     secret(side, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
@@ -274,14 +283,98 @@ def native_template(template, stage):
         resources = checked_resources(part["resources"])
         require(resources[:2] == (cpu, memory))
         projections[part["name"]] = {"image": part["image"], "bindings": bindings(part),
-            "cpu": cpu, "memory": memory, "command": part.get("command") or [], "args": part.get("args") or []}
+            "cpu": cpu, "memory": memory, "ephemeralStorage": resources[2], "command": part.get("command") or [], "args": part.get("args") or []}
     grace = template.get("terminationGracePeriodSeconds")
     require(grace is None or (type(grace) is int and grace in (30, 60)))
     return {"image": image, "revision": revision, "storage": storage, "containers": projections,
             "grace": 30 if grace is None else grace}
 
 
-def active_sender_app(scope, stage, app, revisions, managed_client, observed, *, stopped):
+def secret_inventory(config, expected):
+    inventory = config["secrets"]
+    require(isinstance(inventory, list) and len(inventory) == len(expected)
+            and all(isinstance(item, dict) and set(item) <= {"name","value","keyVaultUrl","identity"}
+                and isinstance(item.get("name"), str) and not item.get("keyVaultUrl") and not item.get("identity")
+                for item in inventory)
+            and {item["name"] for item in inventory} == set(expected))
+    # Only exact references; no historical old destination values are read.
+    return expected
+
+
+def catalog_metadata(app, stage, managed_client, worker):
+    """Validate the exact modern stopped catalog shape before any difference."""
+    props = app["properties"]
+    cfg, t = props["configuration"], props["template"]
+    identity, = app["identity"]["userAssignedIdentities"]
+    check_activation(cfg, t["scale"], "standby", identity)
+    by_name = {item["name"]: item for item in t["containers"]}
+    dispatcher, supervisor = by_name["dispatcher"], by_name["supervisor"]
+    require(supervisor.get("args") == ["--eval", worker])
+    env, side = exact_env(dispatcher), exact_env(supervisor)
+    alias = value(env, "Intelliman__WhatsApp__AccountAlias")
+    revision = value(env, "Intelliman__RoutingRevision")
+    require(re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", alias) and REVISION.fullmatch(revision))
+    prefix = "Intelliman__Destinations__"
+    targets = [name for name in env if name.startswith(prefix)]
+    aliases = []
+    for name in targets:
+        match = re.fullmatch(re.escape(prefix) + r"([a-z0-9][a-z0-9._-]{0,63})__GroupId", name)
+        require(match is not None);aliases.append(match.group(1))
+    require(aliases and len(set(aliases)) == len(aliases))
+    direct = {"AZURE_CLIENT_ID": managed_client, "Intelliman__Environment": stage, "Intelliman__Role": "Dispatcher",
+              "Intelliman__Relay__Enabled": "true", "Intelliman__RoutingRevision": revision,
+              "Intelliman__Storage__Media": "https://intellimanstd" + stage.lower() + ".blob.core.windows.net/",
+              "Intelliman__WhatsApp__AccountAlias": alias, "Intelliman__WhatsApp__Catalog__Enabled": "true",
+              "Intelliman__WhatsApp__Runtime__Enabled": "false", "Intelliman__Dispatch__Enabled": "false",
+              "Intelliman__Dapr__PubSubName": "intelliman-sender-" + stage.lower() + "-bus",
+              "Intelliman__Dapr__PublisherAppId": "intelliman-edge-" + stage.lower(),
+              "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues"}
+    require(set(env) == set(direct) | {"WHATSAPP_SENDER_GUARD_KEY", "WHATSAPP_SENDER_OPERATOR_KEY"} | set(targets)
+            and all(value(env, name) == expected for name, expected in direct.items())
+            and set(side) == {"INTELLIMAN_SENDER_MODE", "WHATSAPP_SENDER_GUARD_KEY", "INTELLIMAN_CATALOG_SLOT",
+                              "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT"}
+            and value(side, "INTELLIMAN_SENDER_MODE") == "standby")
+    secret(env, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
+    secret(env, "WHATSAPP_SENDER_OPERATOR_KEY", "operator-key")
+    secret(side, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
+    secret(side, "INTELLIMAN_CATALOG_SLOT", "catalog-slot")
+    secret(side, "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT", "catalog-account-fingerprint")
+    expected = {"guard-key", "operator-key", "catalog-slot", "catalog-account-fingerprint"}
+    for index, destination in enumerate(sorted(aliases)):
+        ref = f"destination-{index}"
+        secret(env, f"{prefix}{destination}__GroupId", ref)
+        expected.add(ref)
+    secret_inventory(cfg, expected)
+    require(t.get("terminationGracePeriodSeconds") == 60)
+    return alias, revision, sorted(aliases)
+
+
+def recognized_model(scope, stage, app, managed_client, worker):
+    # Always validate the full runtime topology and actual scope separately.
+    projection = native_template(app["properties"]["template"], stage)
+    if projection["revision"] in LEGACY_UNBOUND:
+        # The old unbound image/runtime is admitted only against the exact
+        # historical checked release and guard (not arbitrary old JS or an
+        # "unbound" string). The existing complete historical model check
+        # independently confirms NO destinations/extra refs, proper mount,
+        # all env values, keys' metadata, known runtime-off and location.
+        old_script = projection["containers"]["supervisor"]["args"][1]
+        require(projection["image"] == LEGACY_IMAGE
+                and hashlib.sha256(old_script.encode()).hexdigest() == LEGACY_GUARD_SHA256)
+        check_legacy_application(app, scope, "standby", LEGACY_IMAGE, VENDOR_IMAGE, old_script,
+            projection["revision"], [], managed_client, f"https://intellimanstd{stage.lower()}.blob.core.windows.net/",
+            live=True, production=(stage == "PROD"))
+        secret_inventory(app["properties"]["configuration"], {"guard-key", "operator-key"})
+    else:
+        # A current-generation predecessor must have the exact checked
+        # bundled public worker and well-formed existing catalog projection.
+        # If an earlier unknown bundle changed, require a verified release
+        # receipt first; never infer that arbitrary executable state is safe.
+        catalog_metadata(app, stage, managed_client, worker)
+    return projection
+
+
+def active_sender_app(scope, stage, app, revisions, managed_client, observed, worker, *, stopped):
     """Exact ready revision point proof + private desired/active agreement."""
     state = scoped_app(scope, stage, "sender", app, revisions, managed_client, stopped=stopped)
     p = app["properties"]
@@ -298,81 +391,41 @@ def active_sender_app(scope, stage, app, revisions, managed_client, observed, *,
                 and row["provisioningState"] == "Provisioned" and not row.get("provisioningError")
                 and row["healthState"] in ("Healthy", "None")
                 and row["runningState"] in (("Stopped",) if stopped else ("Stopped", "Running")))
-    desired = native_template(p["template"], stage)
-    actual = native_template(observed["properties"]["template"], stage)
-    require(canonical(desired) == canonical(actual))
-    # Fence the exact immutable active revision, public image and logical
-    # revision. No group/alias, secret or raw native payload is in this hash.
-    fingerprint = hashlib.sha256(canonical(["intelliman/stopped-current-model/v1", stage, active["name"],
-                                            desired["image"], desired["revision"]]).encode()).hexdigest()
     active_app = dict(app, properties=dict(p, template=observed["properties"]["template"]))
+    desired = recognized_model(scope, stage, app, managed_client, worker)
+    actual = recognized_model(scope, stage, active_app, managed_client, worker)
+    # Allow omission of provider-readonly ephemeralStorage on either view;
+    # contradictory two explicit quantities are not a same-model readback.
+    for name in ("dispatcher", "supervisor"):
+        left = desired["containers"][name].pop("ephemeralStorage")
+        right = actual["containers"][name].pop("ephemeralStorage")
+        require(left is None or right is None or left == right)
+    require(canonical(desired) == canonical(actual))
+    etag = app.get("etag")
+    require(etag is None or isinstance(etag, str) and 0 < len(etag) <= 256)
+    fingerprint = hashlib.sha256(canonical(["intelliman/stopped-current-model/v1", stage, active["name"],
+                                            desired["image"], desired["revision"], etag]).encode()).hexdigest()
     return state, desired, fingerprint, active_app
 
 
 def verify_model(scope, stage, app, revisions, managed_client, plan, image, worker_bundle, keys, read_secrets, *, stopped):
     state = scoped_app(scope, stage, "sender", app, revisions, managed_client, stopped=stopped)
     p = app["properties"]
-    cfg, t = p["configuration"], p["template"]
-    projection = native_template(t, stage)
-    require(projection["image"] == image and projection["revision"] == plan["revision"]
-            and projection["grace"] == 60)
+    cfg = p["configuration"]
     require(cfg["activeRevisionsMode"] == "Single" and cfg.get("ingress") is None
             and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False)
-            and t["scale"]["minReplicas"] == 0 and t["scale"]["maxReplicas"] == 1 and t["scale"].get("rules") in (None, []))
-    containers = {item["name"]: item for item in t["containers"]}
-    require(len(t["containers"]) == 2 and set(containers) == {"dispatcher", "supervisor"}
-            and containers["dispatcher"]["image"] == image and containers["supervisor"]["image"] == VENDOR_IMAGE)
-    dispatcher, supervisor = containers["dispatcher"], containers["supervisor"]
-    require(supervisor.get("command") == ["/usr/local/bin/node"] and supervisor.get("args") == ["--eval", worker_bundle]
-            and not dispatcher.get("volumeMounts"))
-    volume = t.get("volumes")
-    mounts = supervisor.get("volumeMounts")
-    require(isinstance(volume, list) and len(volume) == 1 and volume[0].get("name") == "sender"
-            and volume[0].get("storageType") == "AzureFile" and volume[0].get("storageName") == "onboarding-sender-" + stage.lower()
-            and isinstance(mounts, list) and len(mounts) == 1 and mounts[0].get("volumeName") == "sender"
-            and mounts[0].get("mountPath") == "/mnt/sender" and not mounts[0].get("subPath"))
-    env, side = exact_env(dispatcher), exact_env(supervisor)
+            and cfg.get("identitySettings") in (None, []) and cfg.get("registries") in (None, []))
+    projection = native_template(p["template"], stage)
+    require(projection["image"] == image and projection["revision"] == plan["revision"] and projection["grace"] == 60)
+    alias, revision, aliases = catalog_metadata(app, stage, managed_client, worker_bundle)
     binding = plan["binding"]
-    direct = {"AZURE_CLIENT_ID": managed_client, "Intelliman__Environment": stage, "Intelliman__Role": "Dispatcher",
-              "Intelliman__Relay__Enabled": "true", "Intelliman__RoutingRevision": plan["revision"],
-              "Intelliman__Storage__Media": "https://intellimanstd" + stage.lower() + ".blob.core.windows.net/",
-              "Intelliman__WhatsApp__AccountAlias": binding["accountAlias"], "Intelliman__WhatsApp__Catalog__Enabled": "true",
-              "Intelliman__WhatsApp__Runtime__Enabled": "false", "Intelliman__Dispatch__Enabled": "false",
-              "Intelliman__Dapr__PubSubName": "intelliman-sender-" + stage.lower() + "-bus",
-              "Intelliman__Dapr__PublisherAppId": "intelliman-edge-" + stage.lower(),
-              "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues"}
-    targets = {f"Intelliman__Destinations__{alias}__GroupId" for alias in binding["destinationGroups"]}
-    require(set(env) == set(direct) | {"WHATSAPP_SENDER_GUARD_KEY", "WHATSAPP_SENDER_OPERATOR_KEY"} | targets
-            and all(value(env, name) == expected for name, expected in direct.items())
-            and set(side) == {"INTELLIMAN_SENDER_MODE", "WHATSAPP_SENDER_GUARD_KEY", "INTELLIMAN_CATALOG_SLOT",
-                              "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT"})
-    require(value(env, "Intelliman__Environment") == stage and value(env, "Intelliman__Role") == "Dispatcher"
-            and value(env, "Intelliman__RoutingRevision") == plan["revision"]
-            and value(env, "Intelliman__WhatsApp__AccountAlias") == binding["accountAlias"]
-            and value(env, "Intelliman__WhatsApp__Catalog__Enabled") == "true"
-            and value(env, "Intelliman__WhatsApp__Runtime__Enabled") == "false"
-            and value(env, "Intelliman__Dispatch__Enabled") == "false"
-            and value(side, "INTELLIMAN_SENDER_MODE") == "standby")
-    secret(env, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
-    secret(env, "WHATSAPP_SENDER_OPERATOR_KEY", "operator-key")
-    secret(side, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
-    secret(side, "INTELLIMAN_CATALOG_SLOT", "catalog-slot")
-    secret(side, "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT", "catalog-account-fingerprint")
-    aliases = sorted(binding["destinationGroups"])
+    require(alias == binding["accountAlias"] and revision == plan["revision"] and aliases == sorted(binding["destinationGroups"]))
     expected = {"guard-key": keys["guardKey"], "operator-key": keys["operatorKey"],
                 "catalog-slot": binding["slot"], "catalog-account-fingerprint": binding["accountFingerprint"]}
-    observed = {name for name in env if name.startswith("Intelliman__Destinations__")}
-    require(observed == {f"Intelliman__Destinations__{alias}__GroupId" for alias in aliases})
-    for index, alias in enumerate(aliases):
-        name = f"destination-{index}"
-        secret(env, f"Intelliman__Destinations__{alias}__GroupId", name)
-        expected[name] = binding["destinationGroups"][alias]
-    # A private ARM listSecrets read of only the exact required values confirms
-    # actual recipient/slot/key binding. It is never emitted in an Actions log.
-    inventory = cfg["secrets"]
-    require(isinstance(inventory, list) and len(inventory) == len(expected)
-            and {item["name"] for item in inventory} == set(expected)
-            and all(not item.get("keyVaultUrl") and not item.get("identity") for item in inventory))
+    for index, destination in enumerate(aliases):
+        expected[f"destination-{index}"] = binding["destinationGroups"][destination]
+    # A private scoped listSecrets read proves the actual selected binding,
+    # not old recipient data and not a public log or artifact.
     require(read_secrets(list(expected)) == expected)
     return state
 

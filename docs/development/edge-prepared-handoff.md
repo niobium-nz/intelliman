@@ -126,8 +126,27 @@ When the current image and route already match, the complete selected desired
 and actual ready model plus private selected binding must both independently
 verify. Access failure, malformed/unknown state, ambiguous active revision,
 or failed selected binding verification is never treated as a mismatch.
+The historical original unbound standby is identified by successful
+[inspection 51269412108](https://github.com/niobium-nz/intelliman/actions/runs/51269412108),
+its exact public package artifact 17635731635, independently reopened
+`intelliman-direct.json` SHA256
+`84111fc79e6d63fc9caf50d6b42e59f292fb67ac0156cf18b2309ac465887682`,
+exact public direct image and embedded checked supervisor SHA256
+`52ff45f994b8940d61fd58b933e25bb81836666942ac2b392ab7da10598f427d`.
+Reuse the complete verified historical no-recipient shape, including its
+known mode, mount, exact environment and stable guard/operator reference
+inventory. A current-generation predecessor must likewise have the known
+checked public bundle and complete idle catalog shape including actual
+reference inventory, without reading historical recipient values. An unknown
+earlier bundle needs its own verified historical release evidence, never an
+arbitrary script admitted because the image differs. An explicit conflict
+between both views of provider-readonly ephemeralStorage is refused; omission
+on either side alone is allowed.
+
 The opaque current fingerprint binds the exact current active revision, public
-image and opaque routing revision, not group/alias/secret values.
+image, opaque routing revision and app ETag if supplied, not group/alias/secret
+values. Within the same child, the privately normalized full runtime projection
+also must remain unchanged before submission.
 
 The schema-three immutable reviewed plan binds the exact what-if classification,
 verified current-model state/fingerprint and optional queue state. The fixed
@@ -139,7 +158,10 @@ can allow replacement only with the positive different-model observation; a
 a write. The older standalone lane has neither the immutable approved plan nor
 the new Deploy write admission. A matched model performs no deployment.
 Independent selected desired/active configuration and stopped readback establish
-actual installation; resource-ID-only output alone never does. No new image,
+actual installation; a positive different-model write must also prove a
+different ready immutable revision identity. A same-ID changed model is
+contradictory, stops readback immediately and never authorizes a retry or
+subsequent Edge stage. Resource-ID-only output alone never proves installation. No new image,
 credentials, grants, provider call or runtime activation.
 
 [what-if-cli]: https://learn.microsoft.com/en-us/cli/azure/deployment/group#az-deployment-group-what-if
