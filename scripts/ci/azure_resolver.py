@@ -13,17 +13,7 @@ import azure_sender as sender
 import azure_test as host
 import azure_worker as worker
 from azure_test import require
-
-
-def protected_context():
-    """No retired candidate input or unprotected source may reach Azure."""
-    sha = os.environ.get("GITHUB_SHA", "")
-    require(os.environ.get("GITHUB_REPOSITORY") == "niobium-nz/intelliman"
-            and os.environ.get("GITHUB_REF") == "refs/heads/main"
-            and os.environ.get("GITHUB_REF_PROTECTED") == "true"
-            and not os.environ.get("TEST_CANDIDATE_SHA")
-            and re.fullmatch("[a-f0-9]{40}", sha), "TEST service operation requires protected main.")
-    return sha
+from azure_test_source_admission import protected_context, verify_branch
 
 
 def release_gate(token):
@@ -45,8 +35,7 @@ def release_gate(token):
                 and issue["state"] == "closed" and issue["state_reason"] == "completed",
                 "Pending TEST account or Direct foundation work.")
     main = read("branches/main")
-    require(main["commit"]["sha"] == sha and main["protected"] is True,
-            "The expected main commit or protection has changed.")
+    verify_branch(sha, main)
 
 
 def run(directory):

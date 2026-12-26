@@ -258,6 +258,10 @@ jobs:
           artifact-ids: ${{ needs.export.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/model
+      - name: Verify current protected main before TEST sign-in
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -E -s scripts/ci/azure_test_source_admission.py
       - name: Sign in to TEST with GitHub OIDC
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         env:
