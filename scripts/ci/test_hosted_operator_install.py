@@ -4,6 +4,7 @@ import io
 import json
 import os
 from dataclasses import replace
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -244,6 +245,38 @@ class NativeInstallTests(unittest.TestCase):
                 main(report_phase=lambda _:None)
             scope.assert_not_called()
             self.assertNotIn("ORIGIN_REPAIR_COMMITMENT_KEY",os.environ)
+
+    def test_receipt_key_admission_is_identical_and_redacted_for_both_environments(self):
+        source="a"*40
+        for stage in ("TEST","PROD"):
+            for operation in ("preview-origin-repair","repair-origin"):
+                for invalid in ("", "fictional-malformed-key", "a"*63, "A"*64):
+                    phases=[]
+                    context={"GITHUB_REPOSITORY":"niobium-nz/intelliman","GITHUB_REF":"refs/heads/main",
+                             "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":source,
+                             "GITHUB_RUN_ID":"1234","STAGE":stage,"OPERATION":operation,
+                             "EXPECTED_PARENT_SOURCE":source,"ORIGIN_REPAIR_COMMITMENT_KEY":invalid}
+                    if operation=="repair-origin":
+                        context.update(REPAIR_PREVIEW_RUN="1233",REPAIR_PREVIEW_COMMITMENT="b"*64)
+                    with (self.subTest(stage=stage,operation=operation),
+                          patch.dict(os.environ,context,clear=True),
+                          patch("hosted_operator_install.require_scope") as scope,
+                          self.assertRaises(ValueError)):
+                        try:
+                            main(report_phase=phases.append)
+                        finally:
+                            self.assertNotIn("ORIGIN_REPAIR_COMMITMENT_KEY",os.environ)
+                            scope.assert_not_called()
+                            self.assertEqual(["workflow-context","repair-receipt-key-admission"],phases)
+
+    def test_receipt_key_is_bound_only_to_the_exact_protected_repair_step(self):
+        workflow=(Path(__file__).resolve().parents[2]/".github/workflows/install-hosted-operator.yml").read_text()
+        key="secrets.HOSTED_ORIGIN_REPAIR_RECEIPT_KEY"
+        self.assertEqual(1,workflow.count(key))
+        self.assertNotIn("secrets.SENDER_GUARD_KEY",workflow)
+        self.assertIn("environment: ${{ inputs.target_environment }}",workflow)
+        self.assertIn("ORIGIN_REPAIR_COMMITMENT_KEY: ${{ (inputs.operation == 'preview-origin-repair' || inputs.operation == 'repair-origin') && "+key+" || '' }}",workflow)
+        self.assertIn("- name: Apply only exact stopped operator upgrade\n        env:\n          GH_TOKEN: ${{ github.token }}\n          ORIGIN_REPAIR_COMMITMENT_KEY:",workflow)
 
     def test_origin_repair_native_put_refuses_unexpected_create_and_never_repeats(self):
         fake = Fake(installed=True)

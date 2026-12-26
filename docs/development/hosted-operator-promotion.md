@@ -113,9 +113,11 @@ The read-only inspection reports the historical boundary
 the exact schema 2 originating failed promotion records all six verified
 TEST stages and independently reopens their exact successful job
 receipts, followed by an exact submitted read-only PROD preview that
-actually terminated with failure. Missing, uncertain, older, cancelled,
-successful or other checkpoint sequences are reported as
-`not-established`. This classifies the original parent's evidence only.
+actually terminated with failure. A successfully reopened but missing,
+uncertain, older, cancelled, successful or otherwise nonmatching sequence
+is reported as `not-established`; an unavailable whole artifact or invalid
+child evidence still refuses inspection with the existing bounded STOP.
+This classifies the original parent's evidence only.
 It is not proof of current cloud state, absence of other later operations,
 compatibility with a new source/image, or authority to resume. No new
 dispatch is made; ordinary protected gates and explicit review of any
