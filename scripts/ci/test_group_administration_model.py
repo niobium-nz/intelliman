@@ -1,81 +1,96 @@
-"""Negative checks of the compiler-contract validator; not Bicep output proof."""
+"""Mutations of the actual reviewed unbound compiler contract, no cloud access."""
 import copy
 from contextlib import redirect_stdout
 import io
+import json
 import unittest
 
 import check_group_administration_model as check
 
+BUNDLE = "fictional checked local bundle"
+
 
 def fixture():
-    p = {key: {"type": "string"} for key in check.REQUIRED}
-    p["owningScope"]["allowedValues"] = ["TEST", "PROD"]
-    p["mode"].update(defaultValue="standby", allowedValues=["standby", "operator"])
-    p["guardKey"]["type"] = p["operatorKey"]["type"] = "securestring"
-    p["binding"]["type"] = p["administration"]["type"] = "secureObject"
-    id_ref = "resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName')))"
-    table_ref = "resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('applicationStateStorageName'), 'default', 'GroupAdminAudits')"
-    admin_env = "[concat(createArray(createObject('name','Intelliman__Environment','value',parameters('owningScope')),createObject('name','Intelliman__GroupAdministration__Enabled','value',variables('enabled')),createObject('name','Intelliman__GroupAdministration__OwningAppName','value',variables('senderName')),createObject('name','Intelliman__Storage__ApplicationState','value',reference(parameters('applicationStateStorageName')).primaryEndpoints.table)))]"
-    return {"parameters": p, "variables": {
-        "senderName": "[parameters('owningAppName')]", "enabled": "[equals(parameters('mode'), 'operator')]",
-        "tableContributor":"[subscriptionResourceId('Microsoft.Authorization/roleDefinitions','0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]",
-        "vendor": "docker.io/devlikeapro/waha@sha256:" + "f"*64},
-        "resources": [
-            {"type": check.IDENTITY, "name": "[format('{0}-identity', variables('senderName'))]",
-             "location": "[parameters('location')]"},
-            {"type": check.TABLE, "name": "[format('{0}/default/GroupAdminAudits', parameters('applicationStateStorageName'))]"},
-            {"type": check.GRANT, "scope": table_ref, "properties": {"principalType":"ServicePrincipal",
-             "principalId": f"[reference({id_ref}).principalId]", "roleDefinitionId":"[variables('tableContributor')]"}},
-            {"type": check.APP, "name": "[variables('senderName')]", "location": "[parameters('location')]",
-             "identity": {"type":"UserAssigned", "userAssignedIdentities": {id_ref:{}}},
-             "properties": {"environmentId":"[resourceId('Microsoft.App/managedEnvironments', parameters('managedEnvironmentName'))]",
-             "workloadProfileName":"Consumption",
-             "configuration": {"activeRevisionsMode":"Single","ingress":None,"dapr":None},
-             "template": {"scale":{"minReplicas":"[if(variables('enabled'), 1, 0)]","maxReplicas":1,"rules":[]},
-               "volumes":[{"name":"sender","storageType":"AzureFile","storageName":"[parameters('senderMountName')]"}],
-               "containers":[{"name":"admin","image":"[format('docker.io/niobiumnz/intelliman@sha256:{0}', parameters('serverDigest'))]",
-               "env":admin_env},{"name":"supervisor","image":"[variables('vendor')]",
-               "env":[{"name":"INTELLIMAN_SENDER_MODE","value":"[if(variables('enabled'), 'administration', 'standby')]"}],
-               "volumeMounts":[{"volumeName":"sender","mountPath":"/mnt/sender"}]}]}}}]}
+    expected = json.loads(check.EXPECTED.read_text(encoding="utf-8"))
+    assert not expected["otherTemplateKeys"]
+    data = {key: copy.deepcopy(value) for key,value in expected.items() if key != "otherTemplateKeys"}
+    data["variables"]["script"] = BUNDLE
+    return data
 
 
 class GroupAdministrationModelTests(unittest.TestCase):
-    def test_compiler_receipt_requires_exact_bundled_source_and_omits_body(self):
-        compiled = fixture()
-        body = "fictional bundled supervisor"
-        compiled["variables"]["script"] = body
-        actual = check.compiled_contract(compiled, body)
+    def test_reference_fixture_and_checked_bundled_source(self):
+        actual = check.compiled_contract(fixture(), BUNDLE)
+        self.assertEqual(json.loads(check.EXPECTED.read_text(encoding="utf-8")), actual)
         self.assertNotIn("script", actual["variables"])
-        self.assertNotIn(body, check.encoded(actual))
-        self.assertEqual(64, len(actual["checkedSupervisorBundleSha256"]))
+        self.assertNotIn(BUNDLE, json.dumps(actual))
+        with redirect_stdout(io.StringIO()):
+            check.check(fixture(), BUNDLE)
         with self.assertRaises(ValueError):
-            check.compiled_contract(compiled, "different code")
+            check.check(fixture(), "different code")
 
-    def test_reference_fixture_and_unsafe_mutations(self):
-        def validate(value):
-            with redirect_stdout(io.StringIO()):
-                check.check(value)
-        validate(fixture())
+    def test_refuse_inexact_scope_role_identity_modes_and_parameter_schemas_even_with_old_literal(self):
         def app(x): return x["resources"][3]["properties"]
-        for change in (
+        def retain_wrong(old):
+            # A substring-based check mistakenly sees the required old
+            # expression even though the effective branch has changed.
+            return "[if(false, " + old[1:-1] + ", 'fictional-wrong')]"
+        changes = (
             lambda x:x["parameters"]["owningScope"].update(defaultValue="TEST"),
             lambda x:x["parameters"]["mode"].update(defaultValue="operator"),
             lambda x:x["parameters"]["binding"].update(type="object"),
-            lambda x:x["variables"].update(senderName="intelliman-group-admin-test"),
+            lambda x:x["parameters"]["guardKey"].update(defaultValue="fictional"),
+            lambda x:x["parameters"]["serverDigest"].update(minLength=1),
+            lambda x:x["variables"].update(senderName="fictional-group-admin"),
             lambda x:x["variables"].update(enabled="[equals(parameters('owningScope'), 'TEST')]"),
+            lambda x:x["variables"].update(tableContributor=retain_wrong(x["variables"]["tableContributor"])),
             lambda x:x["resources"].append({"type":"Microsoft.Authorization/roleAssignments"}),
-            lambda x:x["resources"][2].update(scope="/subscriptions/fictional"),
-            lambda x:x["resources"][2]["properties"].update(principalId="wrong"),
+            lambda x:x["resources"][2].update(scope=retain_wrong(x["resources"][2]["scope"])),
+            lambda x:x["resources"][2]["properties"].update(principalId=retain_wrong(x["resources"][2]["properties"]["principalId"])),
+            lambda x:x["resources"][2]["properties"].update(roleDefinitionId="[variables('different')]"),
+            lambda x:x["resources"][3]["identity"].update(type="SystemAssigned"),
+            lambda x:app(x).update(environmentId=retain_wrong(app(x)["environmentId"])),
             lambda x:app(x)["configuration"].update(ingress={"external":True}),
             lambda x:app(x)["template"]["scale"].update(minReplicas=1),
-            lambda x:app(x)["template"]["volumes"][0].update(storageName="onboarding-sender-prod"),
-            lambda x:app(x)["template"]["containers"][0].update(env="Intelliman__GroupAdministration__TableEndpoint"),
+            lambda x:app(x)["template"]["volumes"][0].update(storageName=retain_wrong(app(x)["template"]["volumes"][0]["storageName"])),
             lambda x:x.update(outputs={"unapproved":{"value":"fictional"}}),
-        ):
-            changed = copy.deepcopy(fixture())
-            change(changed)
-            with self.assertRaises(ValueError):
-                validate(changed)
+            lambda x:x.update(functions=[]),
+        )
+        for change in changes:
+            value=fixture();change(value)
+            with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                check.check(value,BUNDLE)
+
+    def test_refuse_changed_secret_and_exact_guard_app_account_group_owner_and_sidecar_wiring(self):
+        def app(x): return x["resources"][3]["properties"]
+        def admin(x): return app(x)["template"]["containers"][0]
+        def sidecar(x): return app(x)["template"]["containers"][1]
+        changes=(
+            lambda x:app(x)["configuration"].update(secrets=app(x)["configuration"]["secrets"].replace("'guardKey'", "'operatorKey'")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("'secretRef', 'admin-sender'", "'value', 'admin-sender'")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("'catalog-account-fingerprint'", "'admin-sender'")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("'value', 'Dispatcher'", "'value', 'Reader'")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("'value', variables('senderName')","'value', 'unrelated'")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("Intelliman__Storage__ApplicationState","Intelliman__GroupAdministration__TableEndpoint")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("Intelliman__Destinations__{0}__GroupId","Intelliman__Destinations__other__GroupId")),
+            lambda x:admin(x).update(env=admin(x)["env"].replace("OwnerAdminIds__{1}","OwnerAdminIds__0")),
+            lambda x:admin(x).update(image="docker.io/niobiumnz/intelliman:latest"),
+            lambda x:x["variables"].update(vendor=x["variables"]["vendor"][:-1]+"0"),
+            lambda x:sidecar(x).update(command=["other"]),
+            lambda x:sidecar(x).update(args=["--eval","fictional"]),
+            lambda x:sidecar(x)["env"][0].update(secretRef="operator-key"),
+            lambda x:sidecar(x)["env"][1].update(value="administration"),
+            lambda x:sidecar(x)["env"][2].update(secretRef="admin-groups"),
+            lambda x:sidecar(x)["env"][3].update(secretRef="catalog-slot"),
+            lambda x:sidecar(x)["env"][4].update(secretRef="admin-sender"),
+            lambda x:sidecar(x)["volumeMounts"][0].update(mountPath="/fictional"),
+        )
+        for change in changes:
+            original=fixture()
+            value=copy.deepcopy(original);change(value)
+            self.assertNotEqual(original,value,"mutation must actually alter the verified compiler expression")
+            with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                check.check(value,BUNDLE)
 
 
 if __name__ == "__main__":
