@@ -1,6 +1,8 @@
 // Shared stopped-capable Preprocessor role. All physical scope names come
 // from the owning environment configuration. No default provisioning or
 // worker activation; existing data roles remain at their exact resources.
+// Incremental deployment only. False resource conditions are not a stop,
+// deletion or rollback mechanism. Never deploy this model in Complete mode.
 @allowed([
   'TEST'
   'PROD'
@@ -45,7 +47,7 @@ var identities = [
   toLower(preprocessorIdentityName)
 ]
 var admitted = provision && length(union(identities, identities)) == length(identities) && !contains(identities, '') && !empty(location) && !empty(appId) && !empty(hostingEnvironmentName) && !empty(storageAccountName) && !empty(serviceBusNamespaceName) && !empty(edgePublisherAppName) && !empty(edgePublisherComponentName) && toLower(appId) != toLower(edgePublisherAppName) && toLower(component) != toLower(edgePublisherComponentName)
-var consuming = admitted && enableWorker && (routeProjection.?environment ?? '') == stage && (routeProjection.?role ?? '') == 'Edge' && (routeProjection.?routingRevision ?? '') == configurationVersion && (routeProjection.?preprocessingEnabled ?? false) && length(filter(routeProjection.?routes ?? [], route => route.queue)) > 0 && (profileProjection.?provider ?? '') == 'OpenAI' && !empty(profileProjection.?endpoint ?? '') && !empty(profileProjection.?model ?? '') && !empty(profileProjection.?profiles ?? []) && !empty(providerKey)
+var consuming = admitted && enableWorker && !empty(configurationVersion) && trim(configurationVersion) == configurationVersion && length(configurationVersion) <= 128 && (routeProjection.?environment ?? '') == stage && (routeProjection.?role ?? '') == 'Edge' && (routeProjection.?routingRevision ?? '') == configurationVersion && (routeProjection.?preprocessingEnabled ?? false) && length(filter(routeProjection.?routes ?? [], route => route.queue)) > 0 && (profileProjection.?provider ?? '') == 'OpenAI' && !empty(profileProjection.?endpoint ?? '') && !empty(profileProjection.?model ?? '') && !empty(profileProjection.?profiles ?? []) && !empty(providerKey)
 var routeEnv = flatten(map(routeProjection.?routes ?? [], route => concat([
   {
     name: 'Intelliman__Routes__${route.kind}__${route.routeId}__SourceId'

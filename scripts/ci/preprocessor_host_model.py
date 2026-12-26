@@ -5,11 +5,14 @@ This validates the offline model, not real Azure ownership, a deployment
 request or provider authorization. No credential or live resource access.
 """
 from copy import deepcopy
+import json
+from pathlib import Path
 import re
 
 import catalog_worker_inputs as catalog
 
 SOURCE = 'PreprocessorHost.bicep'
+EXACT_CONTRACT = Path(__file__).with_name('preprocessor-host-compiled-contract.json')
 QUEUE = 'preprocesspostcommand'
 DISPATCH = 'dispatchpostcommand'
 CHECK = catalog.checks.require
@@ -39,8 +42,31 @@ def host_context(stage, names):
     return {'deploymentStage': stage, **names}
 
 
+def compiled_contract(model):
+    """Complete pinned compiler projection; omit only the generated hash.
+
+    The stored model contains unbound public ARM expressions, no actual
+    parameter values, secrets, live resource data or deployment approval.
+    """
+    value = deepcopy(model)
+    generator = value.get('metadata', {}).get('_generator', {})
+    CHECK(isinstance(generator.get('templateHash'), str), 'pinned compiled model hash metadata')
+    generator.pop('templateHash')
+    # Keep all other top-level fields, metadata, generator name/version,
+    # parameter types/defaults, variables, resource properties, and outputs.
+    return value
+
+
+def canonical(value):
+    # Python equality alone conflates booleans and integers.
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
 def check_common_preprocessor_model(pre):
-    """Verify the compiled common resource, mode and role boundaries, not just counts."""
+    """Independently check the full compiled authority projection and role invariants."""
+    expected = json.loads(EXACT_CONTRACT.read_text(encoding='utf-8'))
+    CHECK(canonical(compiled_contract(pre)) == canonical(expected),
+          'exact compiled common Preprocessor contract differs; review intended source and model changes')
     pp, pv = pre['parameters'], pre['variables']
     names = CONTEXT_NAMES | {"deploymentStage"}
     CHECK(set(pp) == names | {'provision','serverImage','enableWorker','providerKey','routeProjection',
@@ -74,6 +100,9 @@ def check_common_preprocessor_model(pre):
           and all(row.get('condition') == "[variables('admitted')]" for row in pre['resources']),
           'every resource refuses default or crossed owning context')
     consuming=["variables('admitted')", "parameters('enableWorker')",
+        "not(empty(parameters('configurationVersion')))",
+        "equals(trim(parameters('configurationVersion')), parameters('configurationVersion'))",
+        "lessOrEquals(length(parameters('configurationVersion')), 128)",
         "equals(coalesce(tryGet(parameters('routeProjection'), 'environment'), ''), variables('stage'))",
         "equals(coalesce(tryGet(parameters('routeProjection'), 'role'), ''), 'Edge')",
         "equals(coalesce(tryGet(parameters('routeProjection'), 'routingRevision'), ''), parameters('configurationVersion'))",
@@ -158,6 +187,15 @@ def check_common_compiled_refusals(pre):
     # Exercise bounded negative checks against the actual compiled model,
     # not a manually constructed lookalike; ordinary CI invokes this after
     # compiling the shared source with the existing pinned tool.
+    def app(model):
+        return next(r for r in model['resources'] if r['type']=='Microsoft.App/containerApps')
+
+    def template(model):
+        return app(model)['properties']['template']
+
+    def container(model):
+        return template(model)['containers'][0]
+
     for mutate in (
         lambda x:x['parameters']['provision'].update(defaultValue=True),
         lambda x:x['variables'].update(admitted="[parameters('provision')]"),
@@ -166,9 +204,27 @@ def check_common_compiled_refusals(pre):
         lambda x:next(r for r in x['resources'] if r['type']=='Microsoft.Authorization/roleAssignments').update(scope="[resourceGroup().id]"),
         lambda x:next(r for r in x['resources'] if r['type']=='Microsoft.Authorization/roleAssignments')['properties'].update(principalId='foreign'),
         lambda x:x['variables'].update(tableReader=x['variables']['tableWriter']),
+        lambda x:x['variables'].update(consuming=x['variables']['consuming'].replace(
+            "not(empty(parameters('configurationVersion')))", 'true()')),
+        lambda x:x['variables'].update(consuming=x['variables']['consuming'].replace(
+            "equals(trim(parameters('configurationVersion')), parameters('configurationVersion'))", 'true()')),
+        lambda x:x['variables'].update(routeEnv=x['variables']['routeEnv']+' '),
+        lambda x:x['variables'].update(profileEnv=x['variables']['profileEnv']+' '),
+        lambda x:container(x).update(env="[createArray()]"),
+        lambda x:container(x).update(name='other'),
+        lambda x:container(x)['resources'].update(cpu=2),
+        lambda x:app(x)['properties'].update(workloadProfileName='other'),
+        lambda x:app(x)['properties']['configuration'].update(secrets='[createArray()]'),
+        lambda x:template(x)['scale'].update(maxReplicas=True),
+        lambda x:template(x)['scale'].update(rules=template(x)['scale']['rules']+' '),
+        lambda x:x.update(outputs={'unexpected': {'type':'string', 'value':'fictional'}}),
+        lambda x:x.update(functions=[]),
+        lambda x:x.update(contentVersion='2.0.0.0'),
+        lambda x:x['metadata'].update(unexpected='fictional'),
     ):
         candidate=deepcopy(pre)
         mutate(candidate)
+        CHECK(canonical(candidate) != canonical(pre), 'compiled mutation must actually change the model')
         try:
             check_common_preprocessor_model(candidate)
         except ValueError:

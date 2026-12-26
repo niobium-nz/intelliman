@@ -140,6 +140,17 @@ class PreprocessorTestModels(unittest.TestCase):
                         {**self.binding,'destinationGroups':{'north':'123@g.us'}}]:
             with self.assertRaises(ValueError):self.params(binding=binding)
 
+    def test_no_worker_projection_with_absent_blank_or_unbounded_revision(self):
+        for revision in (None, '', '   ', ' r-fixture', 'r-fixture ', 'x'*129):
+            edge=deepcopy(self.edge)
+            if revision is None:
+                edge['Intelliman'].pop('RoutingRevision')
+            else:
+                edge['Intelliman']['RoutingRevision']=revision
+            for enabled in (False,True):
+                with self.subTest(revision=revision, enabled=enabled), self.assertRaises(ValueError):
+                    self.params(edge=edge,enabled=enabled,key='fictional-provider-key')
+
     def test_reject_ambiguous_queue_next_hop_or_profile_version_and_wrong_target(self):
         for change in [
             lambda r:r['NextHop'].update(Queue='dispatchpostcommand'),
