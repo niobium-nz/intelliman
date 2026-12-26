@@ -246,6 +246,27 @@ def validate(app, auth, revisions, expected, *, stopped, require_ready=True, rep
         raise ValueError("Hosted operator metadata or native authentication is not verified.") from error
 
 
+def resource_quantity(value):
+    # The checked Consumption operator uses Kubernetes binary memory units.
+    # Keep quantity strings exact (no broad normalization of writable input).
+    if not isinstance(value,str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?(?:Mi|Gi)",value):
+        return False
+    return float(value[:-2])>0
+
+
+def checked_resources(raw):
+    # Microsoft.App stable 2025-07-01 CommonDefinitions/ContainerResources
+    # declares cpu and memory writable and ephemeralStorage readOnly. Never
+    # mistake a missing returned provider-computed quantity for a writable
+    # template change. Refuse unknown fields and malformed resource evidence.
+    require(isinstance(raw,dict) and set(raw)<={"cpu","memory","ephemeralStorage"}
+            and type(raw.get("cpu")) in (int,float) and 0<raw["cpu"]<=4
+            and resource_quantity(raw.get("memory")))
+    ephemeral=raw.get("ephemeralStorage")
+    require(ephemeral in (None,"") or resource_quantity(ephemeral))
+    return (raw["cpu"],raw["memory"],ephemeral or None)
+
+
 def checked_template(template, expected, host, *, report_phase=lambda _: None):
     report_phase("template-scale")
     require(isinstance(template, dict))
@@ -346,8 +367,10 @@ def checked_template(template, expected, host, *, report_phase=lambda _: None):
                 secret(fields, name, ref)
                 result[name] = ("secretRef", ref)
         return result
+    report_phase("template-resource-binding")
+    resources={name:checked_resources(part.get("resources")) for name,part in by_name.items()}
     return (scale["minReplicas"], scale["maxReplicas"],
-            {name: (part["image"], env_binding(part), part.get("resources"),
+            {name: (part["image"], env_binding(part), resources[name],
                     tuple(part.get("command") or []), tuple(part.get("args") or [])) for name,part in by_name.items()})
 
 
@@ -405,18 +428,32 @@ def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=T
     active_template=checked_template(props(active_row).get("template"), expected, host,
                                      report_phase=lambda phase: report_phase("active-" + phase))
     report_phase("metadata-active-desired-equality")
-    if active_template != configured:
-        # Fixed field categories only. Preserve the complete equality guard
-        # while locating provider normalization/drift without revealing either
-        # compared value, environment names, or even individual aliases.
-        if active_template[:2] != configured[:2]:
-            report_phase("metadata-active-desired-scale")
-        for name in ("operator", "onboarding-waha"):
-            for left,right,field in zip(active_template[2][name],configured[2][name],
-                    ("image","environment","resources","command","arguments"),strict=True):
-                if left != right:
-                    report_phase("metadata-active-desired-" + name + "-" + field)
-    require(active_template == configured)
+    matches=active_template[:2]==configured[:2]
+    if not matches:
+        report_phase("metadata-active-desired-scale")
+    for name in ("operator","onboarding-waha"):
+        for left,right,field in zip(active_template[2][name],configured[2][name],
+                ("image","environment","resources","command","arguments"),strict=True):
+            if field=="resources":
+                # Compare both writable values exactly. A documented
+                # provider-readOnly ephemeralStorage quantity may be absent
+                # in one response. Two differing reported quantities are
+                # unconfirmed, not a license to silently normalize drift.
+                for index,label in ((0,"cpu"),(1,"memory")):
+                    if left[index]!=right[index]:
+                        matches=False
+                        report_phase("metadata-active-desired-"+name+"-resources-"+label)
+                if left[2]!=right[2]:
+                    if left[2] is None or right[2] is None:
+                        if left[:2]==right[:2]:
+                            report_phase("metadata-active-desired-"+name+"-provider-readonly-ephemeral-omission")
+                    else:
+                        matches=False
+                        report_phase("metadata-active-desired-"+name+"-resources-ephemeral-mismatch")
+            elif left!=right:
+                matches=False
+                report_phase("metadata-active-desired-"+name+"-"+field)
+    require(matches)
     report_phase("metadata-power-and-replicas")
     replicas = sum(item[2] for item in known)
     require(replicas <= 1 and not any(count for _, selected, count in known if not selected))

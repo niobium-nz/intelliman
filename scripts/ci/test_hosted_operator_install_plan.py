@@ -77,6 +77,20 @@ class InstallPlanTests(unittest.TestCase):
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
 
+    def test_stopped_existing_common_migration_accepts_documented_read_only_provider_omission(self):
+        for stage in ("TEST","PROD"):
+            old,app,auth,revs,env=upgrade(stage)
+            target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                           server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+            for container in app["properties"]["template"]["containers"]:
+                container["resources"]["ephemeralStorage"]="8Gi"
+            original=copy.deepcopy(app);original_revs=copy.deepcopy(revs)
+            result=plan(app,auth,revs,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+            self.assertTrue(result.patch)
+            self.assertEqual(original,app);self.assertEqual(original_revs,revs)
+            for container in result.patch["properties"]["template"]["containers"]:
+                self.assertNotIn("ephemeralStorage",container["resources"])
+
     def test_both_operator_ids_derive_from_same_protected_configuration(self):
         model, app, auth, rev, env = legacy()
         ids = operator_ids(PRINCIPAL + ",12345678-1234-1234-1234-123456789abc")
