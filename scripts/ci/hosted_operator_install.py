@@ -509,8 +509,10 @@ def main(report_phase=public_phase):
             source = os.environ["GITHUB_SHA"]
             run = int(os.environ["GITHUB_RUN_ID"])
             preview = int(repair_preview) if operation == "repair-origin" else run
+            deployment_client = guid(os.environ["EXPECTED_CLIENT"])  # already verified by require_scope
             def attest(observation, candidate):
-                return observation_commitment(key, source, preview, model, current_model, observation, candidate)
+                return observation_commitment(key, source, preview, deployment_client, model, current_model,
+                                              observation, candidate)
             result = controller.repair_origin(operation, attest=attest,
                 expected_commitment=preview_commitment if operation == "repair-origin" else None,
                 verify_attempt=(lambda:repair_attempt_once(run, stage, source, preview)) if operation == "repair-origin" else None,

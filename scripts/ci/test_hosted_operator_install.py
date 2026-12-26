@@ -130,7 +130,7 @@ class NativeInstallTests(unittest.TestCase):
 
     def origin_attestation(self, controller, run=9876):
         key = derive_commitment_key("a"*64)  # fiction only
-        return lambda observation, candidate: observation_commitment(key, "b"*40, run,
+        return lambda observation, candidate: observation_commitment(key, "b"*40, run, "11111111-2222-3333-4444-555555555555",
             controller.model, controller.current_model, observation, candidate)
 
     def origin_preview(self, controller):

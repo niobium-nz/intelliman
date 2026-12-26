@@ -9,19 +9,21 @@ from hosted_origin_repair import (REPO, WORKFLOW, PAGE_SIZE, repair_title, repai
 SOURCE = "a"*40
 RUN = 5678
 PREVIEW = 1234
+CLIENT = "11111111-2222-3333-4444-555555555555"
+NATIVE = {"workflow_id": 19, "path": WORKFLOW, "event":"workflow_dispatch", "head_branch":"main","run_attempt":1}
 
 def fixture(stage="TEST", prior=None, length=1):
-    expected = {"id": RUN, "run_attempt": 1, "head_sha": SOURCE, "status":"in_progress",
+    expected = {**NATIVE, "id": RUN, "head_sha": SOURCE, "status":"in_progress",
                 "display_title":repair_title(stage, PREVIEW)}
     repo = {"full_name": REPO, "id": 41}
     current = {**expected, "repository": repo, "head_repository":repo, "event":"workflow_dispatch",
                "head_branch":"main", "path":WORKFLOW}
-    rows = [expected] + [{"id":8000+i, "display_title":f"Hosted operator installation ({stage.lower()} / preview)"}
+    rows = [expected] + [{**NATIVE, "id":8000+i, "display_title":f"Hosted operator installation ({stage.lower()} / preview)"}
                          for i in range(length-1)]
     if prior is not None:
-        rows.append(prior)
+        rows.append({**NATIVE,**prior})
     responses = {f"actions/runs/{RUN}/attempts/1": current,
-                 "branches/main":{"protected":True,"commit":{"sha":SOURCE}}}
+                 "branches/main":{"name":"main","protected":True,"commit":{"sha":SOURCE}}}
     for start in range(0,len(rows),PAGE_SIZE):
         responses["actions/workflows/install-hosted-operator.yml/runs"
                   f"?branch=main&event=workflow_dispatch&per_page={PAGE_SIZE}&page={start//PAGE_SIZE+1}"] = {
@@ -61,13 +63,27 @@ class OriginRepairCustodyTests(unittest.TestCase):
                 lambda v:v[page].update(total_count=2),
                 lambda v:v[page]["workflow_runs"][0].update(run_attempt=2),
                 lambda v:v[page].update(total_count=1001),
+                lambda v:v[page].update(total_count=1000),
+                lambda v:v[page]["workflow_runs"][0].update(workflow_id=99),
+                lambda v:v[page]["workflow_runs"][0].update(path="other-workflow.yml"),
+                lambda v:v[page]["workflow_runs"][0].update(display_title="unknown-history-title"),
                 lambda v:v[base].update(head_repository={"full_name":"other/repo","id":42}),
         ):
             responses=fixture("TEST");mutate(responses)
             with self.assertRaises(ValueError):
                 repair_attempt_once(RUN,"TEST",SOURCE,PREVIEW,responses.__getitem__)
-        for row in ({"protected":False,"commit":{"sha":SOURCE}},
-                    {"protected":True,"commit":{"sha":"b"*40}}, {}):
+        responses=fixture("TEST",length=PAGE_SIZE)
+        responses[page]["total_count"]=1000
+        reader=Mock(side_effect=responses.__getitem__)
+        with self.assertRaises(ValueError):
+            repair_attempt_once(RUN,"TEST",SOURCE,PREVIEW,reader)
+        self.assertEqual(2,reader.call_count) # reject before attempting page 2
+        other=fixture("TEST",{"id":9999,"display_title":"unrecognized native operation"})
+        with self.assertRaises(ValueError):
+            repair_attempt_once(RUN,"TEST",SOURCE,PREVIEW,other.__getitem__)
+        for row in ({"name":"main","protected":False,"commit":{"sha":SOURCE}},
+                    {"name":"main","protected":True,"commit":{"sha":"b"*40}},
+                    {"name":"branch","protected":True,"commit":{"sha":SOURCE}}, {}):
             with self.assertRaises(ValueError):
                 current_protected_main(SOURCE,lambda _:row)
 
@@ -78,7 +94,7 @@ class OriginRepairCustodyTests(unittest.TestCase):
         guard="e"*64
         key=derive_commitment_key(guard)
         self.assertNotEqual(bytes.fromhex(guard),key)
-        actual=observation_commitment(key,SOURCE,PREVIEW,Fixture("target"),Fixture("old"),
+        actual=observation_commitment(key,SOURCE,PREVIEW,CLIENT,Fixture("target"),Fixture("old"),
                                      Fixture("fictional-private-observation"),Fixture("plan"))
         self.assertRegex(actual,r"^[a-f0-9]{64}$")
         self.assertNotIn("fictional",actual)
@@ -92,9 +108,13 @@ class OriginRepairCustodyTests(unittest.TestCase):
             (key,SOURCE,PREVIEW,"target","old","changed","plan"),
             (key,SOURCE,PREVIEW,"target","old","fictional-private-observation","changed"),
         ):
-            other=observation_commitment(k,source,run,Fixture(target),Fixture(old),Fixture(observation),Fixture(plan))
+            other=observation_commitment(k,source,run,CLIENT,Fixture(target),Fixture(old),Fixture(observation),Fixture(plan))
             with self.assertRaises(ValueError):
                 verify_commitment(actual,other)
+        other_client=observation_commitment(key,SOURCE,PREVIEW,"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            Fixture("target"),Fixture("old"),Fixture("fictional-private-observation"),Fixture("plan"))
+        with self.assertRaises(ValueError):
+            verify_commitment(actual,other_client)
         for invalid in ("","fictional","A"*64):
             with self.assertRaises(ValueError):
                 derive_commitment_key(invalid)
