@@ -9,7 +9,7 @@ from unittest.mock import patch
 from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, Native, public_phase
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
-from test_hosted_operator_install_plan import legacy, upgrade
+from test_hosted_operator_install_plan import legacy, upgrade, stable_upgrade
 from hosted_operator_install_plan import plan
 from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
 
@@ -109,6 +109,92 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual("projected-metadata-power-and-replicas",phases[-1])
         self.assertEqual(previous,fake.inspect())
         self.assertEqual([],fake.actions)
+
+    def repair_fixture(self, stage):
+        fake = Fake(installed=True)
+        fake.model, fake.app, fake.auth, fake.revisions, fake.environment = stable_upgrade(stage)
+        fake.auth["properties"]["login"].pop("allowedExternalRedirectUrls")
+        fake.auth["properties"]["identityProviders"]["google"] = {"enabled": False}
+        fake.tag_values.update(RECEIPT)
+        old = fake.model
+        target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                         server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        return fake, old, target
+
+    def repair_controller(self, fake, old, target, inspect=None, auth_put=None):
+        return Controller(target, BOOTSTRAP, True, inspect or fake.inspect, auth_put or fake.auth_put,
+                          fake.patch, fake.stop, fake.tags, sleep=lambda _:None, current_model=old,
+                          expected_receipt=RECEIPT)
+
+    def test_repair_preview_and_actual_fictional_write_are_auth_only_and_do_not_qualify_install(self):
+        for stage in ("TEST", "PROD"):
+            fake, old, target = self.repair_fixture(stage)
+            controller = self.repair_controller(fake, old, target)
+            before = fake.inspect()
+            with self.assertRaises(ValueError):
+                controller.run("preview", RECEIPT)
+            result = controller.repair_origin("preview-origin-repair")
+            self.assertTrue(result["authOnly"] and result["requiresCanonicalOriginRepair"])
+            self.assertTrue(result["exactStableOriginOnly"] and result["targetUpgradeProjectionVerified"])
+            self.assertTrue(result["verifiedStopped"])
+            self.assertEqual(0,result["resourceWrites"])
+            self.assertFalse(result["operatorPatchPrepared"] or result["releaseReceiptChanged"] or result["activation"])
+            self.assertEqual(before, fake.inspect())
+            self.assertEqual([], fake.actions)
+            repaired = controller.repair_origin("repair-origin")
+            self.assertTrue(repaired["canonicalOriginRepairVerified"])
+            self.assertEqual(1,repaired["nativeAuthWrites"])
+            self.assertEqual(["auth"],fake.actions)
+            current = fake.inspect()
+            expected = copy.deepcopy(before.auth)
+            expected["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://"+old.stable_host]
+            self.assertEqual(replace(before,auth=expected),current)
+            self.assertTrue(controller.run("preview",RECEIPT)["operatorPatchPrepared"])
+            with self.assertRaises(ValueError):
+                controller.repair_origin("repair-origin")
+            self.assertEqual(["auth"],fake.actions)
+
+    def test_repair_refuses_state_drift_and_does_not_repeat_uncertain_auth_or_accept_unrelated_change(self):
+        for stage in ("TEST","PROD"):
+            fake, old, target = self.repair_fixture(stage)
+            reads = 0
+            def drift():
+                nonlocal reads
+                reads += 1
+                if reads == 2:
+                    fake.tag_values["unrelated-drift"] = "fictional"
+                return fake.inspect()
+            with self.assertRaises(ValueError):
+                self.repair_controller(fake,old,target, inspect=drift).repair_origin("repair-origin")
+            self.assertEqual([],fake.actions)
+            fake, old, target = self.repair_fixture(stage)
+            fake.fail="auth"
+            controller=self.repair_controller(fake,old,target)
+            with self.assertRaises(RuntimeError):
+                controller.repair_origin("repair-origin")
+            self.assertEqual(["auth"],fake.actions)
+            with self.assertRaises(ValueError):
+                controller.repair_origin("repair-origin")
+            self.assertEqual(["auth"],fake.actions)
+            fake, old, target = self.repair_fixture(stage)
+            def unrelated_policy_change(body):
+                fake.auth_put(body)
+                fake.auth["properties"]["login"]["additional-fictional-setting"] = True
+            with self.assertRaises(ValueError):
+                self.repair_controller(fake,old,target,auth_put=unrelated_policy_change).repair_origin("repair-origin")
+            self.assertEqual(["auth"],fake.actions)
+
+    def test_origin_repair_native_put_refuses_unexpected_create_and_never_repeats(self):
+        fake = Fake(installed=True)
+        native = Native(fake.model)
+        for status in (200,202,201):
+            with patch("hosted_operator_install.once",return_value=status) as write:
+                if status == 201:
+                    with self.assertRaises(ValueError):
+                        native.auth_put_existing({"properties":{}})
+                else:
+                    native.auth_put_existing({"properties":{}})
+                self.assertEqual(1,write.call_count)
 
     def test_preview_and_missing_secret_leave_everything_unchanged(self):
         fake = Fake(secret=False)
