@@ -4,7 +4,7 @@
 
 ## Configuration
 
-The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. For `ScrapeCreatorsPublic`, keep the existing `intelliman-edge-<env>-pages-key` Podman secret, which staging maps to `SCRAPECREATORS_API_KEY`. For `LurkApiPublic`, create the separate `intelliman-edge-<env>-lurk-pages-key` secret, exposed only to the watcher as `LURKAPI_API_KEY`. Staging selects the secret from `Intelliman:Watchers:FacebookPage:Backend`; it never injects both keys. LurkAPI requires an image built with provider selection. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. Verify the numeric identity when setting up a source; the optional canonical URL is a human reference, not a runtime lookup. The ordinary poll and one-shot watcher both read the pinned numeric ID directly. The separate single-post preflight can still independently reconcile the selected URL and numeric ID. If a Page becomes unavailable, reconcile the source without following a different URL; to replace a Page use a new source alias so it cannot inherit old progress. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
+The following illustrative fragment extends the Direct Facebook-only example under `Intelliman`. For `ScrapeCreatorsPublic`, keep the existing `intelliman-edge-<env>-pages-key` Podman secret, which staging maps to `SCRAPECREATORS_API_KEY`. For `LurkApiPublic`, create the separate `intelliman-edge-<env>-lurk-pages-key` secret, exposed only to the watcher as `LURKAPI_API_KEY`. Staging selects the secret from `Intelliman:Watchers:FacebookPage:Backend`; it never injects both keys. LurkAPI requires an image built with provider selection. The route and source aliases must match. Give each approved Page a distinct alias, its verified numeric ID and an explicit UTC start. Verify the numeric identity when setting up a source; the optional canonical URL is a human reference, not a runtime lookup. The ordinary poll reads the pinned numeric ID directly. Initial identity reconciliation is separate from the continuous runtime. If a Page becomes unavailable, reconcile the source without following a different URL; to replace a Page use a new source alias so it cannot inherit old progress. Check credentials, destination authorization and the first-read boundary before enabling a deployment.
 
 ```json
 {
@@ -80,25 +80,26 @@ The [test](../../tests/Intelliman.Server.Tests/PagePollingTests.cs) feeds one co
 
 ## Select one public post for a TEST trial
 
-The normal watcher is continuous and its start time is only a lower bound. Do not aim that mode at a test group when only one post is in scope. For [IM-112 (#18)](https://github.com/niobium-nz/intelliman/issues/18), stage the `TEST pages-trial` Edge profile with one configured public Page and one approved TEST destination alias. Verify the public Page ID, exact post ID and its publication time before staging. Add `TrialPostId` to `Intelliman:Watchers:FacebookPage` in the private settings; in that profile set the source's `WatchStartUtc` to **the exact provider publication UTC**, and cap `Polling:BatchLimit` at eight. The staging command requires a reviewed Server image that implements the trial mode, then sets its explicit switch. An older pinned image cannot silently use continuous polling instead. A trial without the selected ID or an ordinary Page profile with that ID refuses to stage. Do not copy the trial profile into a normal release.
+The older one-post live rehearsal used an explicitly bounded TEST-only
+`pages-trial` profile, a verified Page/post/time and independent sender
+reservation. Its accepted evidence and [historical pinned instructions](https://github.com/niobium-nz/intelliman/blob/b57acb6b8a52b6abdb5253619b60592f58c74e86/docs/development/page-polling.md#select-one-public-post-for-a-test-trial) remain in Git history. The older sender lane has been retired; do not reactivate it, rerun an uncertain delivery, or reuse the old profile on the new image.
 
-The watcher looks for just that ID, checks the Page and timestamp, transfers one to eight supported images in the provider's original order and attempts one queue publication. It neither downloads neighbouring posts' photos nor advances normal poll progress. A missing, ambiguous, mismatched or oversized selection causes no publication. An existing observation is not published again. The worker exits after the attempt; it does not wait for another poll. The setting does not authorize activation or a send, and the content at the public provider can change. Verify the sample and recipient privately in the approved window and do not restart after an uncertain outcome. If disabled or absent from a normal Page profile, the usual polling behavior applies.
+The current product provides the same continuous watcher and configuration
+schema in QA and PROD. `TrialPostId`, enabled, malformed or nested legacy
+`TrialEnabled` settings, and `pages-trial` staging are refused across both
+scopes; explicit legacy false remains accepted. A new image no longer
+advertises the historical live one-post capability. The old explicitly
+invoked one-shot `PagePoller` remains exercised by the isolated fictional
+provider/storage/queue fixture, without registering or starting a background
+watcher. This preserves its exact post selection, original ordered media,
+deduplication and no-checkpoint-advance evidence without a separate deployed
+TEST product mode.
 
-For an approved **single-photo** send, use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) with `operation=enable-worker-mode`, an empty `queue_run`, and the `test_page_trial` input. The ordinary worker is not safe for this test: Service Bus can redeliver the same command if WhatsApp's response or the broker acknowledgment was lost. The optional [TEST guard](../../scripts/ci/azure_page_trial.py) restricts the sender to one existing destination binding and one exact photo with its original caption. The guard writes a permanent reservation on the existing private sender share before the first provider request. It never retries after that reservation, even across a new worker replica. A reservation proves an attempt was reserved, not that WhatsApp accepted or delivered it. Do not remove the reservation to repeat an uncertain send.
-
-Supply a JSON object with four fields: `selection` is the SHA-256 of the string `Page ID/post ID`; `caption` is the SHA-256 of the original UTF-8 caption; `photo` is the SHA-256 of the actual JPEG or PNG bytes; `expires` is the UTC expiry as integer Unix seconds. All hashes are lowercase hex. Verify the source, media count and exact private group before dispatch. Set expiry no more than 20 minutes after the workflow verifies it and leave time for the approved test and cleanup. Do not pass a group ID, credentials, caption or media in the input. Use the same JSON with `operation=disable-worker-mode` even if the deadline has expired. This restores the original guard and powers the previously stopped sender down after checking the queue. Verify the independent standby inspection. If the send is uncertain, first stop the Edge source and keep its attempt record; inspect the queue and approved receiving group without submitting the post again. If the queue prevents the ordinary standby transition, stop the exact TEST sender rather than reactivating it or discarding a message to get a green report.
-
-### Validate the exact post before starting the sender
-
-Run this on the stopped, prepared TEST Edge host **before** requesting worker activation. Use the standalone verifier assembly built from the reviewed checkout as [described for storage readback](#read-back-one-test-page-observation-and-its-images). Supply its SHA-256 and an operator-owned JSON file with exactly `pageUrl`, `pageId`, `postId`, and the UTC `publishedUtc` string. Do not include provider credentials or a group identifier.
-
-```sh
-python3 -I -B scripts/direct/edge/check_page_preflight.py "$STORAGE_CHECK_SHA256" < "$PRIVATE_PAGE_SELECTION"
-```
-
-This runs only the pinned application reader and its existing TEST provider key. It verifies the canonical Page, exact publication time and one original supported photo within eight batches. It retains no caption, media or signed images. The JSON result has only `captionSha256`, `photoSha256` and `contentType`; save it privately and use the two fingerprints in the approved sender guard. A raw HTTP response from the provider is not a substitute for this check. A mismatch or provider rejection leaves Edge and the sender stopped. This check has no Azure, Dapr, addressee or sender access.
-
-After an authorized test, verify the observation and every Blob as below, verify the broker and receiving group's image and original caption independently, then return to standby using the [Edge stop procedure](edge-pod.md#activation-and-recovery). A selected ID and a successful transport request are not a phone receipt. Multi-image fixture evidence remains separate: this guarded live route authorizes one photo, not a live album or the ordinary watcher.
+Do not use a continuous watcher when only one sample is authorized. Any
+new live QA acceptance must explicitly authorize the normal product source,
+actual destination, watch start, observation interval and stop/readback;
+never turn an old bounded trial into a continuous relay implicitly. The
+current owner route editor contains only normal Page-level settings.
 
 ## Read back one TEST Page observation and its images
 
