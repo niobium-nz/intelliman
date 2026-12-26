@@ -374,4 +374,48 @@ completed enrollment.
 
 The corrected exact source [12aa2174](https://github.com/niobium-nz/intelliman/commit/12aa21740515810365b81246efd9478da0c4ec4b) and [protected preparation 51861867294](https://github.com/niobium-nz/intelliman/actions/runs/51861867294) passed source package verification. The first refused pre-intent staging was retained byte-for-byte; both graphs and original units passed actual local read-only admission. One corrected one-time enrollment completed with exact stable guardian/current version, base service/timer bytes unchanged, prior source retained, timer active/service inactive and zero running, unknown or additional pods. [Independent ordinary hosted health 51862247426](https://github.com/niobium-nz/intelliman/actions/runs/51862247426) verified all 26 public source files against the actual installed manifest, both graphs stopped and more than 12.5 GB free, no provider or relay mutation.
 
-The first subsequent [compatible transition preview 51863428492](https://github.com/niobium-nz/intelliman/actions/runs/51863428492) refused before reporting a plan or any transition submission. The one-time enrollment intentionally stages local public archives only: its current active package may not yet have a private handoff copy. The corrected preview can reopen the original successful first-attempt protected source artifact and verify the exact independently attested, pointer-free initial enrollment fingerprint without writing a package. Only the explicit actual update path may conditionally reconcile that exact immutable initial package in the existing private handoff scope after stopped cloud/native proof, independently reopen the bytes/enrollment, and proceed to checked candidate staging. A missing package after an existing transition, mismatched artifact/attestation or uncertain pointer remains a refusal; no new package can be inferred from the current link. Fixed phase-only terminal diagnostics separate archive/health/standby/stage/transition/readback failures without exposing private data. Actual compatible update and rollback remain open until protected receipts verify them.
+The first subsequent [compatible transition preview 51863428492](https://github.com/niobium-nz/intelliman/actions/runs/51863428492) refused before reporting a plan or any transition submission. The one-time enrollment intentionally stages local public archives only: its current active package may not yet have a private handoff copy. The corrected preview can reopen the original successful first-attempt protected source artifact and verify the exact independently attested, pointer-free initial enrollment fingerprint without writing a package. Only the explicit actual update path may conditionally reconcile that exact immutable initial package in the existing private handoff scope after stopped cloud/native proof, independently reopen the bytes/enrollment, and proceed to checked candidate staging. A missing package after an existing transition, mismatched artifact/attestation or uncertain pointer remains a refusal; no new package can be inferred from the current link. Fixed phase-only terminal diagnostics separate archive/health/standby/stage/transition/readback failures without exposing private data. Actual compatible update and rollback were then qualified by the separate protected receipts below.
+
+### Verified ordinary hosted native TEST maintenance
+
+The corrected protected [preview 51865897895](https://github.com/niobium-nz/intelliman/actions/runs/51865897895)
+verified the pointer-free initial enrollment and exact initial and candidate
+public archives, fresh native and cloud stopped custody, no staged package,
+no transition, and no runtime activation. The current initial source was
+`12aa21740515810365b81246efd9478da0c4ec4b` (package
+`d2063b8fd26a5cd4ad69c82dce9d7903d077e6ff430c9b38236cc33262772d2f`).
+The qualified candidate was `14b4200b2f3d1ab97030123907d382991810581d`
+([exact source package 51865053167](https://github.com/niobium-nz/intelliman/actions/runs/51865053167)).
+
+The actual protected [update 51866633073](https://github.com/niobium-nz/intelliman/actions/runs/51866633073)
+reopened and conditionally reconciled the immutable initial private copy,
+verified all 26 candidate files in an inactive archive, then returned
+`candidate-verified`. Independent ordinary health verified the exact
+candidate package `f9103432cb85d26f471bc4ab46966f782a01d375da71fb8438e1c680e961dfc6`
+and stopped native/cloud state. The unit remained unchanged, with no
+provider contact or runtime activation.
+
+The actual protected [rollback 51869629021](https://github.com/niobium-nz/intelliman/actions/runs/51869629021)
+bound the previous exact successful transition, reopened its retained
+initial archive, independently checked all 26 files and returned
+`explicit-rollback-verified`. Final separate ordinary health confirmed
+the original exact 12aa2174 package/manifest, stopped native/cloud custody,
+unchanged service unit, zero provider contact and no runtime activation.
+The inactive verification recorded 12,626,366,464 bytes free. Previous
+archives remain retained; no account, session, route, message, queue
+worker or other workload was opened by these operations.
+
+**Ordinary TEST controller maintenance now uses hosted workflows.** The
+initial enrollment is a documented one-time bootstrap, not a recurring
+operator task. Qualify an exact protected-main source in **Native Edge
+staging** (source-package path, no new engine build unless required),
+then select `preview` in [**Verify or update native TEST health controller**](../../.github/workflows/native-health-transition.yml).
+Only a verified stopped preview admits one `update`; its terminal receipt
+and independent health must agree. Use `inspect` for an interrupted or
+uncertain request, never retry an unknown write. `rollback` restores only
+the previous verified archive from the exact successful transition, with
+its own independent stopped verification. No checkout, local issuer
+transfer, workstation, remote shell, manual script or account action is
+part of those ordinary hosted steps. The normal health timer is unchanged.
+This is verified TEST controller maintenance, not a PROD host enrollment,
+native relay-image upgrade or live provider/selected-account acceptance.
