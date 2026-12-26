@@ -14,7 +14,8 @@ import re
 import sys
 import zipfile
 
-from release_receipt import REPOSITORY, digest, identifier, complete_page, require, MAX_ARCHIVE, MAX_RECEIPT
+from release_receipt import (REPOSITORY, WORKFLOW, IMAGE, digest, artifact_digest, identifier, complete_page,
+                             require, checked_ci_reference, MAX_ARCHIVE, MAX_RECEIPT)
 from prepared_routing import unique
 
 VERIFY=".github/workflows/verify.yml"
@@ -123,6 +124,63 @@ def qualify(native,source):
     return result
 
 
+
+def admit_publication(native,env):
+    """Recheck current first-attempt native build custody before registry write.
+
+    Job-level attempt admission is independent of build: GitHub can rerun a
+    failed publish job without rerunning its previously successful dependency.
+    Refuse before any registry request/credential use or later receipt attempt.
+    """
+    require(env["GITHUB_REPOSITORY"]==REPOSITORY and env["GITHUB_REF"]=="refs/heads/main"
+            and env["GITHUB_REF_PROTECTED"]=="true" and env["GITHUB_EVENT_NAME"]=="workflow_dispatch"
+            and env["GITHUB_RUN_ATTEMPT"]=="1")
+    source=source_sha(env["GITHUB_SHA"]);run=identifier(env["GITHUB_RUN_ID"])
+    require(env["REF"]==f"{IMAGE}:poc-{source}-{run}-1" and env["ADAPTER_PROFILE"] in ("ordinary","optional"))
+    archive=identifier(env["ARCHIVE_ID"]);transfer=artifact_digest(env["ARCHIVE_ARTIFACT_DIGEST"])
+    require(checked_digest(env["ARCHIVE_SHA256"]) and digest(env["CHECKED_ID"]))
+    qualified=checked_ci_reference(json.loads(env["QUALIFYING_CI"],object_pairs_hook=unique),source)
+    require(native.current_head()==source)
+    base=f"actions/runs/{run}"
+    record=native.api(base+"/attempts/1")
+    repos=[record.get(k) for k in ("repository","head_repository")]
+    require(all(isinstance(r,dict) and r.get("full_name")==REPOSITORY and type(r.get("id")) is int and r["id"]>0 for r in repos)
+            and repos[0]["id"]==repos[1]["id"])
+    require(type(record.get("id")) is int and record["id"]==run
+            and type(record.get("run_attempt")) is int and record["run_attempt"]==1
+            and record.get("head_sha")==source and record.get("head_branch")=="main"
+            and record.get("event")=="workflow_dispatch" and record.get("path")==WORKFLOW
+            and record.get("status")=="in_progress")
+    jobs=complete_page(native.api(base+"/attempts/1/jobs?per_page=100"),"jobs")
+    builds=[j for j in jobs if j.get("name")=="Build and check all three roles"]
+    require(len(builds)==1);build=builds[0]
+    require(build.get("head_sha")==source and type(build.get("run_id")) is int and build["run_id"]==run
+            and type(build.get("run_attempt")) is int and build["run_attempt"]==1
+            and build.get("status")=="completed" and build.get("conclusion")=="success")
+    steps=build.get("steps");require(isinstance(steps,list) and all(isinstance(x,dict) for x in steps))
+    for name in ("Verify exact successful first-attempt main CI before publication",
+                 "Build the release archive and check the exact image",
+                 "Hash the exact tested archive before transfer",
+                 "Transfer the tested archive only for a public release"):
+        matching=[s for s in steps if s.get("name")==name]
+        require(len(matching)==1 and matching[0].get("conclusion")=="success")
+    artifacts=complete_page(native.api(base+"/artifacts?per_page=100"),"artifacts")
+    matches=[a for a in artifacts if a.get("name")=="server-1"]
+    require(len(matches)==1);item=matches[0];custody=item.get("workflow_run")
+    require(type(item.get("id")) is int and item["id"]==archive and item.get("expired") is False
+            and type(item.get("size_in_bytes")) is int and item["size_in_bytes"]>0
+            and artifact_digest(item["digest"])==transfer and isinstance(custody,dict)
+            and type(custody.get("id")) is int and custody["id"]==run
+            and custody.get("head_sha")==source and custody.get("head_branch")=="main"
+            and type(custody.get("repository_id")) is int and custody["repository_id"]==repos[0]["id"]
+            and type(custody.get("head_repository_id")) is int and custody["head_repository_id"]==repos[0]["id"])
+    # Reopen the exact source qualification (small native receipt, not the
+    # image archive) and bind to the unchanged build output. No registry I/O.
+    require(qualify(native,source)==qualified and native.current_head()==source)
+    branch=native.api("branches/main")
+    require(branch.get("name")=="main" and branch.get("protected") is True
+            and isinstance(branch.get("commit"),dict) and branch["commit"].get("sha")==source)
+
 def main():
     env=os.environ
     require(env["GITHUB_REPOSITORY"]==REPOSITORY and env["GITHUB_REF"]=="refs/heads/main"
@@ -143,6 +201,12 @@ def main():
         from checked_release_pin import Native,exec_checked
         require(exec_checked(["git","rev-parse","HEAD"]).decode().strip()==env["GITHUB_SHA"])
         result=qualify(Native(),env["GITHUB_SHA"])
+    elif sys.argv[1:]==["admit-publication"]:
+        from checked_release_pin import Native,exec_checked
+        require(exec_checked(["git","rev-parse","HEAD"]).decode().strip()==env["GITHUB_SHA"])
+        admit_publication(Native(),env)
+        print("Exact first-attempt registry write admission verified.")
+        return
     else:raise ValueError("Unknown CI receipt operation.")
     print(json.dumps(result,sort_keys=True,separators=(",",":")))
 

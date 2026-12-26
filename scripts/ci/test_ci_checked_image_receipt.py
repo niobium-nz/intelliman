@@ -7,8 +7,10 @@ import sys
 import unittest
 import zipfile
 from unittest.mock import patch
+from pathlib import Path
 
-from ci_checked_image_receipt import JOBS,REPOSITORY,VERIFY,create,selected,extract,qualify,main
+from ci_checked_image_receipt import (JOBS,REPOSITORY,VERIFY,WORKFLOW,IMAGE,create,selected,extract,
+                                      qualify,admit_publication,main)
 
 
 class CheckedImageCiTests(unittest.TestCase):
@@ -106,3 +108,92 @@ class CheckedImageCiTests(unittest.TestCase):
         self.assertEqual(qualify(Native([self.run]),self.source)["artifact_id"],91)
         for rows in ([],[dict(self.run,run_attempt=2)],[dict(self.run,head_sha="f"*40)],[self.run,dict(self.run,id=456)]):
             with self.subTest(rows=len(rows)),self.assertRaises(ValueError):qualify(Native(rows),self.source)
+
+    def publication_fixture(self):
+        owner=self;release_run=789;transfer="sha256:"+"9"*64
+        qualified=extract(self.body,self.custody,source=self.source,run=self.run_id,event=self.event)
+        env=dict(GITHUB_REPOSITORY=REPOSITORY,GITHUB_REF="refs/heads/main",GITHUB_REF_PROTECTED="true",
+                 GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_SHA=self.source,GITHUB_RUN_ID=str(release_run),
+                 GITHUB_RUN_ATTEMPT="1",REF=f"{IMAGE}:poc-{self.source}-{release_run}-1",ADAPTER_PROFILE="optional",
+                 ARCHIVE_ID="92",ARCHIVE_ARTIFACT_DIGEST=transfer,ARCHIVE_SHA256="8"*64,CHECKED_ID="sha256:"+"7"*64,
+                 QUALIFYING_CI=json.dumps(qualified))
+        repo=self.run["repository"]
+        class Native:
+            def __init__(self):
+                self.calls=[];self.head=owner.source
+                self.record=dict(repository=dict(repo),head_repository=dict(repo),id=release_run,
+                    run_attempt=1,head_sha=owner.source,head_branch="main",event="workflow_dispatch",
+                    path=WORKFLOW,status="in_progress")
+                self.jobs={"total_count":1,"jobs":[dict(name="Build and check all three roles",head_sha=owner.source,
+                    run_id=release_run,run_attempt=1,status="completed",conclusion="success",
+                    steps=[dict(name=n,conclusion="success") for n in (
+                        "Verify exact successful first-attempt main CI before publication",
+                        "Build the release archive and check the exact image",
+                        "Hash the exact tested archive before transfer",
+                        "Transfer the tested archive only for a public release")])]}
+                self.artifacts={"total_count":1,"artifacts":[dict(name="server-1",id=92,expired=False,
+                    size_in_bytes=100000001,digest=transfer,workflow_run=dict(id=release_run,head_sha=owner.source,
+                        head_branch="main",repository_id=repo["id"],head_repository_id=repo["id"]))]}
+                self.branch={"name":"main","protected":True,"commit":{"sha":owner.source}}
+            def current_head(self):
+                self.calls.append("head");return self.head
+            def api(self,path,raw=False):
+                self.calls.append(path)
+                if path==f"actions/runs/{release_run}/attempts/1":return self.record
+                if path==f"actions/runs/{release_run}/attempts/1/jobs?per_page=100":return self.jobs
+                if path==f"actions/runs/{release_run}/artifacts?per_page=100":return self.artifacts
+                if path.startswith("actions/workflows/verify.yml/runs?"):return {"total_count":1,"workflow_runs":[owner.run]}
+                if path==f"actions/runs/{owner.run_id}/attempts/1":return owner.run
+                if path==f"actions/runs/{owner.run_id}/attempts/1/jobs?per_page=100":return owner.jobs
+                if path==f"actions/runs/{owner.run_id}/artifacts?per_page=100":return owner.artifacts
+                if path=="actions/artifacts/91/zip" and raw:return owner.body
+                if path=="branches/main":return self.branch
+                raise AssertionError("Unexpected non-qualification native request")
+        return env,Native
+
+    def test_registry_admission_refuses_subset_rerun_and_reused_tag_before_native_reads(self):
+        env,Native=self.publication_fixture()
+        for k,v in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_RUN_ATTEMPT","3"),("GITHUB_REF_PROTECTED","false"),
+                    ("GITHUB_EVENT_NAME","push"),("GITHUB_REF","refs/heads/feature/x"),("REF",env["REF"][:-1]+"2"),
+                    ("REF",env["REF"].replace("-789-","-456-")),("ADAPTER_PROFILE","other"),
+                    ("ARCHIVE_SHA256","bad"),("CHECKED_ID","bad")):
+            native=Native()
+            with self.subTest(k=k,v=v),self.assertRaises(ValueError):
+                admit_publication(native,dict(env,**{k:v}))
+            self.assertEqual([],native.calls)
+        native=Native();admit_publication(native,env)
+        self.assertEqual("branches/main",native.calls[-1])
+        self.assertIn("actions/runs/789/attempts/1/jobs?per_page=100",native.calls)
+        self.assertIn("actions/artifacts/91/zip",native.calls)
+
+    def test_registry_admission_refuses_stale_or_inexact_native_build_archive_scope(self):
+        env,Native=self.publication_fixture()
+        for mutation in (
+            lambda n:setattr(n,"head","f"*40),
+            lambda n:n.record.update(run_attempt=2),lambda n:n.record.update(head_sha="f"*40),
+            lambda n:n.record.update(status="completed"),lambda n:n.record.update(path=VERIFY),
+            lambda n:n.record.update(head_repository={"full_name":REPOSITORY,"id":99}),
+            lambda n:n.jobs["jobs"][0].update(run_attempt=2),
+            lambda n:n.jobs["jobs"][0].update(conclusion="failure"),
+            lambda n:n.jobs["jobs"][0]["steps"][0].update(conclusion="skipped"),
+            lambda n:n.artifacts["artifacts"][0].update(expired=True),
+            lambda n:n.artifacts["artifacts"][0].update(digest="sha256:"+"0"*64),
+            lambda n:n.artifacts["artifacts"][0]["workflow_run"].update(id=456),
+            lambda n:n.branch.update(protected=False),
+            lambda n:n.branch["commit"].update(sha="f"*40),
+        ):
+            native=Native();mutation(native)
+            with self.assertRaises(ValueError):admit_publication(native,env)
+        wrong_ci=json.loads(env["QUALIFYING_CI"]);wrong_ci["receipt_sha256"]="sha256:"+"1"*64
+        with self.assertRaises(ValueError):
+            admit_publication(Native(),dict(env,QUALIFYING_CI=json.dumps(wrong_ci)))
+
+    def test_publish_job_and_last_write_guard_wired_before_registry_login(self):
+        workflow=(Path(__file__).resolve().parents[2]/".github/workflows/server-image.yml").read_text()
+        publish=workflow.split("\n  publish:\n",1)[1]
+        self.assertIn("github.run_attempt == 1",publish.split("runs-on:",1)[0])
+        write=publish.split("- name: Push one PoC tag",1)[1].split("- name: Pull anonymously",1)[0]
+        guard=write.index("env -u DOCKERHUB_TOKEN python3 -B -E -s scripts/ci/ci_checked_image_receipt.py admit-publication")
+        self.assertLess(guard,write.index("unset GH_TOKEN QUALIFYING_CI"))
+        self.assertLess(guard,write.index("docker login"))
+        self.assertLess(guard,write.index("docker push"))

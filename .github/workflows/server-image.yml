@@ -94,11 +94,12 @@ jobs:
     if: >-
       ${{ inputs.operation == 'publish' && github.repository == 'niobium-nz/intelliman' &&
           github.ref == 'refs/heads/main' &&
-          github.ref_protected }}
+          github.ref_protected && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       REF: docker.io/niobiumnz/intelliman:${{ needs.build.outputs.tag }}
       CHECKED_ID: ${{ needs.build.outputs.image_id }}
@@ -134,8 +135,16 @@ jobs:
       - name: Push one PoC tag
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          QUALIFYING_CI: ${{ needs.build.outputs.qualifying_ci }}
         run: |
           set -euo pipefail
+          # A failed-job rerun must not reuse the prior build outputs or
+          # republish an uncertain tag. Recheck native first-attempt custody
+          # and current protected main before exposing the registry credential.
+          env -u DOCKERHUB_TOKEN python3 -B -E -s scripts/ci/ci_checked_image_receipt.py admit-publication
+          unset GH_TOKEN QUALIFYING_CI
+          test "$(docker image inspect "$REF" --format '{{.Id}}')" = "$CHECKED_ID"
           test -n "$DOCKERHUB_TOKEN" || { echo 'Missing DOCKERHUB_TOKEN'; exit 1; }
           DOCKER_CONFIG=$(mktemp -d)
           export DOCKER_CONFIG
