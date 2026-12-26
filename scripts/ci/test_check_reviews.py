@@ -42,14 +42,14 @@ class ReviewTests(unittest.TestCase):
     def test_exact_independent_designated_review_accepts_actual_model_and_both_checks(self):
         head="a"*40
         meta={"head_sha":head,"model":"gpt-6.2-astra","reasoning_effort":"ultra",
-              "code_review":"pass","security_review":"pass","unresolved_findings":0}
+              "code_review":"pass","security_review":"pass","review_depth":"exhaustive","unresolved_findings":0}
         def approval(values=None, **overrides):
             row=review("APPROVED",head,REVIEWER)
             row["body"]="Independent substantive review.\n<!-- intelliman-independent-review:v1 "+json.dumps(meta if values is None else values)+" -->"
             row.update(overrides);return row
         self.assertEqual(meta,independent_review([approval()],head,"author"))
         for changed in ({"head_sha":"b"*40},{"model":"unknown"},{"reasoning_effort":None},
-                        {"security_review":"pending"},{"unresolved_findings":True},{"unresolved_findings":1}):
+                        {"security_review":"pending"},{"review_depth":"quick"},{"unresolved_findings":True},{"unresolved_findings":1}):
             self.assertIsNone(independent_review([approval({**meta,**changed})],head,"author"))
         for state in ("DISMISSED","CHANGES_REQUESTED"):
             self.assertIsNone(independent_review([approval(),review(state,head,REVIEWER)],head,"author"))

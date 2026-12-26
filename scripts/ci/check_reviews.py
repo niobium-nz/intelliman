@@ -94,12 +94,12 @@ def independent_review(reviews, head, author):
     except (ValueError, TypeError):
         return None
     if not (isinstance(meta, dict) and set(meta) == {"head_sha", "model", "reasoning_effort", "code_review",
-                "security_review", "unresolved_findings"}
+                "security_review", "unresolved_findings", "review_depth"}
             and meta["head_sha"] == head and isinstance(meta["model"], str)
             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{1,79}", meta["model"])
             and meta["model"].lower() not in {"unknown", "default", "unspecified"}
             and isinstance(meta["reasoning_effort"], str) and meta["reasoning_effort"] in EFFORTS
-            and meta["code_review"] == "pass" and meta["security_review"] == "pass"
+            and meta["review_depth"] == "exhaustive" and meta["code_review"] == "pass" and meta["security_review"] == "pass"
             and type(meta["unresolved_findings"]) is int and meta["unresolved_findings"] == 0):
         return None
     return meta
@@ -124,7 +124,7 @@ def main():
         pending.extend(item for item in native if "unresolved findings" in item)
     print("Current formal approvals:", ", ".join(approvals) or "none")
     if REVIEWER not in approvals or evidence is None:
-        pending.append("Independent current-head 5he11 approval with actual model/effort and resolved code/security review needed")
+        pending.append("Independent current-head 5he11 approval with actual model/effort and resolved exhaustive code/security review needed")
     else:
         print("Independent agent review model:", evidence["model"], "reasoning effort:", evidence["reasoning_effort"])
     if objections:
