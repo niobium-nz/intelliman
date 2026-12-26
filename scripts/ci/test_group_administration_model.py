@@ -40,6 +40,17 @@ def fixture():
 
 
 class GroupAdministrationModelTests(unittest.TestCase):
+    def test_compiler_receipt_requires_exact_bundled_source_and_omits_body(self):
+        compiled = fixture()
+        body = "fictional bundled supervisor"
+        compiled["variables"]["script"] = body
+        actual = check.compiled_contract(compiled, body)
+        self.assertNotIn("script", actual["variables"])
+        self.assertNotIn(body, check.encoded(actual))
+        self.assertEqual(64, len(actual["checkedSupervisorBundleSha256"]))
+        with self.assertRaises(ValueError):
+            check.compiled_contract(compiled, "different code")
+
     def test_reference_fixture_and_unsafe_mutations(self):
         def validate(value):
             with redirect_stdout(io.StringIO()):

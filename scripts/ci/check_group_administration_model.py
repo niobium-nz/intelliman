@@ -3,6 +3,7 @@
 This is a source/ARM contract check, not Azure what-if or installed role proof.
 The selected account, group, identity, topology, and grant remain unverified.
 """
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -117,5 +118,30 @@ def check(model):
     print("PASS exactly one common private group-admin model; no Azure access")
 
 
+def compiled_contract(model, bundle_text):
+    """Retain only public template expressions, never an evaluated deployment.
+
+    Verify that the embedded supervisor is byte-identical to the independently
+    bundled repository code; omit its large string from the receipt. No
+    parameter file, environment inputs, Azure response or real secret enters
+    this operation.
+    """
+    variables = dict(model["variables"])
+    script = variables.pop("script")
+    require(isinstance(script, str) and script == bundle_text,
+            "compiled supervisor bundle differs from checked source")
+    return {"parameters": model["parameters"], "variables": variables,
+            "resources": model["resources"], "outputs": model.get("outputs", {}),
+            "otherTemplateKeys": sorted(set(model) - {"$schema", "contentVersion", "metadata",
+                 "parameters", "variables", "resources", "outputs"}),
+            "checkedSupervisorBundleSha256": hashlib.sha256(script.encode("utf-8")).hexdigest()}
+
+
 if __name__ == "__main__":
-    check(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    model = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    if len(sys.argv) == 4:
+        # Temporary source-only compiler receipt for the independently reviewed
+        # exact contract baseline. Existing CI artifact scope; never deployment.
+        contract = compiled_contract(model, Path(sys.argv[2]).read_text(encoding="utf-8"))
+        Path(sys.argv[3]).write_text(json.dumps(contract, sort_keys=True, indent=2)+"\n", encoding="utf-8")
+    check(model)

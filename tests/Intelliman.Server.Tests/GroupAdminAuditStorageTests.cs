@@ -13,6 +13,7 @@ public sealed class GroupAdminAuditStorageTests
     {
         private JsonObject? row;private int version;
         internal bool LoseClaim;
+        internal string? OverrideReadTag;
         internal int Creates,Replaces;
         private string ETag=>$"W/\"datetime'2026-12-25T00%3A00%3A{version:D2}.0000000Z'\"";
         private static HttpResponseMessage Error(HttpStatusCode status,string code)
@@ -35,9 +36,10 @@ public sealed class GroupAdminAuditStorageTests
             if(request.Method==HttpMethod.Get)
             {
                 if(row==null)return Error(HttpStatusCode.NotFound,"ResourceNotFound");
-                var result=row.DeepClone().AsObject();result["odata.etag"]=ETag;result["Timestamp"]="2026-12-25T00:00:00Z";result["Timestamp@odata.type"]="Edm.DateTime";
+                var tag=OverrideReadTag??ETag;
+                var result=row.DeepClone().AsObject();result["odata.etag"]=tag;result["Timestamp"]="2026-12-25T00:00:00Z";result["Timestamp@odata.type"]="Edm.DateTime";
                 var r=new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(result.ToJsonString(),null,"application/json")};
-                r.Headers.TryAddWithoutValidation("ETag",ETag);return r;
+                r.Headers.TryAddWithoutValidation("ETag",tag);return r;
             }
             Assert.AreEqual(HttpMethod.Put,request.Method);
             Assert.AreEqual(ETag,request.Headers.GetValues("If-Match").Single());
@@ -75,6 +77,16 @@ public sealed class GroupAdminAuditStorageTests
         Assert.IsFalse(await store.TryCreateAsync(plan,default));
         var read=(await store.ReadAsync(scopeName,cmd.CommandId,default))!;
         var claim=GroupAdministration.Reserve(read,read.Version,scope,actor,inventory,at);
+        // A malformed returned storage token must never become an If-Match.
+        // Exercise the actual Table SDK path in both configured partitions.
+        foreach(string tag in new[]{"*", "", " ", " W/\"fictional\" ", "\t*"})
+        {
+            wire.OverrideReadTag=tag;
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAsync(scopeName,cmd.CommandId,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReplaceAsync(read,claim,default));
+            Assert.AreEqual(0,wire.Replaces);
+        }
+        wire.OverrideReadTag=null;
         wire.LoseClaim=true;
         await Assert.ThrowsAsync<IOException>(()=>store.TryReplaceAsync(read,claim,default));
         var persisted=(await store.ReadAsync(scopeName,cmd.CommandId,default))!;

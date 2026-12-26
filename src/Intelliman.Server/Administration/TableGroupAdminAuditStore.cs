@@ -21,10 +21,15 @@ internal sealed class TableGroupAdminAuditStore(TableClient table, string owning
     }
     private TableEntity Entity(AdminAudit audit) => new(audit.Command.Environment, Key(audit.Command.Environment, audit.Command.CommandId))
     { ["AuditJson"] = Encode(audit), ["Version"] = audit.Version, ["Schema"] = 1 };
+    private static bool ValidConditionalTag(ETag tag)
+    {
+        string token = tag.ToString();
+        return tag != default && tag != ETag.All && !string.IsNullOrWhiteSpace(token) && token == token.Trim();
+    }
     private AdminAudit Decode(TableEntity entity, string environment, Guid id)
     {
-        if (entity.PartitionKey != environment || entity.RowKey != Key(environment,id) || entity.ETag == default
-            || entity.ETag == ETag.All || entity.GetInt32("Schema") != 1 || entity.GetString("AuditJson") is not { Length: <= 30_000 } json)
+        if (entity.PartitionKey != environment || entity.RowKey != Key(environment,id) || !ValidConditionalTag(entity.ETag)
+            || entity.GetInt32("Schema") != 1 || entity.GetString("AuditJson") is not { Length: <= 30_000 } json)
             throw new InvalidOperationException("Audit custody is invalid.");
         var result = JsonSerializer.Deserialize<AdminAudit>(json, Json) ?? throw new InvalidOperationException("Audit unavailable.");
         if (result.Command.Environment != environment || result.Command.CommandId != id || entity.GetInt64("Version") != result.Version)
