@@ -2,13 +2,17 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Server.Direct;
+using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
@@ -315,18 +319,24 @@ public sealed partial class PagePollingTests
     public async Task HostedPageWatcherHasNoWhatsAppDependency(string environment, bool fail)
     {
         using Provider source = new();
-        using DirectHostTests.TableTransport tables = new();
+        string account = $"example{environment.ToLowerInvariant()}";
+        using DirectHostTests.TableTransport tables = new(account);
         MemoryFiles files = new();
         Sink sink = new(fail);
         var settings = Settings();
         settings["Intelliman:Environment"] = environment;
-        settings["Intelliman:Storage:ApplicationState"] = $"https://example{environment.ToLowerInvariant()}.table.core.windows.net";
-        settings["Intelliman:Storage:Media"] = $"https://example{environment.ToLowerInvariant()}.blob.core.windows.net";
+        settings["Intelliman:Storage:ApplicationState"] = $"https://{account}.table.core.windows.net";
+        settings["Intelliman:Storage:Media"] = $"https://{account}.blob.core.windows.net";
         settings[Watch + "TrialEnabled"] = "false"; // backward-compatible ordinary projection
         await using ScaffoldServerFactory factory = new("Staging", settings);
         await using var app = Create(factory, source, tables, files, sink, background: true);
         using HttpClient client = app.CreateClient();
         Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+        IConfiguration registered = app.Services.GetRequiredService<IConfiguration>();
+        Assert.AreEqual($"https://{account}.table.core.windows.net", registered["Intelliman:Storage:ApplicationState"]);
+        Assert.AreEqual($"https://{account}.blob.core.windows.net", registered["Intelliman:Storage:Media"]);
+        // The intercepted SDK independently asserts that every actual Table
+        // request uses this scope-specific account hostname.
         await sink.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(8));
         BackgroundService worker = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
             .Single(service => service.GetType().Name == "PageWatcher");
@@ -432,6 +442,10 @@ public sealed partial class PagePollingTests
             new() { ["TrialEnabled"] = "true" },
             new() { ["TrialEnabled"] = "false", ["TrialPostId"] = "album" },
             new() { ["TrialPostId:nested"] = "album" },
+            new() { ["trialpostid"] = null },
+            new() { ["TrialPostId"] = "" },
+            new() { ["TrialEnabled"] = null },
+            new() { ["TrialEnabled"] = "" },
             new() { ["TrialEnabled"] = "invalid" },
             new() { ["TrialEnabled"] = "false", ["TrialEnabled:nested"] = "true" },
         })
@@ -444,6 +458,42 @@ public sealed partial class PagePollingTests
             await using ScaffoldServerFactory factory = new("Staging", settings);
             var refusal = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
             StringAssert.Contains(refusal.Message, "Historical Page trial settings");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ContinuousProductRefusesPresentNullAndEmptyJsonTrialSections(string environment)
+    {
+        foreach (string legacy in new[] { "{\"TrialPostId\":null}", "{\"TrialPostId\":{}}", "{\"TrialPostId\":[]}",
+            "{\"TrialEnabled\":null}", "{\"TrialEnabled\":{}}", "{\"TrialEnabled\":[]}",
+            "{\"TrialEnabled\":{\"child\":{}}}", "{\"TrialPostId\":{\"child\":[]}}" })
+        {
+            var settings = Settings();
+            settings["Intelliman:Environment"] = environment;
+            settings["Intelliman:Storage:ApplicationState"] = $"https://example{environment.ToLowerInvariant()}.table.core.windows.net";
+            settings["Intelliman:Storage:Media"] = $"https://example{environment.ToLowerInvariant()}.blob.core.windows.net";
+            string json = "{\"Intelliman\":{\"Watchers\":{\"FacebookPage\":" + legacy + "}}}";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            var jsonConfig = new ConfigurationBuilder().AddJsonStream(stream).Build();
+            foreach (var item in jsonConfig.AsEnumerable()) settings[item.Key] = item.Value;
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var root = configuration.GetSection("Intelliman");
+            var routes = PreprocessRouteSettings.Read(root, [SourceKind.FacebookPage], false);
+            var refusal = Assert.Throws<InvalidOperationException>(() => PagePolling.ReadConfiguration(
+                root.GetSection("Watchers:FacebookPage"), routes.Projection), legacy);
+            StringAssert.Contains(refusal.Message, "Historical Page trial settings");
+            // Use the actual parsed configuration keys in the hosted product;
+            // isolate all provider/storage/message dependencies even if the
+            // assertion unexpectedly fails in a future regression.
+            using Provider source = new();
+            using DirectHostTests.TableTransport tables = new();
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, source, tables, new MemoryFiles(), new Sink());
+            var hosted = Assert.Throws<InvalidOperationException>(() => app.CreateClient(), legacy);
+            StringAssert.Contains(hosted.Message, "Historical Page trial settings");
+            Assert.AreEqual(0, source.FeedQueries.Count);
         }
     }
 

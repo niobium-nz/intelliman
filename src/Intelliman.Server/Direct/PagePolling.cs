@@ -44,9 +44,11 @@ internal static class PagePolling
         // not a product capability. Refuse old enabled/selected settings in
         // any owning environment; never convert a bounded old trial to an
         // ordinary continuous watch. Explicit legacy false remains compatible.
-        IConfigurationSection trial = watcher.GetSection("TrialEnabled");
-        if (watcher.GetSection("TrialPostId").Exists() || trial.Exists()
-            && (trial.GetChildren().Any() || !bool.TryParse(trial.Value, out bool enabled) || enabled))
+        var children = watcher.GetChildren().ToArray();
+        IConfigurationSection? trial = children.SingleOrDefault(child =>
+            string.Equals(child.Key, "TrialEnabled", StringComparison.OrdinalIgnoreCase));
+        if (children.Any(child => string.Equals(child.Key, "TrialPostId", StringComparison.OrdinalIgnoreCase))
+            || trial is not null && (trial.GetChildren().Any() || !bool.TryParse(trial.Value, out bool enabled) || enabled))
         {
             throw new InvalidOperationException("Historical Page trial settings are not admitted in the continuous watcher.");
         }

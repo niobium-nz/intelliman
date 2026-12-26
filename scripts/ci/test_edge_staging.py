@@ -619,7 +619,7 @@ class EdgeStagingTests(unittest.TestCase):
 
     def test_continuous_page_never_adopts_historical_trial_settings(self):
         for value in ({"TrialPostId":"private-marker"},{"TrialPostId":None},
-                      {"TrialEnabled":True},{"TrialEnabled":"true"},
+                      {"TrialEnabled":True},{"TrialEnabled":"true"},{"TrialEnabled":None},{"TrialEnabled":{}},{"TrialEnabled":[]},
                       {"TrialEnabled":{"nested":False}}, {"TrialEnabled":False,"TrialPostId":"private-marker"}):
             self.settings["Intelliman"]["Watchers"] = {"FacebookPage":value}
             self.refused_routes("pages")

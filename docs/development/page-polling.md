@@ -82,7 +82,7 @@ The [test](../../tests/Intelliman.Server.Tests/PagePollingTests.cs) feeds one co
 
 The older one-post live rehearsal used an explicitly bounded TEST-only
 `pages-trial` profile, a verified Page/post/time and independent sender
-reservation. Its accepted evidence and [historical pinned instructions](https://github.com/niobium-nz/intelliman/blob/b57acb6b8a52b6abdb5253619b60592f58c74e86/docs/development/page-polling.md#select-one-public-post-for-a-test-trial) remain in Git history. The older sender lane has been retired; do not reactivate it, rerun an uncertain delivery, or reuse the old profile on the new image.
+reservation. Its accepted evidence and [historical pinned instructions](https://github.com/niobium-nz/intelliman/blob/b57acb6b8a52b6abdb5253619b60592f58c74e86/docs/development/page-polling.md#select-one-public-post-for-a-test-trial) remain in Git history. The historical sender trial control-plane input remains separately protected and is outside this Edge/product retirement; do not invoke it for a new trial or assume its compatibility. The supported current Edge refuses the old profile. Do not rerun an uncertain historical delivery. Any legacy sender-lane retirement must separately preserve exact stopped recovery.
 
 The current product provides the same continuous watcher and configuration
 schema in QA and PROD. `TrialPostId`, enabled, malformed or nested legacy
