@@ -2,12 +2,15 @@
 
 The baseline is the independently matched, unbound ARM expressions from the
 reviewed hosted compiler runs. It covers the complete parameter, variables,
-resource, role/identity, secret-reference, and app/sidecar model; only compiler
-metadata and the dynamically rebuilt verified public worker source are excluded.
+resource, role/identity, secret-reference, and app/sidecar model and compiler
+envelope; only the derived template hash and the separately verified public
+worker bundle are excluded.
 No Azure what-if, environment value, credential or real provider input is read.
 """
+from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import sys
 
 EXPECTED = Path(__file__).with_name("group-admin-compiled-contract.json")
@@ -18,22 +21,37 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate compiler contract property")
+        result[key] = value
+    return result
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
 def compiled_contract(model, bundle_text):
-    variables = dict(model["variables"])
-    script = variables.pop("script")
+    # Preserve the exact generated ARM envelope and all keys. Only the
+    # derived compiler hash can change when the verified bundle changes.
+    normalized = deepcopy(model)
+    try:
+        generator = normalized["metadata"]["_generator"]
+        stamp = generator.pop("templateHash")
+        require(isinstance(stamp, str) and re.fullmatch(r"[0-9]{1,20}", stamp),
+                "unexpected compiler hash")
+        script = normalized["variables"].pop("script")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("incomplete compiler contract") from error
     require(isinstance(script, str) and script == bundle_text,
             "compiled supervisor bundle differs from checked bundled source")
-    # The pinned compiler generates ordinary ARM JSON. Any added top-level
-    # template component (e.g. functions, nested definitions) or output is
-    # a contract change, not an ignored normalization.
-    return {"parameters": model["parameters"], "variables": variables,
-            "resources": model["resources"], "outputs": model.get("outputs", {}),
-            "otherTemplateKeys": sorted(set(model) - {"$schema", "contentVersion", "metadata",
-                 "parameters", "variables", "resources", "outputs"})}
+    return normalized
 
 
 def check(model, bundle_text):
-    expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
+    expected = read(EXPECTED)
     actual = compiled_contract(model, bundle_text)
     # Exact expression and collection equality, not substring membership.
     # This detects different scope/identity/permission, altered parameter
@@ -49,5 +67,5 @@ def check(model, bundle_text):
 
 
 if __name__ == "__main__":
-    check(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")),
+    check(read(Path(sys.argv[1])),
           Path(sys.argv[2]).read_text(encoding="utf-8"))

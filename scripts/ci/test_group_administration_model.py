@@ -11,9 +11,8 @@ BUNDLE = "fictional checked local bundle"
 
 
 def fixture():
-    expected = json.loads(check.EXPECTED.read_text(encoding="utf-8"))
-    assert not expected["otherTemplateKeys"]
-    data = {key: copy.deepcopy(value) for key,value in expected.items() if key != "otherTemplateKeys"}
+    data = check.read(check.EXPECTED)
+    data["metadata"]["_generator"]["templateHash"] = "1234567890"
     data["variables"]["script"] = BUNDLE
     return data
 
@@ -23,11 +22,44 @@ class GroupAdministrationModelTests(unittest.TestCase):
         actual = check.compiled_contract(fixture(), BUNDLE)
         self.assertEqual(json.loads(check.EXPECTED.read_text(encoding="utf-8")), actual)
         self.assertNotIn("script", actual["variables"])
+        self.assertNotIn("templateHash", actual["metadata"]["_generator"])
         self.assertNotIn(BUNDLE, json.dumps(actual))
         with redirect_stdout(io.StringIO()):
             check.check(fixture(), BUNDLE)
         with self.assertRaises(ValueError):
             check.check(fixture(), "different code")
+
+    def test_complete_compiler_envelope_and_only_derived_hash_varies(self):
+        model = fixture()
+        model["metadata"]["_generator"]["templateHash"] = "98765432101234567890"
+        with redirect_stdout(io.StringIO()):
+            check.check(model, BUNDLE)
+        changes = (
+            lambda x: x.pop("$schema"),
+            lambda x: x.update({"$schema": "fictional-schema"}),
+            lambda x: x.pop("contentVersion"),
+            lambda x: x.update(contentVersion="2.0.0.0"),
+            lambda x: x.pop("metadata"),
+            lambda x: x.update(metadata=[]),
+            lambda x: x["metadata"].pop("_generator"),
+            lambda x: x["metadata"]["_generator"].pop("templateHash"),
+            lambda x: x["metadata"]["_generator"].update(templateHash=""),
+            lambda x: x["metadata"]["_generator"].update(templateHash=123),
+            lambda x: x["metadata"]["_generator"].update(templateHash="1" * 21),
+            lambda x: x["metadata"]["_generator"].update(templateHash=" 123"),
+            lambda x: x["metadata"]["_generator"].update(name="other"),
+            lambda x: x["metadata"]["_generator"].update(version="0.0.0"),
+            lambda x: x["metadata"]["_generator"].update(extra="fictional"),
+            lambda x: x["metadata"].update(extra="fictional"),
+            lambda x: x.update(outputs={}),
+        )
+        for change in changes:
+            value = fixture()
+            change(value)
+            with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                check.check(value, BUNDLE)
+        with self.assertRaises(ValueError):
+            check.unique([("schema", 1), ("schema", 2)])
 
     def test_refuse_inexact_scope_role_identity_modes_and_parameter_schemas_even_with_old_literal(self):
         def app(x): return x["resources"][3]["properties"]
