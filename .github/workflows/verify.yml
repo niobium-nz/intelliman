@@ -180,15 +180,7 @@ jobs:
           "$root/bicep" build "$notice_mixed/CatalogSessionNoticePreprocessorDispatchTest.bicep" --stdout --no-restore > "$notice_mixed/compiled.json"
           python3 -B scripts/ci/session_notice_test_models.py check-compiled "$notice/compiled.json" "$gated/compiled.json"
           python3 -B scripts/ci/session_notice_test_models.py check-compiled "$notice_mixed/compiled.json" "$gated_mixed/compiled.json"
-          "$root/bicep" build src/Intelliman.AppHost/InvitationWorkerTestProjection.bicep --stdout --no-restore > "$root/invitation-projection.json"
-          jq -e '(.resources == [])
-            and (.outputs.worker.value.environment == "TEST")
-            and (.outputs.worker.value.invitationEnabled == false)
-            and (.outputs.worker.value.ordinaryRelayEnabled == false)
-            and (.outputs.worker.value.ordinaryDispatchEnabled == false)
-            and (.outputs.worker.value.supervisorMode == "standby")
-            and (.outputs.worker.value.supervisorInvitationEnabled == false)
-            and (.outputs.worker.value.scale == {"minReplicas":0,"maxReplicas":1,"rules":[]})' "$root/invitation-projection.json" >/dev/null
+          python3 -B -E -s scripts/ci/check_invitation_standby_models.py "$root/bicep" "$root/invitation-standby-parity"
           node --check "$catalog/catalog-operator-bundle.cjs"
           node --check "$catalog/catalog-worker-bundle.cjs"
           cp src/Intelliman.AppHost/{OnboardingHostProd,CatalogWorkerProd}.bicep "$catalog/"
