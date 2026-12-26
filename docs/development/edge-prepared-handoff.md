@@ -53,8 +53,12 @@ same-resource-group app inventory showing the existing stopped sender/operator
 and no preprocessor can establish `VerifiedAbsent`. Both collection responses
 must contain exactly `value` plus an absent or null `nextLink`; any extra/error
 metadata, contradictory child name/type/identity or unsupported continuation
-refuses. A foreign or malformed successful point response (including an error
-member) is not an unavailable point read and cannot use the absence path.
+refuses. Explicit returned dispatch queue status/counts and sender/operator
+power/provisioning/minimum replicas must not contradict their mandatory point
+and replica reads; legitimate omission of optional collection fields is
+accepted, malformed or conflicting supplied values are not. A foreign or
+malformed successful point response (including an error member) is not an
+unavailable point read and cannot use the absence path.
 An inaccessible/incomplete list, foreign/duplicate resource identity, nonempty
 queue, any queue route, or any change in the reviewed optional state blocks
 preparation. These predicates are

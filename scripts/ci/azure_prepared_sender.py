@@ -51,7 +51,7 @@ def exact_child(row, collection, name, resource_type):
             and ("type" not in row or isinstance(row["type"], str) and row["type"].lower() == resource_type.lower()))
 
 
-def complete_names(collection, version, pattern, resource_type):
+def complete_rows(collection, version, pattern, resource_type):
     # For absence, consume the actual documented ARM collection envelope and
     # reject any surprising metadata, partial listing or contradiction. Never
     # follow a nextLink, or infer absence from an authorization/transport error.
@@ -60,13 +60,48 @@ def complete_names(collection, version, pattern, resource_type):
     require(isinstance(response, dict) and set(response) <= {"value", "nextLink"}
             and response.get("nextLink") is None and isinstance(response.get("value"), list)
             and len(response["value"]) <= 128)
-    names = set()
+    rows = {}
     for row in response["value"]:
         require(isinstance(row, dict) and isinstance(row.get("name"), str)
-                and re.fullmatch(pattern, row["name"]) and row["name"].lower() not in names)
+                and re.fullmatch(pattern, row["name"]) and row["name"].lower() not in rows)
         exact_child(row, collection, row["name"], resource_type)
-        names.add(row["name"].lower())
-    return names
+        rows[row["name"].lower()] = row
+    return rows
+
+
+def listed_queue_consistent(row):
+    # Collection properties are optional in ARM list results. Any supplied
+    # field that contradicts the immediately preceding exact empty point read
+    # is a hold, never discarded merely because this is an absence check.
+    properties = row.get("properties", {})
+    require(isinstance(properties, dict))
+    if "status" in properties:
+        require(properties["status"] == "Active")
+    if "messageCount" in properties:
+        require(type(properties["messageCount"]) is int and properties["messageCount"] == 0)
+    if "countDetails" in properties:
+        counts = properties["countDetails"]
+        require(isinstance(counts, dict) and all(type(counts[k]) is int and counts[k] == 0
+                                                for k in COUNT_FIELDS if k in counts))
+
+
+def listed_app_consistent(row):
+    # Exact point scope, replica list and stopped model are still mandatory.
+    # List properties need not repeat all of those fields, but explicit
+    # non-stopped or non-success provisioning values cannot qualify absence.
+    properties = row.get("properties", {})
+    require(isinstance(properties, dict))
+    if "runningStatus" in properties:
+        require(properties["runningStatus"] == "Stopped")
+    if "provisioningState" in properties:
+        require(properties["provisioningState"] == "Succeeded")
+    if "template" in properties:
+        require(isinstance(properties["template"], dict))
+        if "scale" in properties["template"]:
+            scale = properties["template"]["scale"]
+            require(isinstance(scale, dict))
+            if "minReplicas" in scale:
+                require(type(scale["minReplicas"]) is int and scale["minReplicas"] == 0)
 
 
 def empty_queue(resource):
@@ -112,12 +147,15 @@ class Native:
                 optional = azure.az("rest", "--method", "get", "--url",
                                     "https://management.azure.com" + optional_id + "?api-version=" + QUEUE_API)
             except RuntimeError:
-                names = complete_names(collection, QUEUE_API, r"[A-Za-z0-9._-]{1,260}", "Microsoft.ServiceBus/namespaces/queues")
-                require("dispatchpostcommand" in names and "preprocesspostcommand" not in names)
+                queues = complete_rows(collection, QUEUE_API, r"[A-Za-z0-9._-]{1,260}", "Microsoft.ServiceBus/namespaces/queues")
+                require("dispatchpostcommand" in queues and "preprocesspostcommand" not in queues)
+                listed_queue_consistent(queues["dispatchpostcommand"])
                 app_collection = self.scope + "Microsoft.App/containerApps"
-                apps = complete_names(app_collection, APP_API, r"[a-z0-9-]{1,64}", "Microsoft.App/containerApps")
-                require({"intelliman-sender-" + self.short, "intelliman-onboarding-" + self.short} <= apps
-                        and "intelliman-preprocessor-" + self.short not in apps)
+                apps = complete_rows(app_collection, APP_API, r"[a-z0-9-]{1,64}", "Microsoft.App/containerApps")
+                required = {"intelliman-sender-" + self.short, "intelliman-onboarding-" + self.short}
+                require(required <= apps.keys() and "intelliman-preprocessor-" + self.short not in apps)
+                for name in required:
+                    listed_app_consistent(apps[name])
                 return "VerifiedAbsent"
             exact_child(optional, collection, "preprocesspostcommand", "Microsoft.ServiceBus/namespaces/queues")
             empty_queue(optional)
