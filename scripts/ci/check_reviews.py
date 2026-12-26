@@ -45,6 +45,37 @@ def native_reviews(comments, head):
     return pending
 
 
+
+def native_objections(comments, head):
+    """Known current-head unresolved findings still matter even when native
+    execution is optional. A pending/absent flag cannot clear a known finding.
+    """
+    state = {}
+    for comment in sorted(comments, key=lambda item:item.get("updated_at", "")):
+        user = comment.get("user") or {}
+        body = comment.get("body")
+        if user.get("login") != BOT or user.get("type") != "Bot" or not isinstance(body, str) or not body.startswith("<!-- codex-pull-request-review-summary -->"):
+            continue
+        marker = MARKER.search(body)
+        if not marker:
+            continue
+        try:
+            value = json.loads(marker[1])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(value,dict):
+            continue
+        for name in ("code_review","security_review"):
+            item = value.get(name)
+            if not isinstance(item,dict) or item.get("commit_sha") != head:
+                continue
+            if item.get("has_unresolved_findings") is True:
+                state[name] = True
+            elif item.get("status") == "completed" and item.get("has_unresolved_findings") is False:
+                state[name] = False
+    return [f"{name} has known unresolved findings on this head" for name, unresolved in state.items() if unresolved]
+
+
 def formal_reviews(reviews, head, author):
     # GitHub returns reviews in chronological order. Comments are not decisions.
     decisions = {}
@@ -115,13 +146,13 @@ def main():
     head = pr["head"]["sha"]
     print(f'{pr["html_url"]} at {head}, base {pr["base"]["sha"]}')
     reviews = entries(f"{path}/reviews")
-    pending = []
+    comments = entries(f"issues/{args.pr}/comments")
+    pending = native_objections(comments, head)
     approvals, objections = formal_reviews(reviews, head, pr["user"]["login"])
     evidence = independent_review(reviews, head, pr["user"]["login"])
     if args.supplementary_native:
-        native = native_reviews(entries(f"issues/{args.pr}/comments"), head)
+        native = native_reviews(comments, head)
         print("Supplementary native review:", "; ".join(native) or "completed")
-        pending.extend(item for item in native if "unresolved findings" in item)
     print("Current formal approvals:", ", ".join(approvals) or "none")
     if REVIEWER not in approvals or evidence is None:
         pending.append("Independent current-head 5he11 approval with actual model/effort and resolved exhaustive code/security review needed")

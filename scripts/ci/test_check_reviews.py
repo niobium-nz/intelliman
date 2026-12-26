@@ -1,7 +1,11 @@
 import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
+import check_reviews
 
-from check_reviews import BOT, REVIEWER, formal_reviews, independent_review, native_reviews
+from check_reviews import BOT, REVIEWER, formal_reviews, independent_review, native_reviews, native_objections
 
 
 def summary(sha="head", login=BOT, security="completed", unresolved=False):
@@ -58,3 +62,29 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(independent_review([approval(user={"login":"other","type":"User"})],head,"author"))
         self.assertIsNone(independent_review([approval()],head,REVIEWER))
         self.assertIsNone(independent_review([approval(body=approval()["body"]*2)],head,"author"))
+
+
+    def test_default_cli_blocks_known_objections_but_not_absent_or_stale_native_checks(self):
+        head="a"*40
+        meta={"head_sha":head,"model":"gpt-6.2-astra","reasoning_effort":"ultra","review_depth":"exhaustive",
+              "code_review":"pass","security_review":"pass","unresolved_findings":0}
+        approval=review("APPROVED",head,REVIEWER)
+        approval["body"]="Exhaustive review description.\n<!-- intelliman-independent-review:v1 "+json.dumps(meta)+" -->"
+        pr={"head":{"sha":head},"base":{"sha":"b"*40},"user":{"login":"author"},"html_url":"fictional"}
+        unresolved=summary(head,unresolved=True)
+        later=summary(head,unresolved=False);later["updated_at"]="2026-12-15T00:00:00Z"
+        pending=summary(head,security="pending")
+        # Known finding cannot disappear just because a subsequent check is pending.
+        state={"code_review":{"status":"pending","commit_sha":head},"security_review":{"status":"pending","commit_sha":head}}
+        pending["updated_at"]="2026-12-16T00:00:00Z"
+        pending["body"]="<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 "+json.dumps(state)+" -->"
+        self.assertTrue(native_objections([unresolved,pending],head))
+        self.assertFalse(native_objections([unresolved,later,pending],head))
+        for comments,blocked in (([],False),([summary("c"*40,unresolved=True)],False),
+                                  ([pending],False),([unresolved],True),([unresolved,pending],True),([unresolved,later,pending],False)):
+            def entries(path): return [approval] if path.endswith("/reviews") else comments
+            with self.subTest(blocked=blocked),patch("sys.argv",["check_reviews.py","1"]),                  patch.object(check_reviews,"api",return_value=json.dumps(pr)),patch.object(check_reviews,"entries",side_effect=entries),redirect_stdout(StringIO()):
+                if blocked:
+                    with self.assertRaises(SystemExit) as ctx:check_reviews.main()
+                    self.assertIn("known unresolved findings",str(ctx.exception))
+                else:check_reviews.main()
