@@ -13,11 +13,12 @@ import re
 from edge_control import NUMBER, SHA, TTL, object_bytes, stamp, utc_stamp
 from edge_handoff import HASH, IMAGE, compact, reopen
 from edge_handoff_store import verify as verify_bundle
-from prepared_routing import identity, require
+from prepared_routing import alias, identity, match, require
 from stopped_routing_preparation import context, verify_result
 
 PROFILE = re.compile(r"p-[a-f0-9]{64}")
 ALIAS = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+ROLE_NAMES = {"pages": ("dapr", "server"), "reader": ("dapr", "reader", "server")}
 PROVIDER_REFERENCES = {"ScrapeCreatorsPublic": "pages-key", "LurkApiPublic": "lurk-pages-key"}
 
 
@@ -41,13 +42,47 @@ def checked_preparation(receipt, expected):
     require(sender["destinationCount"] == verified["destinationCount"]
             and sender["sourceProfiles"] == verified["edgeProfiles"] == edge["profileCount"] == 1
             and verified["queueRoutes"] == 0)
-    return edge
+    require((verified["pageProfiles"], verified["readerCount"]) in ((1, 0), (0, 1)))
+    return edge, verified
+
+
+def counts(value):
+    require(value["profileKind"] in ROLE_NAMES
+            and all(type(value[k]) is int and 1 <= value[k] <= 10000
+                    for k in ("sourceCount", "routeCount", "destinationCount"))
+            and value["sourceCount"] == value["routeCount"])
+
+
+def expected_roles(request):
+    return list(ROLE_NAMES[request["profileKind"]])
+
+
+def positive_int(value, maximum=2**31-1):
+    require(type(value) is int and 1 <= value <= maximum)
+
+
+def exact_page_source(source):
+    require(isinstance(source, dict) and {"PageId", "WatchStartUtc"} <= set(source)
+            and set(source) <= {"PageId", "WatchStartUtc", "Url", "IntervalSeconds"}
+            and match(r"[0-9]{1,32}", source["PageId"])
+            and match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", source["WatchStartUtc"]))
+    stamp(source["WatchStartUtc"])
+    if "Url" in source:
+        require(match(r"https://www\.facebook\.com/[a-zA-Z0-9._-]{1,128}/?", source["Url"]))
+    if "IntervalSeconds" in source:
+        positive_int(source["IntervalSeconds"], 86400)
+
+
+def exact_reader_source(source, account):
+    require(isinstance(source, dict) and set(source) == {"AccountAlias", "GroupId"}
+            and source["AccountAlias"] == account
+            and match(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", source["GroupId"]))
 
 
 def make_request(receipt, expected, body, native_run, native_source, now):
     require(isinstance(native_run, str) and NUMBER.fullmatch(native_run)
             and isinstance(native_source, str) and SHA.fullmatch(native_source))
-    edge = checked_preparation(receipt, expected)
+    edge, verified = checked_preparation(receipt, expected)
     stage, revision, image = expected["environment"], expected["revision"], expected["image"]
     profiles = verify_bundle(body, stage=stage, revision=revision, image=image, expected_digest=edge["handoffDigest"])
     require(len(profiles) == 1)
@@ -57,6 +92,8 @@ def make_request(receipt, expected, body, native_run, native_source, now):
              "preparationRun": expected["run"], "preparationSource": expected["source"],
              "revision": revision, "image": image, "handoffDigest": edge["handoffDigest"],
              "profileId": selected["id"], "profileDigest": selected["sha256"],
+             "profileKind": "pages" if verified["pageProfiles"] == 1 else "reader",
+             **{k: verified[k] for k in ("sourceCount", "routeCount", "destinationCount")},
              "createdUtc": utc_stamp(now), "expiresUtc": utc_stamp(now + timedelta(seconds=TTL))}
     result = compact({**value, "requestId": request_id(value)})
     # Check exact selected bundle/canonical request before giving private publisher the bytes.
@@ -68,7 +105,8 @@ def read_request(body, stage, now=None):
     value = object_bytes(body)
     require(set(value) == {"schema", "environment", "operation", "nativeRun", "nativeSource",
                            "preparationRun", "preparationSource", "revision", "image", "handoffDigest",
-                           "profileId", "profileDigest", "createdUtc", "expiresUtc", "requestId"}
+                           "profileId", "profileDigest", "profileKind", "sourceCount", "routeCount",
+                           "destinationCount", "createdUtc", "expiresUtc", "requestId"}
             and type(value["schema"]) is int and value["schema"] == 1
             and stage in ("TEST", "PROD") and value["environment"] == stage
             and value["operation"] == "stage-stopped-routing"
@@ -80,6 +118,8 @@ def read_request(body, stage, now=None):
             and isinstance(value["handoffDigest"], str) and HASH.fullmatch(value["handoffDigest"])
             and isinstance(value["profileId"], str) and PROFILE.fullmatch(value["profileId"])
             and isinstance(value["profileDigest"], str) and HASH.fullmatch(value["profileDigest"]))
+    require(isinstance(value["profileKind"], str))
+    counts(value)
     created, expires = stamp(value["createdUtc"]), stamp(value["expiresUtc"])
     require((expires-created).total_seconds() == TTL
             and value["requestId"] == request_id({k: v for k, v in value.items() if k != "requestId"}))
@@ -100,15 +140,24 @@ def profile_plan(request, body, owning_stage, now):
     envelope = reopen(entry["payload"].encode("ascii"), stage=stage, revision=revision, image=image,
                       profile_id=request["profileId"], expected_digest=request["profileDigest"])
     kind = envelope["kind"]
+    require(kind == request["profileKind"])
     settings = envelope["settings"]["Intelliman"]
     refs = envelope["routingReferences"]
     source_kind = "FacebookPage" if kind == "pages" else "WhatsApp"
     watcher, routes = settings["Watchers"][source_kind], settings["Routes"][source_kind]
     sources = watcher["Sources"]
-    require(watcher["Enabled"] is True and set(r["SourceId"] for r in routes.values()) == set(sources)
-            and len(routes) == len(sources))
-    for route in routes.values():
-        require(set(route) == {"SourceId", "NextHop"} and isinstance(route["NextHop"], dict))
+    require(watcher.get("Enabled") is True and len(sources) == request["sourceCount"]
+            and len(routes) == request["routeCount"] and len(refs["destinationAliases"]) == request["destinationCount"])
+    for name in sources:
+        alias(name, source=True)
+    selected_sources, used = set(), set()
+    for name, route in routes.items():
+        alias(name, source=True)
+        require(isinstance(route, dict) and set(route) == {"SourceId", "NextHop"}
+                and isinstance(route["NextHop"], dict))
+        source = alias(route["SourceId"], source=True)
+        require(source in sources and source not in selected_sources)
+        selected_sources.add(source)
         hop = route["NextHop"]
         require(set(hop) == {"Kind", "Destinations"} and hop["Kind"] == "Destination"
                 and isinstance(hop["Destinations"], list) and bool(hop["Destinations"]))
@@ -119,17 +168,33 @@ def profile_plan(request, body, owning_stage, now):
                     and isinstance(target["GroupAlias"], str) and ALIAS.fullmatch(target["GroupAlias"])
                     and target["GroupAlias"] in refs["destinationAliases"] and target["GroupAlias"] not in aliases)
             aliases.add(target["GroupAlias"])
+        used.update(aliases)
+    require(selected_sources == set(sources) and used == set(refs["destinationAliases"]))
     if kind == "pages":
-        require(set(watcher) == {"Backend", "Enabled", "Polling", "Sources"} and watcher["Polling"]["Enabled"] is True
-                and watcher["Backend"] in PROVIDER_REFERENCES)
+        require(set(watcher) == {"Backend", "Enabled", "Polling", "Sources"}
+                and isinstance(watcher["Backend"], str) and watcher["Backend"] in PROVIDER_REFERENCES)
+        polling = watcher["Polling"]
+        require(isinstance(polling, dict) and set(polling) == {"Enabled", "IntervalSeconds", "TimeoutSeconds", "BatchLimit"}
+                and polling["Enabled"] is True)
+        for key in ("IntervalSeconds", "TimeoutSeconds", "BatchLimit"):
+            # Existing prepared worker projection converts signed .NET Int32
+            # fields; per-source intervals have the smaller prepared bound.
+            positive_int(polling[key])
+        for source in sources.values():
+            exact_page_source(source)
         provider = PROVIDER_REFERENCES[watcher["Backend"]]
     else:
         require(set(watcher) == {"Enabled", "Capture", "Runtime", "Sources"}
-                and watcher["Capture"] == {"Enabled": True})
+                and isinstance(watcher["Capture"], dict) and set(watcher["Capture"]) == {"Enabled"}
+                and watcher["Capture"]["Enabled"] is True
+                and watcher["Runtime"] == {"AccountAlias": envelope["readerBinding"]["accountAlias"]})
+        for source in sources.values():
+            exact_reader_source(source, envelope["readerBinding"]["accountAlias"])
         provider = None
     # Private by construction. An actual host must separately verify exact
     # owner/identity, disk, image, runtime, existing provider secret/reader
     # slot, and all stopped custody before any Podman operation.
     return {"kind": kind, "settings": compact(envelope["settings"]),
             "references": compact(refs), "providerReference": provider, "readerBinding": envelope["readerBinding"],
-            "sourceCount": len(sources), "routeCount": len(routes), "initialPower": "Stopped"}
+            "sourceCount": len(sources), "routeCount": len(routes), "destinationCount": len(used),
+            "containerRoles": expected_roles(request), "initialPower": "Stopped"}

@@ -1,59 +1,119 @@
 """Owner-local, no-overwrite native stopped staging intent/terminal custody.
 
-This is a pure filesystem primitive. A separate authenticated native controller
-must obtain the genuine request, admit exact live metadata/capacity, and supply
-the independently observed stopped graph proof. Never retry unknown writes.
+One attempt per authenticated fixed request. A future native controller MUST
+serialize the owner-wide mailbox lifecycle, hold unfamiliar or unresolved
+prior pointers/intents (even after expiry), and prove exact bundle/profile,
+native role/infra graph and capacity independently. This primitive does not
+perform those checks or any native operation; it records their observed proof.
 """
+from contextlib import contextmanager
 from datetime import timedelta
 import os
 from pathlib import Path
 import stat
 
-from edge_control import object_bytes, stamp, utc_stamp
+from edge_control import MAX, object_bytes, stamp, utc_stamp
 from edge_handoff import compact
-from native_routing_stage_request import read_request
+from native_routing_stage_request import expected_roles, read_request
 from prepared_routing import require
 
+FRESH_PROOF = timedelta(minutes=2)
 
+
+def owner_directory(info):
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700)
+
+
+def same_file(left, right):
+    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+
+def root_current(root, fd):
+    require(root.resolve(strict=True) == root)
+    opened = os.fstat(fd)
+    current = os.stat(root, follow_symlinks=False)
+    owner_directory(opened)
+    owner_directory(current)
+    require(same_file(opened, current))
+
+
+@contextmanager
 def root_scope(root):
     root = Path(root)
-    require(root.is_absolute() and not root.is_symlink() and root.is_dir())
-    info = root.stat()
-    require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700)
-    return root
+    require(root.is_absolute() and root.resolve(strict=True) == root)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        root_current(root, fd)
+        yield root, fd
+        root_current(root, fd)
+    finally:
+        os.close(fd)
 
 
-def paths(root, request, stage, now, *, expired_ok=False):
-    root = root_scope(root)
-    value = read_request(compact(request), stage, None if expired_ok else now)
-    return root / (value["requestId"] + "-intent.json"), root / (value["requestId"] + "-verified.json")
+def names(request):
+    return request["requestId"] + "-intent.json", request["requestId"] + "-verified.json"
 
 
 def identity(request):
     return {k: request[k] for k in ("requestId", "environment", "nativeRun", "nativeSource",
                                    "preparationRun", "preparationSource", "revision", "image",
-                                   "handoffDigest", "profileId", "profileDigest")}
+                                   "handoffDigest", "profileId", "profileDigest", "profileKind",
+                                   "sourceCount", "routeCount", "destinationCount", "createdUtc", "expiresUtc")}
 
 
-def read_local(path):
-    require(not path.is_symlink())
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600)
-        raw = stream.read(16385)
+def file_info(fd, name):
+    try:
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def private_regular(info):
+    require(info is not None and stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
+            and 0 < info.st_size <= MAX)
+
+
+def read_local(fd, name):
+    before = file_info(fd, name)
+    if before is None:
+        raise FileNotFoundError("Required local custody is absent.")
+    private_regular(before)
+    # O_NONBLOCK ensures a substituted FIFO cannot block before fstat.
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        private_regular(opened)
+        require(same_file(before, opened) and before.st_size == opened.st_size)
+        raw = stream.read(MAX + 1)
+        after = os.fstat(stream.fileno())
+        current = file_info(fd, name)
+        private_regular(after)
+        private_regular(current)
+        require(same_file(opened, after) and same_file(opened, current)
+                and len(raw) == opened.st_size == after.st_size == current.st_size
+                and opened.st_mtime_ns == after.st_mtime_ns == current.st_mtime_ns
+                and opened.st_ctime_ns == after.st_ctime_ns == current.st_ctime_ns)
     return object_bytes(raw)
 
 
-def create_once(path, value):
+def create_once(root, fd, name, value):
     raw = compact(value)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
-        stream.write(raw);stream.flush();os.fsync(stream.fileno())
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    require(read_local(path) == value)
+    require(0 < len(raw) <= MAX)
+    root_current(root, fd)
+    with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK,
+                          0o600, dir_fd=fd), "wb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+        current = file_info(fd, name)
+        private_regular(current)
+        require(same_file(info, current) and current.st_size == len(raw))
+    os.fsync(fd)
+    root_current(root, fd)
+    require(read_local(fd, name) == value)
 
 
 def checked_intent(value, request, now):
@@ -66,53 +126,73 @@ def checked_intent(value, request, now):
 
 
 def intent(root, request, stage, now):
-    """True only on a new durable intent; existing intent is never re-sent."""
-    intent_path, verified_path = paths(root, request, stage, now)
+    """True only for a new exact durable intent; existing intent never re-sends."""
+    request = read_request(compact(request), stage, now)
+    intent_name, verified_name = names(request)
     value = {"schema": 1, "state": "intent", "activation": False,
              "identity": identity(request), "intentUtc": utc_stamp(now)}
     checked_intent(value, request, now)
-    # Existing or uncertain custody can only be independently reconciled.
-    require(not verified_path.exists() and not verified_path.is_symlink())
-    if intent_path.exists() or intent_path.is_symlink():
-        checked_intent(read_local(intent_path), request, now)
-        return False
-    create_once(intent_path, value)
-    return True
+    with root_scope(root) as (path, fd):
+        # Any existing terminal, including an unfamiliar/nonregular entry,
+        # must be independently reconciled and never permits another intent.
+        require(file_info(fd, verified_name) is None)
+        if file_info(fd, intent_name) is not None:
+            checked_intent(read_local(fd, intent_name), request, now)
+            return False
+        create_once(path, fd, intent_name, value)
+        return True
 
 
-def checked_stopped_proof(proof, request, expected_containers):
-    # Actual controller supplies this only from its independent metadata
-    # observer, not command output or success exit status.
-    require(type(expected_containers) is int and expected_containers in (2, 3)
-            and isinstance(proof, dict) and set(proof) == {"revision", "image", "handoffDigest", "profileId", "profileDigest",
-                "ownedPodCount", "selectedContainerCount", "runningCount", "unknownCount", "additionalPodCount",
-                "settingsVerified", "identityVerified", "localImageVerified", "allOwnedPodsStopped",
-                "providerContact", "activated", "freeBytes"}
-            and all(proof[k] == request[k] for k in ("revision", "image", "handoffDigest", "profileId", "profileDigest"))
+def checked_stopped_proof(proof, request, begun, now, *, fresh):
+    # The exact controller must obtain this from independent readback, NOT
+    # command success; the observation UTC is supplied by that observer.
+    require(isinstance(proof, dict) and set(proof) == {"requestId", "revision", "image", "handoffDigest",
+                "profileId", "profileDigest", "observedUtc", "ownedPodCount", "containerRoles", "runningCount",
+                "unknownCount", "additionalPodCount", "settingsVerified", "identityVerified", "localImageVerified",
+                "allOwnedPodsStopped", "providerContact", "activated", "freeBytes"}
+            and all(proof[k] == request[k] for k in ("requestId", "revision", "image", "handoffDigest", "profileId", "profileDigest"))
             and type(proof["ownedPodCount"]) is int and proof["ownedPodCount"] == 1
             and type(proof["additionalPodCount"]) is int and proof["additionalPodCount"] == 0
-            and type(proof["selectedContainerCount"]) is int and proof["selectedContainerCount"] == expected_containers
+            and proof["containerRoles"] == expected_roles(request)
             and type(proof["runningCount"]) is int and proof["runningCount"] == 0
             and type(proof["unknownCount"]) is int and proof["unknownCount"] == 0
             and all(proof[k] is True for k in ("settingsVerified", "identityVerified", "localImageVerified", "allOwnedPodsStopped"))
             and all(proof[k] is False for k in ("providerContact", "activated"))
             and type(proof["freeBytes"]) is int and proof["freeBytes"] >= 12_500_000_000)
+    observed = stamp(proof["observedUtc"])
+    require(stamp(begun["intentUtc"]) <= observed <= now)
+    # Late reconciliation after the request expires is permitted, but
+    # first terminal custody must be based on a fresh post-intent read.
+    if fresh:
+        require(now - observed <= FRESH_PROOF)
     return proof
 
 
-def reconcile(root, request, stage, now, proof, expected_containers):
-    """Record exact actual stopped proof without granting a new stage attempt."""
-    intent_path, verified_path = paths(root, request, stage, now, expired_ok=True)
-    begun = checked_intent(read_local(intent_path), request, now)
-    # Allow late independent readback of an already-created intent, never
-    # a new write after expiry. No arbitrary provider/host operation here.
-    checked_stopped_proof(proof, request, expected_containers)
-    expected = {"schema": 1, "state": "verified", "identity": identity(request), "proof": proof,
-                "nativeStagingVerified": True, "activation": False, "observedUtc": utc_stamp(now)}
-    if verified_path.exists() or verified_path.is_symlink():
-        prior = read_local(verified_path)
-        require(stamp(begun["intentUtc"]) <= stamp(prior["observedUtc"]) <= now
-                and compact(prior) == compact({**expected, "observedUtc": prior["observedUtc"]}))
-        return prior
-    create_once(verified_path, expected)
-    return expected
+def terminal(request, begun, proof):
+    return {"schema": 1, "state": "verified", "identity": identity(request), "intentUtc": begun["intentUtc"],
+            "proof": proof, "nativeStagingVerified": True, "activation": False}
+
+
+def reconcile(root, request, stage, now, proof=None):
+    """Reconcile one exact intent; existing immutable proof is historical.
+
+    Late observation never grants another staging attempt. New terminal
+    custody requires an actual recent read; reopening a prior terminal returns
+    the stored verified evidence, not a claim about current graph state.
+    """
+    utc_stamp(now)
+    request = read_request(compact(request), stage)
+    intent_name, verified_name = names(request)
+    with root_scope(root) as (path, fd):
+        begun = checked_intent(read_local(fd, intent_name), request, now)
+        if file_info(fd, verified_name) is not None:
+            prior = read_local(fd, verified_name)
+            require(isinstance(prior.get("proof"), dict))
+            checked_stopped_proof(prior["proof"], request, begun, now, fresh=False)
+            require(compact(prior) == compact(terminal(request, begun, prior["proof"])))
+            return prior
+        checked_stopped_proof(proof, request, begun, now, fresh=True)
+        expected = terminal(request, begun, proof)
+        create_once(path, fd, verified_name, expected)
+        return expected
+
