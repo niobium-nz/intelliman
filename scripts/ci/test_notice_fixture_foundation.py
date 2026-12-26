@@ -43,22 +43,42 @@ class FoundationTests(unittest.TestCase):
             with self.assertRaises(ValueError): f.available()
 
     def test_grant_exact(self):
-        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT]]):
+        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT],[GRANT]]):
             self.assertEqual(1,f.check_grants(SCOPE,PRINCIPAL,True))
 
     def test_grant_absent(self):
-        with patch.object(f.azure,"az",side_effect=[[],[]]):
+        with patch.object(f.azure,"az",side_effect=[[],[],[]]):
             self.assertEqual(0,f.check_grants(SCOPE,PRINCIPAL,False))
-        with patch.object(f.azure,"az",side_effect=[[],[]]):
+        with patch.object(f.azure,"az",side_effect=[[],[],[]]):
             with self.assertRaises(ValueError): f.check_grants(SCOPE,PRINCIPAL,True)
 
     def test_grant_extra_or_mismatch(self):
         for rows in ([{**GRANT,"scope":"/subscriptions/"+SUB}],[{**GRANT,"condition":"test"}],
                      [{**GRANT,"principalId":SUB}],[GRANT,GRANT],[{**GRANT,"roleDefinitionId":ROLE+"x"}]):
-            with self.subTest(rows=rows), patch.object(f.azure,"az",side_effect=[rows,rows]):
+            with self.subTest(rows=rows), patch.object(f.azure,"az",side_effect=[rows,rows,rows]):
                 with self.assertRaises(ValueError): f.check_grants(SCOPE,PRINCIPAL,True)
-        with patch.object(f.azure,"az",side_effect=[[GRANT],[]]):
+        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT],[]]):
             with self.assertRaises(ValueError): f.check_grants(SCOPE,PRINCIPAL,True)
+
+    def test_role_inventory_uses_supported_scoped_and_all_queries(self):
+        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT],[GRANT]]) as calls:
+            self.assertEqual(1,f.check_grants(SCOPE,PRINCIPAL,True))
+        account,group,own=[call.args for call in calls.call_args_list]
+        self.assertIn("--scope",account);self.assertIn("--include-inherited",account);self.assertNotIn("--all",account)
+        self.assertIn("--resource-group",group);self.assertIn("--all",group);self.assertNotIn("--scope",group)
+        self.assertIn("--assignee-object-id",own);self.assertIn("--all",own);self.assertNotIn("--scope",own)
+        # Account-only reads can omit grants at a child table. The separate
+        # group-wide read detects that forbidden extra direct assignment.
+        child=ACCOUNT+"/tableServices/default/tables/im124h0123456789abcdef"
+        foreign={**GRANT,"id":child+"/providers/Microsoft.Authorization/roleAssignments/44444444-4444-4444-4444-444444444444",
+                 "scope":child,"principalId":SUB}
+        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT,foreign],[GRANT]]):
+            with self.assertRaises(ValueError):f.check_grants(SCOPE,PRINCIPAL,True)
+        # A known assignee with a grant elsewhere is not accepted even when
+        # both account and resource-group selections show just the fixture.
+        elsewhere={**GRANT,"scope":"/subscriptions/"+SUB}
+        with patch.object(f.azure,"az",side_effect=[[GRANT],[GRANT],[GRANT,elsewhere]]):
+            with self.assertRaises(ValueError):f.check_grants(SCOPE,PRINCIPAL,True)
 
     def test_preview_never_creates(self):
         rows=[{"resourceId":v,"changeType":"Create"} for v in f.paths(SCOPE).values()]

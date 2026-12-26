@@ -105,14 +105,16 @@ def check_grants(scope, principal, require_one):
     account = ids["storage"].lower()
     subscription = scope.split("/")[2].lower()
     role = "/subscriptions/" + subscription + "/providers/microsoft.authorization/roledefinitions/" + ROLE
-    base = ("role", "assignment", "list", "--all", "--fill-principal-name", "false",
+    base = ("role", "assignment", "list", "--fill-principal-name", "false",
             "--fill-role-definition-name", "false")
-    # All directly visible grants at the fixture account/descendants and all directly
-    # visible grants for the fixed UAMI in current subscription and its parent scopes.
-    # Pre-existing inherited management roles of other principals are not modified.
+    # Azure CLI rejects --scope together with --all. Scoped inherited
+    # observation is exact account/parents only; the already-supported
+    # resource-group inventory separately covers child-resource grants.
+    # All-subscription assignee-specific listing detects other rights of
+    # this one fixture identity, not a directory or payload scan.
     account_rows = azure.az(*base, "--scope", ids["storage"], "--include-inherited")
-    own_rows = azure.az(*base, "--assignee-object-id", principal, "--scope",
-                        "/subscriptions/" + subscription, "--include-inherited")
+    group_rows = azure.az(*base, "--resource-group", azure.GROUP, "--all")
+    own_rows = azure.az(*base, "--assignee-object-id", principal, "--all")
     def exact(rows, direct_account):
         require(isinstance(rows,list) and len(rows)<=10000)
         found=set()
@@ -131,8 +133,10 @@ def check_grants(scope, principal, require_one):
             found.add(assignment)
         require(len(found)<=1)
         return found
-    first, second = exact(account_rows, True), exact(own_rows, False)
-    require(first == second and (not require_one or len(first)==1))
+    first = exact(account_rows, True)
+    second = exact(group_rows, True)
+    third = exact(own_rows, False)
+    require(first == second == third and (not require_one or len(first)==1))
     return len(first)
 
 
