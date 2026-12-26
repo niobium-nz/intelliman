@@ -20,7 +20,8 @@ def results(ctx=CTX):
         "readerCount":1,"destinationCount":1,"runtimeStarted":False,"activated":False,"edgeProfiles":2,
         "pageProfiles":1,"queueRoutes":0,"requiresInstalledPreprocessor":False,"stoppedPlanPrepared":True}
     sender={"environment":stage,"revision":rev,"change":"Modify","dispatcherStoppedVerified":False,"edgeStaged":False,
-        "destinationCount":1,"sourceProfiles":2,"deploymentAlreadyMatched":False,"optionalPreprocessQueue":"PresentEmpty","activation":False}
+        "destinationCount":1,"sourceProfiles":2,"deploymentAlreadyMatched":False,"optionalPreprocessQueue":"PresentEmpty",
+        "currentModel":"VerifiedDifferent","currentFingerprint":"e"*64,"activation":False}
     edge={"environment":stage,"routingRevision":rev,"serverImage":ctx["image"],"handoffDigest":"d"*64,"profileCount":2,
         "privateHandoffVerified":False,"nativeStagingVerified":False,"activated":False}
     return {"verify":check,"sender-preview":sender,"edge-preview":edge,
@@ -29,19 +30,23 @@ def results(ctx=CTX):
 class Fake:
     def __init__(self):
         self.rows=results();self.calls=[];self.fail=None
-        self.install_observed=None;self.approved=[];self.writes=[]
-    def __call__(self,key,expected_optional_queue=None):
+        self.install_observed=None;self.change_observed=None;self.model_observed=None;self.approved=[];self.changes=[];self.models=[];self.writes=[]
+    def __call__(self,key,expected_optional_queue=None,expected_change=None,expected_model=None,expected_fingerprint=None):
         self.calls.append(key)
         if key==self.fail:raise RuntimeError("uncertain fixed operation")
         if key=="sender-install":
-            self.approved.append(expected_optional_queue)
+            self.approved.append(expected_optional_queue);self.changes.append(expected_change);self.models.append((expected_model,expected_fingerprint))
+            if self.model_observed is not None and self.model_observed!=(expected_model,expected_fingerprint):
+                raise ValueError("fresh native model drifted before write")
+            if self.change_observed is not None and self.change_observed!=expected_change:
+                raise ValueError("fresh native what-if changed before write")
             if self.install_observed is not None and self.install_observed!=expected_optional_queue:
                 raise ValueError("first native state changed before write")
-            self.writes.append(key)
+            if expected_model=="VerifiedDifferent":self.writes.append(key)
         elif key=="edge-stage":
-            if expected_optional_queue is not None:raise AssertionError("not a sender prerequisite")
+            if any(x is not None for x in (expected_optional_queue,expected_change,expected_model,expected_fingerprint)):raise AssertionError("not a sender prerequisite")
             self.writes.append(key)
-        elif expected_optional_queue is not None:raise AssertionError("unexpected reviewed state on read")
+        elif any(x is not None for x in (expected_optional_queue,expected_change,expected_model,expected_fingerprint)):raise AssertionError("unexpected reviewed state on read")
         return copy.deepcopy(self.rows[key])
 
 class PreparationTests(unittest.TestCase):
@@ -106,7 +111,7 @@ class PreparationTests(unittest.TestCase):
                 fixture.rows[key]["optionalPreprocessQueue"]=state
             approved=preview(CTX,fixture)
             raw=canonical(approved)
-            self.assertEqual(2, approved["schema"])
+            self.assertEqual(3, approved["schema"])
             self.assertEqual(approved,read_plan(raw,hashlib.sha256(raw).hexdigest(),CTX))
             with tempfile.TemporaryDirectory() as t:
                 self.assertTrue(prepare(CTX,approved,fixture,Path(t)/"paired")["stages"][0]["status"]=="verified")
@@ -125,13 +130,15 @@ class PreparationTests(unittest.TestCase):
     def test_child_failure_emits_fixed_substage_and_allowlisted_reason_only(self):
         for key, stderr, expected in (("sender-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed\nfictional secret", "optional-queue-state-unconfirmed"),
                                       ("sender-preview", b"STOP - stopped sender admission: fictional secret", "unconfirmed"),
+                                      ("sender-install", b"STOP - stopped sender admission: stopped-revision-unchanged\nfictional secret", "stopped-revision-unchanged"),
                                       ("sender-preview", b"STOP - stopped sender admission: scope-unconfirmed\nSTOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed"),
                                       ("edge-preview", b"STOP - stopped sender admission: optional-queue-state-unconfirmed", "unconfirmed")):
             out=StringIO()
             with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
                     patch("stopped_routing_preparation.subprocess.run", side_effect=[subprocess.CompletedProcess([],0,CTX["source"].encode(),b""),
                             subprocess.CompletedProcess([],1,b"fictional private stdout",stderr)]),redirect_stderr(out),self.assertRaises(ValueError):
-                run_native(key)
+                if key=="sender-install":run_native(key,"PresentEmpty","Deploy","VerifiedDifferent","e"*64)
+                else:run_native(key)
             self.assertEqual("STOP - stopped routing substage: "+key+" / "+expected+"\n",out.getvalue())
 
     def test_parent_binds_approved_state_before_child_first_observation_or_edge_write(self):
@@ -151,18 +158,76 @@ class PreparationTests(unittest.TestCase):
                     self.assertNotIn("edge-stage",f.calls)
                     self.assertEqual([{"stage":"sender-install","status":"intent"}],json.loads(path.read_bytes())["stages"])
 
+    def test_resource_id_only_change_bound_to_plan_before_any_child_write(self):
+        for stage in ("TEST","PROD"):
+            ctx=dict(CTX,environment=stage)
+            f=Fake();f.rows=results(ctx)
+            for key in ("sender-preview","sender-install"):f.rows[key]["change"]="Deploy"
+            approved=preview(ctx,f);raw=canonical(approved)
+            self.assertEqual(approved,read_plan(raw,hashlib.sha256(raw).hexdigest(),ctx))
+            with tempfile.TemporaryDirectory() as t:
+                receipt=prepare(ctx,approved,f,Path(t)/"paired")
+                self.assertEqual(["Deploy"],f.changes)
+                self.assertEqual("Deploy",receipt["stages"][0]["receipt"]["change"])
+                for case in ("child-observation","child-receipt"):
+                    drift=Fake();drift.rows=results(ctx)
+                    for key in ("sender-preview","sender-install"):drift.rows[key]["change"]="Deploy"
+                    if case=="child-observation":drift.change_observed="Modify"
+                    else:drift.rows["sender-install"]["change"]="Modify"
+                    with self.assertRaises(ValueError):prepare(ctx,approved,drift,Path(t)/case)
+                    self.assertNotIn("edge-stage",drift.calls)
+                    if case=="child-observation":self.assertEqual([],drift.writes)
+        for value in ("Create","Delete","Unknown",[],None):
+            f=Fake();f.rows["sender-preview"]["change"]=value
+            with self.subTest(value=value),self.assertRaises(ValueError):preview(CTX,f)
+
+    def test_current_model_and_fingerprint_are_immutable_pre_write_fences(self):
+        for stage in ("TEST","PROD"):
+            ctx=dict(CTX,environment=stage)
+            for state in ("VerifiedMatched","VerifiedDifferent"):
+                f=Fake();f.rows=results(ctx)
+                for key in ("sender-preview","sender-install"):
+                    f.rows[key]["change"]="Deploy";f.rows[key]["currentModel"]=state
+                f.rows["sender-install"]["deploymentAlreadyMatched"]=state=="VerifiedMatched"
+                approved=preview(ctx,f);raw=canonical(approved)
+                self.assertEqual(approved,read_plan(raw,hashlib.sha256(raw).hexdigest(),ctx))
+                with tempfile.TemporaryDirectory() as t:
+                    receipt=prepare(ctx,approved,f,Path(t)/"paired")
+                    self.assertEqual([(state,"e"*64)],f.models)
+                    self.assertEqual(state,receipt["stages"][0]["receipt"]["currentModel"])
+                    for case in ("first-model-drift","first-fingerprint-drift","receipt-fingerprint-drift"):
+                        drift=Fake();drift.rows=copy.deepcopy(f.rows)
+                        if case=="first-model-drift":drift.model_observed=("VerifiedDifferent" if state=="VerifiedMatched" else "VerifiedMatched","e"*64)
+                        elif case=="first-fingerprint-drift":drift.model_observed=(state,"f"*64)
+                        else:drift.rows["sender-install"]["currentFingerprint"]="f"*64
+                        with self.assertRaises(ValueError):prepare(ctx,approved,drift,Path(t)/case)
+                        self.assertNotIn("edge-stage",drift.calls)
+                        if case.startswith("first-"):self.assertEqual([],drift.writes)
+        for row in ({"currentModel":"Unknown"},{"currentFingerprint":"not-hash"},{"change":"NoChange","currentModel":"VerifiedDifferent"}):
+            f=Fake();f.rows["sender-preview"].update(row)
+            with self.assertRaises(ValueError):preview(CTX,f)
+
     def test_fixed_child_environment_passes_only_reviewed_state_to_sender_install(self):
-        for key, expected in (("sender-install","VerifiedAbsent"),("sender-install","PresentEmpty"),("sender-preview",None),("edge-stage",None)):
-            with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"],"GH_TOKEN":"fictional",
-                    "APPROVED_OPTIONAL_PREPROCESS_QUEUE":"unexpected-inherited-value"}), \
+        full=("VerifiedAbsent","Deploy","VerifiedDifferent","e"*64)
+        for key,queue,change,model,fingerprint in (("sender-install",*full),("sender-install","PresentEmpty","Modify","VerifiedDifferent","f"*64),
+                                 ("sender-preview",None,None,None,None),("edge-stage",None,None,None,None)):
+            with self.subTest(key=key,queue=queue,change=change),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"],"GH_TOKEN":"fictional",
+                    "APPROVED_OPTIONAL_PREPROCESS_QUEUE":"unexpected","APPROVED_SENDER_WHAT_IF_CHANGE":"unexpected",
+                    "APPROVED_SENDER_CURRENT_MODEL":"unexpected","APPROVED_SENDER_CURRENT_FINGERPRINT":"unexpected"}), \
                     patch("stopped_routing_preparation.subprocess.run",side_effect=[subprocess.CompletedProcess([],0,CTX["source"].encode(),b""),
                         subprocess.CompletedProcess([],0,b"{}",b"")]) as run:
-                self.assertEqual({},run_native(key,expected))
+                self.assertEqual({},run_native(key,queue,change,model,fingerprint))
                 env=run.call_args.kwargs["env"]
                 self.assertNotIn("GH_TOKEN",env)
-                self.assertEqual(expected,env.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE"))
-        for key,expected in (("sender-install",None),("sender-install","unknown"),("sender-preview","PresentEmpty")):
-            with self.subTest(key=key,expected=expected),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
+                self.assertEqual(queue,env.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE"))
+                self.assertEqual(change,env.get("APPROVED_SENDER_WHAT_IF_CHANGE"))
+                self.assertEqual(model,env.get("APPROVED_SENDER_CURRENT_MODEL"))
+                self.assertEqual(fingerprint,env.get("APPROVED_SENDER_CURRENT_FINGERPRINT"))
+        for key,queue,change,model,fingerprint in (("sender-install",None,None,None,None),("sender-install","unknown",*full[1:]),
+                                  ("sender-install",full[0],None,*full[2:]),("sender-install",full[0],"Create",*full[2:]),
+                                  ("sender-install",*full[:2],None,full[3]),("sender-install",*full[:3],"wrong"),
+                                  ("sender-preview",*full),("sender-preview",None,None,full[2],full[3])):
+            with self.subTest(key=key,queue=queue,change=change),patch.dict("os.environ",{"GITHUB_SHA":CTX["source"]}), \
                     patch("stopped_routing_preparation.subprocess.run",return_value=subprocess.CompletedProcess([],0,CTX["source"].encode(),b"")) as run:
-                with self.assertRaises(ValueError):run_native(key,expected)
-                self.assertEqual(1,run.call_count)  # only exact main lookup, no child process
+                with self.assertRaises(ValueError):run_native(key,queue,change,model,fingerprint)
+                self.assertEqual(1,run.call_count)

@@ -17,7 +17,9 @@ from bundle_catalog_runtime import bundle
 from catalog_worker_inputs import create
 from operations_health import COUNT_FIELDS
 from prepared_route_plan import plan as route_plan, sender_parameters
-from prepared_sender_standby import (OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, changed_sender, existing_keys, require,
+from prepared_routing import unique
+from prepared_sender_standby import (OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, SENDER_WHAT_IF_CHANGES, CURRENT_MODEL_STATES, HASH, WhatIfRefused,
+                                     active_sender_app, changed_sender, checked_sender_model, existing_keys, require,
                                      scoped_app, template, verify_model)
 from standby_candidate import publication
 
@@ -177,16 +179,56 @@ class Native:
         require(set(values) == set(names))
         return values
 
-    def verify(self, route, image, worker, keys, *, stopped):
+    def current_sender(self, worker, *, stopped):
         app, rev = self.read_app("sender")
-        return verify_model(self.scope, self.stage, app, rev, self.client, route, image, worker,
-                            keys, self.secrets, stopped=stopped)
+        scoped_app(self.scope, self.stage, "sender", app, rev, self.client, stopped=stopped)
+        active, = [row for row in rev if row["properties"]["active"] is True]
+        observed = azure.read_resource(active["id"], APP_API)
+        state, model, fingerprint, actual_app = active_sender_app(self.scope, self.stage, app, rev,
+                                                                   self.client, observed, worker, stopped=stopped)
+        if stopped:
+            require(all(azure.get_list(row["id"] + "/replicas", APP_API) == [] for row in rev))
+        return state, model, fingerprint, app, actual_app, rev
 
-    def wait_stopped(self, route, image, worker, keys, queue_state):
+    def verify_current(self, state, app, actual_app, rev, route, image, worker, keys, *, stopped):
+        # Both desired and independently point-read ready revision must
+        # match the selected model. Keep exact secret read local/in memory.
+        def read(names):
+            return self.secrets(names)
+        for item in (app, actual_app):
+            require(verify_model(self.scope, self.stage, item, rev, self.client, route, image, worker,
+                                 keys, read, stopped=stopped) == state)
+        return state
+
+    def observe_current(self, route, image, worker, keys):
+        state, model, fingerprint, app, actual_app, rev = self.current_sender(worker, stopped=True)
+        require(existing_keys(self.secrets) == keys)
+        # Only a positive, independently agreed and well-formed existing
+        # image or route identity difference permits a selected replacement.
+        # An exception in verification is never evidence of difference.
+        active = app["properties"]["latestReadyRevisionName"]
+        if model["image"] != image or model["revision"] != route["revision"]:
+            return "VerifiedDifferent", fingerprint, active, model
+        self.verify_current(state, app, actual_app, rev, route, image, worker, keys, stopped=True)
+        return "VerifiedMatched", fingerprint, active, model
+
+    def verify(self, route, image, worker, keys, *, stopped, previous_revision=None):
+        state, _, _, app, actual_app, rev = self.current_sender(worker, stopped=stopped)
+        result = self.verify_current(state, app, actual_app, rev, route, image, worker, keys, stopped=stopped)
+        # A positively differing immutable model can only become selected
+        # through a newly ready revision. Same-ID changed exact content is
+        # contradictory even if both native template views report it.
+        if previous_revision is not None and app["properties"]["latestReadyRevisionName"] == previous_revision:
+            raise AdmissionRefused("stopped-revision-unchanged")
+        return result
+
+    def wait_stopped(self, route, image, worker, keys, queue_state, previous_revision):
         closed = False
         for _ in range(40):
             try:
-                self.verify(route, image, worker, keys, stopped=True)
+                self.verify(route, image, worker, keys, stopped=True, previous_revision=previous_revision)
+            except AdmissionRefused:
+                raise
             except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 pass
             else:
@@ -198,7 +240,9 @@ class Native:
                 # Apply may wake the resource's power state despite min=0;
                 # close only this exact independently verified no-runtime model.
                 try:
-                    state = self.verify(route, image, worker, keys, stopped=False)
+                    state = self.verify(route, image, worker, keys, stopped=False, previous_revision=previous_revision)
+                except AdmissionRefused:
+                    raise
                 except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                     state = None
                 if state == "Running":
@@ -229,19 +273,42 @@ def main():
     # install lane has no immutable plan receipt: retain its original required
     # present-and-empty optional queue boundary, not the new absence path.
     reviewed_queue = os.environ.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE", "")
+    reviewed_change = os.environ.get("APPROVED_SENDER_WHAT_IF_CHANGE", "")
+    reviewed_model = os.environ.get("APPROVED_SENDER_CURRENT_MODEL", "")
+    reviewed_fingerprint = os.environ.get("APPROVED_SENDER_CURRENT_FINGERPRINT", "")
     with admission("optional-queue-changed"):
         if operation == "install":
             require((not reviewed_queue or reviewed_queue in OPTIONAL_QUEUE_STATES)
                     and queue_state == (reviewed_queue or "PresentEmpty"))
         else:
             require(not reviewed_queue)
+    with admission("sender-what-if-changed"):
+        if operation == "install" and reviewed_queue:
+            require(reviewed_change in SENDER_WHAT_IF_CHANGES)
+        else:
+            require(not reviewed_change)
+    with admission("sender-current-model-changed"):
+        if operation == "install" and reviewed_queue:
+            require(reviewed_model in CURRENT_MODEL_STATES and HASH.fullmatch(reviewed_fingerprint))
+        else:
+            require(not reviewed_model and not reviewed_fingerprint)
     with admission("existing-runtime-keys-unconfirmed"):
         keys = existing_keys(native.secrets)
     with admission("prepared-template-unconfirmed"):
         release = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
         worker = bundle("./catalog-worker-runtime.cjs")
         params = sender_parameters(route, release["image"].rsplit(":", 1)[1], keys)
+    with admission("sender-what-if-current-model-unconfirmed"):
+        current_observation = native.observe_current(route, release["image"], worker, keys)
+        model_state, fingerprint, previous_revision, _ = current_observation
+    with admission("sender-current-model-changed"):
+        if operation == "install" and reviewed_queue:
+            require((model_state, fingerprint) == (reviewed_model, reviewed_fingerprint))
     group = "rg-intelliman-" + stage.lower()
+    run_id = os.environ["GITHUB_RUN_ID"]
+    require(re.fullmatch(r"[1-9][0-9]{0,17}", run_id))
+    deployment_name = "intelliman-" + stage.lower() + "-prepared-sender-" + route["revision"][2:14] + "-" + run_id
+    deployment = scope + "Microsoft.Resources/deployments/" + deployment_name
     with tempfile.TemporaryDirectory(prefix="intelliman-prepared-sender-") as directory:
         with admission("prepared-template-unconfirmed"):
             root = Path(directory)
@@ -252,25 +319,47 @@ def main():
             compiled = subprocess.run([os.environ["PINNED_BICEP"], "build", str(model), "--no-restore"],
                                       capture_output=True, timeout=90, check=False)
             require(compiled.returncode == 0)
+            compiled_path = model.with_suffix(".json")
+            compiled_bytes = compiled_path.read_bytes()
+            compiled_model = checked_sender_model(json.loads(compiled_bytes, object_pairs_hook=unique), stage, params, worker)
             private_params = root / "parameters.json"
             create(private_params, params)
+            params_bytes = private_params.read_bytes()
+            def check_inputs():
+                require(not compiled_path.is_symlink() and not private_params.is_symlink()
+                        and compiled_path.read_bytes() == compiled_bytes and private_params.read_bytes() == params_bytes
+                        and json.loads(params_bytes, object_pairs_hook=unique) == params)
         # ARM secure parameters and a resource-ID-only what-if avoid returning
         # raw receiving group values or runtime keys to a public summary.
-        args = ["--resource-group", group, "--mode", "Incremental", "--template-file", str(model.with_suffix(".json")),
+        args = ["--resource-group", group, "--name", deployment_name, "--mode", "Incremental", "--template-file", str(compiled_path),
                 "--parameters", "@" + str(private_params)]
         native.same_boundary(route, queue_state)
-        with admission("sender-what-if-unconfirmed"):
+        with admission("prepared-template-unconfirmed"):
+            check_inputs()
+        with admission("sender-what-if-cli-unconfirmed"):
             preview = azure.az("deployment", "group", "what-if", *args, "--no-pretty-print", "--no-prompt",
                                "--result-format", "ResourceIdOnly")
-            change = changed_sender(preview, native.app_id)
-        if operation == "install":
+        with admission("sender-what-if-unconfirmed"):
             try:
-                native.verify(route, release["image"], worker, keys, stopped=True)
-                already = True
-            except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
-                already = False
+                change = changed_sender(preview, native.app_id, deployment)
+            except WhatIfRefused as error:
+                raise AdmissionRefused(error.code) from None
+        # Bind the child's own fresh observation, not only the repeated
+        # parent plan. A standalone legacy write has no reviewed Deploy.
+        with admission("sender-what-if-changed"):
+            if operation == "install":
+                require(change == reviewed_change if reviewed_queue else change in ("Modify", "NoChange"))
+        with admission("prepared-template-unconfirmed"):
+            check_inputs()
+        with admission("sender-what-if-current-model-unconfirmed"):
+            require(change != "NoChange" or model_state == "VerifiedMatched")
+        with admission("sender-current-model-changed"):
+            require(native.observe_current(route, release["image"], worker, keys) == current_observation)
+        if operation == "install":
+            already = model_state == "VerifiedMatched"
             if not already:
-                require(change == "Modify")
+                with admission("sender-what-if-current-model-unconfirmed"):
+                    require(change in ("Modify", "Deploy"))
                 # Re-read fresh selected binding and stopped boundary before
                 # the only native deployment. Never switch a source/destination
                 # due to catalog changes or repeat an uncertain submission.
@@ -281,12 +370,13 @@ def main():
                 native.same_boundary(route, queue_state)
                 with admission("existing-runtime-keys-unconfirmed"):
                     require(existing_keys(native.secrets) == keys)
-                run_id = os.environ["GITHUB_RUN_ID"]
-                require(re.fullmatch(r"[1-9][0-9]{0,17}", run_id))
-                deployment = scope + "Microsoft.Resources/deployments/intelliman-" + stage.lower() + "-prepared-sender-" + route["revision"][2:14] + "-" + run_id
+                with admission("sender-current-model-changed"):
+                    require(native.observe_current(route, release["image"], worker, keys) == current_observation)
                 # Exactly one native ARM PUT, then read-only poll. Never ask
                 # an SDK/CLI retry policy to repeat an uncertain deployment.
-                body = {"properties": {"mode": "Incremental", "template": json.loads(model.with_suffix(".json").read_bytes()),
+                with admission("prepared-template-unconfirmed"):
+                    check_inputs()
+                body = {"properties": {"mode": "Incremental", "template": compiled_model,
                                        "parameters": params["parameters"]}}
                 with admission("stopped-deployment-unconfirmed"):
                     require(once("PUT", deployment, "2025-04-01", body) in (200, 201, 202))
@@ -299,15 +389,18 @@ def main():
                     else:
                         raise RuntimeError("Prepared sender deployment still pending.")
                 with admission("stopped-readback-unconfirmed"):
-                    native.wait_stopped(route, release["image"], worker, keys, queue_state)
+                    native.wait_stopped(route, release["image"], worker, keys, queue_state, previous_revision)
             else:
                 native.same_boundary(route, queue_state)
+                with admission("sender-current-model-changed"):
+                    require(native.observe_current(route, release["image"], worker, keys) == current_observation)
         else:
             already = False
         result = {"environment": stage, "revision": route["revision"], "change": change,
                   "dispatcherStoppedVerified": operation == "install", "edgeStaged": False,
                   "destinationCount": len(route["binding"]["destinationGroups"]), "sourceProfiles": len(route["edge"]),
-                  "deploymentAlreadyMatched": already, "optionalPreprocessQueue": queue_state, "activation": False}
+                  "deploymentAlreadyMatched": already, "optionalPreprocessQueue": queue_state,
+                  "currentModel": model_state, "currentFingerprint": fingerprint, "activation": False}
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
