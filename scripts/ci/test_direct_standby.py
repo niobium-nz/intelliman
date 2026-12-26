@@ -31,7 +31,8 @@ class StandbyFixture(fixture.PreviewFixture):
         inputs = fixture.fixture()
         self.params = dict(inputs, mode="standby", serverDigest=fixture.IMAGE.split(":")[-1])
         self.settings = dict(ATTEMPT="1", EXPECTED_SUBSCRIPTION="test", OPERATION=standby.INSTALL,
-                             CHECKED_IMAGE=fixture.IMAGE,
+                             GITHUB_REPOSITORY="niobium-nz/intelliman", GITHUB_REF="refs/heads/main",
+                             GITHUB_REF_PROTECTED="true", GITHUB_SHA="a"*40, CHECKED_IMAGE=fixture.IMAGE,
                              DIRECT_DESTINATION_ALIASES=json.dumps(inputs["destinationAliases"]),
                              DIRECT_CONFIGURATION_VERSION=inputs["configurationVersion"])
         self.private = dict(GH_TOKEN="private-token", DIRECT_OPERATOR_KEY=inputs["operatorKey"],
@@ -180,6 +181,22 @@ class StandbyFixture(fixture.PreviewFixture):
 
 
 class StandbyTests(StandbyFixture):
+    def test_all_legacy_standby_entrypoints_refuse_unprotected_or_retired_candidate_before_azure(self):
+        candidates = ({"GITHUB_REF_PROTECTED": "false"},
+                      {"TEST_CANDIDATE_SHA": "a"*40, "GITHUB_REF_PROTECTED": "true"},
+                      {"TEST_CANDIDATE_SHA": "a"*40, "GITHUB_REF_PROTECTED": "false"},
+                      {"GITHUB_REF": "refs/heads/feature/other"}, {"GITHUB_REPOSITORY": "fiction/other"},
+                      {"GITHUB_SHA": "bad"})
+        with patch.object(host, "checked_scope") as azure:
+            for op in (standby.INSPECT, standby.INSTALL, standby.REFRESH, standby.ROLLBACK):
+                for flags in candidates:
+                    with self.subTest(op=op,flags=flags), self.assertRaisesRegex(RuntimeError,"requires protected main"):
+                        self.invoke(OPERATION=op, **flags)
+            azure.assert_not_called()
+        self.gate.assert_not_called()
+        self.assertEqual([],self.wires)
+
+
     def test_one_standby_write_and_readback(self):
         self.pending = ["Accepted", "Running"]
         self.invoke()

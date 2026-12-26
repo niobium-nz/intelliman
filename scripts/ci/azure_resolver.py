@@ -15,25 +15,22 @@ import azure_worker as worker
 from azure_test import require
 
 
-def release_gate(token):
-    """Bind the account evidence to this repository and the workflow to current main."""
-    repo = "niobium-nz/intelliman"
+def protected_context():
+    """No retired candidate input or unprotected source may reach Azure."""
     sha = os.environ.get("GITHUB_SHA", "")
-    temporary = os.environ.get("TEST_CANDIDATE_SHA", "")
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    protected = os.environ.get("GITHUB_REF_PROTECTED") == "true"
-    require(token and os.environ.get("GITHUB_REPOSITORY") == repo
+    require(os.environ.get("GITHUB_REPOSITORY") == "niobium-nz/intelliman"
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
-            and re.fullmatch("[a-f0-9]{40}", sha), "Expected the exact Intelliman main commit.")
-    if temporary:
-        require(temporary == sha and os.environ.get("GITHUB_ACTOR") == "niobium-nz"
-                and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-                and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
-                and re.fullmatch("[1-9][0-9]{0,19}", run_id)
-                and os.environ.get("OPERATION") in ("detach-resolver", "install-standby", "refresh-standby"),
-                "Expected the exact owner-dispatched TEST standby change.")
-    else:
-        require(protected, "Expected protected main.")
+            and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+            and not os.environ.get("TEST_CANDIDATE_SHA")
+            and re.fullmatch("[a-f0-9]{40}", sha), "TEST service operation requires protected main.")
+    return sha
+
+
+def release_gate(token):
+    """Bind current protected main and independently verified account evidence."""
+    repo = "niobium-nz/intelliman"
+    sha = protected_context()
+    require(token, "Expected an authenticated release check.")
 
     def read(path):
         result = subprocess.run(["gh", "api", f"repos/{repo}/{path}"], capture_output=True,
@@ -42,20 +39,13 @@ def release_gate(token):
                                      "GH_TOKEN": token, "GH_PROMPT_DISABLED": "1"})
         return json.loads(result.stdout)
 
-    if temporary:
-        run = read("actions/runs/" + run_id)
-        require(run["id"] == int(run_id) and run["head_sha"] == sha and run["head_branch"] == "main"
-                and run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
-                and run["path"] == ".github/workflows/azure-test-services.yml"
-                and run["actor"]["login"] == "niobium-nz" and run["status"] == "in_progress",
-                "Unverified TEST standby workflow run.")
     for number in (12, 13):
         issue = read(f"issues/{number}")
         require("pull_request" not in issue and issue["number"] == number
                 and issue["state"] == "closed" and issue["state_reason"] == "completed",
                 "Pending TEST account or Direct foundation work.")
     main = read("branches/main")
-    require(main["commit"]["sha"] == sha and (bool(temporary) or main["protected"] is True),
+    require(main["commit"]["sha"] == sha and main["protected"] is True,
             "The expected main commit or protection has changed.")
 
 
@@ -63,6 +53,7 @@ def run(directory):
     op = os.environ.get("OPERATION")
     require(op in ("inspect-resolver", "detach-resolver") and os.environ["ATTEMPT"] == "1"
             and not os.getenv("QUEUE_RUN"), "Expected a fresh resolver operation with no queue run.")
+    protected_context()
     token = os.environ.pop("GH_TOKEN", "")
     federation = os.environ.pop("EDGE_FEDERATION", "")
     scope = host.checked_scope()
