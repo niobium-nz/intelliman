@@ -177,6 +177,27 @@ public sealed class InvitationConsentReaderTests
     }
 
     [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task UnverifiedOpaqueIssuerTagsCannotQualifyConsent(string scope)
+    {
+        using var f=new Fixture(scope);
+        string valid=Current(f.Recipient,scope)["odata.etag"]!.GetValue<string>();
+        foreach(string? tag in new string?[]{null,""," ","*"," * "," "+valid,valid+" "})
+        {
+            f.Wire.Data=Current(f.Recipient,scope);
+            if(tag==null)f.Wire.Data.Remove("odata.etag");
+            else f.Wire.Data["odata.etag"]=tag;
+            var error=await Assert.ThrowsAsync<Exception>(()=>f.Read(),"Malformed issuer token");
+            Assert.IsFalse(error is AssertFailedException);
+        }
+        Assert.AreEqual(7,f.Wire.Reads);
+        f.Wire.Data=Current(f.Recipient,scope);
+        Assert.IsNotNull(await f.Read());
+        Assert.AreEqual(8,f.Wire.Reads);
+    }
+
+    [TestMethod]
     public async Task FutureObservationAndNegativeIssuerFlagsDoNotGrantConsent()
     {
         using var f=new Fixture();

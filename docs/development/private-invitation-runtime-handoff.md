@@ -91,7 +91,12 @@ scoped app wire, optional compile flag, tests and handoff; preserve other
 combined work. No generated package locks, local proof projects or
 private DLLs are in the remote branch.
 
-## Dedicated invitation-only runtime composition (subsequent source checkpoint)
+## Historical dedicated invitation-only runtime composition (subsequent source checkpoint)
+
+The TEST-only scope described below is the historical source checkpoint.
+The current common configuration and strict protected projection are in
+[the consent and runtime ownership contract](invitation-consent-table-projection.md).
+Actual invocation, issuer, resource and deployment qualification remain separate.
 
 This checkpoint extends the above direct typed provider proof with the
 actual same-app dedicated supervisor transport and isolated application

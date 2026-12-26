@@ -91,6 +91,8 @@ for(const [scope,app] of [['TEST','fictional-orchid'],['PROD','fictional-maple']
             INTELLIMAN_INVITATION_OWNING_APP:app,CONTAINER_APP_NAME:app,
             INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest}])};
         const bindings=invitationStartupBindings(env);
+        assert.deepEqual(invitationStartupBindings({...env,INTELLIMAN_INVITATION_BINDINGS:
+            JSON.stringify([{existingLinkDigest,group}],null,2)}),[{existingLinkDigest,group}]);
         const f=fixture({bindings});
         assert.equal((await f.invoke('observe')).data.eligibility,'Eligible');
         const p=await f.invoke('prepare');
@@ -103,8 +105,20 @@ for(const [scope,app] of [['TEST','fictional-orchid'],['PROD','fictional-maple']
             {INTELLIMAN_INVITATION_STAGE:scope,INTELLIMAN_INVITATION_SCOPE:undefined},
             {INTELLIMAN_INVITATION_ENABLED:'false'},{CONTAINER_APP_NAME:'foreign-app'},
             {CONTAINER_APP_NAME:undefined},{INTELLIMAN_INVITATION_OWNING_APP:'bad--appname',CONTAINER_APP_NAME:'bad--appname'},
+            {INTELLIMAN_INVITATION_OWNING_APP:[app],CONTAINER_APP_NAME:[app]},
+            {INTELLIMAN_INVITATION_BINDINGS:undefined},{INTELLIMAN_INVITATION_BINDINGS:[]},
             {INTELLIMAN_INVITATION_BINDINGS:'[]'},{INTELLIMAN_INVITATION_BINDINGS:'fictional non-json private detail'},
-            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest:'invalid'}])}]){
+            {INTELLIMAN_INVITATION_BINDINGS:'null'},{INTELLIMAN_INVITATION_BINDINGS:' '.repeat(32*1024+1)},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest:'invalid'}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group:[group],existingLinkDigest}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest:[existingLinkDigest]}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group:group+'\n',existingLinkDigest}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest:existingLinkDigest+'\n'}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest,extra:true}])},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest},{group,existingLinkDigest}])},
+            {INTELLIMAN_INVITATION_BINDINGS:'[{"group":"'+group+'","group":"'+group+'","existingLinkDigest":"'+existingLinkDigest+'"}]'},
+            {INTELLIMAN_INVITATION_BINDINGS:'[{"group":"'+group+'","existingLinkDigest":"'+existingLinkDigest+'","existingLinkDigest":"'+existingLinkDigest+'"}]'},
+            {INTELLIMAN_INVITATION_BINDINGS:'[{"group":"'+group+'","\\u0067roup":"'+group+'","existingLinkDigest":"'+existingLinkDigest+'"}]'}]){
             assert.throws(()=>invitationStartupBindings({...env,...patch}),{message:'Invitation startup refused.'});
         }
     });

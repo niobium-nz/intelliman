@@ -127,6 +127,14 @@ public sealed class InvitationAuditStorageTests
         var proof=new InvitationRuntimeProof(scope,"sender",binding.BindingDigest,binding.ExistingLinkDigest,consent.RecipientCommitment,Now,true,true,InviteContactState.VerifiedNonMember);
         var claim=admission.Prepare(read,0,policy,"producer",command,consent,proof,Now);
         Assert.AreEqual(InviteState.Submitting,claim.State);
+        var final=InvitationAdmission.Record(claim,claim.Version,new(InviteProviderDecision.Accepted,new string('d',64)));
+        foreach(string? tag in new string?[]{null,""," ","*"," * "," "+wire.ETag,wire.ETag+" "})
+        {
+            int requests=wire.Requests;
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReserveAsync(read with {StoreETag=tag},claim,Now,5,5,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReplaceAsync(claim with {StoreETag=tag},final,default));
+            Assert.AreEqual(requests,wire.Requests,"Malformed expected tokens must be refused before any SDK operation.");
+        }
         wire.Conflict=true;
         Assert.AreEqual(InviteReserveStatus.Conflict,await store.TryReserveAsync(read,claim,Now,5,5,default));
         StringAssert.Contains(wire.Batch!,"If-Match: "+wire.ETag);

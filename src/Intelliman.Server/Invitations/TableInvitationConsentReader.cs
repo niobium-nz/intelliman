@@ -56,7 +56,7 @@ internal sealed class TableInvitationConsentReader : IInvitationConsentReader
             partition, rowKey, Fields, cancellationToken: token);
         if (!response.HasValue) return null;
         TableEntity row = response.Value ?? throw InvalidRow();
-        if (row.PartitionKey != partition || row.RowKey != rowKey || row.ETag == default || row.ETag == ETag.All
+        if (row.PartitionKey != partition || row.RowKey != rowKey || !InvitationStorageToken.IsExact(row.ETag)
             || row.GetInt32("Schema") != 1 || row.GetString("KeyVersion") != keyVersion
             || row.GetString("Environment") != environment || row.GetString("Producer") != producer
             || row.GetString("RecipientCommitment") != recipientCommitment || row.GetString("BindingDigest") != bindingDigest

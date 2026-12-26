@@ -8,6 +8,17 @@ using Intelliman.Core.Invitations;
 
 namespace Intelliman.Server.Invitations;
 
+// Preserve opaque conditional tokens exactly; never normalize an untrusted
+// receipt or let a wildcard reach a conditional mutation.
+internal static class InvitationStorageToken
+{
+    internal static bool IsExact(string? token)
+        => !string.IsNullOrWhiteSpace(token) && token != "*" && token == token.Trim();
+
+    internal static bool IsExact(ETag tag)
+        => tag != default && tag != ETag.All && IsExact(tag.ToString());
+}
+
 internal sealed class TableInvitationAuditStore(TableClient table,string owningScope) : IInvitationAuditStore
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
@@ -17,8 +28,8 @@ internal sealed class TableInvitationAuditStore(TableClient table,string owningS
     private static string Tag(ETag tag)
     {
         string token=tag.ToString();
-        return tag==default||tag==ETag.All||string.IsNullOrWhiteSpace(token)||token!=token.Trim()
-            ?throw new InvalidOperationException("Missing conditional invitation token."):token;
+        return InvitationStorageToken.IsExact(tag)
+            ?token:throw new InvalidOperationException("Missing conditional invitation token.");
     }
     private static string Content(InvitationAudit audit)=>JsonSerializer.Serialize(audit with {StoreETag=null},Json);
     private TableEntity Audit(InvitationAudit audit)=>new(Env(audit.Environment),Key(audit.CommandId))
@@ -50,7 +61,7 @@ internal sealed class TableInvitationAuditStore(TableClient table,string owningS
             ||expected.RequestCommitment!=replacement.RequestCommitment||expected.RecipientCommitment!=replacement.RecipientCommitment
             ||expected.Binding!=replacement.Binding||expected.Producer!=replacement.Producer||expected.KeyVersion!=replacement.KeyVersion
             ||expected.ConsentReference!=replacement.ConsentReference||expected.CreatedAt!=replacement.CreatedAt||expected.ExpiresAt!=replacement.ExpiresAt
-            ||replacement.Version!=expected.Version+1||string.IsNullOrWhiteSpace(expected.StoreETag)||expected.StoreETag=="*")
+            ||replacement.Version!=expected.Version+1||!InvitationStorageToken.IsExact(expected.StoreETag))
             throw new InvalidOperationException("Invalid invitation transition.");
     }
     public async Task<bool> TryReplaceAsync(InvitationAudit expected,InvitationAudit replacement,CancellationToken token)

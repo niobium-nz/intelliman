@@ -29,17 +29,23 @@ function faultReceipt(stage, error) {
 // The same protected projection supplies both the worker and supervisor's
 // owner name; require actual native Container Apps metadata in this process.
 function invitationStartupBindings(env) {
+    const name=env.INTELLIMAN_INVITATION_OWNING_APP;
     if(env.INTELLIMAN_INVITATION_ENABLED!=='true'
         ||!['TEST','PROD'].includes(env.INTELLIMAN_INVITATION_SCOPE)
-        ||!(/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/).test(env.INTELLIMAN_INVITATION_OWNING_APP||'')
-        ||env.INTELLIMAN_INVITATION_OWNING_APP.includes('--')
-        ||env.CONTAINER_APP_NAME!==env.INTELLIMAN_INVITATION_OWNING_APP)throw Error('Invitation startup refused.');
-    let bindings;
+        ||typeof name!=='string'||name!==name.trim()||!(/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/).test(name)
+        ||name.includes('--')||env.CONTAINER_APP_NAME!==name)throw Error('Invitation startup refused.');
     try {
-        bindings=JSON.parse(env.INTELLIMAN_INVITATION_BINDINGS||'[]');
+        const raw=env.INTELLIMAN_INVITATION_BINDINGS;
+        assert.ok(typeof raw==='string'&&Buffer.byteLength(raw,'utf8')<=32*1024);
+        const bindings=JSON.parse(raw);
         checkedBindings(bindings);
+        // Allowed projection keys/values are ASCII and contain no JSON
+        // whitespace or escapes. Compare its original lexical content
+        // after JSON whitespace only, before claim/provider startup, so
+        // JSON.parse silently collapsing duplicate properties cannot qualify.
+        assert.equal(raw.replace(/[ \t\r\n]/g,''),JSON.stringify(bindings));
+        return bindings;
     } catch {throw Error('Invitation startup refused.');}
-    return bindings;
 }
 
 function main() {

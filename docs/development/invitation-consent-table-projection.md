@@ -51,7 +51,7 @@ Property schema (actual native Azure Table types, not untyped strings):
   authority.
 - AuthorizedToInvite, ExplicitConsent, OptedOut (Boolean): current
   independently verified flags, not values extracted from the queue.
-- Native response ETag must be present and non-wildcard; no worker write.
+- Native response ETag must be present, nonblank, non-wildcard and unpadded. An opaque token is never trimmed or replaced; no worker write.
 
 The issuer must use the same existing
 `InvitationAdmission.RecipientCommitment` algorithm (protected
@@ -106,10 +106,19 @@ must configure the dedicated supervisor using
 `INTELLIMAN_INVITATION_SCOPE`, `INTELLIMAN_INVITATION_OWNING_APP`,
 `INTELLIMAN_INVITATION_BINDINGS` and explicit `INTELLIMAN_INVITATION_ENABLED`.
 Its native `CONTAINER_APP_NAME` must match; no TEST-only stage flag.
+The generated protected bindings are a bounded (at most 32 KiB) JSON array
+of one to 100 exact ASCII group/link-digest string records. Duplicate
+properties or groups, escapes, wrong primitive types, and malformed or
+foreign bindings refuse startup before claim/provider activity; ordinary
+JSON whitespace and property order are allowed. Keep the projection
+machine-generated from the single checked owner configuration, not a
+separately hand-maintained allowlist.
 The role's app name, component, account projection, producer binding,
 consent issuer and audit storage remain explicitly owned by the
 protected deployment. The audit store rejects another scope before
 any native point operation, conditional update or quota transaction.
+The expected conditional audit token is also validated as exact, nonblank,
+non-wildcard and unpadded before either replacement or quota SDK operation.
 Actual role modeling, resource/grant readback, disabled standby and
 controlled real acceptance remain separate (#185). The source does not
 create a resource, grant permission, configure a recipient or send.
