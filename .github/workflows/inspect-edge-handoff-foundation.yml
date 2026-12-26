@@ -82,7 +82,7 @@ jobs:
           set -euo pipefail
           umask 077
           python3 -B -E -s scripts/ci/edge_handoff_foundation_inventory.py
-      - name: Preserve finite redacted management observations
+      - name: Preserve only the generic expected-model result (no access-posture details)
         if: always() && steps.inspect.outputs.receiptWritten == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

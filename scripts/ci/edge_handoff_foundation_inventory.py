@@ -165,10 +165,17 @@ def role_projection(reader, container, principal, expected_role, ancestors, subs
                     and assignment not in seen and guid(p["principalId"]) == principal
                     and p.get("principalType") == "ServicePrincipal")
             seen.add(assignment)
-            definition = p["roleDefinitionId"].lower()
+            definition = p["roleDefinitionId"]
             prefix = "/providers/microsoft.authorization/roledefinitions/"
-            role = guid(definition.rsplit("/", 1)[1])
-            require(definition in (prefix + role, subscription.lower() + prefix + role))
+            require(isinstance(definition, str))
+            definition = definition.lower()
+            # Validate the complete path before attempting to extract the
+            # terminal identifier. A malformed non-path string is uncertainty,
+            # not an uncaught IndexError or absence evidence.
+            match = re.fullmatch(r"(?:" + re.escape(subscription.lower()) + r")?" +
+                                 re.escape(prefix) + r"([a-f0-9-]{36})", definition)
+            require(match is not None)
+            role = guid(match.group(1))
             condition = p.get("condition")
             require(condition is None or isinstance(condition, str))
             unrestricted = condition in (None, "") and p.get("conditionVersion") in (None, "")
@@ -268,6 +275,34 @@ def observations_complete(result):
     return True
 
 
+def public_projection(result):
+    """Public Actions output is deliberately non-diagnostic.
+
+    Detailed live management observations stay only in process memory.
+    There is no private custody destination on this public-repository lane.
+    Never expose actual role, resource or network/security-policy values,
+    failure substage, identity claims, or a distinction between discrepancies.
+    The only positive claim is the expected *direct model*, not effective
+    access, a reachable storage endpoint, or a verified data-plane handoff.
+    """
+    matched = observations_complete(result) and result["edgeStorageIdentity"] == "VerifiedPresent"
+    if matched:
+        policy = result["storagePolicy"]
+        matched = (policy["allowBlobPublicAccess"] is False and policy["httpsOnly"] is True
+                   and policy["minimumTlsVersion"] in ("TLS1_2", "TLS1_3")
+                   and policy["provisioningState"] == "Succeeded")
+    if matched:
+        for row in result["containers"].values():
+            if row["observation"] != "VerifiedPresent" or row["private"] is not True or any(
+                    row[label]["expectedExactGrant"] != "ExactPresent"
+                    or row[label]["directInheritedBlobRolePresent"] is not False
+                    or row[label]["otherDirectExactBlobRolePresent"] is not False
+                    for label in ("deploymentGrant", "edgeGrant")):
+                matched = False
+                break
+    return "ExpectedModelVerified" if matched else UNKNOWN
+
+
 def main():
     env = os.environ
     require(env["GITHUB_REPOSITORY"] == REPOSITORY and env["GITHUB_REF"] == "refs/heads/main"
@@ -281,13 +316,14 @@ def main():
         scope = require_scope(stage)
     token = azure.az("account", "get-access-token", "--resource", "https://management.azure.com/",
                      "--subscription", env["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
-    result = inspect(scope, stage, tenant, client, token, ArmReader(token), int(time.time()))
-    result["managementObservationsComplete"] = observations_complete(result)
-    result.update({"schema": 1, "environment": stage, "source": env["GITHUB_SHA"],
-                   "run": int(env["GITHUB_RUN_ID"]), "readOnly": True, "dataPlaneRead": False,
-                   "roleChanges": False, "activated": False})
-    # Only the finite projection leaves the process. Native values, claims,
-    # scope identifiers, error bodies and original policy documents do not.
+    observed = inspect(scope, stage, tenant, client, token, ArmReader(token), int(time.time()))
+    result = {"schema": 1, "environment": stage, "source": env["GITHUB_SHA"],
+              "run": int(env["GITHUB_RUN_ID"]), "foundationModel": public_projection(observed),
+              "readOnly": True, "dataPlaneRead": False, "roleChanges": False, "activated": False}
+    # The public receipt never contains the individual finite role or
+    # network/security policy fields either. An independent private authorized
+    # management path must be established before using the detailed projection
+    # to diagnose a live discrepancy.
     raw = (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
     path = Path(env["RUNNER_TEMP"]).resolve(strict=True) / "edge-foundation-inventory.json"
     require(not path.exists() and not path.is_symlink())
@@ -300,8 +336,8 @@ def main():
         stream.write("receiptWritten=true\n")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
         stream.write("\n~~~json\n" + raw.decode("utf-8") + "~~~\n")
-    if not result["managementObservationsComplete"]:
-        sys.exit("STOP - management observations incomplete; no change.")
+    if result["foundationModel"] != "ExpectedModelVerified":
+        sys.exit("STOP - expected foundation model not independently confirmed; no change.")
 
 
 if __name__ == "__main__":

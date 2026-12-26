@@ -104,6 +104,14 @@ class InventoryTests(unittest.TestCase):
                      {"value": [row, row]}):
             f.role(f.handoffs, DEPLOY, body)
             self.assertEqual(m.UNKNOWN, f.run()["containers"]["routing-edge-handoffs"]["deploymentGrant"]["expectedExactGrant"])
+        # Non-path and malformed typed definitions used to escape as
+        # IndexError; all such rows are unconfirmed without leaking values.
+        for invalid in ("incomplete", "", None, "/providers/Microsoft.Authorization/roleDefinitions/extra/" + m.CONTRIBUTOR):
+            malformed = assignment(f.handoffs, DEPLOY, m.CONTRIBUTOR, roleDefinitionId=invalid)
+            f.role(f.handoffs, DEPLOY, {"value": [malformed]})
+            result = f.run()
+            self.assertEqual(m.UNKNOWN, result["containers"]["routing-edge-handoffs"]["deploymentGrant"]["expectedExactGrant"])
+            self.assertEqual("ExactPresent", result["containers"]["edge-control-receipts"]["edgeGrant"]["expectedExactGrant"])
         f.rows[(f.handoffs + "/providers/Microsoft.Authorization/roleAssignments", DEPLOY)] = ("ManagementAccessDenied", None)
         report = f.run()["containers"]["routing-edge-handoffs"]["deploymentGrant"]
         self.assertEqual("ManagementAccessDenied", report["observation"])
@@ -156,6 +164,24 @@ class InventoryTests(unittest.TestCase):
         result = f.run()
         self.assertEqual("Deny", result["storagePolicy"]["defaultNetworkAction"])
         self.assertNotIn("fictional-private", json.dumps(result))
+
+
+    def test_public_projection_does_not_distinguish_live_discrepancies(self):
+        variants = []
+        for kind in ("network", "container", "role", "identity", "inherited"):
+            f = Fixture("PROD")
+            if kind == "network":
+                f.rows[(f.storage, None)][1]["properties"]["minimumTlsVersion"] = "TLS1_0"
+            elif kind == "container":
+                f.rows[(f.handoffs, None)] = ("NotFound", None)
+            elif kind == "role":
+                f.role(f.handoffs, DEPLOY, {"value": []})
+            elif kind == "inherited":
+                f.role(f.handoffs, DEPLOY, {"value": [assignment(f.storage, DEPLOY, m.CONTRIBUTOR)]})
+            else:
+                f.rows[(f.edge, None)] = ("ManagementAccessDenied", None)
+            variants.append(m.public_projection(f.run()))
+        self.assertEqual([m.UNKNOWN] * 5, variants)
 
 
 class Response(io.BytesIO):
@@ -222,7 +248,12 @@ class ReceiptTests(unittest.TestCase):
                                                     "--subscription", SUB, "--query", "accessToken")
                 raw = (root / "edge-foundation-inventory.json").read_bytes()
                 value = json.loads(raw)
-                self.assertEqual(not denied, value["managementObservationsComplete"])
+                self.assertEqual(m.UNKNOWN if denied else "ExpectedModelVerified", value["foundationModel"])
+                self.assertEqual({"schema", "environment", "source", "run", "foundationModel",
+                                  "readOnly", "dataPlaneRead", "roleChanges", "activated"}, set(value))
+                self.assertNotIn(b"storagePolicy", raw)
+                self.assertNotIn(b"deploymentGrant", raw)
+                self.assertNotIn(b"ManagementAccessDenied", raw)
                 self.assertIs(value["roleChanges"], False)
                 self.assertIs(value["activated"], False)
                 self.assertEqual("receiptWritten=true\n", (root / "output").read_text())
