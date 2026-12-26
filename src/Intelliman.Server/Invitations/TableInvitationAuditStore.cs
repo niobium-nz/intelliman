@@ -74,11 +74,15 @@ internal sealed class TableInvitationAuditStore(TableClient table,string owningS
         foreach(var (key,limit) in new[]{(producer,producerLimit),(group,groupLimit)})
         {
             var previous=await Row(env,key,token);
+            if(previous!=null&&(previous.PartitionKey!=env||previous.RowKey!=key
+                ||previous.GetDateTimeOffset("Hour") is not { } hour||hour.Offset!=TimeSpan.Zero||hour!=utcHour))
+                throw new InvalidOperationException("Invalid invitation counter identity.");
+            string? previousTag=previous==null?null:Tag(previous.ETag);
             int count=previous==null?0:previous.GetInt32("Count")??throw new InvalidOperationException("Invalid invitation counter.");
             if(count<0||count>20)throw new InvalidOperationException("Invalid invitation counter.");
             if(count>=limit)return InviteReserveStatus.RateLimited;
             var next=new TableEntity(env,key){["Count"]=count+1,["Hour"]=utcHour};
-            actions.Add(previous==null?new(TableTransactionActionType.Add,next):new(TableTransactionActionType.UpdateReplace,next,new ETag(Tag(previous.ETag))));
+            actions.Add(previous==null?new(TableTransactionActionType.Add,next):new(TableTransactionActionType.UpdateReplace,next,new ETag(previousTag!)));
         }
         try{await table.SubmitTransactionAsync(actions,token);return InviteReserveStatus.Reserved;}
         catch(RequestFailedException e)when(e.Status is 404 or 409 or 412){return InviteReserveStatus.Conflict;}

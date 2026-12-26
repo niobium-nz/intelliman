@@ -17,6 +17,7 @@ public sealed class InvitationAuditStorageTests
         internal JsonObject? Audit;
         internal string? Batch;
         internal bool Conflict,ExistingCounters;
+        internal string? InvalidField,InvalidLane;
         internal int Requests;
         internal string ETag="W/\"datetime'2026-12-25T00%3A00%3A00.0000000Z'\"";
         private static HttpResponseMessage Error(HttpStatusCode status,string code)
@@ -45,8 +46,23 @@ public sealed class InvitationAuditStorageTests
             if(request.Method==HttpMethod.Get&&path.Contains("RowKey='audit-",StringComparison.Ordinal))
                 return Audit==null?Error(HttpStatusCode.NotFound,"ResourceNotFound"):Point(Audit);
             if(request.Method==HttpMethod.Get&&path.Contains("RowKey='quota-",StringComparison.Ordinal))
-                return ExistingCounters?Point(new JsonObject{{"Count",1},{"PartitionKey",scope},{"RowKey",path.Split("RowKey='")[1].Split("'")[0]}})
-                    :Error(HttpStatusCode.NotFound,"ResourceNotFound");
+            {
+                if(!ExistingCounters)return Error(HttpStatusCode.NotFound,"ResourceNotFound");
+                var key=path.Split("RowKey='")[1].Split("'")[0];
+                var counter=new JsonObject{{"Count",1},{"PartitionKey",scope},{"RowKey",key},
+                    {"Hour",Now.ToString("O")},{"Hour@odata.type","Edm.DateTime"}};
+                if(InvalidLane!=null&&key.StartsWith("quota-"+InvalidLane+"-",StringComparison.Ordinal))
+                {
+                    switch(InvalidField)
+                    {
+                        case "PartitionKey":counter["PartitionKey"]=scope=="TEST"?"PROD":"TEST";break;
+                        case "RowKey":counter["RowKey"]="wrong-counter";break;
+                        case "Hour":counter["Hour"]=Now.AddHours(-1).ToString("O");break;
+                        case "MissingHour":counter.Remove("Hour");counter.Remove("Hour@odata.type");break;
+                    }
+                }
+                return Point(counter);
+            }
             if(request.Method==HttpMethod.Post&&path=="/$batch")
             {
                 Batch=await request.Content!.ReadAsStringAsync(token);
@@ -103,9 +119,18 @@ public sealed class InvitationAuditStorageTests
         StringAssert.Contains(wire.Batch!,"If-Match: "+wire.ETag);
         StringAssert.Contains(wire.Batch!,"quota-producer-");StringAssert.Contains(wire.Batch!,"quota-group-");
         Assert.IsFalse(wire.Batch!.Contains(command.MobileNumber,StringComparison.Ordinal));
+        Assert.AreEqual(3,System.Text.RegularExpressions.Regex.Matches(wire.Batch!,"\"PartitionKey\"\\s*:\\s*\""+scope+"\"").Count);
         wire.Conflict=false;
         Assert.AreEqual(InviteReserveStatus.Reserved,await store.TryReserveAsync(read,claim,Now,5,5,default));
         wire.ExistingCounters=true;
+        foreach(string lane in new[]{"producer","group"})
+        foreach(string field in new[]{"PartitionKey","RowKey","Hour","MissingHour"})
+        {
+            wire.Batch=null;wire.InvalidLane=lane;wire.InvalidField=field;
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReserveAsync(read,claim,Now,5,5,default));
+            Assert.IsNull(wire.Batch);
+        }
+        wire.InvalidLane=null;wire.InvalidField=null;
         Assert.AreEqual(InviteReserveStatus.RateLimited,await store.TryReserveAsync(read,claim,Now,1,5,default));
     }
 }

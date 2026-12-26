@@ -1,5 +1,12 @@
 # #172 synthetic runtime checkpoint
 
+> Historical offline evidence and former TEST-only source projection below
+> are retained as originally tested. #184 supersedes the environment-only
+> runtime gate with the common explicit hosted invitation role described in
+> [the current consent projection](invitation-consent-table-projection.md).
+> No actual invitation activation, consent issuer or deployment is implied.
+
+
 Exact pinned provider source verified: WAHA NOWEB 2026.11.1 commit 985aa2de9cadd2eb9320418b669da98ed69fba30, [groups controller](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/api/groups.controller.ts#L475-L499) GET existing invite code, separate revoke; [NOWEB](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts#L2409-L2417) reads groupInviteCode without rotating. [Contact registration check](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts#L1115-L1127) returns numberExists and chatId; participants/v2 includes current aliases. [Send text](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts#L1140-L1161) supports ordinary private messaging, but no recipient-specific native invite was established. Existing sender guard remains unchanged.
 
 Issue explicitly requires owner-enabled existing-link fallback for selected group, and independent consenting recipient evidence. No actual group, recipient, consent source or publisher identity selected. Therefore no actual provider implementation, HTTP sender, live subscription or Program mapping registered. Existing-link transport interface is fixture-only and rejects unmatched phone address, rotated link, missing permission or changed binding. Native mode remains rejected. No direct add, link rotate, autoapprove or free-form send. Adapter returns provider acceptance only, never handset delivery or membership.

@@ -101,6 +101,11 @@ special TEST resources or a default bootstrap:
    `InvitationAudits` table, with table-scoped Storage Table Data
    Contributor for that worker. Never give the worker consent writes.
 
+The exact same current owning scope, owning app name and group/link projection
+must configure the dedicated supervisor using
+`INTELLIMAN_INVITATION_SCOPE`, `INTELLIMAN_INVITATION_OWNING_APP`,
+`INTELLIMAN_INVITATION_BINDINGS` and explicit `INTELLIMAN_INVITATION_ENABLED`.
+Its native `CONTAINER_APP_NAME` must match; no TEST-only stage flag.
 The role's app name, component, account projection, producer binding,
 consent issuer and audit storage remain explicitly owned by the
 protected deployment. The audit store rejects another scope before

@@ -24,6 +24,24 @@ function faultReceipt(stage, error) {
     return 'IM-CATALOG-FAULT stage=' + (stages.includes(stage) ? stage : 'other') + ' code=' + code;
 }
 
+// Invitation enablement comes only from explicit role configuration. The
+// scope is durable deployment identity, not a different runtime capability.
+// The same protected projection supplies both the worker and supervisor's
+// owner name; require actual native Container Apps metadata in this process.
+function invitationStartupBindings(env) {
+    if(env.INTELLIMAN_INVITATION_ENABLED!=='true'
+        ||!['TEST','PROD'].includes(env.INTELLIMAN_INVITATION_SCOPE)
+        ||!(/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/).test(env.INTELLIMAN_INVITATION_OWNING_APP||'')
+        ||env.INTELLIMAN_INVITATION_OWNING_APP.includes('--')
+        ||env.CONTAINER_APP_NAME!==env.INTELLIMAN_INVITATION_OWNING_APP)throw Error('Invitation startup refused.');
+    let bindings;
+    try {
+        bindings=JSON.parse(env.INTELLIMAN_INVITATION_BINDINGS||'[]');
+        checkedBindings(bindings);
+    } catch {throw Error('Invitation startup refused.');}
+    return bindings;
+}
+
 function main() {
     const mode = process.env.INTELLIMAN_SENDER_MODE;
     if (mode === 'standby') {
@@ -37,9 +55,8 @@ function main() {
     const fingerprint = process.env.INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT;
     let invitationBindings;
     if(mode==='invitation'){
-        if(process.env.INTELLIMAN_INVITATION_ENABLED!=='true'||process.env.INTELLIMAN_INVITATION_STAGE!=='TEST')process.exit(1);
-        invitationBindings=JSON.parse(process.env.INTELLIMAN_INVITATION_BINDINGS||'[]');
-        checkedBindings(invitationBindings);
+        try {invitationBindings=invitationStartupBindings(process.env);}
+        catch {process.exit(1);}
     }
     const claim = catalogClaim('/mnt/sender', () => fs.readFile('/proc/self/mountinfo', 'utf8'), slot);
     const key = randomBytes(32).toString('hex');
@@ -136,5 +153,5 @@ function main() {
         res.end();
     })).listen(3000, '127.0.0.1');
 }
-module.exports = {main, faultReceipt};
+module.exports = {main, faultReceipt, invitationStartupBindings};
 if (require.main === module) main();

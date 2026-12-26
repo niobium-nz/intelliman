@@ -4,6 +4,7 @@ const {Readable}=require('node:stream');
 const {EventEmitter}=require('node:events');
 const {createHash}=require('node:crypto');
 const {catalogInvitation}=require('./catalog-invitation.cjs');
+const {invitationStartupBindings}=require('./catalog-worker-runtime.cjs');
 const slot='im-'+'a'.repeat(32),group='12345@g.us',secret='b'.repeat(64),code='FictionalInviteCode',mobileNumber='+12025550100';
 const hash=v=>createHash('sha256').update(v,'utf8').digest('hex');
 const fingerprint=hash('900@c.us'),existingLinkDigest=hash('https://chat.whatsapp.com/'+code);
@@ -31,7 +32,7 @@ function fixture(options={}) {
             return Response.json({numberExists:true,chatId:options.lid?'902@lid':mobileNumber.slice(1)+'@c.us'});
         throw Error('unexpected fixture path');
     };
-    const handler=catalogInvitation({secret,slot,fingerprint,bindings:[{group,existingLinkDigest}],ready:()=>ready,
+    const handler=catalogInvitation({secret,slot,fingerprint,bindings:options.bindings??[{group,existingLinkDigest}],ready:()=>ready,
         start:()=>{starts++;},verify:async()=>{if(options.mountLost)throw Error('fixture ownership lost');},vendor,now:()=>now});
     async function invoke(op,body=scope,key=secret,method='POST',path='/api/intelliman/invitation/'+op){
         const req=Readable.from([JSON.stringify(body)]);Object.assign(req,{url:path,method,headers:{'x-api-key':key,'content-type':'application/json'}});
@@ -83,3 +84,28 @@ test('uncertain or mismatched provider acceptance consumes ticket; no repeat',as
         assert.equal((await f.invoke('commit',{ticket:p.data.ticket})).data.outcome,'RefusedBeforeSubmit');assert.equal(f.posts,1);
     }
 });
+
+for(const [scope,app] of [['TEST','fictional-orchid'],['PROD','fictional-maple']]){
+    test('actual supervisor startup and guard use the same explicit hosted role: '+scope,async()=>{
+        const env={INTELLIMAN_INVITATION_ENABLED:'true',INTELLIMAN_INVITATION_SCOPE:scope,
+            INTELLIMAN_INVITATION_OWNING_APP:app,CONTAINER_APP_NAME:app,
+            INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest}])};
+        const bindings=invitationStartupBindings(env);
+        const f=fixture({bindings});
+        assert.equal((await f.invoke('observe')).data.eligibility,'Eligible');
+        const p=await f.invoke('prepare');
+        assert.ok(p.data.ticket);assert.equal(f.posts,0);
+        assert.equal((await f.invoke('commit',{ticket:p.data.ticket})).data.outcome,'Accepted');
+        assert.equal(f.posts,1);
+        assert.equal((await f.invoke('commit',{ticket:p.data.ticket})).data.outcome,'RefusedBeforeSubmit');
+        assert.equal(f.posts,1);
+        for(const patch of [{INTELLIMAN_INVITATION_SCOPE:'LOCAL'},{INTELLIMAN_INVITATION_SCOPE:undefined},
+            {INTELLIMAN_INVITATION_STAGE:scope,INTELLIMAN_INVITATION_SCOPE:undefined},
+            {INTELLIMAN_INVITATION_ENABLED:'false'},{CONTAINER_APP_NAME:'foreign-app'},
+            {CONTAINER_APP_NAME:undefined},{INTELLIMAN_INVITATION_OWNING_APP:'bad--appname',CONTAINER_APP_NAME:'bad--appname'},
+            {INTELLIMAN_INVITATION_BINDINGS:'[]'},{INTELLIMAN_INVITATION_BINDINGS:'fictional non-json private detail'},
+            {INTELLIMAN_INVITATION_BINDINGS:JSON.stringify([{group,existingLinkDigest:'invalid'}])}]){
+            assert.throws(()=>invitationStartupBindings({...env,...patch}),{message:'Invitation startup refused.'});
+        }
+    });
+}
