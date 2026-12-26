@@ -801,6 +801,44 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task CommonHostingFoundationExportsSameUnboundTemplateForBothOwningLabelsAsync()
+    {
+        DirectoryInfo folder=Directory.CreateTempSubdirectory("im185-hosting-foundation-");
+        try
+        {
+            string[] export(string stage)=>["--export-azure-model",Path.Combine(folder.FullName,stage),
+                "--environment",stage,"--prefix","fixture","--location","westus2","--include-hosting-foundation"];
+            var paths=new List<string>();
+            foreach(var stage in new[]{"TEST","PROD"})
+            {
+                string[] args=export(stage);
+                Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse([..args,"--include-prod-hosting"]));
+                Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse([..args,"--include-direct-worker"]));
+                Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse([..args,"--include-preprocessor"]));
+                var options=AppHostOptions.Parse(args);
+                Assert.IsTrue(options.IncludeHostingFoundation);Assert.IsFalse(options.IncludeProdHosting);
+                var builder=CreateBuilder();AppHostComposition.Configure(builder,options);
+                await AzureModelExporter.ExportAsync(builder,options);
+                const string template="intelliman-hosting-foundation.bicep";
+                CollectionAssert.AreEquivalent(new[]{template,"model.json"},new DirectoryInfo(options.ExportDirectory!).GetFiles().Select(file=>file.Name).ToArray());
+                using var manifest=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(options.ExportDirectory!,"model.json")));
+                Assert.AreEqual(stage,manifest.RootElement.GetProperty("environment").GetString());
+                CollectionAssert.AreEquivalent(new[]{template},manifest.RootElement.GetProperty("templates").Deserialize<string[]>()!);
+                var path=Path.Combine(options.ExportDirectory!,template);paths.Add(path);
+                string content=await File.ReadAllTextAsync(path);
+                StringAssert.Contains(content,"param provision bool = false");
+                Assert.AreEqual(5,Regex.Matches(content,@"= if \(provision\)").Count);
+                Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse(args));
+            }
+            CollectionAssert.AreEqual(await File.ReadAllBytesAsync(paths[0]),await File.ReadAllBytesAsync(paths[1]));
+            Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse(["--include-hosting-foundation"]));
+            var absent=export("LOCAL");
+            Assert.ThrowsExactly<ArgumentException>(()=>AppHostOptions.Parse(absent));
+        }
+        finally{folder.Delete(true);}
+    }
+
+    [TestMethod]
     public async Task ProdHostingExportIsSeparateFromWorkerAndApplicationStorageAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-prod-hosting-");

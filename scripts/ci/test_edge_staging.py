@@ -552,7 +552,7 @@ class EdgeStagingTests(unittest.TestCase):
         commands = self.stage("TEST", "pages")
         self.assertIn("test/queues.yaml:/opt/components/queues.yaml:ro", next(c for c in commands if "-dapr " in c))
         self.settings["Intelliman"]["Watchers"] = {"FacebookPage": {"TrialPostId": "fixture"}}
-        self.refused_routes("pages-trial")
+        self.refused_routes("pages")
 
     def test_durable_outbox_only_retains_existing_direct_component(self):
         self.settings["Intelliman"]["Relay"] = {"PublicationOutbox": {"Enabled": True}}
@@ -608,35 +608,27 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertNotIn(edge.WAHA, str(call))
             self.assertNotIn("volume", call.args[0][2:3])
 
-    def test_trial_requires_explicit_test_profile_one_destination_and_private_post_id(self):
-        with self.assertRaisesRegex(ValueError, "requires TEST|require TEST"):
-            edge.stage("PROD", "pages-trial", IMAGE, self.binary)
-        self.run.assert_not_called()
-        self.refused_routes("pages-trial")
-        settings = {"TrialPostId": "private-marker"}
-        self.settings["Intelliman"]["Watchers"] = {"FacebookPage": settings}
-        self.refused_routes("pages")
-        self.refused_routes("pages-trial")
-        self.routes["FacebookPage"]["pages"]["Destinations"] = ["north"]
-        for wrong in (None, 125, "", {"invalid": "private-marker"}, "bad id"):
-            settings["TrialPostId"] = wrong
-            self.refused_routes("pages-trial")
-        settings["TrialPostId"] = "private-marker"
-        self.run.reset_mock()
-        sidecar, server = self.stage(profile="pages-trial")
-        self.assertIn("FacebookPage__TrialEnabled=true", server)
-        self.assertNotIn("TrialEnabled", sidecar)
-        self.assertNotIn("private-marker", str(self.run.call_args_list))
-        for call in self.run.call_args_list:
-            self.assertNotIn("intelliman-edge-test-reader", str(call))
+    def test_historical_page_trial_profile_refuses_before_any_host_operation(self):
+        for environment in ("TEST", "PROD"):
+            for label in ("1", "", "<no value>", "2"):
+                self.run.reset_mock()
+                self.trial_label = label
+                with self.subTest(environment=environment,label=label),self.assertRaisesRegex(ValueError,"Historical Page trial profile is retired"):
+                    self.stage(environment, "pages-trial")
+                self.run.assert_not_called()
 
-    def test_trial_refuses_an_existing_release_without_trial_support(self):
-        for label in ("", "<no value>", "2"):
+    def test_continuous_page_never_adopts_historical_trial_settings(self):
+        for value in ({"TrialPostId":"private-marker"},{"TrialPostId":None},
+                      {"TrialEnabled":True},{"TrialEnabled":"true"},{"TrialEnabled":None},{"TrialEnabled":{}},{"TrialEnabled":[]},
+                      {"TrialEnabled":{"nested":False}}, {"TrialEnabled":False,"TrialPostId":"private-marker"}):
+            self.settings["Intelliman"]["Watchers"] = {"FacebookPage":value}
+            self.refused_routes("pages")
+        for off in (False,"false"," False "):
+            self.settings["Intelliman"]["Watchers"] = {"FacebookPage":{"TrialEnabled":off}}
             self.run.reset_mock()
-            self.trial_label = label
-            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "does not implement"):
-                self.stage(profile="pages-trial")
-            self.assertFalse(any(c.args[0][2] in ("pod", "secret", "create") for c in self.run.call_args_list))
+            sidecar,server=self.stage(profile="pages")
+            self.assertNotIn("TrialEnabled",sidecar)
+            self.assertNotIn("TrialEnabled",server)
 
     def test_reader_is_exclusive_and_separates_credentials(self):
         sidecar, reader, server = self.stage("TEST", "reader")

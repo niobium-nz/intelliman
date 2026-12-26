@@ -18,7 +18,8 @@ image_id=$(docker image inspect "$IMAGE:$TAG" --format '{{.Id}}')
     echo "The local Docker image ID is invalid." >&2
     exit 1
 }
-test "$(docker image inspect "$image_id" --format '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}')" = 1
+# A normal current image must not claim the retired live one-post trial.
+docker image inspect "$image_id" --format '{{json .Config.Labels}}' | jq -e 'has("nz.co.niobium.intelliman.page-trial") | not' >/dev/null
 test "$(docker image inspect "$image_id" --format '{{index .Config.Labels "nz.co.niobium.intelliman.edge-identity-check"}}')" = 1
 # Check compiled capabilities on the same locally tested image, before any
 # optional manual image publication. These flags do not activate workers/routes.

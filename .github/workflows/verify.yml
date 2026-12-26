@@ -143,7 +143,7 @@ jobs:
           for stage in TEST PROD; do
             STAGE="$stage" PYTHONPATH=scripts/ci python3 -B -c 'from pathlib import Path; import os; from prepared_sender_standby import template; print(template(Path("src/Intelliman.AppHost/CatalogWorkerProd.bicep").read_text(), os.environ["STAGE"]))' > "$catalog/PreparedSender-$stage.bicep"
             "$root/bicep" build "$catalog/PreparedSender-$stage.bicep" --stdout --no-restore > "$catalog/PreparedSender-$stage.json"
-            jq -e '([.resources[].type] == ["Microsoft.App/containerApps"]) and .variables.consuming == false and .parameters.mode.allowedValues == ["standby"]' "$catalog/PreparedSender-$stage.json" >/dev/null
+            python3 -B scripts/ci/prepared_sender_standby.py "$stage" "$catalog/PreparedSender-$stage.json" "$catalog/catalog-worker-bundle.cjs"
           done
           reliability="$root/catalog-reliability-test"
           python3 -B scripts/ci/reliability_test_models.py materialize "$reliability"
@@ -246,6 +246,13 @@ jobs:
             --prefix intelliman --location westus2 --include-prod-pairing
           "$root/bicep" build "$root/pairing/intelliman-direct.bicep" --no-restore
           python3 -I -B scripts/ci/check_direct_model.py "$root"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/hosting-foundation/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-hosting-foundation
+            "$root/bicep" build "$root/hosting-foundation/$stage/intelliman-hosting-foundation.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_hosting_foundation.py "$root/bicep" "$root/hosting-foundation"
           python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/selection-sender" --environment TEST \

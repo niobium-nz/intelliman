@@ -18,7 +18,8 @@ internal sealed record AppHostOptions(
     bool IncludeProdStandby = false,
     bool IncludeProdPairing = false,
     bool IncludeTestIssuer = false,
-    bool ShowHelp = false)
+    bool ShowHelp = false,
+    bool IncludeHostingFoundation = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
 
@@ -41,6 +42,7 @@ internal sealed record AppHostOptions(
         bool includeProdStandby = false;
         bool includeProdPairing = false;
         bool includeTestIssuer = false;
+        bool includeHostingFoundation = false;
 
         if (arguments is ["--help"])
         {
@@ -76,6 +78,9 @@ internal sealed record AppHostOptions(
                     break;
                 case "--include-prod-hosting":
                     includeProdHosting = true;
+                    break;
+                case "--include-hosting-foundation":
+                    includeHostingFoundation = true;
                     break;
                 case "--include-test-hosting":
                     includeTestHosting = true;
@@ -115,6 +120,11 @@ internal sealed record AppHostOptions(
                 default:
                     throw new ArgumentException($"Unknown option '{option}'. Use --help for supported commands.");
             }
+        }
+
+        if (includeHostingFoundation && (exportDirectory is null || suppliedOptions.Count != 5))
+        {
+            throw new ArgumentException("Use --include-hosting-foundation alone in an empty Azure model export with explicit environment, prefix and location.");
         }
 
         if ((includeProdStandby || includeProdPairing) && (environment != "PROD" || suppliedOptions.Count != 5))
@@ -207,7 +217,7 @@ internal sealed record AppHostOptions(
         }
 
         string destination = Path.GetFullPath(exportDirectory);
-        if (includeDirectWorker || includeDirectState || includeEdgeIdentities || includeDirectAccess || includeEdgeFederation || includeProdHosting || includeTestIssuer)
+        if (includeDirectWorker || includeDirectState || includeEdgeIdentities || includeDirectAccess || includeEdgeFederation || includeProdHosting || includeTestIssuer || includeHostingFoundation)
         {
             if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
             {
@@ -219,7 +229,8 @@ internal sealed record AppHostOptions(
             "intelliman-edge-identities.json", "intelliman-direct-access.bicep", "intelliman-direct-access.json",
             "intelliman-edge-federation.bicep", "intelliman-edge-federation.json",
             "intelliman-test-issuer.bicep", "intelliman-test-issuer.json",
-            "intelliman-prod-hosting.bicep", "intelliman-prod-hosting.json" }.Any(name => File.Exists(Path.Combine(destination, name))))
+            "intelliman-prod-hosting.bicep", "intelliman-prod-hosting.json",
+            "intelliman-hosting-foundation.bicep", "intelliman-hosting-foundation.json" }.Any(name => File.Exists(Path.Combine(destination, name))))
         {
             throw new ArgumentException("Keep existing Direct export artifacts isolated.");
         }
@@ -251,7 +262,8 @@ internal sealed record AppHostOptions(
 
         return new(environment, destination, prefix, location, includePreprocessor, includeTestHosting,
             includeTestFiles, includeTestSender, includeDirectState, includeDirectWorker, includeEdgeIdentities, includeDirectAccess,
-            includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing, includeTestIssuer);
+            includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing, includeTestIssuer,
+            IncludeHostingFoundation: includeHostingFoundation);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

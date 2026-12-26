@@ -10,6 +10,11 @@ run-name: Stopped routing revision (${{ github.event_name == 'workflow_dispatch'
     - scripts/ci/stopped_routing_preparation.py
     - scripts/ci/prepare_stopped_routing_environment.sh
     - scripts/ci/test_stopped_routing_preparation.py
+    - scripts/ci/azure_prepared_sender.py
+    - scripts/ci/prepared_sender_standby.py
+    - scripts/ci/prepared-sender-compiled-contract.json
+    - scripts/ci/test_prepared_sender_standby.py
+    - src/Intelliman.AppHost/CatalogWorkerProd.bicep
   workflow_dispatch:
     inputs:
       target_environment:

@@ -183,7 +183,7 @@ internal static class DirectComposition
 
         if (poll)
         {
-            builder.AddPagePolling(profile, routes);
+            builder.AddPagePolling(routes);
         }
 
         return true;

@@ -10,14 +10,21 @@ public interface IReplayAuditStore
 }
 public sealed record ReplayPreview(Guid ReplayId,string OriginalJobId,string TargetKey,int OperationCount,
     string EvidenceSha256,RecoveryJobState OriginalStatus);
-public sealed record ReplayStatus(Guid ReplayId,string OriginalJobId,string TargetKey,ReplayExecutionPhase State,
+public sealed record ReplayStatus(Guid ReplayId,string? OriginalJobId,string? TargetKey,ReplayExecutionPhase State,
     int? AcceptedOperations,int? TotalOperations,bool Ambiguous,DateTimeOffset? ClaimExpiresAt=null,bool CustodyRecorded=true);
 
 public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditStore audits,IReplayExecutionStore store,TimeProvider clock)
 {
+    private static void RequireIntent(Guid replayId,string reason)
+    {
+        if(replayId==Guid.Empty||string.IsNullOrWhiteSpace(reason)||reason.Length>512||reason.Any(char.IsControl))
+            throw new InvalidOperationException("Invalid replay selection.");
+    }
+
     public async Task<ReplayPreview> PreviewAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,string reason,
         string source,string job,string target,CancellationToken token)
     {
+        RequireIntent(replayId,reason);
         var original=await originals.ReadAsync(scope,actor,source,job,target,token);
         var request=Build(scope,actor,replayId,reason,original,clock.GetUtcNow());
         return new(replayId,job,target,request.OperationCount,request.EvidenceSha256,
@@ -28,7 +35,9 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     {
         // Existing immutable custody readback is safe even after original
         // changes; never recreate or re-admit a conflicting replay ID.
-        OperatorRecovery.Authorize(scope,actor);
+        originals.RequireOriginalScope(scope,actor,source,job,target);
+        RequireIntent(replayId,reason);
+        if(!ReplayLedger.Digest(expectedEvidence))throw new InvalidOperationException("Invalid replay preview evidence.");
         var saved=await store.ReadAsync(scope,replayId,token);
         if(saved!=null)
         {
@@ -58,23 +67,27 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     }
     public async Task<ReplayStatus?> ReadStatusAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,CancellationToken token)
     {
-        OperatorRecovery.Authorize(scope,actor);
+        originals.RequireScope(scope,actor);
+        if(replayId==Guid.Empty)throw new InvalidOperationException("Invalid replay identity.");
         var row=await store.ReadAsync(scope,replayId,token);
         if(row==null)
         {
-            // Status only: an audit may have committed just before the separate
-            // replay-row create failed. Never fabricate an executable row.
+            // A committed audit without custody does not retain the original
+            // source key. Current source ownership cannot be established from
+            // it without the exact row; never project the audit's job/target.
             var audit=await audits.ReadAuditAsync(scope,replayId,token);
-            if(audit==null)return null;
+            if(audit==null||audit.Action.ActionId!=replayId)return null;
             OperatorRecovery.RequireSameAction(audit,audit.Action,scope,actor);
             if(audit.Action.Kind!=RecoveryActionKind.RequestReplay||audit.NewReplayRequestId!=replayId
-                ||audit.OriginalJobId==null||audit.Action.TargetKey==null||!ReplayLedger.Digest(audit.Action.ReplayEvidenceSha256))
+                ||!ReplayLedger.Digest(audit.OriginalJobId)||audit.OriginalJobId!=audit.Action.JobId
+                ||!ReplayLedger.Digest(audit.Action.TargetKey)||!ReplayLedger.Digest(audit.FrozenPlanDigest)
+                ||!ReplayLedger.Digest(audit.Action.ReplayEvidenceSha256))
                 return null;
-            return new(replayId,audit.OriginalJobId,audit.Action.TargetKey,ReplayExecutionPhase.AwaitingCustody,
+            return new(replayId,null,null,ReplayExecutionPhase.AwaitingCustody,
                 null,null,false,CustodyRecorded:false);
         }
         ReplayLedger.Validate(row);
-        if(row.Request.Actor!=actor||row.Environment!=scope.Environment||row.AccountAlias!=scope.AccountAlias
+        if(row.ReplayId!=replayId||row.Request.Actor!=actor||row.Environment!=scope.Environment||row.AccountAlias!=scope.AccountAlias
             ||!scope.SourceKeys.Contains(row.Request.OriginalSource,StringComparer.Ordinal)||!ReplayLedger.Tag(row.StoreETag))
             throw new InvalidOperationException("Replay custody scope differs.");
         await RequireAuditAsync(audits,scope,row.Request,token);
