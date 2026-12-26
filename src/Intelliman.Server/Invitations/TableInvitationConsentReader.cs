@@ -11,7 +11,6 @@ namespace Intelliman.Server.Invitations;
 internal sealed class TableInvitationConsentReader : IInvitationConsentReader
 {
     internal const string TableName = "InvitationConsents";
-    internal const string TestEndpoint = "https://intellimanstdtest.table.core.windows.net";
     private static readonly string[] Fields = [
         "PartitionKey", "RowKey", "Schema", "KeyVersion", "Environment", "Producer",
         "RecipientCommitment", "BindingDigest", "ConsentReference", "VerifiedAt", "ExpiresAt",
@@ -24,8 +23,8 @@ internal sealed class TableInvitationConsentReader : IInvitationConsentReader
     internal TableInvitationConsentReader(TableClient table, string environment, string producer,
         string keyVersion, IEnumerable<string> bindingDigests)
     {
-        if (environment != "TEST" || table.Name != TableName)
-            throw new InvalidOperationException("Consent store must belong to the private TEST invitation projection.");
+        if (environment is not ("TEST" or "PROD") || table.Name != TableName)
+            throw new InvalidOperationException("Consent store must belong to the owning private invitation projection.");
         this.table = table;
         this.environment = environment;
         this.producer = SourceIdentity.RequireAlias(producer);
@@ -57,7 +56,7 @@ internal sealed class TableInvitationConsentReader : IInvitationConsentReader
             partition, rowKey, Fields, cancellationToken: token);
         if (!response.HasValue) return null;
         TableEntity row = response.Value ?? throw InvalidRow();
-        if (row.PartitionKey != partition || row.RowKey != rowKey || row.ETag == default || row.ETag == ETag.All
+        if (row.PartitionKey != partition || row.RowKey != rowKey || !InvitationStorageToken.IsExact(row.ETag)
             || row.GetInt32("Schema") != 1 || row.GetString("KeyVersion") != keyVersion
             || row.GetString("Environment") != environment || row.GetString("Producer") != producer
             || row.GetString("RecipientCommitment") != recipientCommitment || row.GetString("BindingDigest") != bindingDigest
