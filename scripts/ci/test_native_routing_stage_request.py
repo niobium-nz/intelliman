@@ -147,6 +147,10 @@ class NativeStageRequestTests(unittest.TestCase):
                 {"AccountAlias":"north","GroupAlias":"same"}),
             lambda p:p["routingReferences"].update(destinationAliases=["same","unused"]),
             lambda p:page(p)["Sources"].update({"bad:alias":page(p)["Sources"].pop("news")}),
+            lambda p:page(p)["Polling"].update(IntervalSeconds=86401),
+            lambda p:page(p)["Polling"].update(TimeoutSeconds=86401),
+            lambda p:src(p).update(WatchStartUtc="0001-01-01T00:00:00Z"),
+            lambda p:p["settings"]["Intelliman"]["Relay"].update(Enabled=1),
         )
         for i,change in enumerate(mutations):
             body,amended=self.rewrite_profile(raw,receipt,change)
@@ -155,6 +159,42 @@ class NativeStageRequestTests(unittest.TestCase):
                 amended["stages"][2]["receipt"]["destinationCount"]=2
             with self.subTest(i=i),self.assertRaises(ValueError):
                 make_request(amended,ctx,body,"456","b"*40,NOW)
+
+    def test_two_distinct_sources_in_one_profile_and_duplicate_runtime_id(self):
+        for kind,scope_name,first,field,replacement in (
+            ("pages","FacebookPage","news","PageId","456"),
+            ("reader","WhatsApp","inbox","GroupId","201@g.us")):
+            raw,ctx,receipt=fixture("TEST",kind)
+            def change(payload):
+                root=payload["settings"]["Intelliman"]
+                sources=root["Watchers"][scope_name]["Sources"]
+                routes=root["Routes"][scope_name]
+                source=deepcopy(sources[first])
+                source[field]=replacement
+                route=deepcopy(next(iter(routes.values())))
+                route["SourceId"]="second"
+                sources["second"]=source
+                routes["second-relay"]=route
+            body,amended=self.rewrite_profile(raw,receipt,change)
+            amended["stages"][2]["receipt"].update(sourceCount=2,routeCount=2)
+            request=read_request(make_request(amended,ctx,body,"456","b"*40,NOW),"TEST",NOW)
+            self.assertEqual(2,profile_plan(request,body,"TEST",NOW)["sourceCount"])
+            def duplicate(payload):
+                sources=payload["settings"]["Intelliman"]["Watchers"][scope_name]["Sources"]
+                sources["second"][field]=sources[first][field]
+            bad,bad_receipt=self.rewrite_profile(body,amended,duplicate)
+            with self.subTest(kind=kind),self.assertRaises(ValueError):
+                make_request(bad_receipt,ctx,bad,"456","b"*40,NOW)
+
+    def test_receiving_alias_dotnet_environment_normalization(self):
+        original,ctx,receipt=fixture("PROD")
+        for name in ("bad__alias","bad_"):
+            def change(payload):
+                payload["routingReferences"]["destinationAliases"]=[name]
+                payload["settings"]["Intelliman"]["Routes"]["FacebookPage"]["news-relay"]["NextHop"]["Destinations"][0]["GroupAlias"]=name
+            raw,amended=self.rewrite_profile(original,receipt,change)
+            with self.subTest(name=name),self.assertRaises(ValueError):
+                make_request(amended,ctx,raw,"456","b"*40,NOW)
 
     def test_reader_grammar_and_capture_true(self):
         raw,ctx,receipt=fixture("TEST","reader")

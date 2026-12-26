@@ -1,4 +1,5 @@
 from datetime import timedelta
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -112,3 +113,18 @@ class JournalTests(unittest.TestCase):
             with self.assertRaises(ValueError):reconcile(root,req,"PROD",NOW)
             self.assertEqual(compact(corrupted),verified.read_bytes())
 
+
+
+    def test_local_intent_rejects_type_equal_numeric_boolean(self):
+        req,proof=self.setup("TEST")
+        with TemporaryDirectory() as t:
+            root=Path(t).resolve()
+            self.assertTrue(intent(root,req,"TEST",NOW))
+            path=root/(req["requestId"]+"-intent.json")
+            broken=json.loads(path.read_bytes())
+            self.assertEqual(1,broken["identity"]["sourceCount"])
+            broken["identity"]["sourceCount"]=True
+            path.write_bytes(compact(broken))
+            with self.assertRaises(ValueError):intent(root,req,"TEST",NOW)
+            with self.assertRaises(ValueError):reconcile(root,req,"TEST",NOW,proof)
+            self.assertEqual(compact(broken),path.read_bytes())

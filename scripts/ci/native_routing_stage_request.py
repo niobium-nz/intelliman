@@ -67,6 +67,7 @@ def exact_page_source(source):
             and match(r"[0-9]{1,32}", source["PageId"])
             and match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", source["WatchStartUtc"]))
     stamp(source["WatchStartUtc"])
+    require(source["WatchStartUtc"] != "0001-01-01T00:00:00Z")
     if "Url" in source:
         require(match(r"https://www\.facebook\.com/[a-zA-Z0-9._-]{1,128}/?", source["Url"]))
     if "IntervalSeconds" in source:
@@ -142,6 +143,9 @@ def profile_plan(request, body, owning_stage, now):
     kind = envelope["kind"]
     require(kind == request["profileKind"])
     settings = envelope["settings"]["Intelliman"]
+    # Python numeric 1 compares equal to True; the actual runtime expects
+    # the prepared canonical JSON Boolean, not a numeric relay flag.
+    require(settings["Relay"]["Enabled"] is True)
     refs = envelope["routingReferences"]
     source_kind = "FacebookPage" if kind == "pages" else "WhatsApp"
     watcher, routes = settings["Watchers"][source_kind], settings["Routes"][source_kind]
@@ -166,6 +170,7 @@ def profile_plan(request, body, owning_stage, now):
             require(isinstance(target, dict) and set(target) == {"AccountAlias", "GroupAlias"}
                     and target["AccountAlias"] == refs["senderAccountAlias"]
                     and isinstance(target["GroupAlias"], str) and ALIAS.fullmatch(target["GroupAlias"])
+                    and "__" not in target["GroupAlias"] and not target["GroupAlias"].endswith("_")
                     and target["GroupAlias"] in refs["destinationAliases"] and target["GroupAlias"] not in aliases)
             aliases.add(target["GroupAlias"])
         used.update(aliases)
@@ -176,12 +181,15 @@ def profile_plan(request, body, owning_stage, now):
         polling = watcher["Polling"]
         require(isinstance(polling, dict) and set(polling) == {"Enabled", "IntervalSeconds", "TimeoutSeconds", "BatchLimit"}
                 and polling["Enabled"] is True)
-        for key in ("IntervalSeconds", "TimeoutSeconds", "BatchLimit"):
-            # Existing prepared worker projection converts signed .NET Int32
-            # fields; per-source intervals have the smaller prepared bound.
-            positive_int(polling[key])
+        # Match the actual PagePolling.ReadConfiguration/ReadInterval
+        # contract. BatchLimit is a positive Int32 in ordinary profiles;
+        # global/personal intervals and timeout must each be <= one day.
+        for key in ("IntervalSeconds", "TimeoutSeconds"):
+            positive_int(polling[key], 86400)
+        positive_int(polling["BatchLimit"])
         for source in sources.values():
             exact_page_source(source)
+        require(len({source["PageId"] for source in sources.values()}) == len(sources))
         provider = PROVIDER_REFERENCES[watcher["Backend"]]
     else:
         require(set(watcher) == {"Enabled", "Capture", "Runtime", "Sources"}
@@ -190,6 +198,7 @@ def profile_plan(request, body, owning_stage, now):
                 and watcher["Runtime"] == {"AccountAlias": envelope["readerBinding"]["accountAlias"]})
         for source in sources.values():
             exact_reader_source(source, envelope["readerBinding"]["accountAlias"])
+        require(len({source["GroupId"] for source in sources.values()}) == len(sources))
         provider = None
     # Private by construction. An actual host must separately verify exact
     # owner/identity, disk, image, runtime, existing provider secret/reader

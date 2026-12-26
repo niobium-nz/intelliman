@@ -119,7 +119,7 @@ def create_once(root, fd, name, value):
 def checked_intent(value, request, now):
     require(isinstance(value, dict) and set(value) == {"schema", "state", "activation", "identity", "intentUtc"}
             and type(value["schema"]) is int and value["schema"] == 1 and value["state"] == "intent"
-            and value["activation"] is False and value["identity"] == identity(request))
+            and value["activation"] is False and compact(value["identity"]) == compact(identity(request)))
     at = stamp(value["intentUtc"])
     require(stamp(request["createdUtc"])-timedelta(seconds=30) <= at < stamp(request["expiresUtc"]) and at <= now)
     return value
