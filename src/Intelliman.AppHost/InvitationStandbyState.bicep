@@ -1,10 +1,18 @@
-// #172 resource projection only: no owner-selected producer, recipient,
-// consent service, group or provider adapter has been authorized.
-// A disabled Basic queue and private audit Table are distinct from relay.
+// #185 common inert role foundation. No account, app, consent issuer,
+// queue grant, Data Contributor, or activation. Only a separately protected
+// deployment may set provision=true after verifying exact environment resources.
+@minLength(6)
+@maxLength(50)
+param messagingNamespaceName string
+@minLength(3)
+@maxLength(24)
+param applicationStateStorageName string
+param provision bool = false
+
 resource bus 'Microsoft.ServiceBus/namespaces@2024-01-01' existing = {
-  name: 'intelliman-sb-test'
+  name: messagingNamespaceName
 }
-resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
+resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = if (provision) {
   parent: bus
   name: 'invitewhatsappgroupmembercommand'
   properties: {
@@ -20,16 +28,14 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
   }
 }
 resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
-  name: 'intellimanstdtest'
+  name: applicationStateStorageName
 }
 resource tables 'Microsoft.Storage/storageAccounts/tableServices@2024-01-01' existing = {
   parent: storage
   name: 'default'
 }
-resource audits 'Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01' = {
+resource audits 'Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01' = if (provision) {
   parent: tables
   name: 'InvitationAudits'
   properties: {}
 }
-// No app, component, sender/receiver grant, identity or activation until an
-// independently verified consent issuer and real owning-provider scope exist.
