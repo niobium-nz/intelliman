@@ -1,0 +1,127 @@
+name: Reconcile one halted private Edge handoff
+run-name: Read-only private Edge reconciliation (${{ inputs.target_environment }} / prior ${{ inputs.prior_run }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Select the existing owning deployment environment
+        type: choice
+        options: [test, prod]
+        default: test
+        required: true
+      prior_run:
+        description: Original failed stopped routing preparation workflow run ID (sender verified, handoff intent)
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: ${{ inputs.target_environment == 'prod' && 'intelliman-prod-foundation' || 'intelliman-test-services' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify isolated read-only reconciliation contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd scripts/ci
+          python3 -B -m unittest -q test_edge_handoff_reconciliation test_edge_handoff_store test_stopped_routing_preparation
+  inspect:
+    needs: validate
+    name: Inspect exact private Edge handoff after verified stopped sender (no writes)
+    environment: ${{ inputs.target_environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      PRIOR_RUN: ${{ inputs.prior_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and retrieve only authenticated aggregate custody
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api repos/niobium-nz/intelliman/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          [[ "$PRIOR_RUN" =~ ^[1-9][0-9]{0,17}$ && "$PRIOR_RUN" != "$GITHUB_RUN_ID" ]]
+          bash scripts/ci/check_release.sh catalog
+          custody="$RUNNER_TEMP/edge-reconciliation"
+          mkdir "$custody"
+          mkdir "$custody/metadata" "$custody/plan" "$custody/journal"
+          gh api "repos/niobium-nz/intelliman/actions/runs/$PRIOR_RUN" --jq '
+            {id,run_attempt,event,head_branch,head_sha,status,conclusion,path,workflow_id,
+             repository:.repository.full_name,head_repository:.head_repository.full_name}' > "$custody/metadata/run.json"
+          jq -e --argjson run "$PRIOR_RUN" '
+            .id==$run and .run_attempt==1 and .event=="workflow_dispatch" and .head_branch=="main" and
+            .status=="completed" and .conclusion=="failure" and .workflow_id==468299652 and
+            .path==".github/workflows/prepare-stopped-routing-revision.yml" and
+            .repository=="niobium-nz/intelliman" and .head_repository=="niobium-nz/intelliman"
+            ' "$custody/metadata/run.json" >/dev/null
+          # Verify exact unique bounded artifacts before downloading. No
+          # public artifact contains raw private routing material.
+          gh api "repos/niobium-nz/intelliman/actions/runs/$PRIOR_RUN/artifacts?per_page=100" |
+            jq -e --arg plan "stopped-routing-plan-$PRIOR_RUN-1" --arg journal "stopped-routing-preparation-$PRIOR_RUN-1" '
+              .total_count == (.artifacts | length) and .total_count >= 2 and .total_count <= 100 and
+              ([.artifacts[] | select(.name==$plan)] | length == 1) and
+              ([.artifacts[] | select(.name==$journal)] | length == 1) and
+              ([.artifacts[] | select(.name==$plan or .name==$journal)] |
+                all(.expired==false and (.size_in_bytes|type)=="number" and
+                    .size_in_bytes>0 and .size_in_bytes<=131072))
+              ' >/dev/null
+          gh run download "$PRIOR_RUN" --repo niobium-nz/intelliman --name "stopped-routing-plan-$PRIOR_RUN-1" --dir "$custody/plan"
+          gh run download "$PRIOR_RUN" --repo niobium-nz/intelliman --name "stopped-routing-preparation-$PRIOR_RUN-1" --dir "$custody/journal"
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Reopen exact prepared catalog and perform one fixed-scope Blob GET
+        id: reconcile
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/edge_handoff_reconciliation.py > "$RUNNER_TEMP/edge-reconciliation-result.json"
+      - name: Preserve the redacted read-only observation
+        if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: private-edge-reconciliation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edge-reconciliation-result.json
+          if-no-files-found: error
+          retention-days: 30
+
