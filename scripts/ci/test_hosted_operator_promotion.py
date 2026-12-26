@@ -225,6 +225,7 @@ class PromotionTests(unittest.TestCase):
                 def dispatch(self,*_):raise AssertionError("inspection must not dispatch")
             result=inspect_original(ReadApi(),999,lambda aid:raw if aid==789 else b"")
             self.assertFalse(result["newDispatch"])
+            self.assertEqual("not-established",result["priorTestBoundary"])
             self.assertEqual("success",result["observations"][0]["conclusion"])
             self.assertEqual("unconfirmed-no-returned-run-id",result["observations"][1]["status"])
             with self.assertRaises(ValueError):checkpoint_archive(raw,{**artifact,"digest":"sha256:"+"f"*64},999,SOURCE,"test-install-and-verify")
@@ -249,8 +250,46 @@ class PromotionTests(unittest.TestCase):
                 def dispatch(self,*_):raise AssertionError("read-only inspection")
             result=inspect_original(ReadApi(),999,lambda aid:raw if aid==789 else b"")
             self.assertEqual("unrecognized",result["observations"][0]["conclusion"])
+            self.assertEqual("not-established",result["priorTestBoundary"])
             self.assertNotIn("fictional-private-conclusion",repr(result))
             self.assertFalse(result["newDispatch"])
+
+    def test_read_only_reopened_test_boundary_does_not_authorize_continuation(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod");api.fail="prod-preview"
+            with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
+            stream=io.BytesIO()
+            with zipfile.ZipFile(stream,"w") as z:z.writestr("operator-promotion-checkpoint.json",check.path.read_bytes())
+            raw=stream.getvalue()
+            artifact={"id":789,"name":"hosted-operator-promotion-999-1","expired":False,
+                      "size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+            old=run(999,"test-preview",path=".github/workflows/promote-stopped-hosted-operator.yml",
+                    display_title="Hosted operator promotion (promote-stopped-prod)",conclusion="failure")
+            class ReadApi:
+                disposition="failure"
+                def run(self,i):
+                    if i==999:return old
+                    child=api.children[i]
+                    if child=="prod-preview":
+                        return run(i,child,conclusion=self.disposition)
+                    return run(i,child)
+                def jobs(self,i):return jobs(i,api.children[i])
+                def call(self,method,path):
+                    assert method=="GET" and path==f"/repos/{REPO}/actions/runs/999/artifacts?per_page=10"
+                    return {"total_count":1,"artifacts":[artifact]}
+                def dispatch(self,*_):raise AssertionError("read-only inspection must never dispatch")
+            reader=ReadApi()
+            for disposition in ("failure","cancelled","success"):
+                reader.disposition=disposition
+                result=inspect_original(reader,999,lambda i:raw if i==789 else b"")
+                self.assertEqual("test-verified-prod-preview-failed-no-parent-install-intent" if disposition=="failure" else "not-established",
+                                 result["priorTestBoundary"])
+                self.assertFalse(result["newDispatch"] or result["activation"] or result["publicationRequested"])
+            reader.disposition="failure"
+            old["conclusion"]="cancelled"
+            result=inspect_original(reader,999,lambda i:raw if i==789 else b"")
+            self.assertEqual("not-established",result["priorTestBoundary"])
+            self.assertNotIn("prod-install",api.dispatches)
 
     def test_checkpoint_failure_shape_and_legacy_exact_readback(self):
         def reopen(value):

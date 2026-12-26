@@ -390,6 +390,33 @@ def read_archive(artifact):
     return r.stdout
 
 
+def prior_test_boundary(recorded, observations, original_conclusion):
+    """Classify only the independently reopened original parent checkpoint.
+
+    This describes historical child evidence, not current cloud state, a
+    release-compatibility determination, or authorization to dispatch again.
+    """
+    expected=TEST+("prod-preview",)
+    if (recorded["schema"]!=2 or recorded["operation"]!="promote-stopped-prod"
+        or original_conclusion!="failure" or len(recorded["stages"])!=len(expected)
+        or len(observations)!=len(expected)):
+        return "not-established"
+    for index,(stage,observed,key) in enumerate(zip(recorded["stages"],observations,expected,strict=True)):
+        if stage["stage"]!=key or observed["stage"]!=key or stage["run"]!=observed.get("run"):
+            return "not-established"
+        if index<len(TEST):
+            if (stage["status"]!="verified" or observed["status"]!="completed"
+                or observed.get("conclusion")!="success" or observed.get("job")!=stage["job"]):
+                return "not-established"
+        elif (stage["status"]!="submitted" or observed["status"]!="completed"
+              or observed.get("conclusion")!="failure"):
+            return "not-established"
+    # A read-only PROD preview terminated unsuccessfully, after all six TEST
+    # checkpoints independently reopened. No PROD install intent is recorded
+    # in this parent. This does not exclude an unrelated later run.
+    return "test-verified-prod-preview-failed-no-parent-install-intent"
+
+
 def inspect_original(api,parent,archive=read_archive):
     parent=run_id(parent)
     original=api.run(parent);source,operation=original_parent(original,parent)
@@ -419,7 +446,8 @@ def inspect_original(api,parent,archive=read_archive):
         if stage["status"]=="terminal-failed":require(found["status"]=="completed" and observed.get("conclusion")==stage["conclusion"])
         observations.append(observed)
     return {"parentRun":parent,"source":source,"operation":operation,"originalConclusion":original["conclusion"],
-            "observations":observations,"newDispatch":False,"activation":False,"publicationRequested":False}
+            "observations":observations,"priorTestBoundary":prior_test_boundary(recorded,observations,original["conclusion"]),
+            "newDispatch":False,"activation":False,"publicationRequested":False}
 
 
 def main():

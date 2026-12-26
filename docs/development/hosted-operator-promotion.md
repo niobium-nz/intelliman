@@ -108,6 +108,20 @@ to repeat. Use the child's ordinary read-only inspection/expiry
 reconciliation as appropriate. The older separate manual workflows
 remain the emergency fallback.
 
+The read-only inspection reports the historical boundary
+`test-verified-prod-preview-failed-no-parent-install-intent` only when
+the exact schema 2 originating failed promotion records all six verified
+TEST stages and independently reopens their exact successful job
+receipts, followed by an exact submitted read-only PROD preview that
+actually terminated with failure. Missing, uncertain, older, cancelled,
+successful or other checkpoint sequences are reported as
+`not-established`. This classifies the original parent's evidence only.
+It is not proof of current cloud state, absence of other later operations,
+compatibility with a new source/image, or authority to resume. No new
+dispatch is made; ordinary protected gates and explicit review of any
+subsequent operation remain necessary. Do not repeat a successful TEST
+window simply because this historical boundary requires review.
+
 The source-only fictional tests cover exact dispatch response,
 cross-repository/foreign source or job/step refusal, temporary read-only
 polling, lost POST/bounded checkpoint, halted before PROD after group
