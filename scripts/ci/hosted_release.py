@@ -5,9 +5,11 @@ The window controller trusts the authenticated exact successful install run and
 immutable repository release record rather than manually maintained image pins.
 """
 from base64 import b64decode
+from dataclasses import dataclass
 import json
 import re
 import subprocess
+from onboarding_release_schema import source_schema
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/install-hosted-operator.yml"
@@ -26,7 +28,7 @@ def gh(path):
     return json.loads(response.stdout)
 
 
-def installed_release(tags, stage, fetch=gh):
+def installed_release_metadata(tags, stage, fetch=gh):
     require(isinstance(tags, dict) and stage in ("TEST", "PROD"))
     if not any(key in tags for key in KEYS):
         return None
@@ -68,4 +70,40 @@ def installed_release(tags, stage, fetch=gh):
             and isinstance(value["image"], str) and re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", value["image"])
             and isinstance(value["image_id"], str) and re.fullmatch(r"sha256:[a-f0-9]{64}", value["image_id"])
             and all(type(value[key]) is int and value[key] > 0 for key in ("run", "attempt")))
-    return value["image"], vendor
+    return value, vendor
+
+
+@dataclass(frozen=True)
+class VerifiedOnboardingRelease:
+    image: str
+    vendor: str
+    image_source: str
+    image_id: str
+    schema: str
+
+
+def resolve_release(record, vendor, fetch=gh):
+    """Resolve schema from the already-verified immutable publication source.
+
+    Caller must first verify the exact checked-publication / successful protected
+    install provenance. No mutable app variable can select the schema.
+    """
+    require(isinstance(record, dict) and set(record) == {"source", "run", "attempt", "image", "image_id"}
+            and isinstance(record.get("image"), str) and re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", record["image"])
+            and isinstance(record.get("image_id"), str) and re.fullmatch(r"sha256:[a-f0-9]{64}", record["image_id"])
+            and isinstance(vendor, str) and re.fullmatch(r"[a-f0-9]{64}", vendor)
+            and all(type(record.get(key)) is int and record[key] > 0 for key in ("run", "attempt")))
+    disposition = source_schema(record["source"], fetch)
+    return VerifiedOnboardingRelease(record["image"], vendor, record["source"], record["image_id"], disposition)
+
+
+def installed_release_record(tags, stage, fetch=gh):
+    installed = installed_release_metadata(tags, stage, fetch)
+    return None if installed is None else resolve_release(*installed, fetch=fetch)
+
+
+def installed_release(tags, stage, fetch=gh):
+    # Historical readback callers retain their two-field compatibility while the
+    # controller migration adopts immutable installed_release_record.
+    installed = installed_release_metadata(tags, stage, fetch)
+    return None if installed is None else (installed[0]["image"], installed[1])

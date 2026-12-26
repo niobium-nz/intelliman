@@ -3,7 +3,9 @@ import copy
 import json
 import unittest
 
-from hosted_release import installed_release, KEYS, REPO, WORKFLOW
+from hosted_release import installed_release, installed_release_record, KEYS, REPO, WORKFLOW
+from onboarding_release_schema import COMMON, LEGACY, DIRECTORY, MARKER
+from test_onboarding_release_schema import fixture as source_fixture, SOURCE as TEST_SOURCE
 
 
 def fixture(stage="TEST"):
@@ -60,6 +62,28 @@ class InstalledReleaseTests(unittest.TestCase):
                 responses["contents/scripts/ci/catalog-release.json?ref=" + "a" * 40]["size"] += 1
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 installed_release(tags, "TEST", responses.__getitem__)
+
+
+    def test_installed_release_schema_uses_image_source_not_latest_pin_or_app_metadata(self):
+        for stage in ("TEST", "PROD"):
+            for common in (False, True):
+                tags, responses, image = fixture(stage)
+                inputs = source_fixture(common)
+                inputs = {path.replace(TEST_SOURCE, "c" * 40): item for path, item in inputs.items()}
+                responses.update(inputs)
+                result=installed_release_record(tags,stage,responses.__getitem__)
+                self.assertEqual(image,result.image)
+                self.assertEqual("c"*40,result.image_source)
+                self.assertEqual(COMMON if common else LEGACY,result.schema)
+                self.assertEqual("b"*64,result.vendor)
+                self.assertEqual("sha256:"+"e"*64,result.image_id)
+        self.assertIsNone(installed_release_record({}, "TEST", lambda _: self.fail("unexpected lookup")))
+
+    def test_installed_schema_read_failure_is_not_literal_legacy_fallback(self):
+        tags, responses, _ = fixture()
+        with self.assertRaises(KeyError): installed_release_record(tags,"TEST",responses.__getitem__)
+        responses[f"contents/{DIRECTORY}?ref="+"c"*40] = {"message":"Forbidden"}
+        with self.assertRaises(ValueError): installed_release_record(tags,"TEST",responses.__getitem__)
 
 
 if __name__ == "__main__":

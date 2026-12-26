@@ -3,6 +3,8 @@ import hashlib
 import unittest
 
 from hosted_operator_policy import Expected, PERMANENT_HOSTS, VENDOR_IMAGE, operator_ids, public_receipt, selected_host, validate
+from onboarding_release_schema import COMMON, LEGACY, PREFIX
+from dataclasses import replace
 
 SUB = "e4c2f808-7ead-4cb9-84bd-d351d95ad900"
 TENANT = "e18a86ae-c23a-421e-b813-d97cf992cd96"
@@ -20,7 +22,7 @@ def expect(stage="TEST", principals=(PRINCIPAL,)):
 
 def meta(expected, *, stopped=True):
     host = expected.name + ".fixture.westus2.azurecontainerapps.io"
-    prefix = f"Intelliman__WhatsAppOnboarding__{expected.stage.title()}__"
+    prefix = expected.prefix
     env = [{"name": k, "value": v} for k, v in {
         "ASPNETCORE_URLS": "http://0.0.0.0:8080",
         "AllowedHosts": "localhost;127.0.0.1;[::1];" + host,
@@ -100,6 +102,36 @@ class HostedPolicyTests(unittest.TestCase):
             self.assertEqual(1, validate(*meta(expected, stopped=False), expected, stopped=False)["replicas"])
         with self.assertRaises(ValueError):
             validate(*meta(expect("TEST")), expect("PROD"), stopped=True)
+
+    def test_both_schemas_bind_same_native_policy_and_never_mix_namespaces(self):
+        for stage in ("TEST", "PROD"):
+            for schema in (LEGACY, COMMON):
+                expected = replace(expect(stage), schema=schema,
+                                   configured_stable_host=f"{stage.lower()}.fixture.invalid" if schema == COMMON else None)
+                app, auth, revisions = meta(expected)
+                self.assertTrue(validate(app,auth,revisions,expected,stopped=True)["nativeAuthenticationVerified"])
+                self.assertEqual(expected.prefix, PREFIX if schema == COMMON else PREFIX+stage.title()+"__")
+                for wrong in (PREFIX+"Other__ClientId", PREFIX+"Prod__RuntimeKey", PREFIX+"Test__RuntimeKey", PREFIX+"ClientId"):
+                    if wrong.startswith(expected.prefix) and wrong[len(expected.prefix):].split("__",1)[0] in {"RuntimeKey","ClientId"}:
+                        continue
+                    modified=copy.deepcopy(app);env=modified["properties"]["template"]["containers"][0]["env"]
+                    env.append({"name":wrong,"value":MANAGED})
+                    with self.assertRaises(ValueError): validate(modified,auth,revisions,expected,stopped=True)
+                altered=copy.deepcopy(app);env=altered["properties"]["template"]["containers"][0]["env"]
+                env.append({"name":(expected.prefix+"ClientId").lower(),"value":MANAGED})
+                with self.assertRaises(ValueError):validate(altered,auth,revisions,expected,stopped=True)
+
+    def test_common_schema_requires_configured_canonical_alias_and_exact_binding(self):
+        for bad in (None,"https://fixture.invalid","fixture.invalid:443","localhost","127.0.0.1","fixture.invalid."):
+            with self.assertRaises(ValueError): replace(expect(),schema=COMMON,configured_stable_host=bad)
+        expected = replace(expect(),schema=COMMON,configured_stable_host="qa.operator.fixture.invalid")
+        app, auth, revisions=meta(expected)
+        ingress=app["properties"]["configuration"]["ingress"]
+        ingress["customDomains"]=[{"name":expected.stable_host,"bindingType":"SniEnabled",
+                                   "certificateId":expected.environment_id+"/managedCertificates/cert"}]
+        self.assertEqual(expected.stable_host, selected_host(ingress,expected))
+        ingress["customDomains"][0]["certificateId"]="/different/managedCertificates/cert"
+        with self.assertRaises(ValueError):selected_host(ingress,expected)
 
     def test_two_distinct_operators_same_set_on_native_and_application_layers(self):
         second = "12345678-1234-1234-1234-123456789abc"

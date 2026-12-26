@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 from uuid import UUID
+from onboarding_release_schema import COMMON, LEGACY, PREFIX, configuration_prefix
 
 APP_API = "2025-07-01"
 AUTH_API = "2025-07-01"
@@ -68,8 +69,28 @@ def exact_env(container):
     entries = container.get("env")
     require(isinstance(entries, list) and all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries))
     values = {entry["name"]: entry for entry in entries}
-    require(len(values) == len(entries))
+    require(len(values) == len(entries) == len({key.casefold() for key in values}))
     return values
+
+
+ONBOARDING_FIELDS = {"TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "TenantId", "TokenFile",
+                     "LegacyLinksJson", "RoutingDrafts", "HostedAccess"}
+
+
+def canonical_host(host):
+    return isinstance(host, str) and 3 <= len(host) <= 253 and bool(re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", host))
+
+
+def onboarding_namespace(env, expected):
+    prefix = expected.prefix
+    for name in env:
+        if not name.casefold().startswith(PREFIX.casefold()):
+            continue
+        if name == PREFIX + "Enabled":
+            continue
+        require(name.startswith(prefix) and name[len(prefix):].split("__", 1)[0] in ONBOARDING_FIELDS)
+    return prefix
 
 
 def value(env, key):
@@ -95,6 +116,8 @@ class Expected:
     operator_principals: tuple[str, ...]
     managed_client: str
     vendor_bootstrap_sha256: str
+    schema: str = LEGACY
+    configured_stable_host: str | None = None
 
     def __post_init__(self):
         require(self.stage in ("TEST", "PROD") and
@@ -106,6 +129,23 @@ class Expected:
         require(all(guid(item) == item for item in (self.tenant, self.application_client, self.managed_client)))
         require(self.operator_principals == exact_operator_ids(self.operator_principals))
         require(isinstance(self.vendor_bootstrap_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", self.vendor_bootstrap_sha256))
+
+        # Legacy immutable images had an embedded alias mapping. It is valid
+        # only for that verified legacy schema. New runtime image admission
+        # requires an explicit control-plane configured canonical alias.
+        require(self.schema in (LEGACY, COMMON))
+        if self.schema == COMMON:
+            require(canonical_host(self.configured_stable_host) and not self.valid_host.fullmatch(self.configured_stable_host))
+        elif self.configured_stable_host is not None:
+            require(self.configured_stable_host == PERMANENT_HOSTS[self.stage])
+
+    @property
+    def prefix(self):
+        return configuration_prefix(self.schema, self.stage)
+
+    @property
+    def stable_host(self):
+        return self.configured_stable_host if self.schema == COMMON else PERMANENT_HOSTS[self.stage]
 
     @property
     def name(self):
@@ -140,7 +180,7 @@ def selected_host(ingress, expected):
     require(isinstance(host, str) and expected.valid_host.fullmatch(host))
     domains = ingress.get("customDomains") or []
     require(isinstance(domains, list) and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in domains))
-    alias = PERMANENT_HOSTS[expected.stage]
+    alias = expected.stable_host
     matches = [row for row in domains if row["name"].casefold() == alias]
     require(len(matches) <= 1)
     if not matches:
@@ -188,7 +228,7 @@ def native_policy(auth, expected, host=None):
             and policy.get("allowedApplications") in (None, [], [expected.application_client])
             and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
     if host is not None:
-        require(isinstance(host, str) and (host == PERMANENT_HOSTS[expected.stage] or expected.valid_host.fullmatch(host))
+        require(isinstance(host, str) and (host == expected.stable_host or expected.valid_host.fullmatch(host))
                 and p.get("login", {}).get("allowedExternalRedirectUrls") == ["https://" + host])
 
 
@@ -235,8 +275,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
             and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
     operator, vendor = by_name["operator"], by_name["onboarding-waha"]
     env = exact_env(operator)
-    stage = expected.stage.title()
-    prefix = f"Intelliman__WhatsAppOnboarding__{stage}__"
+    prefix = onboarding_namespace(env, expected)
     require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
             and value(env, "AllowedHosts") == allowed_hosts(host)
             and value(env, "Intelliman__Environment") == expected.stage and value(env, "Intelliman__Role") == "Dispatcher"
@@ -250,8 +289,6 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
     for flag in ("Intelliman__Dispatch__Enabled", "Intelliman__Relay__Enabled", "Intelliman__WhatsApp__Runtime__Enabled",
                  "Intelliman__SenderSignIn__Enabled", "Intelliman__OperatorProbe__Enabled"):
         require(flag not in env or value(env, flag) == "false")
-    for other in env:
-        require(not other.startswith(f"Intelliman__WhatsAppOnboarding__{'Prod' if stage == 'Test' else 'Test'}__"))
     secret(env, prefix + "OperatorKey", "onboarding-operator")
     secret(env, prefix + "RuntimeKey", "onboarding-runtime")
     args = vendor.get("args")
