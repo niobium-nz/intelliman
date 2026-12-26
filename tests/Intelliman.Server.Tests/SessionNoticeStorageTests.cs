@@ -20,33 +20,41 @@ public sealed class SessionNoticeStorageTests
         [new(Guid.NewGuid(),Guid.NewGuid())],["1-source"]);
 
     [TestMethod]
-    public async Task ActualSdkAtomicallyStoresMonitorAndNoticesThenUsesExactConditionalClaim()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ActualSdkAtomicallyStoresMonitorAndNoticesThenUsesExactConditionalClaim(string environment)
     {
-        using Wire wire = new();
+        var scope=Scope with{Environment=environment};
+        using Wire wire = new(environment);
         var store = new TableSessionNoticeStore(wire);
-        var current = (await store.ReadMonitorAsync(Scope,default))!;
+        var current = (await store.ReadMonitorAsync(scope,default))!;
         Assert.AreEqual("W/\"monitor-1\"",current.StoreETag);
-        var (next,intents) = SessionNotifications.Observe(Scope,current,
-            new("TEST",RecoveryRole.Sender,"sender",Now,true,RecoveryObservedSession.AuthenticationNeeded),
+        var (next,intents) = SessionNotifications.Observe(scope,current,
+            new(environment,RecoveryRole.Sender,"sender",Now,true,RecoveryObservedSession.AuthenticationNeeded),
             new("weekly",Now,7),Now);
         Assert.HasCount(2,intents);
+        string foreign=environment=="TEST"?"PROD":"TEST";
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryObserveAsync(current,next with{Environment=foreign},intents,default));
+        Assert.IsNull(wire.Batch);
         Assert.IsTrue(await store.TryObserveAsync(current,next,intents,default));
         StringAssert.Contains(wire.Batch!,"W/\"monitor-1\"");
+        StringAssert.Contains(wire.Batch!,TableSessionNoticeStore.Partition(environment,RecoveryRole.Sender,"sender"));
+        Assert.IsFalse(wire.Batch!.Contains(TableSessionNoticeStore.Partition(foreign,RecoveryRole.Sender,"sender"),StringComparison.Ordinal));
         foreach (var notice in intents) StringAssert.Contains(wire.Batch!,"notice-"+notice.NoticeId);
         wire.Notice = intents[0];
-        var due = await store.ReadDueAsync(Scope,Now,10,default);
+        var due = await store.ReadDueAsync(scope,Now,10,default);
         CollectionAssert.AreEqual(new[] {wire.Notice.NoticeId},due.NoticeIds.ToArray());
-        Assert.IsTrue(await store.AdvanceDueAsync(Scope,due,default));
-        var selected = (await store.ReadNoticeAsync(Scope,wire.Notice.NoticeId,default))!;
+        Assert.IsTrue(await store.AdvanceDueAsync(scope,due,default));
+        var selected = (await store.ReadNoticeAsync(scope,wire.Notice.NoticeId,default))!;
         var claim = SessionNotifications.Advance(selected,Guid.NewGuid(),Now);
         Assert.IsTrue(await store.TryReplaceNoticeAsync(selected,claim,default));
         Assert.AreEqual("W/\"notice-1\"",wire.ClaimETag);
         Assert.IsFalse(await store.TryReplaceNoticeAsync(selected,claim,default)); // simulated stale ETag
     }
 
-    private sealed class Wire : HttpMessageHandler,IAzureTableClientFactory
+    private sealed class Wire(string environment) : HttpMessageHandler,IAzureTableClientFactory
     {
-        private readonly string partition = TableSessionNoticeStore.Partition("TEST",RecoveryRole.Sender,"sender");
+        private readonly string partition = TableSessionNoticeStore.Partition(environment,RecoveryRole.Sender,"sender");
         internal string? Batch,ClaimETag;
         internal SessionNotice? Notice;
         private int updates;
@@ -64,8 +72,12 @@ public sealed class SessionNoticeStorageTests
         {
             Assert.AreEqual("notice.fixture.invalid",request.RequestUri!.Host);
             string path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
+            if (request.Method == HttpMethod.Get && path.Contains("RowKey=",StringComparison.Ordinal))
+                StringAssert.Contains(path,"PartitionKey='"+partition+"'");
+            if (request.Method == HttpMethod.Put)
+                StringAssert.Contains(path,"PartitionKey='"+partition+"'");
             if (request.Method == HttpMethod.Get && path.Contains("monitor",StringComparison.Ordinal))
-                return Entity("monitor", "monitor-1",new SessionMonitor("TEST",RecoveryRole.Sender,"sender",0,0,false,RecoveryObservedSession.Unavailable,null));
+                return Entity("monitor", "monitor-1",new SessionMonitor(environment,RecoveryRole.Sender,"sender",0,0,false,RecoveryObservedSession.Unavailable,null));
             if (request.Method == HttpMethod.Get && path.Contains("notice-",StringComparison.Ordinal))
                 return Entity("notice-"+Notice!.NoticeId,"notice-1",Notice,true);
             if (request.Method == HttpMethod.Get && path.Contains("due-cursor",StringComparison.Ordinal))

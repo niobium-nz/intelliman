@@ -174,12 +174,16 @@ internal static class SessionNoticeRegistration
     {
         var options = root.GetSection("Relay:SessionNotices");
         if (!options.GetValue<bool>("Enabled")) return;
-        if (!string.Equals(root["Environment"],"TEST",StringComparison.OrdinalIgnoreCase)
+        // Keep the existing durable scope label, not an environment-specific
+        // capability check. The same role, authority and provider configuration
+        // admit the operation in either hosted deployment.
+        string environment = root["Environment"]?.ToUpperInvariant() ?? "";
+        if (environment is not ("TEST" or "PROD") || !Enum.IsDefined(role)
             || role == RecoveryRole.Sender && (!root.GetValue<bool>("Dispatch:Enabled") || !DurableDispatchRegistration.Enabled(root))
             || !Guid.TryParseExact(root["Relay:RecoveryControl:OperatorTenantId"],"D",out Guid tenant)
             || !Guid.TryParseExact(root["Relay:RecoveryControl:OperatorSubjectId"],"D",out Guid subject)
             || tenant == Guid.Empty || subject == Guid.Empty || sourceKeys.Count == 0)
-            throw new InvalidOperationException("Configure the existing private TEST session-notification owner.");
+            throw new InvalidOperationException("Configure the existing private session-notification owner for the configured deployment scope.");
         static string Address(string? input)
         {
             if (!MailAddress.TryCreate(input, out var address) || address.Address != input)
@@ -190,7 +194,7 @@ internal static class SessionNoticeRegistration
         if (role == RecoveryRole.Sender)
         {
             from = Address(options["From"]); to = Address(options["To"]); key = options["ResendApiKey"] ?? "";
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Configure the TEST email provider credential.");
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Configure the sender email provider credential.");
         }
         SessionMaintenancePolicy? maintenance = null;
         if (options.GetSection("Maintenance").Exists())
@@ -198,7 +202,7 @@ internal static class SessionNoticeRegistration
             var m = options.GetSection("Maintenance");
             maintenance = new(m["Revision"] ?? "",m.GetValue<DateTimeOffset>("AnchorUtc"),m.GetValue<int>("IntervalDays"));
         }
-        var scope = new RecoveryScope("TEST",role,Intelliman.Contracts.Direct.SourceIdentity.RequireAlias(account),
+        var scope = new RecoveryScope(environment,role,Intelliman.Contracts.Direct.SourceIdentity.RequireAlias(account),
             [new(tenant,subject)], [..sourceKeys]);
         List<RecoveryScope> deliveryScopes = [];
         if (role == RecoveryRole.Sender)
@@ -213,7 +217,7 @@ internal static class SessionNoticeRegistration
                 if (sources.Length == 0 || sources.Distinct(StringComparer.Ordinal).Count()!=sources.Length
                     || sources.Any(s=>!s.StartsWith("1-",StringComparison.Ordinal) || !sourceKeys.Contains(s,StringComparer.Ordinal)))
                     throw new InvalidOperationException("Reader notice scope must match existing configured WhatsApp sources.");
-                deliveryScopes.Add(new("TEST",RecoveryRole.Reader,alias,[new(tenant,subject)],[..sources]));
+                deliveryScopes.Add(new(environment,RecoveryRole.Reader,alias,[new(tenant,subject)],[..sources]));
             }
         }
         var services = builder.Services;
