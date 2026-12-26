@@ -29,16 +29,26 @@ internal sealed class DashboardEndpoint(string key,RecoveryActor actor,Immutable
         var root=builder.Configuration.GetSection("Intelliman");
         if (!root.GetValue<bool>("Relay:RecoveryControl:Enabled")) return false;
         string key=builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"]??"";
-        if (!direct || profile.Environment!=DeploymentEnvironment.Test || profile.Role!=HostRole.Dispatcher
+        if (!direct || profile.Environment==DeploymentEnvironment.Local || profile.Role!=HostRole.Dispatcher
             || !root.GetValue<bool>("Relay:DurableDispatch:Enabled") || !SessionOperator.IsSecret(key)
-            || !builder.Services.Any(s=>s.ServiceType==typeof(RecoveryScope)))
-            throw new InvalidOperationException("Dashboard requires the mapped private TEST recovery operator.");
+            || builder.Services.Count(s=>s.ServiceType==typeof(RecoveryScope))!=1)
+            throw new InvalidOperationException("Dashboard requires one mapped private hosted recovery operator.");
         bool preprocessing=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
         var routes=Enum.GetValues<SourceKind>().SelectMany(kind=>root.GetSection($"Routes:{kind}").GetChildren()
             .Select(route=>PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToImmutableArray();
         if (routes.IsDefaultOrEmpty) throw new InvalidOperationException("Dashboard routes unavailable.");
         var services=builder.Services;
-        services.AddSingleton(sp=>new DashboardRouteCatalog(routes,sp.GetRequiredService<SenderDestinations>()));
+        var watcher=root.GetSection("Watchers:WhatsApp");
+        var readers=ImmutableDictionary.CreateBuilder<SourceIdentity,string>();
+        foreach (var source in routes.Select(r=>r.Source).Where(s=>s.Provider==SourceKind.WhatsApp).Distinct())
+        {
+            // Only a configured owning source may contribute a reader alias.
+            var sourceConfig=watcher.GetSection($"Sources:{source.SourceId}");
+            string? alias=sourceConfig.Exists() ? sourceConfig["AccountAlias"]??watcher["AccountAlias"] : null;
+            if (!string.IsNullOrWhiteSpace(alias)) readers.Add(source,SourceIdentity.RequireAlias(alias));
+        }
+        var readerAliases=readers.ToImmutable();
+        services.AddSingleton(sp=>new DashboardRouteCatalog(routes,sp.GetRequiredService<SenderDestinations>(),readerAliases));
         services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
         // Parent-owned authoritative monitor adapter. This registers only reads;
         // no monitor timers, provider calls, notice delivery or writes here.
@@ -51,21 +61,13 @@ internal sealed class DashboardEndpoint(string key,RecoveryActor actor,Immutable
             var sender=sp.GetRequiredService<RecoveryScope>();
             var actor=sender.Operators.Single();
             OperatorRecovery.Authorize(sender,actor);
-            if (sender.Environment!="TEST" || sender.Role!=RecoveryRole.Sender)
+            if (sender.Environment!=profile.Environment.ToString().ToUpperInvariant() || sender.Role!=RecoveryRole.Sender)
                 throw new InvalidOperationException("Dashboard sender scope denied.");
-            var watcher=root.GetSection("Watchers:WhatsApp");
             var grants=routes.Where(route=>sender.SourceKeys.Contains(Key(route.Source),StringComparer.Ordinal)).Select(route=>
             {
-                RecoveryScope? reader=null;
-                if (route.Source.Provider==SourceKind.WhatsApp)
-                {
-                    // Existing source-level owning account alias only; missing
-                    // metadata means Reader unavailable, not the sender account.
-                    var sourceConfig=watcher.GetSection($"Sources:{route.Source.SourceId}");
-                    string? alias=sourceConfig.Exists() ? sourceConfig["AccountAlias"]??watcher["AccountAlias"] : null;
-                    if (!string.IsNullOrWhiteSpace(alias))
-                        reader=new("TEST",RecoveryRole.Reader,SourceIdentity.RequireAlias(alias),[actor],[Key(route.Source)]);
-                }
+                // Missing configured reader metadata means unavailable, not the sender account.
+                RecoveryScope? reader=readerAliases.TryGetValue(route.Source,out var alias)
+                    ? new(sender.Environment,RecoveryRole.Reader,alias,[actor],[Key(route.Source)]) : null;
                 return new DashboardGrant(sender,reader,route.Source,route.RouteId);
             }).ToImmutableArray();
             if (grants.IsDefaultOrEmpty) throw new InvalidOperationException("No authorized dashboard routes.");

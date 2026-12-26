@@ -39,9 +39,15 @@ internal sealed class StoredDashboardStatusReader(ISessionNoticeStore store) : I
         => Task.FromResult<DashboardHostObservation?>(null); // no independent host attestation store yet
 }
 
-internal sealed class DashboardRouteCatalog(ImmutableArray<DirectRoute> routes,SenderDestinations destinations)
+internal sealed class DashboardRouteCatalog(ImmutableArray<DirectRoute> routes,SenderDestinations destinations,
+    ImmutableDictionary<SourceIdentity,string> readerAliases)
 {
     internal ImmutableArray<DirectRoute> Routes => routes;
+
+    internal bool Owns(DashboardGrant grant) => destinations.AccountAlias==grant.Sender.AccountAlias
+        && routes.Count(r=>r.Source==grant.Source && r.RouteId==grant.RouteId)==1
+        && (readerAliases.TryGetValue(grant.Source,out var alias)
+            ? grant.EdgeReader?.AccountAlias==alias : grant.EdgeReader is null);
     internal bool Admits(DispatchPostCommand command,DashboardGrant grant)
     {
         // Historical jobs may have a stale revision: expose status only for the
@@ -59,6 +65,7 @@ internal sealed class DashboardRouteCatalog(ImmutableArray<DirectRoute> routes,S
 internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory factory,
     IPublicationIntentStore publications,IPublicationPayloadStore payloads,ITargetDeliveryStore targets,
     IRepository<FacebookPollProgress> checkpoints,DashboardRouteCatalog routes,IDashboardObservedStatusReader observed,TimeProvider clock,
+    RecoveryScope owningScope,
     PreprocessRoutes? preprocessRoutes = null, IPreprocessInputStore? inputs = null, IRewriteResults? rewrites = null)
     : IDashboardEvidenceReader
 {
@@ -68,10 +75,25 @@ internal sealed class TableDashboardEvidenceReader(IAzureTableClientFactory fact
 
     public async Task<DashboardEvidence> ReadAsync(DashboardGrant grant,DashboardQuery query,int maximumJobs,CancellationToken token)
     {
-        if (maximumJobs is < 1 or > OperatorDashboard.MaximumJobs || grant.Sender.Environment != "TEST"
-            || query.Environment != grant.Sender.Environment || query.SourceKey != Key(grant.Source)
-            || query.RouteId != grant.RouteId || !grant.Sender.SourceKeys.Contains(query.SourceKey,StringComparer.Ordinal))
+        // The registration supplies exactly one owned recovery scope. A query or
+        // constructed grant cannot move this reader to another storage authority.
+        if (maximumJobs is < 1 or > OperatorDashboard.MaximumJobs || !ReferenceEquals(grant.Sender,owningScope)
+            || owningScope.Environment is not ("TEST" or "PROD") || owningScope.Role!=RecoveryRole.Sender
+            || owningScope.Operators.IsDefaultOrEmpty || owningScope.Operators.Length!=1
+            || query.Environment != owningScope.Environment || query.SourceKey != Key(grant.Source)
+            || query.RouteId != grant.RouteId || owningScope.SourceKeys.IsDefaultOrEmpty
+            || !owningScope.SourceKeys.Contains(query.SourceKey,StringComparer.Ordinal) || !routes.Owns(grant))
             throw new InvalidOperationException("Dashboard evidence scope denied.");
+        var actor=owningScope.Operators.Single();
+        OperatorRecovery.Authorize(owningScope,actor);
+        if (grant.EdgeReader is { } edgeReader)
+        {
+            if (grant.Source.Provider!=SourceKind.WhatsApp || edgeReader.Environment!=owningScope.Environment
+                || edgeReader.Role!=RecoveryRole.Reader || edgeReader.SourceKeys.IsDefaultOrEmpty
+                || !edgeReader.SourceKeys.Contains(query.SourceKey,StringComparer.Ordinal))
+                throw new InvalidOperationException("Dashboard reader scope denied.");
+            OperatorRecovery.Authorize(edgeReader,actor);
+        }
 
 
         var sourceRead = await SourceAsync(grant,query,token);

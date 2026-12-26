@@ -40,13 +40,13 @@ function fixture(){
   const change=async(k,v,event='input')=>{$(k).value=v;await $(k).fire(event);};
   const click=k=>$(k).fire();
   const jobView=(jid,tid,stage='Dispatch',state='ActionRequired')=>({jobId:jid,stage,capturedAt:'2026-12-01',status:{state,completedTargets:0,totalTargets:1},targets:[{targetKey:tid,groupAlias:'group',state,operationCount:1,acceptedOperations:0}]});
-  async function load(){
+  async function load(environment='TEST'){
     await change('key','synthetic-test-key');
-    future(base+'catalog',undefined,undefined,[{environment:'TEST',sourceKey:'1-source',routeId:'route'},{environment:'PROD',sourceKey:'1-no',routeId:'no'}]);
+    future(base+'catalog',undefined,undefined,[{environment,sourceKey:'1-source',routeId:'route'}]);
     await click('connect');
     assert.equal($('route').children.length,1);
-    future(base+'status',{environment:'TEST',sourceKey:'1-source',routeId:'route',jobId:null,targetKey:null},'dashboard',
-      {source:{available:true},sourceObservationListingComplete:true,jobListingComplete:true,sourceKind:'WhatsApp',
+    future(base+'status',{environment,sourceKey:'1-source',routeId:'route',jobId:null,targetKey:null},'dashboard',
+      {environment,sourceKey:'1-source',routeId:'route',source:{available:true},sourceObservationListingComplete:true,jobListingComplete:true,sourceKind:'WhatsApp',
        jobs:[jobView(job,target),jobView(job2,target2),jobView('e'.repeat(64),'f'.repeat(64),'Preprocess'),jobView('1'.repeat(64),'2'.repeat(64),'Dispatch','Unavailable')]});
     await click('refresh');
     assert.equal($('action-target').children.length,2);
@@ -95,4 +95,36 @@ test('changed selection or reason invalidates preview; mismatched or ambiguous r
   f.future(replay+'status',{replayId:receipt},'recovery',f.status());await f.click('replay-status');assert.ok(f.$('replay-execute').disabled);
   await f.change('key','');assert.ok(f.$('replay-status').disabled);assert.ok(f.$('resume-job').disabled);
   assert.equal(f.responses.length,0);assert.deepEqual(f.failures,[]);assert.deepEqual(f.confirms,[]);
+});
+
+test('only the single returned owning scope is displayed, in either environment',async()=>{
+  for(const environment of ['TEST','PROD']){
+    const f=fixture();await f.load(environment);
+    assert.equal(f.$('scope').textContent,'PRIVATE · '+environment);
+    assert.equal(f.requests.length,2);assert.deepEqual(f.failures,[]);
+  }
+});
+test('mixed, duplicate, malformed or empty catalog never enables scope-specific controls',async()=>{
+  const testRoute={environment:'TEST',sourceKey:'1-source',routeId:'route'}, prodRoute={...testRoute,environment:'PROD'};
+  for(const rows of [[testRoute,prodRoute],[testRoute,testRoute],[{...testRoute,environment:'LOCAL'}],[null],[]]){
+    const f=fixture();await f.change('key','synthetic-test-key');
+    f.future(base+'catalog',undefined,undefined,rows);
+    await f.click('connect');
+    assert.equal(f.$('route').children.length,0);
+    assert.equal(f.$('scope').textContent,'PRIVATE · OWNED SCOPE');
+    assert.ok(f.$('admission').disabled&&f.$('pause').disabled&&f.$('refresh').disabled);
+    await f.click('admission');assert.equal(f.requests.length,1);
+    assert.deepEqual(f.failures,[]);
+  }
+});
+test('foreign status response is refused before rendering or selecting any job',async()=>{
+  const f=fixture();await f.change('key','synthetic-test-key');
+  f.future(base+'catalog',undefined,undefined,[{environment:'PROD',sourceKey:'1-source',routeId:'route'}]);
+  await f.click('connect');
+  f.future(base+'status',{environment:'PROD',sourceKey:'1-source',routeId:'route',jobId:null,targetKey:null},'dashboard',
+    {environment:'TEST',sourceKey:'1-source',routeId:'route',jobs:[{jobId:job}]});
+  await f.click('refresh');
+  assert.equal(f.$('jobs').children.length,0);
+  assert.ok(f.$('resume-job').disabled);
+  assert.deepEqual(f.failures,[]);
 });
