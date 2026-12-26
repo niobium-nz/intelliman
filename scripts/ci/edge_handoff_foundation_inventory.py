@@ -282,13 +282,15 @@ def public_projection(result):
     There is no private custody destination on this public-repository lane.
     Never expose actual role, resource or network/security-policy values,
     failure substage, identity claims, or a distinction between discrepancies.
-    The only positive claim is the expected *direct model*, not effective
-    access, a reachable storage endpoint, or a verified data-plane handoff.
+    The only positive claim is the expected known built-in *direct model*,
+    not effective access, custom/group-derived or management-group roles,
+    a reachable storage endpoint, or a verified data-plane handoff.
     """
     matched = observations_complete(result) and result["edgeStorageIdentity"] == "VerifiedPresent"
     if matched:
         policy = result["storagePolicy"]
-        matched = (policy["allowBlobPublicAccess"] is False and policy["httpsOnly"] is True
+        matched = (policy["allowBlobPublicAccess"] is False and policy["allowSharedKeyAccess"] is False
+                   and policy["httpsOnly"] is True
                    and policy["minimumTlsVersion"] in ("TLS1_2", "TLS1_3")
                    and policy["provisioningState"] == "Succeeded")
     if matched:

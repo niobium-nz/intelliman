@@ -168,10 +168,12 @@ class InventoryTests(unittest.TestCase):
 
     def test_public_projection_does_not_distinguish_live_discrepancies(self):
         variants = []
-        for kind in ("network", "container", "role", "identity", "inherited"):
+        for kind in ("network", "shared-key", "container", "role", "identity", "inherited"):
             f = Fixture("PROD")
             if kind == "network":
                 f.rows[(f.storage, None)][1]["properties"]["minimumTlsVersion"] = "TLS1_0"
+            elif kind == "shared-key":
+                f.rows[(f.storage, None)][1]["properties"]["allowSharedKeyAccess"] = True
             elif kind == "container":
                 f.rows[(f.handoffs, None)] = ("NotFound", None)
             elif kind == "role":
@@ -181,7 +183,7 @@ class InventoryTests(unittest.TestCase):
             else:
                 f.rows[(f.edge, None)] = ("ManagementAccessDenied", None)
             variants.append(m.public_projection(f.run()))
-        self.assertEqual([m.UNKNOWN] * 5, variants)
+        self.assertEqual([m.UNKNOWN] * 6, variants)
 
 
 class Response(io.BytesIO):
