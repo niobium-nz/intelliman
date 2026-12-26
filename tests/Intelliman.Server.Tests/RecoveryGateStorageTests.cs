@@ -31,7 +31,7 @@ public sealed class RecoveryGateStorageTests
     public async Task ActualSdkBatchesGateAndAuditWithExactConditionalTag()
     {
         using Wire wire = new();
-        var store = new TableRecoveryControlStore(wire);
+        var store = new TableRecoveryControlStore(wire,Scope);
         RecoveryGate gate = (await store.ReadGateAsync(Scope, default))!;
         Assert.IsFalse(gate.Paused);
         Assert.AreEqual("W/\"gate-1\"", gate.StoreETag);
@@ -52,7 +52,7 @@ public sealed class RecoveryGateStorageTests
     public async Task AdmissionUsesCurrentGateAndExactTargetVersion()
     {
         using Wire wire = new();
-        var store = new TableRecoveryControlStore(wire);
+        var store = new TableRecoveryControlStore(wire,Scope);
         var source = new SourceIdentity(SourceKind.WhatsApp, "source");
         var route = new DirectRoute(source, "route", ["group"]);
         var routes = new EdgeRoutes("rev", [route]);
@@ -181,7 +181,7 @@ public sealed class RecoveryGateStorageTests
     public async Task ActualReplayPermitBatchesGateAndOneExactSeparateReplayClaim()
     {
         using Wire wire=new();
-        var store=new TableRecoveryControlStore(wire);
+        var store=new TableRecoveryControlStore(wire,Scope);
         var fixture=new ReplayFixture();
         var adapter=new TableReplayAdmissionGate(store,Scope,fixture.Routes,fixture,fixture,fixture,fixture,fixture,new Clock());
         var admitted=await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,fixture.Original,
@@ -218,11 +218,115 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
+    public async Task ExistingRegisteredRecoveryCompositionInjectsItsExactOwnerIntoTheTableAdapter()
+    {
+        using Wire wire=new();
+        var configuration=new Microsoft.Extensions.Configuration.ConfigurationManager();
+        configuration["Environment"]="TEST";
+        configuration["Relay:RecoveryControl:Enabled"]="true";
+        configuration["Relay:DurableDispatch:Enabled"]="true";
+        configuration["Relay:RecoveryControl:OperatorTenantId"]=Actor.TenantId.ToString("D");
+        configuration["Relay:RecoveryControl:OperatorSubjectId"]=Actor.SubjectId.ToString("D");
+        configuration["WhatsApp:AccountAlias"]="sender";
+        configuration["Routes:WhatsApp:fixture:SourceId"]="source";
+        var services=new ServiceCollection().AddSingleton<IAzureTableClientFactory>(wire);
+        RecoveryAdmissionEndpoint.Register(services,configuration,new string('a',64));
+        using var provider=services.BuildServiceProvider();
+        var owner=provider.GetRequiredService<RecoveryScope>();
+        var store=provider.GetRequiredService<IRecoveryGateControl>();
+        Assert.IsInstanceOfType<TableRecoveryControlStore>(store);
+        Assert.AreEqual("TEST",owner.Environment);Assert.AreEqual(Scope.AccountAlias,owner.AccountAlias);
+        Assert.AreEqual(Actor,owner.Operators.Single());Assert.AreEqual("1-source",owner.SourceKeys.Single());
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadGateAsync(owner with {},default));
+        Assert.AreEqual(0,wire.ClientRequests);
+        Assert.IsNotNull(await store.ReadGateAsync(owner,default));
+        Assert.AreEqual(1,wire.ClientRequests);
+    }
+
+    [TestMethod]
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task RegisteredOwnerBindsGateAuditAndEveryGrantBeforeTableAccess(string stage,string other)
+    {
+        var owner=Scope with {Environment=stage};
+        using Wire wire=new(owner);
+        var store=new TableRecoveryControlStore(wire,owner);
+        var foreignActor=Actor with {SubjectId=Guid.NewGuid()};
+        foreach(var foreign in new[]{owner with {Environment=other},owner with {AccountAlias="foreign"},
+            owner with {Role=RecoveryRole.Reader},owner with {Operators=[foreignActor]},owner with {SourceKeys=["1-foreign"]},
+            owner with {}})
+        {
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadGateAsync(foreign,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAuditAsync(foreign,Guid.NewGuid(),default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryInitializeAsync(foreign,true,default));
+        }
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAuditAsync(owner,Guid.Empty,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryInitializeAsync(owner,false,default));
+        Assert.AreEqual(0,wire.ClientRequests);
+
+        var gate=(await store.ReadGateAsync(owner,default))!;
+        var pause=new RecoveryAction(Guid.NewGuid(),stage,owner.AccountAlias,Actor,RecoveryActionKind.PauseAdmission,"fixture");
+        var (paused,audit)=OperatorRecovery.Apply(owner,Actor,gate,pause,null,Now);
+        var advance=gate with {Version=gate.Version+1};
+        var permit=new RecoveryPermit(stage,owner.AccountAlias,Guid.NewGuid(),advance.Version,new string('a',64),new string('b',64),0,"target-etag","1-source",Now,Now.AddSeconds(20));
+        var dispatch=new DispatchAdmissionPermit(permit.JobId,permit.TargetKey,0,"target-etag","fixture-claim",permit.ExpiresAt);
+        var dispatchGrant=new TableRecoveryControlStore.DispatchGrant(dispatch,Guid.NewGuid(),advance.Version,"1-source",Now,null);
+        var replay=new ReplayAdmissionPermit(Guid.NewGuid(),permit.JobId,permit.TargetKey,0,"replay-etag","fixture-claim",permit.ExpiresAt);
+        var replayGrant=new TableRecoveryControlStore.ReplayGrant(replay,Guid.NewGuid(),advance.Version,"1-source",
+            "publication-etag",0,"target-etag",new string('c',64),Now);
+        var before=wire.ClientRequests;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryApplyAsync(gate,paused,audit with {Action=pause with {Actor=foreignActor}},default));
+        foreach(var foreignGate in new[]{gate with {Environment=other},gate with {AccountAlias="foreign"}})
+        {
+            var foreignNext=foreignGate with {Version=advance.Version};
+            var foreignAudit=audit with {Action=pause with {Environment=foreignGate.Environment,AccountAlias=foreignGate.AccountAlias}};
+            var foreignPermit=permit with {Environment=foreignGate.Environment,AccountAlias=foreignGate.AccountAlias};
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryApplyAsync(foreignGate,foreignNext,foreignAudit,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantAsync(foreignGate,foreignNext,foreignPermit,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantDispatchAsync(foreignGate,foreignNext,dispatchGrant,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantReplayAsync(foreignGate,foreignNext,replayGrant,default));
+        }
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryApplyAsync(gate,paused with {AccountAlias="foreign"},audit,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantAsync(gate,advance,permit with {SourceKey="1-foreign"},default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantDispatchAsync(gate,advance,dispatchGrant with {SourceKey="1-foreign"},default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryGrantReplayAsync(gate,advance,replayGrant with {SourceKey="1-foreign"},default));
+        Assert.AreEqual(before,wire.ClientRequests);
+        Assert.AreEqual(0,wire.Batches);
+        Assert.IsTrue(await store.TryApplyAsync(gate,paused,audit,default));
+        StringAssert.Contains(wire.LastBatch!,TableRecoveryControlStore.Partition(owner));
+        Assert.AreEqual(1,wire.Batches);
+        Assert.AreEqual(before+1,wire.ClientRequests);
+        wire.AuditReadRow=audit;
+        Assert.AreEqual(audit,await store.ReadAuditAsync(owner,pause.ActionId,default));
+
+        // Each independent fictional gate exercises the same exact conditional
+        // batch for one valid owned source in the corresponding label.
+        foreach(var kind in new[]{"ordinary","dispatch","replay"})
+        {
+            using Wire ownedWire=new(owner);
+            var ownedStore=new TableRecoveryControlStore(ownedWire,owner);
+            var current=(await ownedStore.ReadGateAsync(owner,default))!;
+            Assert.AreEqual(gate,current);
+            Assert.IsTrue(kind switch
+            {
+                "ordinary"=>await ownedStore.TryGrantAsync(current,advance,permit,default),
+                "dispatch"=>await ownedStore.TryGrantDispatchAsync(current,advance,dispatchGrant,default),
+                "replay"=>await ownedStore.TryGrantReplayAsync(current,advance,replayGrant,default),
+                _=>false
+            });
+            Assert.AreEqual(1,ownedWire.Batches);
+            StringAssert.Contains(ownedWire.LastBatch!,TableRecoveryControlStore.Partition(owner));
+            StringAssert.Contains(ownedWire.LastBatch!,"1-source");
+            StringAssert.Contains(ownedWire.LastBatch!,"gate-1");
+        }
+    }
+
+    [TestMethod]
     public async Task ExplicitBootstrapCreatesPausedOnceAndNeverResetsExistingGate()
     {
         using Wire wire = new() { MissingGate = true };
         using var services = new ServiceCollection().AddSingleton(Scope)
-            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+            .AddSingleton(new TableRecoveryControlStore(wire,Scope)).BuildServiceProvider();
         using StringWriter output = new();
         Assert.AreEqual(0, await RecoveryGateBootstrap.RunAsync(services, output, default));
         StringAssert.Contains(output.ToString(), "\"createConfirmed\":true");
@@ -246,7 +350,7 @@ public sealed class RecoveryGateStorageTests
         {
             using Wire wire = new() { MissingGate = true, LoseInitialization = true, InitializeCommits = committed };
             using var services = new ServiceCollection().AddSingleton(Scope)
-                .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+                .AddSingleton(new TableRecoveryControlStore(wire,Scope)).BuildServiceProvider();
             using StringWriter output = new();
             Assert.AreEqual(committed ? 0 : 3, await RecoveryGateBootstrap.RunAsync(services, output, default));
             if (committed)
@@ -265,12 +369,12 @@ public sealed class RecoveryGateStorageTests
     {
         using Wire wire = new() { GateReadFailure = true };
         using var services = new ServiceCollection().AddSingleton(Scope)
-            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+            .AddSingleton(new TableRecoveryControlStore(wire,Scope)).BuildServiceProvider();
         using StringWriter output = new();
         Assert.AreEqual(3, await RecoveryGateBootstrap.RunAsync(services, output, default));
         Assert.AreEqual(0, wire.Initializations);
         using var wrong = new ServiceCollection().AddSingleton(Scope with { Environment = "PROD" })
-            .AddSingleton(new TableRecoveryControlStore(wire)).BuildServiceProvider();
+            .AddSingleton(new TableRecoveryControlStore(wire,Scope)).BuildServiceProvider();
         Assert.AreEqual(2, await RecoveryGateBootstrap.RunAsync(wrong, output, default));
         Assert.AreEqual(0, wire.Initializations);
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationManager();
@@ -360,8 +464,11 @@ public sealed class RecoveryGateStorageTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class Wire : HttpMessageHandler, IAzureTableClientFactory
+    private sealed class Wire(RecoveryScope? owner=null) : HttpMessageHandler, IAzureTableClientFactory
     {
+        private RecoveryScope Owner=>owner??Scope;
+        private string OwnerPartition=>TableRecoveryControlStore.Partition(Owner);
+        internal int ClientRequests;
         internal bool Paused;
         internal bool Conflict;
         internal bool MissingGate, LoseInitialization, GateReadFailure;
@@ -369,12 +476,14 @@ public sealed class RecoveryGateStorageTests
         internal long GateVersion = 1;
         internal int Initializations;
         internal int Batches;
+        internal RecoveryActionAudit? AuditReadRow;
         internal string? LastBatch;
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition = null, CancellationToken cancellationToken = default)
         {
             Assert.AreEqual(TableRecoveryControlStore.Table, table);
-            Assert.AreEqual(Partition, partition);
+            ClientRequests++;
+            Assert.AreEqual(OwnerPartition, partition);
             return Task.FromResult(new TableServiceClient(new Uri("https://control.fixture.invalid"),
                 new TableSharedKeyCredential("fictional", Convert.ToBase64String(new byte[32])),
                 new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)),
@@ -391,13 +500,28 @@ public sealed class RecoveryGateStorageTests
                 {
                     Content = JsonContent.Create(new { error = new { code = "ResourceNotFound", message = "fixture" } })
                 };
+                if(AuditReadRow is {} audit)
+                {
+                    var rowKey="action-"+audit.Action.ActionId.ToString("N");
+                    Assert.IsTrue(Uri.UnescapeDataString(request.RequestUri.AbsolutePath).Contains("RowKey='"+rowKey+"'",StringComparison.Ordinal));
+                    var auditResponse=new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content=JsonContent.Create(new Dictionary<string,object>
+                        {
+                            ["PartitionKey"]=OwnerPartition,["RowKey"]=rowKey,["SchemaVersion"]=1,
+                            ["odata.etag"]="W/\"audit-1\"",["StateJson"]=JsonSerializer.Serialize(audit,JsonSerializerOptions.Web)
+                        })
+                    };
+                    auditResponse.Headers.ETag=new EntityTagHeaderValue("\"audit-1\"",true);
+                    return auditResponse;
+                }
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = JsonContent.Create(new Dictionary<string, object>
                     {
-                        ["PartitionKey"] = Partition, ["RowKey"] = "gate", ["SchemaVersion"] = 1,
+                        ["PartitionKey"] = OwnerPartition, ["RowKey"] = "gate", ["SchemaVersion"] = 1,
                         ["odata.etag"] = "W/\"gate-1\"", ["StateJson"] = JsonSerializer.Serialize(
-                            new RecoveryGate("TEST", "sender", GateVersion, Paused), JsonSerializerOptions.Web)
+                            new RecoveryGate(Owner.Environment, Owner.AccountAlias, GateVersion, Paused), JsonSerializerOptions.Web)
                     })
                 };
                 response.Headers.ETag = new EntityTagHeaderValue("\"gate-1\"", true);
@@ -408,11 +532,11 @@ public sealed class RecoveryGateStorageTests
             {
                 Initializations++;
                 using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
-                Assert.AreEqual(Partition, json.RootElement.GetProperty("PartitionKey").GetString());
+                Assert.AreEqual(OwnerPartition, json.RootElement.GetProperty("PartitionKey").GetString());
                 Assert.AreEqual("gate", json.RootElement.GetProperty("RowKey").GetString());
                 var created = JsonSerializer.Deserialize<RecoveryGate>(json.RootElement.GetProperty("StateJson").GetString()!, JsonSerializerOptions.Web)!;
-                Assert.AreEqual("TEST", created.Environment);
-                Assert.AreEqual("sender", created.AccountAlias);
+                Assert.AreEqual(Owner.Environment, created.Environment);
+                Assert.AreEqual(Owner.AccountAlias, created.AccountAlias);
                 Assert.AreEqual(0L, created.Version);
                 Assert.IsTrue(created.Paused);
                 Assert.IsNull(created.StoreETag);
