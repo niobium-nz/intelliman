@@ -109,7 +109,8 @@ def check_state(snapshot, profile, provision):
 def check_projection(snapshot, profile):
     require(snapshot["diagnostics"] == [] and snapshot["predictedResources"] == [],
             "role projection cannot create resources")
-    worker = snapshot["outputs"].get("worker")
+    require(set(snapshot["outputs"]) == {"worker"}, "exact output keys")
+    worker = snapshot["outputs"]["worker"]
     require(worker == {**WORKER, "environment": profile["scope"], "owningAppName": profile["app"]},
             "exact evaluated common idle worker projection")
     return {k: v for k, v in worker.items() if k not in ("environment", "owningAppName")}

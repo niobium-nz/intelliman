@@ -1,6 +1,7 @@
 // #185 common inert role foundation. No account, app, consent issuer,
 // queue grant, Data Contributor, or activation. Only a separately protected
-// deployment may set provision=true after verifying exact environment resources.
+// Incremental-mode deployment may set provision=true after exact live what-if
+// and verifying environment resources. Never Complete mode or an active queue.
 @minLength(6)
 @maxLength(50)
 param messagingNamespaceName string

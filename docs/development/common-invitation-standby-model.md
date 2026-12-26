@@ -8,14 +8,18 @@ have no environment-dependent feature switch and are not deployed.
 
 - `InvitationStandbyState.bicep` takes exact owner-environment Service
   Bus namespace and application-state Storage account names from protected
-  deployment configuration. The default `provision=false` changes nothing.
+  deployment configuration. The default `provision=false` predicts no resource declarations in
+  the offline model. It is not a promise about an arbitrary live ARM
+  deployment mode.
   Only a separate, reviewed future installation can set it true. The
   fixed invitation queue is always Disabled, TTL 15 minutes, lock one
   minute, three deliveries, and the separate audit table is
   `InvitationAudits`. No grant, host, producer or consent table is
-  provisioned here. Do not redeploy this inert template over an activated
-  invitation queue. Existing data or queue/claim custody must be checked
-  before any future actual installation.
+  provisioned here. Any future protected installation must use **Incremental** mode
+  only, exact live what-if and existing data/queue/claim custody
+  readback. Never use Complete mode (omitted/condition-false resources
+  can be deleted), or deploy this inert template over an activated
+  invitation queue.
 - `InvitationStandbyProjection.bicep` is output-only: the durable owning
   scope and explicit owning app name are parameters. All remaining role,
   queue, supervisor, and scale semantics are identical; no app resource,
