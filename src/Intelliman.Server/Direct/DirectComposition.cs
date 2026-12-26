@@ -29,15 +29,15 @@ internal static class DirectComposition
         bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");
         bool whatsAppHistory = root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled");
         bool targetHistory = root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled");
-        if (whatsAppHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Edge
+        if (whatsAppHistory && (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Edge
             || !profile.WhatsAppWatcherConfigured || !RelaySettings.Enabled(root)
             || !root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled")
             || !root.GetValue<bool>("Relay:PublicationOutbox:Enabled")))
-            throw new InvalidOperationException("WhatsApp history recovery requires the isolated durable TEST reader.");
-        if (targetHistory && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+            throw new InvalidOperationException("WhatsApp history recovery requires the independently configured durable hosted reader.");
+        if (targetHistory && (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Dispatcher
             || !RelaySettings.Enabled(root) || !DurableDispatchRegistration.Enabled(root) || !recovery
             || !root.GetValue<bool>("Dispatch:Enabled") || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))
-            throw new InvalidOperationException("Target history requires the isolated durable TEST sender.");
+            throw new InvalidOperationException("Target history requires the independently configured durable hosted sender.");
 #if !INTELLIMAN_WAHA_HISTORY
         if (whatsAppHistory || targetHistory)
             throw new InvalidOperationException("Retained history requires the reviewed optional build.");

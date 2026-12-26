@@ -155,7 +155,7 @@ public sealed class DirectHostTests
     }
 
     // Exercise the actual domain, repository and SDK mapping. No credential chain or network.
-    internal sealed class TableTransport : HttpMessageHandler, IAzureTableClientFactory
+    internal sealed class TableTransport(string account = "exampletest") : HttpMessageHandler, IAzureTableClientFactory
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> rows = new();
         public int Count => rows.Count;
@@ -164,13 +164,14 @@ public sealed class DirectHostTests
             string table, string? partition = null, CancellationToken cancellationToken = default)
         {
             Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress");
-            return Task.FromResult(new TableServiceClient(new Uri(Table), new TableSharedKeyCredential("exampletest", Convert.ToBase64String(new byte[32])),
+            return Task.FromResult(new TableServiceClient(new Uri($"https://{account}.table.core.windows.net"), new TableSharedKeyCredential(account, Convert.ToBase64String(new byte[32])),
                 new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this, false)) }));
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            string path = request.RequestUri!.AbsolutePath;
+            Assert.AreEqual($"{account}.table.core.windows.net",request.RequestUri!.Host);
+            string path = request.RequestUri.AbsolutePath;
             if (request.Method == HttpMethod.Get)
             {
                 return rows.TryGetValue(path, out string? json)

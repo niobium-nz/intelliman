@@ -85,6 +85,37 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void TargetHistoryRequiresTheSameOwningDurableSenderAndOptionalBuild(DeploymentEnvironment environment)
+    {
+        foreach(string missing in new[]{"Relay:Enabled","Relay:DurableDispatch:Enabled","Relay:PublicationRecovery:Enabled",
+            "Dispatch:Enabled","WhatsApp:Runtime:Enabled"})
+        {
+            var refused=Builder(environment:environment);
+            refused.Configuration["Intelliman:Relay:HistoryRecovery:TargetEnabled"]="true";
+            refused.Configuration["Intelliman:"+missing]="false";
+            Assert.ThrowsExactly<InvalidOperationException>(()=>refused.AddDirect(For(environment),()=>refused.Configuration["CONTAINER_APP_NAME"]),missing);
+        }
+        var local=Builder(environment:DeploymentEnvironment.Local);
+        local.Configuration["Intelliman:Relay:HistoryRecovery:TargetEnabled"]="true";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>local.AddDirect(For(DeploymentEnvironment.Local),()=>local.Configuration["CONTAINER_APP_NAME"]));
+        var ordinary=Builder(environment:environment);
+        Assert.IsTrue(ordinary.AddDirect(For(environment),()=>ordinary.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsTrue(ordinary.Services.Any(x=>x.ImplementationType==typeof(UnavailableWahaTargetHistory)));
+        var opted=Builder(environment:environment);
+        opted.Configuration["Intelliman:Relay:HistoryRecovery:TargetEnabled"]="true";
+#if INTELLIMAN_WAHA_HISTORY
+        Assert.IsTrue(opted.AddDirect(For(environment),()=>opted.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsTrue(opted.Services.Any(x=>x.ServiceType==typeof(IWahaRetainedTargetHistory)));
+        Assert.IsFalse(opted.Services.Any(x=>x.ImplementationType==typeof(UnavailableWahaTargetHistory)));
+#else
+        Assert.ThrowsExactly<InvalidOperationException>(()=>opted.AddDirect(For(environment),()=>opted.Configuration["CONTAINER_APP_NAME"]));
+#endif
+        // Registration only. No sender is started, history opened or message sent.
+    }
+
+    [TestMethod]
     public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget()
     {
         var source = new SourceOutboxFixture();
