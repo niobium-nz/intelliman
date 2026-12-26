@@ -33,6 +33,8 @@ internal static class SenderRuntime
     public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         bool consuming = root.GetValue<bool>("Dispatch:Enabled");
+        bool legacyEnabled = root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled");
+        if (legacyEnabled) LegacySenderCatalogScope.RequireCompatibleRole(root, profile, consuming);
         if (!root.GetValue<bool>("WhatsApp:Runtime:Enabled"))
         {
             if (consuming)
@@ -52,7 +54,7 @@ internal static class SenderRuntime
 
         // This explicitly enabled compatibility capability uses the same owning
         // hosted configuration in either label. Qualify before registering clients.
-        LegacySenderCatalogScope? legacy = root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled")
+        LegacySenderCatalogScope? legacy = legacyEnabled
             ? LegacySenderCatalogScope.Read(root, profile, consuming, nativeAppName is null
                 ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName(), builder.Configuration["AZURE_CLIENT_ID"])
             : null;

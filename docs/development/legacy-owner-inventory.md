@@ -25,7 +25,18 @@ The actual native app and selected managed identity must match, the canonical
 application-state Table endpoint must be identical, and the existing configured
 sender alias and catalog account fingerprint must be valid. A verified owned
 inventory must match that exact account fingerprint before it can supply
-groups or allow an alias operation. The same persisted role partition naming
+groups or allow an alias operation. Fresh account proof precedes any catalog or
+alias collision read; the exact historical and ordinary normalized alias must
+have no ordinary AccountBinding. Even a matching identity in a distinct ordinary
+named session is not evidence of the original legacy owner. A present row or
+changed/ambiguous point read refuses; no account row is created, adopted or
+migrated. Recheck before and after the existing create-if-absent and readback.
+The future protected deployment must preserve the original alias reservation in
+ordinary onboarding; separate Table partitions do not provide an atomic cross-host
+lock. The legacy group endpoints retain the exact private loopback authority and
+existing bearer; no change to normal status/QR. An enabled but incompatible
+legacy profile refuses before another role can silently shadow it.
+The same persisted role partition naming
 preserves existing TEST custody; the label selects only the configured catalog
 partition, never a different storage endpoint or runtime provider.
 

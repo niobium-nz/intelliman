@@ -4,6 +4,7 @@ using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
 using Intelliman.Core.Preprocessing;
 using Intelliman.Server.Preprocessing;
+using Intelliman.Server.Onboarding;
 using Intelliman.Core.Hosting;
 using Niobium;
 using Niobium.Database.StorageTable;
@@ -24,6 +25,8 @@ internal static class DirectComposition
     public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
+        if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
+            LegacySenderCatalogScope.RequireCompatibleRole(root, profile, root.GetValue<bool>("Dispatch:Enabled"));
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
         bool preprocessSource=root.GetValue<bool>("Relay:PreprocessSource:Enabled");
         bool preprocessDispatch=root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled");

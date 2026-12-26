@@ -26,6 +26,7 @@ public sealed class LegacySenderCatalogScopeTests
         ["Intelliman:WhatsApp:AccountAlias"]="sender",
         ["Intelliman:WhatsApp:CatalogAccountFingerprint"]=new string('c',64),
         ["Intelliman:Storage:ApplicationState"]=Table(label),
+        ["Intelliman:Storage:Media"]="https://fixture"+label.ToLowerInvariant()+".blob.core.windows.net/",
         [Legacy+"Enabled"]="true",
         [Legacy+"Environment"]=label,
         [Legacy+"OwningAppName"]=App(label),
@@ -79,6 +80,8 @@ public sealed class LegacySenderCatalogScopeTests
             ("Intelliman:Storage:ApplicationState",null),("Intelliman:WhatsApp:CatalogAccountFingerprint",null),
             ("Intelliman:WhatsApp:AccountAlias","other/account"),("Intelliman:Dispatch:Enabled","true"),
             ("Intelliman:Relay:PublicationRecovery:Enabled","true"),("Intelliman:Relay:RecoveryControl:Enabled","true"),
+            ("Intelliman:Relay:DurableDispatch:RepairExecution:Enabled","true"),("Intelliman:WhatsApp:Runtime:Enabled","false"),
+            ("Intelliman:Relay:Enabled","false"),
             ("Intelliman:WhatsAppOnboarding:Enabled","true"),("Intelliman:OperatorProbe:Enabled","true"),
             ("Intelliman:DirectProbe:RunId","fixture"),("Intelliman:Invitation:Enabled","true") })
         {
@@ -102,4 +105,32 @@ public sealed class LegacySenderCatalogScopeTests
         ordinary.AddSenderRuntime(ordinary.Configuration.GetSection("Intelliman"),Profile(label),()=>throw new AssertFailedException("Disabled compatibility read native metadata"));
         Assert.IsFalse(ordinary.Services.Any(d=>d.ServiceType==typeof(LegacyGroupManager)));
     }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ActualDirectAndProgramDoNotSilentlyIgnoreExplicitCompatibility(string label)
+    {
+        var b=Build(Settings(label));
+        Assert.IsTrue(b.AddDirect(Profile(label),()=>App(label)));
+        Assert.HasCount(1,b.Services.Where(d=>d.ServiceType==typeof(LegacySenderCatalogScope)));
+
+        foreach(string key in new[]{"Intelliman:Relay:Enabled","Intelliman:WhatsApp:Runtime:Enabled",
+            "Intelliman:Relay:DurableDispatch:RepairExecution:Enabled"})
+        {
+            var values=Settings(label); values[key]=key.EndsWith("RepairExecution:Enabled",StringComparison.Ordinal)?"true":"false";
+            var invalid=Build(values);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>invalid.AddDirect(Profile(label),
+                ()=>throw new AssertFailedException("Invalid opt-in read native metadata.")),key);
+            Assert.IsFalse(invalid.Services.Any(d=>d.ServiceType==typeof(LegacyGroupManager)));
+        }
+        var mixed=Settings(label);mixed["Intelliman:WhatsAppOnboarding:Enabled"]="true";
+        await using var actual=new ScaffoldServerFactory("Production",mixed);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>actual.CreateClient());
+
+        var ordinary=Settings(label);
+        ordinary[Legacy+"Enabled"]="false";ordinary["Intelliman:Relay:Enabled"]="false";
+        Assert.IsFalse(Build(ordinary).AddDirect(Profile(label),()=>throw new AssertFailedException("Disabled compatibility read native metadata.")));
+    }
+
 }

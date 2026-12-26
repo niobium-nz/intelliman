@@ -14,15 +14,14 @@ internal sealed record LegacySenderCatalogScope(Uri TableEndpoint, string Partit
 {
     public override string ToString() => nameof(LegacySenderCatalogScope);
 
-    internal static LegacySenderCatalogScope Read(IConfiguration root, HostProfile profile, bool consuming,
-        string? nativeApp, string? selectedClientId)
+    internal static void RequireCompatibleRole(IConfiguration root, HostProfile profile, bool consuming)
     {
         var config = root.GetSection("WhatsApp:LegacyCatalog");
         string stage = profile.Environment.ToString();
         string[] competing = ["Dispatch:Enabled", "WhatsAppOnboarding:Enabled", "SenderSignIn:Enabled",
             "OperatorProbe:Enabled", "Invitation:Enabled", "GroupAdministration:Enabled", "DeadLetterOperator:Enabled",
             "Preprocessing:Enabled", "Relay:PublicationRecovery:Enabled", "Relay:DurableDispatch:Enabled",
-            "Relay:RecoveryControl:Enabled", "Relay:PreprocessSource:Enabled", "Relay:PreprocessorDispatch:Enabled",
+            "Relay:RecoveryControl:Enabled", "Relay:DurableDispatch:RepairExecution:Enabled", "Relay:PreprocessSource:Enabled", "Relay:PreprocessorDispatch:Enabled",
             "Relay:HistoryRecovery:Enabled", "Relay:HistoryRecovery:TargetEnabled", "Relay:HistoryRecovery:WhatsAppEnabled",
             "Relay:SessionNotices:Enabled", "Relay:PublicationOutbox:Enabled", "Watchers:WhatsApp:Enabled", "Watchers:FacebookPage:Enabled"];
         if (consuming || profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Dispatcher
@@ -33,7 +32,14 @@ internal sealed record LegacySenderCatalogScope(Uri TableEndpoint, string Partit
             || root.GetSection("DirectProbe").Exists() || root["StartupProbeRunId"] is not null
             || root["TransportProbeRunId"] is not null)
             throw new InvalidOperationException("Legacy catalog requires the isolated configured existing sender role.");
+    }
 
+    internal static LegacySenderCatalogScope Read(IConfiguration root, HostProfile profile, bool consuming,
+        string? nativeApp, string? selectedClientId)
+    {
+        RequireCompatibleRole(root, profile, consuming);
+        var config = root.GetSection("WhatsApp:LegacyCatalog");
+        string stage = profile.Environment.ToString();
         string? app = config["OwningAppName"];
         if (app is null || !Regex.IsMatch(app, @"\A[a-z][a-z0-9-]{0,30}[a-z0-9]\z", RegexOptions.CultureInvariant)
             || app.Contains("--", StringComparison.Ordinal) || nativeApp != app
