@@ -198,3 +198,66 @@ authorization and unavailable metadata, exact calls, native drift and
 redaction. The existing hosted deployment-identity workflow remains
 unchanged; actual authority-local execution requires a verified separate
 binding and its own stopped TEST readback.
+
+### Split authority-local candidate and qualification (source-only)
+
+The former role-local source contract remains available unchanged; neither
+that contract nor the new split contract has a deployed TEST/PROD owner
+binding. A storage token cannot independently verify the cloud ARM state.
+Do not pass the initial cloud report back as a simulated recheck. Instead
+`owner_retention_split.py` separates a bounded role-local candidate from
+protected-controller qualification.
+
+**Owner-local candidate.** One exact TEST role, source SHA, run
+identifier and first-attempt scope derive a separate role-bound nonce. The owner receives no generic
+data operation: two bounded independent metadata snapshots use only its
+reviewed table/key presence, primitive projection and media-list scope.
+The stable private version map never leaves that owner. The canonical
+candidate is at most 16 KiB, has an explicit unqualified status, and contains
+only per-family presence/projected-row counts, aggregate observed complete
+blob inventory and possible reference counts where both exact snapshots,
+both primitive projections and the blob listing agree and are complete.
+Local drift or partial/denied metadata suppresses the affected reference
+claim; missing access is not an empty inventory. An overall 60-second Edge
+or 120-second dispatcher budget, exact role request-count cap and existing
+per-page bounds apply. The future transport must enforce a deadline on
+individual reads too; pure contract checks do not cancel a blocked socket.
+No payload body, key, object name, reference digest, continuation cursor,
+session data, provider or mutation operation leaves the owner.
+
+**Protected qualification.** The future trusted controller's authenticator
+must independently establish the actual existing owner identity, exact
+execution/request, aggregate output provenance, and separately authenticated
+before/after cloud and native observations. Only the typed
+`AuthenticatedCandidate` and two distinct `AuthenticatedCustody` witnesses
+are accepted from that port. The contract checks their association, role,
+phase, independent receipt IDs, exact bounded stopped five-app/empty known queue
+aggregate schema, fresh observations bracketing local collection, and unchanged
+cloud and native custody/controller identity. Samples must fall within six
+minutes of collection at each boundary and the whole bracket cannot exceed
+15 minutes; post observations must be no more than two minutes old when
+qualified. The native witness explicitly requires a new
+`native-owner-stopped-v1` proof of the canonical stopped owned state across
+both graph owners and verified controller source/manifest. This digest is
+separate from the raw receipt identities. Today's aggregate health report
+does not establish such a digest: do not derive one from pod counts,
+timestamp or changing free disk/RAM, or fill the typed witness with synthetic
+values to qualify a real check. Validate/verifiably sample the exact private
+custody state with the existing owner and independently prove freshness,
+stopped state and reserve. These remain future integration work.
+
+Unverified/mismatched/stale provenance, custody drift or local drift holds
+the candidate and suppresses its inventory/reference metrics. A verified
+partial observation is labelled accordingly; only bounded possible-reference
+counts are returned, never a complete retention graph. No public output
+contains private proof digests. All outcomes have zero deletions authorized
+and no unreferenced suggestions.
+
+Use a fixed native Edge owner handler with existing local issuer and private
+handoff/receipt container authority, after its checked controller transition;
+do not export keys. A separately reviewed exact no-send/no-worker managed
+job with the existing dispatcher identity could produce the dispatcher
+candidate; never extend the deployment principal's data roles merely to
+obtain a report. No actual Azure/host binding, agent, job, role or deployment
+is implemented here. The fictional tests do not certify real identity or
+custody evidence.
