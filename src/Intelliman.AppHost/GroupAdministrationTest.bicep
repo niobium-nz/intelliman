@@ -107,6 +107,9 @@ resource admin 'Microsoft.App/containerApps@2025-07-01' = {
             {name:'Intelliman__RoutingRevision',value:routingRevision}
             {name:'Intelliman__WhatsApp__AccountAlias',value:binding.accountAlias}
             {name:'Intelliman__WhatsApp__CatalogAccountFingerprint',secretRef:'catalog-account-fingerprint'}
+            // One generated endpoint during the checked release transition;
+            // old images still need the equivalent legacy alias.
+            {name:'Intelliman__Storage__ApplicationState',value:storage.properties.primaryEndpoints.table}
             {name:'Intelliman__GroupAdministration__TableEndpoint',value:storage.properties.primaryEndpoints.table}
             {name:'Intelliman__GroupAdministration__SenderId',secretRef:'admin-sender'}
             {name:'Intelliman__GroupAdministration__Operator__TenantId',secretRef:'operator-tenant'}

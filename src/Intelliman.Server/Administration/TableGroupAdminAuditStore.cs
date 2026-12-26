@@ -6,11 +6,12 @@ using Intelliman.Core.Administration;
 
 namespace Intelliman.Server.Administration;
 
-internal sealed class TableGroupAdminAuditStore(TableClient table) : IGroupAdminAuditStore
+internal sealed class TableGroupAdminAuditStore(TableClient table, string owningScope) : IGroupAdminAuditStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false };
-    private static string Key(string environment, Guid id) => environment is "TEST" or "PROD" && id != Guid.Empty
+    private string Key(string environment, Guid id) => environment == owningScope
+        && environment is "TEST" or "PROD" && id != Guid.Empty
         ? id.ToString("D") : throw new InvalidOperationException("Invalid audit identity.");
     private static string Encode(AdminAudit audit)
     {
@@ -18,9 +19,9 @@ internal sealed class TableGroupAdminAuditStore(TableClient table) : IGroupAdmin
         if (json.Length > 30_000) throw new InvalidOperationException("Audit exceeds storage limit.");
         return json;
     }
-    private static TableEntity Entity(AdminAudit audit) => new(audit.Command.Environment, Key(audit.Command.Environment, audit.Command.CommandId))
+    private TableEntity Entity(AdminAudit audit) => new(audit.Command.Environment, Key(audit.Command.Environment, audit.Command.CommandId))
     { ["AuditJson"] = Encode(audit), ["Version"] = audit.Version, ["Schema"] = 1 };
-    private static AdminAudit Decode(TableEntity entity, string environment, Guid id)
+    private AdminAudit Decode(TableEntity entity, string environment, Guid id)
     {
         if (entity.PartitionKey != environment || entity.RowKey != Key(environment,id) || entity.ETag == default
             || entity.ETag == ETag.All || entity.GetInt32("Schema") != 1 || entity.GetString("AuditJson") is not { Length: <= 30_000 } json)

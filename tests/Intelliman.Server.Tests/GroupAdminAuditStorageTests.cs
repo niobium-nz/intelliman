@@ -9,7 +9,7 @@ namespace Intelliman.Server.Tests;
 [TestClass]
 public sealed class GroupAdminAuditStorageTests
 {
-    private sealed class Wire:HttpMessageHandler
+    private sealed class Wire(string scopeName):HttpMessageHandler
     {
         private JsonObject? row;private int version;
         internal bool LoseClaim;
@@ -31,7 +31,7 @@ public sealed class GroupAdminAuditStorageTests
                 row=JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();version++;Creates++;
                 return new(HttpStatusCode.NoContent);
             }
-            StringAssert.StartsWith(path,"/GroupAdminAudits(PartitionKey='TEST',RowKey=");
+            StringAssert.StartsWith(path,$"/GroupAdminAudits(PartitionKey='{scopeName}',RowKey=");
             if(request.Method==HttpMethod.Get)
             {
                 if(row==null)return Error(HttpStatusCode.NotFound,"ResourceNotFound");
@@ -47,32 +47,39 @@ public sealed class GroupAdminAuditStorageTests
         }
     }
     [TestMethod]
-    public async Task ActualTableConditionalClaimReadbackAndAmbiguousResultRemainDurable()
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task ActualTableConditionalClaimReadbackAndAmbiguousResultRemainDurable(string scopeName,string foreignScope)
     {
-        using var wire=new Wire();using var client=new HttpClient(wire,false);
+        using var wire=new Wire(scopeName);using var client=new HttpClient(wire,false);
         var store=new TableGroupAdminAuditStore(new TableClient(new Uri("https://fiction.table.invalid"),"GroupAdminAudits",
             new TableSharedKeyCredential("fiction",Convert.ToBase64String(new byte[32])),
-            new TableClientOptions{Transport=new HttpClientTransport(client),Retry={MaxRetries=0}}));
+            new TableClientOptions{Transport=new HttpClientTransport(client),Retry={MaxRetries=0}}),scopeName);
         var at=new DateTimeOffset(2026,12,25,0,0,0,TimeSpan.Zero);
         var actor=new AdminActor(Guid.NewGuid(),Guid.NewGuid());
-        var scope=new AdminScope("TEST","r1","slot","group","100@g.us","1@lid",[actor],["1@lid","2@lid"]);
-        var cmd=new AdminCommand(Guid.NewGuid(),"TEST","r1","slot","group",actor,AdminOperation.Remove,"fixture",["3@lid"]);
-        var inventory=new AdminInventory("TEST","slot","100@g.us","1@lid",at,true,
+        var scope=new AdminScope(scopeName,"r1","slot","group","100@g.us","1@lid",[actor],["1@lid","2@lid"]);
+        var cmd=new AdminCommand(Guid.NewGuid(),scopeName,"r1","slot","group",actor,AdminOperation.Remove,"fixture",["3@lid"]);
+        var inventory=new AdminInventory(scopeName,"slot","100@g.us","1@lid",at,true,
             [new("1@lid",null,AdminRole.Admin),new("2@lid",null,AdminRole.SuperAdmin),new("3@lid",null,AdminRole.Member)],[]);
         var plan=GroupAdministration.Plan(scope,actor,cmd,inventory,at);
-        Assert.IsNull(await store.ReadAsync("TEST",cmd.CommandId,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAsync(foreignScope,cmd.CommandId,default));
+        var otherPlan=GroupAdministration.Plan(scope with {Environment=foreignScope},actor,
+            cmd with {Environment=foreignScope},inventory with {Environment=foreignScope},at);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryCreateAsync(otherPlan,default));
+        Assert.AreEqual(0,wire.Creates);
+        Assert.IsNull(await store.ReadAsync(scopeName,cmd.CommandId,default));
         Assert.IsTrue(await store.TryCreateAsync(plan,default));
         Assert.IsFalse(await store.TryCreateAsync(plan,default));
-        var read=(await store.ReadAsync("TEST",cmd.CommandId,default))!;
+        var read=(await store.ReadAsync(scopeName,cmd.CommandId,default))!;
         var claim=GroupAdministration.Reserve(read,read.Version,scope,actor,inventory,at);
         wire.LoseClaim=true;
         await Assert.ThrowsAsync<IOException>(()=>store.TryReplaceAsync(read,claim,default));
-        var persisted=(await store.ReadAsync("TEST",cmd.CommandId,default))!;
+        var persisted=(await store.ReadAsync(scopeName,cmd.CommandId,default))!;
         Assert.AreEqual(AdminAuditPhase.Submitting,persisted.Phase);
         Assert.IsFalse(await store.TryReplaceAsync(read,claim,default));
         var unknown=GroupAdministration.MarkUnknown(persisted,persisted.Version,at);
         Assert.IsTrue(await store.TryReplaceAsync(persisted,unknown,default));
-        Assert.AreEqual(AdminDecision.Unknown,(await store.ReadAsync("TEST",cmd.CommandId,default))!.Targets.Single().Decision);
+        Assert.AreEqual(AdminDecision.Unknown,(await store.ReadAsync(scopeName,cmd.CommandId,default))!.Targets.Single().Decision);
         Assert.AreEqual(1,wire.Creates);Assert.AreEqual(2,wire.Replaces);
     }
 }

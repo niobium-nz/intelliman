@@ -26,22 +26,32 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
 
     // Existing owner-only private operator key is bound to one configured actor.
     // No actor, group address, sender identity or revision is trusted from the request.
-    internal static bool Register(WebApplicationBuilder builder, HostProfile profile)
+    internal static bool Register(WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         var root = builder.Configuration.GetSection("Intelliman");
         var config = root.GetSection("GroupAdministration");
         if (!config.GetValue<bool>("Enabled")) return false;
-        if (profile.Role != HostRole.Dispatcher || profile.Environment != DeploymentEnvironment.Test
+        if (profile.Role != HostRole.Dispatcher || profile.Environment == DeploymentEnvironment.Local
             || profile.WhatsAppWatcherConfigured || profile.FacebookPageWatcherConfigured || RelaySettings.Enabled(root)
             || root.GetValue<bool>("Dispatch:Enabled") || root.GetValue<bool>("WhatsApp:Runtime:Enabled")
             || root.GetValue<bool>("WhatsAppOnboarding:Enabled") || root.GetValue<bool>("SenderSignIn:Enabled")
             || root.GetValue<bool>("OperatorProbe:Enabled") || root.GetSection("DirectProbe").Exists()
             || root.GetValue<bool>("Preprocessing:Enabled") || root.GetValue<bool>("DeadLetterOperator:Enabled")
-            || root.GetValue<bool>("Relay:RecoveryControl:Enabled"))
-            throw new InvalidOperationException("Use the independent private TEST group administration host.");
+            || root.GetValue<bool>("Relay:RecoveryControl:Enabled")
+            || root.GetValue<bool>("Relay:PublicationRecovery:Enabled") || root.GetValue<bool>("Relay:DurableDispatch:Enabled")
+            || root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled") || root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled")
+            || root.GetValue<bool>("Watchers:WhatsApp:Enabled") || root.GetValue<bool>("Watchers:FacebookPage:Enabled")
+            || root.GetValue<bool>("Invitation:Enabled"))
+            throw new InvalidOperationException("Use the independent private hosted group administration role.");
 #if !INTELLIMAN_WAHA_ADMIN
         throw new InvalidOperationException("Group administration requires the independently verified WAHA adapter build.");
 #else
+        // The deployment scope is a durable audit namespace, never a feature
+        // switch. Match the real ACA host before registering network clients.
+        string scopeName = profile.Environment.ToString().ToUpperInvariant();
+        string? actualApp = nativeAppName is null ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName();
+        if (actualApp != "intelliman-group-admin-" + scopeName.ToLowerInvariant())
+            throw new InvalidOperationException("Group administration requires the owning hosted app.");
         string guard = builder.Configuration["WHATSAPP_SENDER_GUARD_KEY"] ?? "";
         string key = builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"] ?? "";
         if (!SenderRuntime.ValidCredentials(guard,key)
@@ -61,15 +71,21 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
         var selected = config.GetSection("Groups").GetChildren().ToDictionary(g=>g.Key,g=>
         {
             if(!destinations.TryGetValue(g.Key,out var address)) throw new InvalidOperationException("Unknown destination alias.");
-            return new AdminScope("TEST",revision,account,g.Key,address,sender,[authenticated],
+            return new AdminScope(scopeName,revision,account,g.Key,address,sender,[authenticated],
                 [.. g.GetSection("OwnerAdminIds").GetChildren().Select(o=>o.Value??"")]);
         },StringComparer.Ordinal);
         if (selected.Count == 0) throw new InvalidOperationException("Select an administration group.");
         foreach(var scope in selected.Values) GroupAdministration.ValidateConfiguredScope(scope);
-        string endpoint = config["TableEndpoint"] ?? "";
-        if (!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri) || uri.Scheme!="https" || uri.Host!="intellimanstdtest.table.core.windows.net"
-            || uri.AbsolutePath!="/" || uri.Query!="" || uri.UserInfo!="")
-            throw new InvalidOperationException("Configure the existing TEST audit storage endpoint.");
+        // The canonical application-state setting is injected by the deployed
+        // environment. Existing checked legacy installations use the old
+        // role-specific alias; migrate from either schema without hiding a
+        // conflict. The exact role identity and table-scoped grant remain
+        // deployment authority, not inferred from a mutable account label.
+        string? canonicalEndpoint = root["Storage:ApplicationState"];
+        string? legacyEndpoint = config["TableEndpoint"];
+        var uri = TableEndpoint(canonicalEndpoint ?? legacyEndpoint);
+        if (canonicalEndpoint is not null && legacyEndpoint is not null && uri != TableEndpoint(legacyEndpoint))
+            throw new InvalidOperationException("Conflicting application-state Table configuration.");
         builder.Services.AddSingleton(new GroupAdminEndpoint(key,authenticated,selected));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddWahaGroupAdmin(guard);
@@ -80,7 +96,7 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
             var opts = new TableClientOptions(); opts.Diagnostics.IsLoggingContentEnabled=false;
             opts.Retry.MaxRetries=0;
             return new TableGroupAdminAuditStore(new TableClient(uri,"GroupAdminAudits",
-                new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity.ToString("D"))),opts));
+                new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity.ToString("D"))),opts),scopeName);
         });
         builder.Services.AddScoped<GroupAdminRuntime>();
         return true;
@@ -88,6 +104,15 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
     }
 
 #if INTELLIMAN_WAHA_ADMIN
+    private static Uri TableEndpoint(string? endpoint)
+    {
+        if (!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri) || uri.Scheme!="https"
+            || !System.Text.RegularExpressions.Regex.IsMatch(uri.IdnHost, @"^[a-z0-9]{3,24}\.table\.core\.windows\.net$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+            || !uri.IsDefaultPort || uri.AbsolutePath!="/" || uri.Query!="" || uri.UserInfo!="" || uri.Fragment!="")
+            throw new InvalidOperationException("Configure the environment-owned application-state Table endpoint.");
+        return uri;
+    }
+
     internal void Map(WebApplication app)
     {
         app.MapGet(Path+"/groups",(HttpContext http)=>Authorized(http)
