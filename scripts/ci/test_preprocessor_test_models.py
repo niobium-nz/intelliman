@@ -10,6 +10,7 @@ import unittest
 
 import catalog_test_models as smoke
 import catalog_worker_inputs as catalog
+import preprocessor_host_model as common
 import preprocessor_test_models as pre
 import reliability_test_models as direct
 
@@ -52,7 +53,9 @@ class PreprocessorTestModels(unittest.TestCase):
         self.assertEqual(sender['configurationVersion'], worker['configurationVersion'])
         self.assertEqual(sender['mode']['value'], 'standby')
         self.assertFalse(worker['enableWorker']['value'])
+        self.assertTrue(worker['provision']['value'])
         self.assertEqual(worker['providerKey']['value'], '')
+        self.assertTrue(all(worker[k]['value']==v for k,v in pre.legacy_test_context().items()))
         route = sender['routeProjection']['value']
         self.assertEqual(route['routingRevision'], 'r-fixture')
         self.assertEqual(route['routes'], [
@@ -98,6 +101,32 @@ class PreprocessorTestModels(unittest.TestCase):
         self.assertEqual(worker['providerKey']['value'],key)
         self.assertNotIn(key,json.dumps(sender))
         self.assertEqual(self.params(key=key)[1]['parameters']['providerKey']['value'],'')
+
+    def test_shared_host_context_uses_explicit_distinct_names_in_both_hosted_scopes(self):
+        # Names are supplied, not derived from or required to contain the
+        # environment label. This validates shape/independence, not live
+        # resource ownership or permission; protected plan verifies that.
+        qa={'deploymentLocation':'westus2','preprocessorAppName':'fixture-processor',
+            'hostingEnvironmentName':'fixture-host','edgeStorageIdentityName':'fixture-edge-store',
+            'edgePublisherIdentityName':'fixture-edge-bus-id','dispatcherIdentityName':'fixture-dispatcher',
+            'preprocessorIdentityName':'fixture-processor-id','storageAccountName':'fixturestore',
+            'serviceBusNamespaceName':'fixture-namespace','edgePublisherAppName':'fixture-source',
+            'edgePublisherComponentName':'fixture-source-queues'}
+        prod={k:v.replace('fixture','sample') for k,v in qa.items()}
+        for stage,names in (('TEST',qa),('PROD',prod)):
+            self.assertEqual(common.host_context(stage,names), {'deploymentStage':stage,**names})
+            for bad in (
+                {**names,'preprocessorIdentityName':names['dispatcherIdentityName']},
+                {**names,'edgePublisherIdentityName':names['edgeStorageIdentityName']},
+                {**names,'edgePublisherAppName':names['preprocessorAppName']},
+                {**names,'edgePublisherComponentName':names['preprocessorAppName']+'-bus'},
+                {**names,'storageAccountName':'invalid/other'},
+                {**names,'extraCredentials':'never'},
+                {k:v for k,v in names.items() if k!='hostingEnvironmentName'}
+            ):
+                with self.subTest(stage=stage),self.assertRaises(ValueError):
+                    common.host_context(stage,bad)
+        with self.assertRaises(ValueError):common.host_context('LOCAL',qa)
 
     def test_reject_wrong_stage_role_binding_or_non_durable_source(self):
         for path,value in [(('Environment',),'PROD'),(('Role',),'Dispatcher'),(('PipelineMode',),'Other'),
@@ -194,7 +223,7 @@ class PreprocessorTestModels(unittest.TestCase):
 
     def test_source_generation_reuses_exact_roles_without_mutating_original_no_send_or_prod(self):
         prod=smoke.ROOT/'CatalogWorkerProd.bicep'
-        base_pre=smoke.ROOT/'PreprocessorTest.bicep'
+        base_pre=smoke.ROOT/pre.PREPROCESS_SOURCE
         before={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (prod,base_pre)}
         normal=direct.model(prod.read_text())
         with tempfile.TemporaryDirectory() as directory:
@@ -204,9 +233,14 @@ class PreprocessorTestModels(unittest.TestCase):
                 {pre.SENDER_MODEL,pre.PREPROCESS_MODEL,direct.SCALE,'catalog-worker-bundle.cjs'})
             sender=(target/pre.SENDER_MODEL).read_text();worker=(target/pre.PREPROCESS_MODEL).read_text()
             self.assertIn(pre.ROUTE_ENV,sender);self.assertIn(pre.ROUTE_ENV,worker)
+            self.assertEqual(worker,base_pre.read_text())
             self.assertIn("Intelliman__Dapr__PreprocessorPublisherAppId",sender)
             self.assertNotIn('OPENAI_API_KEY',sender)
-            self.assertIn("Intelliman__Dapr__PublisherAppId', value: 'intelliman-edge-test'",worker)
+            self.assertIn("Intelliman__Dapr__PublisherAppId', value: edgePublisherAppName",worker)
+            self.assertIn("param deploymentStage string",worker)
+            self.assertIn("param provision bool = false",worker)
+            self.assertNotIn('intelliman-preprocessor-test',worker)
+            self.assertNotIn('intellimanstdtest',worker)
             self.assertIn("allowedTopics",worker)
             self.assertIn("preprocesspostcommand,dispatchpostcommand",worker)
             self.assertIn("Intelliman__Role'\n              value: 'Preprocessor'",worker)
