@@ -2,11 +2,13 @@ import copy
 import contextlib
 import io
 import json
+import os
 from dataclasses import replace
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, Native, public_phase
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, Native, public_phase, main
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
@@ -109,6 +111,49 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual("projected-metadata-power-and-replicas",phases[-1])
         self.assertEqual(previous,fake.inspect())
         self.assertEqual([],fake.actions)
+
+    def test_retired_origin_modes_refuse_before_any_native_scope_read(self):
+        source="a"*40
+        for stage in ("TEST","PROD"):
+            for operation in ("preview-origin-repair","repair-origin"):
+                phases=[]
+                context={"GITHUB_REPOSITORY":"niobium-nz/intelliman","GITHUB_REF":"refs/heads/main",
+                         "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":source,
+                         "GITHUB_RUN_ID":"1234","STAGE":stage,"OPERATION":operation}
+                with (self.subTest(stage=stage,operation=operation),
+                      patch.dict(os.environ,context,clear=True),
+                      patch("hosted_operator_install.require_scope") as scope,
+                      self.assertRaises(ValueError)):
+                    try:
+                        main(report_phase=phases.append)
+                    finally:
+                        scope.assert_not_called()
+                        self.assertEqual(["workflow-context"],phases)
+
+    def test_ordinary_modes_refuse_legacy_repair_inputs_before_native_scope_read(self):
+        source="a"*40
+        for stage in ("TEST","PROD"):
+            for name in ("REPAIR_PREVIEW_RUN","REPAIR_PREVIEW_COMMITMENT","ORIGIN_REPAIR_COMMITMENT_KEY"):
+                context={"GITHUB_REPOSITORY":"niobium-nz/intelliman","GITHUB_REF":"refs/heads/main",
+                         "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":source,
+                         "GITHUB_RUN_ID":"1234","STAGE":stage,"OPERATION":"preview",name:"fictional-retired-input"}
+                with (self.subTest(stage=stage,name=name),
+                      patch.dict(os.environ,context,clear=True),
+                      patch("hosted_operator_install.require_scope") as scope,
+                      self.assertRaises(ValueError)):
+                    try:
+                        main(report_phase=lambda _:None)
+                    finally:
+                        scope.assert_not_called()
+                        self.assertNotIn(name,os.environ)
+
+    def test_retired_origin_modes_and_temporary_binding_are_absent_from_workflow(self):
+        workflow=(Path(__file__).resolve().parents[2]/".github/workflows/install-hosted-operator.yml").read_text()
+        self.assertIn("options: [preview, install, reconcile-stopped]",workflow)
+        self.assertIn("environment: ${{ inputs.target_environment }}",workflow)
+        for retired in ("preview-origin-repair","repair-origin","repair_preview_run","repair_preview_commitment",
+                        "HOSTED_ORIGIN_REPAIR_RECEIPT_KEY","ORIGIN_REPAIR_COMMITMENT_KEY"):
+            self.assertNotIn(retired,workflow)
 
     def test_preview_and_missing_secret_leave_everything_unchanged(self):
         fake = Fake(secret=False)
