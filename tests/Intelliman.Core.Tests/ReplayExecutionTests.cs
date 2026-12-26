@@ -230,11 +230,44 @@ public sealed class ReplayExecutionTests
         var status=await f.Admission().ReadStatusAsync(Scope,Actor,id,default);
         Assert.AreEqual(ReplayExecutionPhase.AwaitingCustody,status!.State);
         Assert.IsFalse(status.CustodyRecorded);Assert.IsNull(status.AcceptedOperations);
+        Assert.IsNull(status.TotalOperations);Assert.IsNull(status.OriginalJobId);Assert.IsNull(status.TargetKey);
         Assert.IsEmpty(f.Replays);Assert.HasCount(1,f.Audits);Assert.IsEmpty(f.Sends);
         f.RefuseReplayCreate=false;
         var saved=await f.Admission().AdmitAsync(Scope,Actor,id,"fixture","1-source",f.Command.JobId,f.Plan.Targets[0].TargetKey,preview.EvidenceSha256,default);
         Assert.IsTrue(saved.CustodyRecorded);Assert.AreEqual(ReplayExecutionPhase.Ready,saved.State);
         Assert.HasCount(1,f.Audits);Assert.HasCount(1,f.Replays);
+    }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task AuditOnlyStatusRedactsUnverifiedSourceAndRequestedCustodyIdentityMustMatch(string stage)
+    {
+        var owner=Scope with {Environment=stage};var f=new Fixture(owner:owner);
+        var id=Guid.NewGuid();await f.Admit(id);
+        var row=f.Replays[id];var audit=f.Audits[id];
+        var mismatched=Guid.NewGuid();f.Replays[mismatched]=row;
+        var auditReads=f.AuditReads;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().ReadStatusAsync(owner,Actor,mismatched,default));
+        Assert.AreEqual(auditReads,f.AuditReads);f.Replays.Remove(mismatched);
+        f.Replays.Remove(id);
+        f.Audits[mismatched]=audit with {NewReplayRequestId=mismatched};
+        Assert.IsNull(await f.Admission().ReadStatusAsync(owner,Actor,mismatched,default));
+        f.Audits[id]=audit with {OriginalJobId=new string('d',64)};
+        Assert.IsNull(await f.Admission().ReadStatusAsync(owner,Actor,id,default));
+        f.Audits[id]=audit;
+        var changed=owner with {SourceKeys=["1-different"]};var newHost=new Fixture(owner:changed);
+        newHost.Audits[id]=audit;
+        var status=await newHost.Admission().ReadStatusAsync(changed,Actor,id,default);
+        Assert.IsNotNull(status);Assert.AreEqual(id,status.ReplayId);
+        Assert.AreEqual(ReplayExecutionPhase.AwaitingCustody,status.State);
+        Assert.IsFalse(status.CustodyRecorded);Assert.IsNull(status.OriginalJobId);Assert.IsNull(status.TargetKey);
+        Assert.IsNull(status.AcceptedOperations);Assert.IsNull(status.TotalOperations);Assert.IsNull(status.ClaimExpiresAt);
+        Assert.AreEqual(0,newHost.OriginalLookups);Assert.AreEqual(1,newHost.ReplayReads);Assert.AreEqual(1,newHost.AuditReads);
+        Assert.IsEmpty(newHost.Replays);Assert.IsEmpty(newHost.Sends);
+        newHost.Replays[id]=row;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>newHost.Admission().ReadStatusAsync(changed,Actor,id,default));
+        Assert.AreEqual(1,newHost.AuditReads);Assert.IsEmpty(newHost.Sends);
     }
 
     [TestMethod]

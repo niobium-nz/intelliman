@@ -170,8 +170,15 @@ bind('replay-preview',async()=>{invalidateReplay();const request=requested(),rep
   $('replay-result').textContent='Preview only: '+v.operationCount+' original operations. Receipt '+replayId+'. Recording an intent is not execution.';
 },'replay-result');
 function showReplay(v,replayId){
+  if(!obj(v)||v.replayId!==replayId)throw Error();
   const phase=['Ready','Claimed','Complete','Uncertain','ActionRequired','AwaitingCustody'][v.state],selected=choice();
-  if(v.replayId!==replayId||!phase||!hex(v.originalJobId)||!hex(v.targetKey))throw Error();
+  if(phase==='AwaitingCustody'){
+    if(v.custodyRecorded!==false||v.ambiguous!==false||v.originalJobId!==null||v.targetKey!==null
+      ||v.acceptedOperations!==null||v.totalOperations!==null||v.claimExpiresAt!==null)throw Error();
+    $('replay-result').textContent='Replay '+replayId+': AwaitingCustody; execution is unavailable until exact original ownership is recorded.';
+    return false;
+  }
+  if(!phase||!hex(v.originalJobId)||!hex(v.targetKey))throw Error();
   $('replay-result').textContent='Replay '+replayId+': '+phase+'; '+state(v.acceptedOperations)+' / '+state(v.totalOperations)+' provider-accepted operations (not phone delivery). Job '+v.originalJobId+' / target '+v.targetKey+'.';
   return v.custodyRecorded===true&&v.ambiguous===false&&phase==='Ready'&&!!selected&&selected.jobId===v.originalJobId&&selected.targetKey===v.targetKey;
 }

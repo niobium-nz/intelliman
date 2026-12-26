@@ -217,6 +217,23 @@ public sealed class ReplayOperatorEndpointTests
         Assert.AreEqual(0,wire.Updates);Assert.AreEqual(0,f.Sends);
         var status=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(ReplayExecutionPhase.Ready,status!.State);
+        // A fictional missing Table row represents an audit-only interrupted
+        // admission. The actual mapped endpoint must serialize no original IDs.
+        var savedRow=wire.Row;wire.Row=null;int queriesBefore=wire.Queries;
+        using(var held=await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id}))
+        {
+            Assert.AreEqual(HttpStatusCode.OK,held.StatusCode);
+            var raw=await held.Content.ReadAsStringAsync();
+            using var json=JsonDocument.Parse(raw);var data=json.RootElement;
+            Assert.AreEqual((int)ReplayExecutionPhase.AwaitingCustody,data.GetProperty("state").GetInt32());
+            Assert.AreEqual(id,data.GetProperty("replayId").GetGuid());
+            foreach(var field in new[]{"originalJobId","targetKey","acceptedOperations","totalOperations","claimExpiresAt"})
+                Assert.AreEqual(JsonValueKind.Null,data.GetProperty(field).ValueKind);
+            Assert.IsFalse(data.GetProperty("custodyRecorded").GetBoolean());
+            Assert.IsFalse(raw.Contains(jobId,StringComparison.Ordinal)||raw.Contains(targetKey,StringComparison.Ordinal));
+        }
+        Assert.AreEqual(queriesBefore,wire.Queries);Assert.AreEqual(0,f.Sends);Assert.AreEqual(0,wire.Updates);
+        wire.Row=savedRow;
         Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=false})).StatusCode);
         var result=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=true})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(ReplayExecutionPhase.Complete,result!.State);Assert.AreEqual(1,f.Sends);Assert.AreEqual(2,wire.Updates);

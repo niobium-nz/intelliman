@@ -22,3 +22,11 @@ verified common host/authority/deployment model. Merely accepting this source
 does not authorize an enabled PROD recovery profile, a provider send,
 deliberate replay, queue operation, route or grant. Fictional paired
 custody tests do not assert live eligibility.
+
+Audit-only status matches the exact requested receipt, owning actor and account,
+but the audit does not carry the original source key. Until an exact replay
+custody row binds current source ownership, it returns only a redacted,
+non-executable AwaitingCustody state with no job, target or operation details.
+No source scan, implicit admission, historical rewrite or provider read.
+The dashboard recognizes only this redacted state; a wrong receipt or
+unexpected identifiers cannot become executable choices.
