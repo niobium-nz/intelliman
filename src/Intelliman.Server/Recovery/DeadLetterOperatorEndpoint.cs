@@ -238,7 +238,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
 
     internal void Map(WebApplication app)
     {
-        app.MapGet(Path, (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Html,"text/html; charset=utf-8"));
+        app.MapGet(Path, (HttpContext http) => Asset(http, DeadLetterBrowserAssets.HtmlFor(scope.Environment),"text/html; charset=utf-8"));
         app.MapGet(Path + "/app.js", (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Js,"text/javascript; charset=utf-8"));
         app.MapGet(Path + "/style.css", (HttpContext http) => Asset(http, DeadLetterBrowserAssets.Css,"text/css; charset=utf-8"));
         MapOperations(app,Path,Json,null);

@@ -1,5 +1,5 @@
 // Real Chrome against the actual mapped private dead-letter review through
-// the fictional TEST backend and response-loss bridge. No provider/settle/send.
+// the fictional configured TEST/PROD-labelled backend and response-loss bridge. No provider/settle/send.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -9,6 +9,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 const origin = process.env.INTELLIMAN_REAL_BROWSER_ORIGIN;
 assert.match(origin ?? '', /^http:\/\/127\.0\.0\.1:\d+$/);
 const page = '/operator/dead-letter';
+const custodyLabel=process.env.INTELLIMAN_FIXTURE_CUSTODY_LABEL;
+assert.ok(['TEST','PROD'].includes(custodyLabel));
 const credential=process.env.INTELLIMAN_FIXTURE_OPERATOR_KEY;
 assert.match(credential??'',/^[a-f0-9]{64}$/);
 const probe = createServer();
@@ -53,6 +55,7 @@ try {
   const contains=(selector,text)=>until(()=>run("return document.querySelector(arguments[0]).textContent.includes(arguments[1])",[selector,text]),text);
   await call('POST',browser+'/url',{url:origin+page});
   await until(()=>run("return document.querySelector('#inspect').disabled && !!document.querySelector('#key')"),'private shell');
+  assert.equal(await run("return document.querySelector('#custody').textContent"),'PRIVATE · '+custodyLabel);
   await input('key',credential);
   await click('inspect');
   await until(()=>run("return document.querySelector('#busy').textContent.includes('Inspecting') && document.querySelector('#inspect').disabled"),'real inspection spinner');

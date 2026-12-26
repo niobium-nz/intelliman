@@ -52,11 +52,18 @@ public sealed class DeadLetterOperatorEndpointTests
     {
         if (fixtureNative)
         {
-            Assert.AreEqual(NativeFixtureApp,Environment.GetEnvironmentVariable("CONTAINER_APP_NAME"));
-            Assert.AreEqual(Client,Environment.GetEnvironmentVariable("AZURE_CLIENT_ID"));
-            Environment.SetEnvironmentVariable("CONTAINER_APP_NAME",null);
-            Environment.SetEnvironmentVariable("AZURE_CLIENT_ID",null);
-            fixtureNative = false;
+            try
+            {
+                Assert.AreEqual(NativeFixtureApp,Environment.GetEnvironmentVariable("CONTAINER_APP_NAME"));
+                Assert.AreEqual(Client,Environment.GetEnvironmentVariable("AZURE_CLIENT_ID"));
+            }
+            finally
+            {
+                // The fixture established both from an absent process state.
+                Environment.SetEnvironmentVariable("CONTAINER_APP_NAME",null);
+                Environment.SetEnvironmentVariable("AZURE_CLIENT_ID",null);
+                fixtureNative = false;
+            }
         }
     }
 
@@ -312,12 +319,14 @@ public sealed class DeadLetterOperatorEndpointTests
     }
 
     [TestMethod]
-    public async Task PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion(DeploymentEnvironment stage)
     {
         const long sequence = 9007199254740993L, version = 9007199254740995L;
-        var f = new Fixture { Sequence=sequence };
+        var f = new Fixture(Owner(stage)) { Sequence=sequence };
         f.State = f.State with { Version = version };
-        await using var origin = new ScaffoldServerFactory("Production",Settings());
+        await using var origin = new ScaffoldServerFactory("Production",Settings(stage));
         await using var nonLocal = WithFakes(origin,f,"192.0.2.1");
         using var remote = nonLocal.CreateClient();
         Assert.AreEqual(HttpStatusCode.NotFound,(await remote.GetAsync(Path)).StatusCode);
@@ -327,6 +336,10 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(HttpStatusCode.OK,shell.StatusCode);
         Assert.IsTrue(shell.Headers.CacheControl!.NoStore);
         Assert.IsTrue(shell.Headers.Contains("Content-Security-Policy"));
+        string html=await shell.Content.ReadAsStringAsync();
+        StringAssert.Contains(html,"PRIVATE · "+stage.ToString().ToUpperInvariant());
+        Assert.IsFalse(html.Contains(Owner(stage).NamespaceAlias,StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains("__CUSTODY_LABEL__",StringComparison.Ordinal));
         Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(Path+"/app.js")).StatusCode);
         Assert.AreEqual(0,f.Peeks);
         var scan=new { maximumMessages="5" };
@@ -344,6 +357,9 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
         using var page=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var evidence=page.RootElement.GetProperty("items")[0];
+        Assert.AreEqual((int)stage,evidence.GetProperty("scope").GetProperty("environment").GetInt32());
+        Assert.AreEqual((int)RelayQueue.Dispatch,evidence.GetProperty("scope").GetProperty("queue").GetInt32());
+        Assert.AreEqual("dispatchpostcommand",evidence.GetProperty("scope").GetProperty("queueName").GetString());
         Assert.AreEqual("-1",evidence.GetProperty("sequenceNumber").GetString());
         Assert.AreEqual("opaque-source-fixture",evidence.GetProperty("evidenceReference").GetString());
         Assert.AreEqual("opaque-next",page.RootElement.GetProperty("continuation").GetString());
@@ -363,7 +379,7 @@ public sealed class DeadLetterOperatorEndpointTests
 
         if(Environment.GetEnvironmentVariable("INTELLIMAN_REAL_HOSTED_BROWSER")=="1")
         {
-            await RunDeadLetterChrome(client,f);
+            await RunDeadLetterChrome(client,f,stage);
             Assert.AreEqual(1,f.Creates);
             Assert.AreEqual(sequence,f.Intent!.SequenceNumber);
             Assert.AreEqual(version,f.Intent.TargetVersion);
@@ -372,7 +388,7 @@ public sealed class DeadLetterOperatorEndpointTests
         }
     }
 
-    private static async Task RunDeadLetterChrome(HttpClient product,Fixture fixture)
+    private static async Task RunDeadLetterChrome(HttpClient product,Fixture fixture,DeploymentEnvironment stage)
     {
         var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args=[] });
         builder.Logging.ClearProviders();
@@ -428,6 +444,7 @@ public sealed class DeadLetterOperatorEndpointTests
             start.ArgumentList.Add(System.IO.Path.Combine(dir,"scripts/ci/dead-letter-hosted-real-browser.mjs"));
             start.Environment["INTELLIMAN_REAL_BROWSER_ORIGIN"]=address;
             start.Environment["INTELLIMAN_FIXTURE_OPERATOR_KEY"]=OperatorKey;
+            start.Environment["INTELLIMAN_FIXTURE_CUSTODY_LABEL"]=stage.ToString().ToUpperInvariant();
             using Process process=Process.Start(start)??throw new InvalidOperationException("Cannot start browser fixture.");
             var stdout=process.StandardOutput.ReadToEndAsync(deadline.Token);
             var stderr=process.StandardError.ReadToEndAsync(deadline.Token);
