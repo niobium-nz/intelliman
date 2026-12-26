@@ -149,6 +149,32 @@ class FoundationTests(unittest.TestCase):
                  patch.object(f.azure,"get_list",return_value=federated):
                 with self.assertRaises(ValueError): f.readback(SCOPE)
 
+    def test_fixed_preview_diagnostic_does_not_expose_raw_error_or_submit_write(self):
+        with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"1"}),patch.object(f,"model"), \
+             patch.object(f,"require_scope",return_value=SCOPE),patch.object(f,"baseline",return_value="same"), \
+             patch.object(f,"inventory",return_value=False),patch.object(f,"available"), \
+             patch.object(f.azure,"az",side_effect=RuntimeError("Azure CLI failed during deployment (InvalidTemplateDeployment). PrivateKey-Fictional")) as az:
+            with self.assertRaises(f.FoundationRefusal) as exc:f.run("preview")
+        facts=exc.exception.public()
+        self.assertEqual("provider-validation",facts["phase"])
+        self.assertEqual(["InvalidTemplateDeployment"],facts["azureCodes"])
+        self.assertFalse(facts["writeMayHaveBeenSubmitted"])
+        self.assertNotIn("PrivateKey-Fictional",str(facts))
+        self.assertEqual(1,len(az.call_args_list))
+
+    def test_admission_baseline_and_uncertain_submit_have_distinct_fixed_phases(self):
+        with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"1"}),patch.object(f,"model"), \
+             patch.object(f,"require_scope",return_value=SCOPE),patch.object(f,"baseline",side_effect=ValueError("private")), \
+             patch.object(f.azure,"az") as az:
+            with self.assertRaises(f.FoundationRefusal) as exc:f.run("preview")
+        self.assertEqual("stopped-baseline",exc.exception.public()["phase"])
+        self.assertFalse(exc.exception.public()["writeMayHaveBeenSubmitted"]);az.assert_not_called()
+        with self.assertRaises(f.FoundationRefusal) as exc:
+            with f.phase("install-submit-readback","install"):
+                raise RuntimeError("uncertain result; private")
+        self.assertTrue(exc.exception.public()["writeMayHaveBeenSubmitted"])
+        self.assertNotIn("private",str(exc.exception.public()))
+
     def test_existing_never_creates(self):
         with patch.dict(os.environ,{"GITHUB_RUN_ATTEMPT":"1"}),patch.object(f,"require_scope",return_value=SCOPE), \
              patch.object(f,"baseline",return_value="same"),patch.object(f,"inventory",return_value=True), \
