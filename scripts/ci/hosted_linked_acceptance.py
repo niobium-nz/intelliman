@@ -16,6 +16,8 @@ import time
 import tty
 
 from onboarding_window import Window
+from onboarding_release_schema import COMMON, LEGACY
+from hosted_operator_policy import canonical_host
 
 COMMAND = "dotnet /app/Intelliman.Server.dll --onboarding-linked-test-acceptance"
 GROUPS_COMMAND = "dotnet /app/Intelliman.Server.dll --onboarding-linked-test-groups"
@@ -102,12 +104,20 @@ def receipt(data):
     return value
 
 
-def capture(subscription, seconds, groups_only=False):
+def acceptance_command(groups_only, expected_host=None):
+    command = GROUPS_COMMAND if groups_only else COMMAND
+    if expected_host is not None:
+        require(canonical_host(expected_host), "linked-acceptance-host")
+        command += " " + expected_host
+    return command
+
+
+def capture(subscription, seconds, groups_only=False, *, expected_host=None):
     require(isinstance(subscription, str) and re.fullmatch(r"[a-fA-F0-9-]{36}", subscription)
             and type(seconds) is int and 1 <= seconds <= 900)
     argv = ["az", "containerapp", "exec", "--subscription", subscription, "-g", "rg-intelliman-test",
             "-n", "intelliman-onboarding-test", "--container", "operator", "--only-show-errors",
-            "--command", GROUPS_COMMAND if groups_only else COMMAND]
+            "--command", acceptance_command(groups_only, expected_host)]
     fd, slave = pty.openpty()
     child = None
     buffer = bytearray()
@@ -180,7 +190,13 @@ def run(model, lease, inspect, report, *, record_path=None, now=lambda: datetime
     # Require a full 14-minute in-container bound, console connection overhead,
     # and separate close/readback time. Never launch on an almost-expired lease.
     require(remaining >= 1080, "linked-acceptance-deadline")
-    result = execute(model.scope.split("/")[2], 300 if groups_only else 900, groups_only)
+    require(model.schema in (LEGACY, COMMON), "linked-acceptance-image")
+    if model.schema == COMMON:
+        require(canonical_host(model.stable_host), "linked-acceptance-host")
+        result = execute(model.scope.split("/")[2], 300 if groups_only else 900, groups_only,
+                         expected_host=model.stable_host)
+    else:
+        result = execute(model.scope.split("/")[2], 300 if groups_only else 900, groups_only)
     verify_window(model, lease, inspect(), now())
     if result is None or "unconfirmed" in result:
         evidence = result["unconfirmed"] if result is not None else {"stage":"no-terminal-receipt"}

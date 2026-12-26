@@ -14,14 +14,22 @@ from test_onboarding_window import Fixture, START, SOURCE, REV
 
 class CertificateTests(unittest.TestCase):
     def test_public_tls_read_only_threshold_and_unknown(self):
-        self.assertEqual("valid", observe("TEST", reader=lambda _:START+timedelta(days=46), now=lambda:START)["status"])
-        self.assertEqual("renewal-due", observe("PROD", reader=lambda _:START+timedelta(days=45), now=lambda:START)["status"])
+        self.assertEqual("valid", observe("TEST", "qa.fixture.invalid", reader=lambda _:START+timedelta(days=46), now=lambda:START)["status"])
+        self.assertEqual("renewal-due", observe("PROD", "prod.fixture.invalid", reader=lambda _:START+timedelta(days=45), now=lambda:START)["status"])
         def failed(_):raise OSError("private marker")
-        result=observe("TEST",reader=failed,now=lambda:START)
+        result=observe("TEST","qa.fixture.invalid",reader=failed,now=lambda:START)
         self.assertEqual("certificate-unconfirmed",result["status"])
         self.assertIsNone(result["expiresUtc"])
         self.assertFalse(result["runtimeStarted"])
         self.assertNotIn("private marker",repr(result))
+
+    def test_unconfigured_or_noncanonical_host_is_not_contacted(self):
+        for host in (None, "", "https://fixture.invalid", "127.0.0.1"):
+            observed=observe("TEST",host,reader=lambda _:self.fail("unexpected TLS"),now=lambda:START)
+            self.assertEqual("certificate-unconfirmed",observed["status"])
+        called=[]
+        observe("PROD","configured.example.invalid",reader=lambda h:called.append(h) or START+timedelta(days=60),now=lambda:START)
+        self.assertEqual(["configured.example.invalid"],called)
 
     def test_renewal_not_due_never_starts_or_writes(self):
         f=Fixture()

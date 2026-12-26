@@ -15,6 +15,15 @@ jobs:
   inspect:
     if: github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected
     name: Observe public TLS expiry without contacting the application
+    strategy:
+      matrix:
+        target: [test, prod]
+    environment:
+      name: ${{ matrix.target }}
+      deployment: false
+    env:
+      STAGE: ${{ matrix.target == 'prod' && 'PROD' || 'TEST' }}
+      ONBOARDING_STABLE_HOSTNAME: ${{ vars.ONBOARDING_STABLE_HOSTNAME }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -25,7 +34,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - name: Check the fixed verified hostnames
+      - name: Check this environment’s configured hostname
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

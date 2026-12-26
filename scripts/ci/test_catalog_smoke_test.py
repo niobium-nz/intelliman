@@ -245,7 +245,7 @@ class CatalogSmokeTest(unittest.TestCase):
     def test_run_always_stops_after_selected_status_failure_and_never_retries_blocked(self):
         with (patch.dict(os.environ,{}),patch.object(smoke,'scope_for',return_value=SCOPE),patch.object(smoke,'snapshot',return_value=('old','old')),
             patch.object(smoke,'own_apps',side_effect=[{}, {smoke.APP:{}}]),patch.object(Path,'read_bytes',return_value=b'fictional'),
-            patch.object(smoke.standby,'publication',return_value={'image':IMAGE}),patch.object(smoke,'plan') as plan,
+            patch.object(smoke.standby,'publication',return_value={'image':IMAGE}),patch.object(smoke,'legacy_bootstrap_image',return_value=IMAGE),patch.object(smoke,'plan') as plan,
             patch.object(smoke.shared,'submit') as deploy,patch.object(smoke,'ready'),patch.object(smoke,'selected_binding',return_value=BINDING),
             patch.object(smoke,'stop') as stop,patch.object(smoke,'probe',return_value='blocked') as probe):
             with self.assertRaisesRegex(RuntimeError,'refused status'):

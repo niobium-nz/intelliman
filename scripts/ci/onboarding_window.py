@@ -121,16 +121,18 @@ class Window:
             self.sleep(2)
         raise ValueError("Operator window power transition was not verified.")
 
-    def claim(self, *, owner, source, minutes):
+    def claim(self, *, owner, source, minutes, claim_guard=None):
         require(type(minutes) is int and minutes in (10, 20, 30))
         before = self.inspect()
         require(before.native_verified and self.stopped(before) and Lease.from_tags(before.tags) is None)
         require(len(before.tags) <= 50 - len(KEYS))
+        require(claim_guard is None or claim_guard(before))
         lease = Lease(owner, utc(self.now()) + timedelta(minutes=minutes), before.active_revision, source)
         self.patch("Merge", lease.tags)
         after = self.inspect()
         require(self.own(after, lease) and after.native_verified and self.stopped(after)
                 and self.unrelated(after) == before.tags)
+        require(claim_guard is None or claim_guard(after))
         return lease
 
     def retire(self, lease, snapshot):
@@ -192,12 +194,12 @@ class Window:
         self.retire(lease, confirmed)
         self.report({"status": "stopped", "replicas": 0, "leaseRetired": True})
 
-    def open(self, *, owner, source, minutes, maintenance=None):
+    def open(self, *, owner, source, minutes, maintenance=None, claim_guard=None):
         lease = None
         start_attempted = False
         ready_confirmed = False
         try:
-            lease = self.claim(owner=owner, source=source, minutes=minutes)
+            lease = self.claim(owner=owner, source=source, minutes=minutes, claim_guard=claim_guard)
             # Submit exactly once. An ambiguous start response never licenses a
             # second start. The finally path can close this own revision safely.
             start_attempted = True
@@ -208,6 +210,7 @@ class Window:
             after_probe = self.inspect()
             require(utc(self.now()) < lease.deadline and self.own(after_probe, lease)
                     and after_probe.native_verified and after_probe.power == "Running")
+            require(claim_guard is None or claim_guard(after_probe))
             ready_confirmed = True
             if maintenance is not None:
                 self.report({"status": "maintenance-ready", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})

@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
-from hosted_release import installed_release
+from hosted_release import installed_release_record
+from onboarding_release_schema import LEGACY
 from hosted_certificate_renewal import Renewal
 from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
 from hosted_linked_acceptance import run as verify_linked_test, verify_release as verify_linked_release
@@ -52,15 +53,16 @@ def expected(scope, stage):
     identity = azure.read_resource(identity_id, "2024-11-30")
     tag_path = scope + "Microsoft.App/containerApps/intelliman-onboarding-" + stage.lower() + "/providers/Microsoft.Resources/tags/default"
     tags = azure.read_resource(tag_path, TAG_API)["properties"].get("tags")
-    installed = installed_release({} if tags is None else tags, stage)
+    installed = installed_release_record({} if tags is None else tags, stage)
     # Compatibility for a previously explicitly pinned hosted setup. Once an
     # installed receipt exists, incomplete or unverified provenance never falls
     # back to an unrelated/latest image.
-    image, vendor = installed if installed is not None else (
-        os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"])
+    image, vendor, schema = (installed.image, installed.vendor, installed.schema) if installed is not None else (
+        os.environ["ONBOARDING_HOSTED_IMAGE"], os.environ["ONBOARDING_VENDOR_BOOTSTRAP_SHA256"], LEGACY)
     return Expected(scope, stage, image, guid(os.environ["EXPECTED_TENANT"]),
                     guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
-                    guid(identity["properties"]["clientId"]), vendor)
+                    guid(identity["properties"]["clientId"]), vendor, schema=schema,
+                    configured_stable_host=os.environ.get("ONBOARDING_STABLE_HOSTNAME") or None)
 
 
 def once(method, path, version, body=None):
@@ -95,7 +97,7 @@ def once(method, path, version, body=None):
         connection.close()
 
 
-def power(app, revisions, model):
+def scoped_revision_inventory(app, revisions, model):
     # Shutdown admission does not depend on the ingress/auth policy continuing
     # to be healthy, but still proves the exact app, dedicated environment, identity
     # and active revision before it may stop an owned window.
@@ -109,7 +111,7 @@ def power(app, revisions, model):
             and all(key.lower() == model.identity_id.lower() for key in assigned)
             and guid(next(iter(assigned.values())).get("clientId")) == model.managed_client)
     require(p.get("runningStatus") in ("Stopped", "Running", "Progressing") and isinstance(revisions, list) and revisions)
-    names, active, replicas = set(), [], 0
+    names, inventory = set(), []
     for row in revisions:
         name, details = row.get("name"), row.get("properties", {})
         require(isinstance(name, str) and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name)
@@ -117,10 +119,20 @@ def power(app, revisions, model):
                 and type(details.get("active")) is bool and type(details.get("replicas")) is int
                 and details["replicas"] >= 0)
         names.add(name)
-        if details["active"]:
-            active.append(name)
-        replicas += details["replicas"]
-    require(len(active) == 1 and replicas <= 1)
+        inventory.append((name, details["active"], details["replicas"]))
+    return inventory
+
+
+def power(app, revisions, model):
+    # Inventory is observations, not action admission. In particular, a
+    # transitional inventory with multiple active revisions/replicas conveys
+    # replica evidence even when it cannot authorize a power operation.
+    inventory = scoped_revision_inventory(app, revisions, model)
+    active = [name for name, selected, _ in inventory if selected]
+    replicas = sum(count for _, _, count in inventory)
+    require(len(active) == 1 and replicas <= 1
+            and not any(count for _, selected, count in inventory if not selected))
+    p = app["properties"]
     state = p["runningStatus"]
     if p.get("provisioningState") == "InProgress" or (state == "Stopped" and p.get("provisioningState") != "Succeeded"):
         state = "Progressing"
@@ -228,14 +240,40 @@ def report(value):
         summary.write("\n~~~json\n" + json.dumps(value, indent=2, sort_keys=True) + "\n~~~\n")
 
 
-def require_stopped_release(model,result,lease,*,record_path=None,parent_source=None,read_installed=installed_release):
+def require_stopped_release(model,result,lease,*,record_path=None,parent_source=None,read_installed=installed_release_record):
     from standby_candidate import publication
     record=publication((record_path or Path(__file__).with_name("catalog-release.json")).read_bytes())
     installed=read_installed(result.tags,model.stage)
-    require(installed is not None and installed[0]==record["image"]==model.server_image
+    require(installed is not None and installed.install_kind == "install"
+            and installed.image == record["image"] == model.server_image
+            and installed.image_source == record["source"] and installed.image_id == record["image_id"]
+            and installed.vendor == model.vendor_bootstrap_sha256
             and Window.stopped(result) and result.native_verified and lease is None
             and (not parent_source or result.tags["intelliman-hosted-release-record"]==parent_source))
     return True
+
+
+
+def require_linked_preflight(model, runner, read_installed=installed_release_record):
+    # Deliberately qualify the configured stable operator host, not the
+    # temporary native FQDN used during first-time certificate setup. Refuse
+    # before opening/pausing an account if the selected alias is not ready.
+    previous = runner.inspect()
+    require(model.stage == "TEST" and previous.native_verified and Window.stopped(previous)
+            and Lease.from_tags(previous.tags) is None and runner.host == model.stable_host)
+    installed=read_installed(previous.tags,model.stage)
+    require(installed is not None and installed.install_kind == "install"
+            and installed.image == model.server_image and installed.vendor == model.vendor_bootstrap_sha256
+            and installed.schema == model.schema)
+    return previous
+
+
+def linked_preflight_guard(model, runner, previous, observed):
+    # Bind the preflight's exact installed receipt, revision and selected
+    # stable origin to both sides of the claim and later acceptance reads.
+    # The ordinary Window controller owns serialization/cleanup.
+    return (observed.native_verified and observed.active_revision == previous.active_revision
+            and Window.unrelated(observed) == previous.tags and runner.host == model.stable_host)
 
 
 def main():
@@ -277,6 +315,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     maintenance = None
+    claim_guard = None
     if operation == "renew-certificate":
         renew = Renewal(model, inspect=runner.inspect, read=azure.read_resource,
                         put=lambda path, version, body: once("PUT", path, version, body), report=report)
@@ -288,16 +327,17 @@ def main():
         # Exact immutable installed image and stable TLS/Entra policy were
         # verified independently, with a native release receipt (no legacy
         # pin fallback for this TEST-only action).
-        previous = runner.inspect()
-        require(previous.native_verified and Window.stopped(previous)
-                and Lease.from_tags(previous.tags) is None
-                and installed_release(previous.tags, stage) is not None
-                and runner.host == "test.intelliman.niobium.co.nz")
+        previous = require_linked_preflight(model, runner)
         verify_linked_release(model)
-        maintenance = lambda lease: verify_linked_test(model, lease, runner.inspect, report,
+        claim_guard = lambda observed: linked_preflight_guard(model, runner, previous, observed)
+        def inspect_linked():
+            observed = runner.inspect()
+            require(claim_guard(observed))
+            return observed
+        maintenance = lambda lease: verify_linked_test(model, lease, inspect_linked, report,
             groups_only=operation=="verify-linked-test-groups")
     window.open(owner=os.environ["GITHUB_RUN_ID"] + "/1", source=os.environ["GITHUB_SHA"],
-                minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance)
+                minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance, claim_guard=claim_guard)
 
 
 if __name__ == "__main__":

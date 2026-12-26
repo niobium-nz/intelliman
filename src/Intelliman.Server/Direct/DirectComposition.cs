@@ -43,8 +43,9 @@ internal static class DirectComposition
             throw new InvalidOperationException("Retained history requires the reviewed optional build.");
 #endif
         if (preprocessSource && (profile.Role!=HostRole.Edge || preprocessDispatch)
-            || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)))
-            throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration.");
+            || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)
+                || profile.Environment!=DeploymentEnvironment.Test))
+            throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration and the existing supported Preprocessor scope.");
         if (DurableDispatchRegistration.Enabled(root) && !recovery)
             throw new InvalidOperationException("Durable dispatch requires cloud recovery.");
         if (root.GetValue<bool>("Relay:RecoveryControl:Enabled") && !DurableDispatchRegistration.Enabled(root))

@@ -66,6 +66,19 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
+    public void LegacyPreprocessorDispatcherCannotBeAdmittedByGeneralProdRecovery()
+    {
+        // The existing optional Preprocessor configuration still uses fixed TEST
+        // publisher identities. Its separate authority migration is tracked in #184.
+        var builder=Builder(environment:DeploymentEnvironment.Prod);
+        builder.Configuration["Intelliman:Relay:PreprocessorDispatch:Enabled"]="true";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>builder.AddDirect(For(DeploymentEnvironment.Prod),
+            () => builder.Configuration["CONTAINER_APP_NAME"]));
+        var ordinary=Builder(environment:DeploymentEnvironment.Prod);
+        Assert.IsTrue(ordinary.AddDirect(For(DeploymentEnvironment.Prod), () => ordinary.Configuration["CONTAINER_APP_NAME"]));
+    }
+
+    [TestMethod]
     public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget()
     {
         var source = new SourceOutboxFixture();

@@ -14,6 +14,7 @@ from azure_direct_standby import write_once
 import prod_hosting as hosting
 import prod_preview as preview
 import standby_candidate as standby
+from hosted_release import legacy_bootstrap_image
 
 TABLE = 'Microsoft.Storage/storageAccounts/intellimanstdprod/tableServices/default/tables/WhatsAppSenderOnboarding'
 ROLE = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
@@ -130,7 +131,7 @@ def run(root):
     require(os.environ['RELEASE_REVISION']==os.environ['GITHUB_SHA'], 'Unexpected release revision.')
     preview.policy(install=True)
     scope = preview.checked_group(os.environ)
-    image = standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes())['image']
+    image = legacy_bootstrap_image(standby.publication(Path(__file__).with_name('catalog-release.json').read_bytes()))
     original = zero(scope,hosting.APP)
     empty_queue(scope)
     # Generate once, never log or publish values. Existing app secrets are untouched.
