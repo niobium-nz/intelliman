@@ -240,6 +240,19 @@ def require_stopped_release(model,result,lease,*,record_path=None,parent_source=
     return True
 
 
+
+def require_linked_preflight(model, runner, read_installed=installed_release):
+    # Deliberately qualify the configured stable operator host, not the
+    # temporary native FQDN used during first-time certificate setup. Refuse
+    # before opening/pausing an account if the selected alias is not ready.
+    previous = runner.inspect()
+    require(model.stage == "TEST" and previous.native_verified and Window.stopped(previous)
+            and Lease.from_tags(previous.tags) is None and runner.host == model.stable_host)
+    installed=read_installed(previous.tags,model.stage)
+    require(installed == (model.server_image, model.vendor_bootstrap_sha256))
+    return previous
+
+
 def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
@@ -290,11 +303,7 @@ def main():
         # Exact immutable installed image and stable TLS/Entra policy were
         # verified independently, with a native release receipt (no legacy
         # pin fallback for this TEST-only action).
-        previous = runner.inspect()
-        require(previous.native_verified and Window.stopped(previous)
-                and Lease.from_tags(previous.tags) is None
-                and installed_release(previous.tags, stage) is not None
-                and runner.host == "test.intelliman.niobium.co.nz")
+        require_linked_preflight(model, runner)
         verify_linked_release(model)
         maintenance = lambda lease: verify_linked_test(model, lease, runner.inspect, report,
             groups_only=operation=="verify-linked-test-groups")

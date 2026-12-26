@@ -82,7 +82,10 @@ def meta(expected, *, stopped=True):
     }
     revision = expected.name + "--fixture"
     revisions = [{"name": revision, "id": expected.app_id + "/revisions/" + revision,
-                  "properties": {"active": True, "replicas": 0 if stopped else 1}}]
+                  "properties": {"active": True, "replicas": 0 if stopped else 1,
+                                 "template": copy.deepcopy(app["properties"]["template"])}}]
+    app["properties"]["latestRevisionName"]=revision
+    app["properties"]["latestReadyRevisionName"]=revision
     return app, auth, revisions
 
 
@@ -132,6 +135,25 @@ class HostedPolicyTests(unittest.TestCase):
         self.assertEqual(expected.stable_host, selected_host(ingress,expected))
         ingress["customDomains"][0]["certificateId"]="/different/managedCertificates/cert"
         with self.assertRaises(ValueError):selected_host(ingress,expected)
+
+    def test_exact_active_revision_image_namespace_and_latest_identity_required(self):
+        expected=expect();app,auth,revisions=meta(expected)
+        for bad in ("image","namespace","latest","missing-template","override"):
+            a,r=copy.deepcopy(app),copy.deepcopy(revisions)
+            if bad=="latest":a["properties"]["latestRevisionName"]=expected.name+"--other"
+            elif bad=="missing-template":r[0]["properties"].pop("template")
+            else:
+                op=r[0]["properties"]["template"]["containers"][0]
+                if bad=="image":op["image"]="docker.io/niobiumnz/intelliman@sha256:"+"9"*64
+                elif bad=="namespace":op["env"].append({"name":PREFIX+"ClientId","value":MANAGED})
+                else:op["command"]=["unverified"]
+            with self.subTest(bad=bad),self.assertRaises(ValueError):validate(a,auth,r,expected,stopped=True)
+        # A stopped revision may not yet have a latestReady name. Running with
+        # a real replica requires an exact ready revision for operator use.
+        app,auth,revisions=meta(expected,stopped=False)
+        app["properties"]["latestReadyRevisionName"]=expected.name+"--old"
+        with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=False)
+        self.assertTrue(validate(app,auth,revisions,expected,stopped=False,require_ready=False)["hostedAccessVerified"])
 
     def test_two_distinct_operators_same_set_on_native_and_application_layers(self):
         second = "12345678-1234-1234-1234-123456789abc"
@@ -234,6 +256,9 @@ class HostedPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(app, auth, revisions, expected, stopped=True)
             auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + alias]
+            # Matching desired settings are insufficient until the revision reports them.
+            with self.assertRaises(ValueError): validate(app, auth, revisions, expected, stopped=True)
+            revisions[0]["properties"]["template"] = copy.deepcopy(app["properties"]["template"])
             result = validate(app, auth, revisions, expected, stopped=True)
             self.assertEqual(alias, result["privateHost"])
             self.assertNotIn(alias, repr(public_receipt(result)))

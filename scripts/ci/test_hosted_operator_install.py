@@ -2,7 +2,7 @@ import copy
 from dataclasses import replace
 import unittest
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, current_release_model
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, current_release_model
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
@@ -13,11 +13,12 @@ RECEIPT = {RELEASE_TAG: "a" * 40, RUN_TAG: "1234/1", VENDOR_TAG: "b" * 64}
 
 
 class Fake:
-    def __init__(self, *, secret=True, installed=False, wakes=False):
+    def __init__(self, *, secret=True, installed=False, wakes=False, replicas=0):
         self.model, self.app, self.auth, self.revisions, self.environment = upgrade() if installed else legacy()
         self.tag_values = {"existing-unrelated-tag": "retain"}
         self.actions = []
         self.wakes = wakes
+        self.replica_count=replicas
         self.fail = None
         if not installed and secret:
             self.app["properties"]["configuration"]["secrets"].append({"name": "onboarding-entra-client"})
@@ -42,13 +43,16 @@ class Fake:
         p["template"].update(body["properties"]["template"])
         name = self.model.name + "--newfixture"
         self.revisions = [{"name": name, "id": self.model.app_id + "/revisions/" + name,
-            "properties": {"active": True, "replicas": 0}}]
+            "properties": {"active": True, "replicas": self.replica_count, "template":copy.deepcopy(p["template"])}}]
+        p["latestRevisionName"]=name
+        p["latestReadyRevisionName"]=name
         if self.wakes:
             p["runningStatus"] = "Running"
 
     def stop(self):
         self.actions.append("stop")
         self.app["properties"]["runningStatus"] = "Stopped"
+        for row in self.revisions:row["properties"]["replicas"]=0
 
     def tags(self, receipt):
         self.actions.append("tags")
@@ -129,6 +133,15 @@ class NativeInstallTests(unittest.TestCase):
                            sleep=lambda _:None,expected_receipt=RECEIPT)
         with self.assertRaises(ValueError):control.run("install", RECEIPT)
         self.assertEqual([],fake.actions)
+
+
+    def test_unexpected_provider_replica_is_closed_without_successful_install_receipt(self):
+        fake=Fake(wakes=True,replicas=1)
+        with self.assertRaises(ReplicaObserved):fake.controller().run("install",RECEIPT)
+        self.assertEqual(["auth","patch","stop"],fake.actions)
+        self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
+        self.assertEqual(0,sum(row["properties"]["replicas"] for row in fake.revisions))
+        self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
 
 if __name__ == "__main__":

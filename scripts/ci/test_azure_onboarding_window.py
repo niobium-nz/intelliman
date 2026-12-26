@@ -1,6 +1,8 @@
 import json
 import os
 import unittest
+from dataclasses import replace
+from onboarding_release_schema import COMMON
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -153,6 +155,18 @@ class AzureWindowTests(unittest.TestCase):
             connection.return_value.request.assert_called_once_with("POST", path + "?api-version=" + native.APP_API, None,
                                                                     {"Authorization": "Bearer fictional-only"})
             connection.return_value.close.assert_called_once()
+
+
+    def test_linked_test_preflight_requires_configured_stable_host_before_start(self):
+        expected=replace(expect(),schema=COMMON,configured_stable_host="qa.fixture.invalid")
+        runner=MagicMock();runner.inspect.return_value=Snapshot("Stopped",0,REV,{},True)
+        runner.host=expected.name+".fixture.westus2.azurecontainerapps.io"
+        with self.assertRaises(ValueError):native.require_linked_preflight(expected,runner,lambda *_: (expected.server_image,expected.vendor_bootstrap_sha256))
+        runner.start.assert_not_called()
+        runner.host=expected.stable_host
+        self.assertEqual("Stopped",native.require_linked_preflight(expected,runner,lambda *_: (expected.server_image,expected.vendor_bootstrap_sha256)).power)
+        with self.assertRaises(ValueError):native.require_linked_preflight(expected,runner,lambda *_:("other",expected.vendor_bootstrap_sha256))
+        runner.start.assert_not_called()
 
 
 if __name__ == "__main__":

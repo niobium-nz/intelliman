@@ -39,6 +39,7 @@ def upgrade(stage="TEST", reader=True):
     p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": result.host}
     p["configuration"]["secrets"].append({"name": "onboarding-entra-client"})
     p["template"].update(result.patch["properties"]["template"])
+    rev[0]["properties"]["template"] = copy.deepcopy(p["template"])
     return model, after, {"id": model.app_id + "/authConfigs/current", **result.policy}, rev, env
 
 
@@ -118,6 +119,7 @@ class InstallPlanTests(unittest.TestCase):
             p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": default}
             p["template"].update(result.patch["properties"]["template"])
             repaired = {"id": model.app_id + "/authConfigs/current", **result.policy}
+            rev[0]["properties"]["template"] = copy.deepcopy(app["properties"]["template"])
             self.assertEqual({}, plan(app, repaired, rev, env, {}, model, BOOTSTRAP, reader_catalog=True).patch)
 
     def test_missing_same_stage_cookie_origin_is_a_stopped_auth_only_repair(self):
@@ -193,6 +195,7 @@ class InstallPlanTests(unittest.TestCase):
                 op["env"].append({"name":old.prefix+"LegacyLinksJson","value":historic})
             old_env=exact_env(op)
             historic=old_env[old.prefix+"LegacyLinksJson"]["value"]
+            rev[0]["properties"]["template"] = copy.deepcopy(app["properties"]["template"])
             original=copy.deepcopy(app)
             result=plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
             self.assertEqual(original,app)
@@ -211,11 +214,30 @@ class InstallPlanTests(unittest.TestCase):
             after=copy.deepcopy(app);props=after["properties"]
             props["template"].update(template)
             props["configuration"]["ingress"]={**result.patch["properties"]["configuration"]["ingress"],"fqdn":app["properties"]["configuration"]["ingress"]["fqdn"]}
+            rev[0]["properties"]["template"] = copy.deepcopy(props["template"])
             self.assertTrue(validate(after,auth,rev,target,stopped=True)["nativeAuthenticationVerified"])
             self.assertEqual({},plan(after,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=target).patch)
             with self.assertRaises(ValueError):plan(after,auth,rev,env,{},old,BOOTSTRAP,reader_catalog=True,current_model=target)
             with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True)
             with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"9"*64))
+
+
+    def test_structured_legacy_settings_preserved_without_packed_mixing(self):
+        old,app,auth,rev,env=upgrade()
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        operator=app["properties"]["template"]["containers"][0]
+        operator["env"]=[item for item in operator["env"] if item["name"]!=old.prefix+"LegacyLinksJson"]
+        pairs={"LegacyLinks__old-sender__VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00",
+               "LegacyLinks__old-sender__GroupAliases__0":"LegacyNews"}
+        for key,val in pairs.items():operator["env"].append({"name":old.prefix+key,"value":val})
+        rev[0]["properties"]["template"]=copy.deepcopy(app["properties"]["template"])
+        result=plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
+        new=exact_env(result.patch["properties"]["template"]["containers"][0])
+        for key,val in pairs.items():self.assertEqual(val,new[PREFIX+key]["value"])
+        operator["env"].append({"name":old.prefix+"LegacyLinksJson","value":"{}"})
+        rev[0]["properties"]["template"]=copy.deepcopy(app["properties"]["template"])
+        with self.assertRaises(ValueError):plan(app,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
 
 
 if __name__ == "__main__":

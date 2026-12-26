@@ -155,8 +155,14 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         prefix + "RoutingDrafts__ReaderCatalogEnabled": "true" if reader_catalog else "false",
     }
     legacy = old_prefix + "LegacyLinksJson"
+    structured = [name for name in old_env if name.startswith(old_prefix+"LegacyLinks__")]
+    require(not (legacy in old_env and structured) and len(structured) <= 1024)
     if legacy in old_env:
         values[prefix + "LegacyLinksJson"] = value(old_env, legacy)
+    for name in structured:
+        suffix = name[len(old_prefix):]
+        require(re.fullmatch(r"LegacyLinks__[A-Za-z0-9_.-]{1,128}__(?:VerifiedAtUtc|GroupAliases__[0-9]{1,4})", suffix))
+        values[prefix + suffix] = value(old_env,name)
     # AI queue routing is exposed only with a verified installed capability.
     # The first hosted upgrade does not install or activate that optional role.
     require(value(old_env, old_prefix + "RoutingDrafts__PreprocessingEnabled") == "false"
@@ -204,5 +210,11 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": default_host}
     after["properties"]["template"].update(patch["properties"]["template"])
     after["properties"]["configuration"]["secrets"] = [{"name": name} for name in sorted(present | {CLIENT_SECRET})]
-    validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, revisions, model, stopped=True)
+    # This is explicitly the projected target, not active-revision evidence.
+    # The native installer must independently verify the real revision result.
+    projected = deepcopy(revisions)
+    row, = [item for item in projected if item["name"] == previous and item["properties"]["active"]]
+    row["properties"]["template"] = deepcopy(after["properties"]["template"])
+    after["properties"]["latestRevisionName"] = previous
+    validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True)
     return Plan(patch, desired, host, previous, needs_secret, not current_exact)

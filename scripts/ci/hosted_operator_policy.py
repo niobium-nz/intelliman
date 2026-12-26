@@ -74,7 +74,7 @@ def exact_env(container):
 
 
 ONBOARDING_FIELDS = {"TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "TenantId", "TokenFile",
-                     "LegacyLinksJson", "RoutingDrafts", "HostedAccess"}
+                     "LegacyLinksJson", "LegacyLinks", "RoutingDrafts", "HostedAccess"}
 
 
 def canonical_host(host):
@@ -90,6 +90,7 @@ def onboarding_namespace(env, expected):
         if name == PREFIX + "Enabled":
             continue
         require(name.startswith(prefix) and name[len(prefix):].split("__", 1)[0] in ONBOARDING_FIELDS)
+    require(prefix+"LegacyLinks" not in env)
     return prefix
 
 
@@ -232,39 +233,15 @@ def native_policy(auth, expected, host=None):
                 and p.get("login", {}).get("allowedExternalRedirectUrls") == ["https://" + host])
 
 
-def validate(app, auth, revisions, expected, *, stopped):
+def validate(app, auth, revisions, expected, *, stopped, require_ready=True):
     try:
-        return checked_metadata(app, auth, revisions, expected, stopped=stopped)
+        return checked_metadata(app, auth, revisions, expected, stopped=stopped, require_ready=require_ready)
     except (AttributeError, KeyError, TypeError) as error:
         raise ValueError("Hosted operator metadata or native authentication is not verified.") from error
 
 
-def checked_metadata(app, auth, revisions, expected, *, stopped):
-    require(type(stopped) is bool)
-    require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
-            and same_name(app.get("name"), expected.name) and westus2(app.get("location")))
-    p = props(app)
-    require(isinstance(p.get("environmentId"), str) and p["environmentId"].lower() == expected.environment_id.lower()
-            and p.get("provisioningState") == "Succeeded" and p.get("workloadProfileName") == "Consumption")
-    identity = app.get("identity", {})
-    owners = identity.get("userAssignedIdentities")
-    require(identity.get("type") == "UserAssigned" and isinstance(owners, dict) and len(owners) == 1
-            and all(key.lower() == expected.identity_id.lower() for key in owners)
-            and guid(next(iter(owners.values())).get("clientId")) == expected.managed_client)
-    cfg, template = p.get("configuration"), p.get("template")
-    require(isinstance(cfg, dict) and isinstance(template, dict) and cfg.get("activeRevisionsMode") == "Single"
-            and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False))
-    ingress = cfg.get("ingress")
-    require(isinstance(ingress, dict) and ingress.get("external") is True and ingress.get("allowInsecure") is False
-            and ingress.get("targetPort") == 8080 and isinstance(ingress.get("transport"), str)
-            and ingress["transport"].lower() in ("auto", "http", "http2")
-            and ingress.get("additionalPortMappings") in (None, []) and isinstance(ingress.get("fqdn"), str)
-            and expected.valid_host.fullmatch(ingress["fqdn"]))
-    host = selected_host(ingress, expected)
-    names = cfg.get("secrets")
-    require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
-            and len({item["name"] for item in names}) == len(names)
-            and {"onboarding-operator", "onboarding-runtime", "onboarding-entra-client"} <= {item["name"] for item in names})
+def checked_template(template, expected, host):
+    require(isinstance(template, dict))
     scale = template.get("scale", {})
     require(type(scale.get("minReplicas")) is int and scale["minReplicas"] in (0, 1)
             and type(scale.get("maxReplicas")) is int and scale["maxReplicas"] == 1 and scale.get("rules") in (None, []))
@@ -274,6 +251,7 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
     require(set(by_name) == {"operator", "onboarding-waha"} and by_name["operator"].get("image") == expected.server_image
             and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
     operator, vendor = by_name["operator"], by_name["onboarding-waha"]
+    require(template.get("initContainers") in (None, []) and operator.get("command") in (None, []) and operator.get("args") in (None, []))
     env = exact_env(operator)
     prefix = onboarding_namespace(env, expected)
     require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
@@ -308,6 +286,53 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
             and isinstance(mounts, list) and len(mounts) == 1 and isinstance(mounts[0], dict)
             and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
             and not mounts[0].get("subPath"))
+    # Compare the actual active revision to the desired app template without
+    # exposing values or comparing cosmetic provider defaults. Normalize only
+    # masked secret references; plain configuration remains exactly equal.
+    def env_binding(container):
+        fields = exact_env(container)
+        result = {}
+        for name, entry in fields.items():
+            ref = entry.get("secretRef")
+            if ref in (None, ""):
+                result[name] = ("value", value(fields, name))
+            else:
+                require(isinstance(ref, str) and bool(ref))
+                secret(fields, name, ref)
+                result[name] = ("secretRef", ref)
+        return result
+    return (scale["minReplicas"], scale["maxReplicas"],
+            {name: (part["image"], env_binding(part), part.get("resources"),
+                    tuple(part.get("command") or []), tuple(part.get("args") or [])) for name,part in by_name.items()})
+
+
+def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=True):
+    require(type(stopped) is bool and type(require_ready) is bool)
+    require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
+            and same_name(app.get("name"), expected.name) and westus2(app.get("location")))
+    p = props(app)
+    require(isinstance(p.get("environmentId"), str) and p["environmentId"].lower() == expected.environment_id.lower()
+            and p.get("provisioningState") == "Succeeded" and p.get("workloadProfileName") == "Consumption")
+    identity = app.get("identity", {})
+    owners = identity.get("userAssignedIdentities")
+    require(identity.get("type") == "UserAssigned" and isinstance(owners, dict) and len(owners) == 1
+            and all(key.lower() == expected.identity_id.lower() for key in owners)
+            and guid(next(iter(owners.values())).get("clientId")) == expected.managed_client)
+    cfg, template = p.get("configuration"), p.get("template")
+    require(isinstance(cfg, dict) and isinstance(template, dict) and cfg.get("activeRevisionsMode") == "Single"
+            and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False))
+    ingress = cfg.get("ingress")
+    require(isinstance(ingress, dict) and ingress.get("external") is True and ingress.get("allowInsecure") is False
+            and ingress.get("targetPort") == 8080 and isinstance(ingress.get("transport"), str)
+            and ingress["transport"].lower() in ("auto", "http", "http2")
+            and ingress.get("additionalPortMappings") in (None, []) and isinstance(ingress.get("fqdn"), str)
+            and expected.valid_host.fullmatch(ingress["fqdn"]))
+    host = selected_host(ingress, expected)
+    names = cfg.get("secrets")
+    require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
+            and len({item["name"] for item in names}) == len(names)
+            and {"onboarding-operator", "onboarding-runtime", "onboarding-entra-client"} <= {item["name"] for item in names})
+    configured = checked_template(template, expected, host)
     native_policy(auth, expected, host)
     require(isinstance(revisions, list) and revisions)
     known = []
@@ -320,12 +345,20 @@ def checked_metadata(app, auth, revisions, expected, *, stopped):
         known.append((item["name"], details["active"], details["replicas"]))
     require(len({item[0] for item in known}) == len(known) and sum(item[1] for item in known) == 1)
     active, = [item[0] for item in known if item[1]]
+    # The desired app template can be updated before the actual active
+    # revision. An installed receipt/window requires the latter's independently
+    # reported versioned template and matching latest revision identity.
+    require(p.get("latestRevisionName") == active)
+    active_row, = [item for item in revisions if item["name"] == active]
+    require(checked_template(props(active_row).get("template"), expected, host) == configured)
     replicas = sum(item[2] for item in known)
     require(replicas <= 1)
     if stopped:
-        require(p.get("runningStatus") == "Stopped" and replicas == 0 and scale["minReplicas"] == 0)
+        require(p.get("runningStatus") == "Stopped" and replicas == 0 and configured[0] == 0)
     else:
         require(p.get("runningStatus") in ("Running", "Progressing"))
+        if require_ready and p.get("runningStatus") == "Running" and replicas == 1:
+            require(p.get("latestReadyRevisionName") == active)
     # Only logical custody/known public image, no principal, host, credential or
     # provider identity is published by a public Actions receipt.
     return {"environment": expected.stage, "runningStatus": p["runningStatus"], "replicas": replicas,

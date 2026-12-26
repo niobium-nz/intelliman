@@ -156,12 +156,22 @@ public sealed class OnboardingEndpointTests
     }
 
     [TestMethod]
-    public async Task ListsLegacyOwnerHistoryWithoutStartingOrRelinkingTheAccount()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ListsLegacyOwnerHistoryWithoutStartingOrRelinkingTheAccount(bool structured)
     {
         Runtime runtime = new();
         Dictionary<string, string?> settings = Settings();
-        settings[Section + "LegacyLinksJson"] =
-            """{"old-sender":{"VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00","GroupAliases":["LegacyNews"]}}""";
+        if (structured)
+        {
+            settings[Section + "LegacyLinks:old-sender:VerifiedAtUtc"] = "2026-12-22T00:00:00.0000000+00:00";
+            settings[Section + "LegacyLinks:old-sender:GroupAliases:0"] = "LegacyNews";
+        }
+        else
+        {
+            settings[Section + "LegacyLinksJson"] =
+                """{"old-sender":{"VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00","GroupAliases":["LegacyNews"]}}""";
+        }
         await using ScaffoldServerFactory origin = new("Production", settings);
         await using WebApplicationFactory<Program> app = WithFakes(origin, new Store(), runtime);
         using HttpClient client = app.CreateClient();

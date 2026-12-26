@@ -48,7 +48,7 @@ internal sealed partial class OnboardingEndpoint(string key, string environment,
         HashSet<string> fields = new(StringComparer.OrdinalIgnoreCase)
         {
             "Enabled", "TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "TenantId", "TokenFile",
-            "LegacyLinksJson", "RoutingDrafts", "HostedAccess"
+            "LegacyLinksJson", "LegacyLinks", "RoutingDrafts", "HostedAccess"
         };
         if (options.GetChildren().Any(child => !fields.Contains(child.Key)))
             throw new InvalidOperationException("Configure one onboarding settings namespace; legacy or mixed deployment sections are not accepted.");

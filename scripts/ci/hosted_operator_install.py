@@ -69,8 +69,8 @@ class Observed:
     tags: dict
 
 
-def admitted(model, observed, reader_catalog, *, stopped):
-    result = validate(observed.app, observed.auth, observed.revisions, model, stopped=stopped)
+def admitted(model, observed, reader_catalog, *, stopped, require_ready=True):
+    result = validate(observed.app, observed.auth, observed.revisions, model, stopped=stopped, require_ready=require_ready)
     op = [c for c in observed.app["properties"]["template"]["containers"] if c["name"] == "operator"]
     require(len(op) == 1 and not any(key.startswith("intelliman-operator-") for key in observed.tags))
     env = exact_env(op[0])
@@ -101,6 +101,10 @@ def current_release_model(observed, target, *, prior=None, legacy_image=None, le
         return None
     require(old_image == legacy_image and isinstance(legacy_vendor, str) and re.fullmatch(r"[a-f0-9]{64}",legacy_vendor))
     return replace(target, server_image=legacy_image, vendor_bootstrap_sha256=legacy_vendor, schema=LEGACY)
+
+
+class ReplicaObserved(RuntimeError):
+    """Unexpected provider replica was independently returned to stopped; no receipt."""
 
 
 class Controller:
@@ -134,22 +138,29 @@ class Controller:
         # configured at min=0. Only stop the exact independently verified new
         # model; never stop another window or worker.
         stopped_once = False
+        provider_running = False
+        observed_replica_max = 0
         for _ in range(48):
             observed = self.inspect()
             try:
-                state, _, _ = power(observed.app, observed.revisions, self.model)
+                state, replicas, _ = power(observed.app, observed.revisions, self.model)
+                provider_running |= state == "Running"
+                observed_replica_max = max(observed_replica_max, replicas)
             except (ValueError, KeyError, TypeError, AttributeError):
                 # ACA may be switching the active revision. Observe again
                 # without another mutation; do not act on unknown ownership.
                 self.sleep(5)
                 continue
             try:
-                return admitted(self.model, observed, self.reader_catalog, stopped=True), observed
+                result = admitted(self.model, observed, self.reader_catalog, stopped=True)
+                if observed_replica_max:
+                    raise ReplicaObserved("Provider replica was observed and exact operator is now independently stopped; no install receipt.")
+                return result, observed, provider_running
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
             if state == "Running" and allow_stop and not stopped_once:
                 try:
-                    admitted(self.model, observed, self.reader_catalog, stopped=False)
+                    admitted(self.model, observed, self.reader_catalog, stopped=False, require_ready=False)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     self.sleep(5)
                     continue
@@ -179,10 +190,11 @@ class Controller:
         require(second.previous_revision == first.previous_revision and not second.needs_secret and not second.needs_native_policy)
         if second.patch:
             self.patch(second.patch)  # one native PATCH; uncertain result is never repeated
-            result, final = self.wait_runtime(allow_stop=True)
+            result, final, provider_running = self.wait_runtime(allow_stop=True)
         else:
             result = admitted(self.model, current, self.reader_catalog, stopped=True)
             final = current
+            provider_running = False
         if any(final.tags.get(key) != wanted for key, wanted in receipt.items()):
             self.tags(receipt)  # selective app-scope tag merge, not tag replacement
         verified = self.inspect()
@@ -191,7 +203,8 @@ class Controller:
         require(verified_result["privateRevision"] == result["privateRevision"])
         return {"environment": self.model.stage, "verifiedStopped": True, "replicas": 0,
                 "nativeAuthenticationVerified": True, "hostedAccessVerified": True,
-                "readerCatalogEnabled": self.reader_catalog, "relayActivationRequested": False, "activation": False}
+                "readerCatalogEnabled": self.reader_catalog, "relayActivationRequested": False, "activation": False,
+                "operatorStartRequested":False,"providerRunningObserved":provider_running,"observedReplicaMaximum":0}
 
 
 class Native:
@@ -272,6 +285,10 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ReplicaObserved:
+        print(json.dumps({"status":"unexpected-provider-replica-observed","verifiedStopped":True,"replicas":0,
+                          "installReceiptWritten":False,"activation":False}),flush=True)
+        sys.exit("STOP - provider replica observed and operator returned to stopped. No installation receipt; inspect before any further operation.")
     except PermissionError:
         sys.exit("STOP - one-time native ACA client-secret reference is missing. Complete the exact app registration and secret setup; no hosted ingress was installed.")
     except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException):
