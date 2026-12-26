@@ -21,7 +21,7 @@ internal static class DirectComposition
     private static readonly Lazy<IServiceCollection> Blob = new(() => new ServiceCollection().AddFile());
     private static readonly Lazy<IServiceCollection> Table = new(() => new ServiceCollection().AddDatabase());
 
-    public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile)
+    public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
         bool recovery = root.GetValue<bool>("Relay:PublicationRecovery:Enabled");
@@ -43,8 +43,9 @@ internal static class DirectComposition
             throw new InvalidOperationException("Retained history requires the reviewed optional build.");
 #endif
         if (preprocessSource && (profile.Role!=HostRole.Edge || preprocessDispatch)
-            || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)))
-            throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration.");
+            || preprocessDispatch && (profile.Role!=HostRole.Dispatcher || !DurableDispatchRegistration.Enabled(root)
+                || profile.Environment!=DeploymentEnvironment.Test))
+            throw new InvalidOperationException("Preprocess roles require durable and independent source/dispatcher configuration and the existing supported Preprocessor scope.");
         if (DurableDispatchRegistration.Enabled(root) && !recovery)
             throw new InvalidOperationException("Durable dispatch requires cloud recovery.");
         if (root.GetValue<bool>("Relay:RecoveryControl:Enabled") && !DurableDispatchRegistration.Enabled(root))
@@ -53,10 +54,10 @@ internal static class DirectComposition
             (profile.Role == HostRole.Dispatcher && !DurableDispatchRegistration.Enabled(root)
                 || profile.Role == HostRole.Edge && !profile.WhatsAppWatcherConfigured))
             throw new InvalidOperationException("Session notifications require the owning configured WhatsApp runtime.");
-        if (recovery && (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+        if (recovery && (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Dispatcher
             || !RelaySettings.Enabled(root) || !root.GetValue<bool>("Dispatch:Enabled")
             || !root.GetValue<bool>("WhatsApp:Runtime:Enabled")))
-            throw new InvalidOperationException("Publication recovery requires an explicitly consuming TEST Dispatcher.");
+            throw new InvalidOperationException("Publication recovery requires an explicitly consuming hosted Dispatcher.");
 
         if (!RelaySettings.Enabled(root))
         {
@@ -121,7 +122,7 @@ internal static class DirectComposition
                     sp.GetRequiredService<PublicationOutbox>(), routesSnapshot.Admits));
                 services.AddHostedService<PublicationRecoveryHostedService>();
             }
-            builder.AddSenderRuntime(root);
+            builder.AddSenderRuntime(root, nativeAppName);
             return true;
         }
 

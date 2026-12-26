@@ -29,7 +29,7 @@ internal static class SenderRuntime
     internal static bool ValidCredentials(string guard, string op)
         => guard.Length == 64 && guard.All(char.IsAsciiHexDigitLower) && guard != op && SessionOperator.IsSecret(op);
 
-    public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root)
+    public static void AddSenderRuntime(this WebApplicationBuilder builder, IConfiguration root, Func<string?>? nativeAppName = null)
     {
         bool consuming = root.GetValue<bool>("Dispatch:Enabled");
         if (!root.GetValue<bool>("WhatsApp:Runtime:Enabled"))
@@ -67,7 +67,8 @@ internal static class SenderRuntime
         if (consuming)
         {
             services.AddSingleton(TimeProvider.System);
-            services.AddSingleton(new DispatchSubscription(root));
+            services.AddSingleton(new DispatchSubscription(root, nativeAppName is null
+                ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName()));
             if (durable)
             {
                 services.AddDurableDispatchRuntime(root, fingerprint!, key);
