@@ -142,6 +142,21 @@ earlier bundle needs its own verified historical release evidence, never an
 arbitrary script admitted because the image differs. An explicit conflict
 between both views of provider-readonly ephemeralStorage is refused; omission
 on either side alone is allowed.
+The two generated runtime/dispatch `string(false)` ARM flags are accepted
+only as the exact semantic false strings `False` or `false`: the historical
+actual inspection and checked compiler expressions establish this
+presentation distinction. Normalize only these two values in private
+model comparison; reject true, padding, other spelling/type or any change
+to the remaining literal configuration. This avoids labeling a correctly
+stopped successor unverified merely because ARM chooses the capitalized
+representation.
+The stable [Get Revision response schema and sample][revision-schema] can
+omit health/provisioning properties. The actual app Succeeded/latest-ready
+identity, point-read actual active identity, template, explicit running state
+and zero replicas remain mandatory. If health or provisioning is explicitly
+supplied it must be a valid nonfailed value; explicit contradictory, malformed
+or failed observations refuse, while documented omission alone does not
+invent a health state or disqualify otherwise complete stopped evidence.
 
 The opaque current fingerprint binds the exact current active revision, public
 image, opaque routing revision and app ETag if supplied, not group/alias/secret
@@ -166,6 +181,7 @@ credentials, grants, provider call or runtime activation.
 
 [what-if-cli]: https://learn.microsoft.com/en-us/cli/azure/deployment/group#az-deployment-group-what-if
 [what-if-rest]: https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if?view=rest-resources-2025-04-01
+[revision-schema]: https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps-revisions/get-revision?view=rest-resource-manager-containerapps-2025-07-01
 
 [what-if]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if#result-format
 

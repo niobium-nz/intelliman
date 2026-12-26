@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_policy import VENDOR_IMAGE
-from prepared_sender_standby import COMPILED_CONTRACT, LEGACY_IMAGE, WhatIfRefused, active_sender_app, changed_sender, checked_sender_model, existing_keys, scoped_app, template, verify_model
+from prepared_sender_standby import COMPILED_CONTRACT, LEGACY_IMAGE, RUNTIME_FALSE_FLAGS, WhatIfRefused, active_sender_app, changed_sender, checked_sender_model, existing_keys, scoped_app, template, verify_model
 from azure_prepared_sender import AdmissionRefused, Native, QUEUE_API, APP_API, complete_rows, main as preview_main
 from test_prepared_routing import Fixture
 from prepared_routing import reopen
@@ -108,6 +108,19 @@ class StandbyTests(unittest.TestCase):
             _, app, rev, values = fake(stage)
             self.assertEqual("Stopped", self.check(stage, app, rev, values))
             self.assertEqual(KEYS, existing_keys(lambda names: {name: values[name] for name in names}))
+
+    def test_two_arm_false_flag_representations_only(self):
+        for stage in ("TEST","PROD"):
+            for raw in ("false","False"):
+                _,app,rev,values=fake(stage)
+                for field in app["properties"]["template"]["containers"][0]["env"]:
+                    if field["name"] in RUNTIME_FALSE_FLAGS:field["value"]=raw
+                self.assertEqual("Stopped",self.check(stage,app,rev,values))
+            for bad in ("True","true","false ","FALSE","0","",False):
+                _,app,rev,values=fake(stage)
+                next(e for e in app["properties"]["template"]["containers"][0]["env"] if e["name"]=="Intelliman__Dispatch__Enabled")["value"]=bad
+                with self.subTest(stage=stage,bad=bad),self.assertRaises(ValueError):
+                    self.check(stage,app,rev,values)
 
     def test_cross_stage_identity_recipient_runtime_and_replica_rejected(self):
         for item in ("identity", "runtime", "mount", "dapr", "alias", "replica", "binding"):
@@ -484,6 +497,13 @@ class StandbyTests(unittest.TestCase):
         cases=(
             ("deploy-different","Deploy","Deploy",1,None), ("modify-different","Modify","Modify",1,None),
             ("legacy-foundation-different","Deploy","Deploy",1,None),
+            ("legacy-lowercase-false","Deploy","Deploy",1,None),
+            ("mixed-arm-false-presentation","Deploy","Deploy",1,None),
+            ("omitted-revision-health","Deploy","Deploy",1,None),
+            ("contradictory-revision-health","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("contradictory-provisioning","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("malformed-explicit-health","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
+            ("bad-false-flag","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
             ("legacy-not-unbound","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
             ("old-foreign-env","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
             ("old-reference-foreign","Deploy","Deploy",0,"sender-what-if-current-model-unconfirmed"),
@@ -532,6 +552,7 @@ class StandbyTests(unittest.TestCase):
                 for item in dispatcher["env"]:
                     if item["name"]=="Intelliman__RoutingRevision":item["value"]=fixture.rev
                     if item["name"]=="Intelliman__WhatsApp__AccountAlias":item["value"]=binding["accountAlias"]
+                    if item["name"] in RUNTIME_FALSE_FLAGS:item["value"]="False"
                 dispatcher["env"]=[item for item in dispatcher["env"] if not item["name"].startswith("Intelliman__Destinations__")]
                 dispatcher["env"] += [{"name":f"Intelliman__Destinations__{alias}__GroupId","secretRef":f"destination-{index}"}
                                       for index,alias in enumerate(sorted(binding["destinationGroups"]))]
@@ -542,7 +563,7 @@ class StandbyTests(unittest.TestCase):
                 return app,rev
 
             if matched:initial,initial_rev=selected_app()
-            if case in ("legacy-foundation-different","legacy-not-unbound","legacy-unrecognized-worker"):
+            if case in ("legacy-foundation-different","legacy-lowercase-false","legacy-not-unbound","legacy-unrecognized-worker"):
                 t=initial["properties"]["template"];t["terminationGracePeriodSeconds"]=30
                 revision,storage=("prod-standby-unbound-v1","direct-sender-prod") if stage=="PROD" else ("synthetic-check","im102-sender")
                 t["volumes"][0]["storageName"]=storage
@@ -554,7 +575,7 @@ class StandbyTests(unittest.TestCase):
                     {"name":"Intelliman__Direct__Enabled","value":"false" if stage=="PROD" else "true"}])
                 next(item for item in dispatcher["env"] if item["name"]=="Intelliman__WhatsApp__AccountAlias")["value"]="sender"
                 for item in dispatcher["env"]:
-                    if item["name"] in ("Intelliman__WhatsApp__Runtime__Enabled","Intelliman__Dispatch__Enabled"):item["value"]="False"
+                    if item["name"] in RUNTIME_FALSE_FLAGS:item["value"]="false" if case=="legacy-lowercase-false" else "False"
                 supervisor["env"]=[item for item in supervisor["env"] if item["name"] not in
                     ("INTELLIMAN_CATALOG_SLOT","INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT")]
                 next(item for item in supervisor["env"] if item["name"]=="INTELLIMAN_SENDER_MODE")["value"]="operator"
@@ -568,8 +589,15 @@ class StandbyTests(unittest.TestCase):
 
             def current_model(role):
                 if role!="sender":return fake(stage,role,worker)[1:3]
-                if mutations:return selected_app()
+                if mutations:
+                    app,rev=selected_app()
+                    if case=="omitted-revision-health":
+                        rev[0]["properties"].pop("healthState",None);rev[0]["properties"].pop("provisioningState",None)
+                    return app,rev
                 app,rev=deepcopy(initial),deepcopy(initial_rev)
+                if case=="bad-false-flag":
+                    next(item for item in app["properties"]["template"]["containers"][0]["env"]
+                         if item["name"]=="Intelliman__Dispatch__Enabled")["value"]="False "
                 if case=="old-foreign-env":
                     app["properties"]["template"]["containers"][0]["env"].append({"name":"FOREIGN_CONFIG","value":"fixture"})
                 if case in ("old-unrecognized-worker","legacy-unrecognized-worker"):
@@ -584,6 +612,9 @@ class StandbyTests(unittest.TestCase):
                 if case=="legacy-not-unbound":
                     next(item for item in app["properties"]["template"]["containers"][0]["env"]
                          if item["name"]=="Intelliman__WhatsApp__AccountAlias")["value"]="unexpected"
+                if case=="omitted-revision-health":
+                    rev[0]["properties"].pop("healthState",None);rev[0]["properties"].pop("provisioningState",None)
+                if case=="contradictory-provisioning":rev[0]["properties"]["provisioningState"]="Failed"
                 if case=="model-drift-after-preview" and whatifs:
                     app["properties"]["template"]["containers"][0]["image"]="docker.io/niobiumnz/intelliman@sha256:"+"e"*64
                 return app,rev
@@ -599,6 +630,11 @@ class StandbyTests(unittest.TestCase):
                     app,rev=current_model("sender");self.assertEqual(rev[0]["id"],path)
                     observed=point(app,rev)
                     if case=="active-drift":observed["properties"]["template"]["containers"][0]["image"]="docker.io/niobiumnz/intelliman@sha256:"+"e"*64
+                    if case=="contradictory-revision-health":observed["properties"]["healthState"]="Unhealthy"
+                    if case=="malformed-explicit-health":observed["properties"]["healthState"]=None
+                    if case=="mixed-arm-false-presentation":
+                        for entry in observed["properties"]["template"]["containers"][0]["env"]:
+                            if entry["name"] in RUNTIME_FALSE_FLAGS:entry["value"]="false" if entry["value"]=="False" else "False"
                     if not mutations and case=="explicit-resource-disagreement":
                         observed["properties"]["template"]["containers"][0]["resources"]["ephemeralStorage"]="8Gi"
                     if not mutations and case=="missing-ephemeral":
@@ -671,6 +707,7 @@ class StandbyTests(unittest.TestCase):
                         with self.assertRaisesRegex(AdmissionRefused,refusal):preview_main()
                         self.assertEqual(writes,mutate.call_count);self.assertEqual(writes,len(mutations))
                         self.assertEqual(0 if case in ("unknown-point","active-drift","selected-secret-unavailable","legacy-not-unbound",
+                                "bad-false-flag","contradictory-revision-health","contradictory-provisioning","malformed-explicit-health",
                                 "old-foreign-env","old-unrecognized-worker","legacy-unrecognized-worker","old-reference-foreign",
                                 "old-secret-identity","old-inventory-unexpected","explicit-resource-disagreement") else 1,len(whatifs))
                         self.assertFalse(summary.exists());self.assertEqual("",out.getvalue());continue

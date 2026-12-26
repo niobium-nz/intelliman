@@ -24,6 +24,8 @@ COMPILED_CONTRACT = Path(__file__).with_name("prepared-sender-compiled-contract.
 IMAGE = re.compile(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}")
 REVISION = re.compile(r"r-[a-f0-9]{64}")
 HASH = re.compile(r"[a-f0-9]{64}")
+RUNTIME_FALSE_FLAGS = frozenset(("Intelliman__WhatsApp__Runtime__Enabled", "Intelliman__Dispatch__Enabled"))
+FALSE_STRINGS = frozenset(("false", "False"))
 LEGACY_UNBOUND = {"prod-standby-unbound-v1": ("PROD", "direct-sender-prod"),
                   "synthetic-check": ("TEST", "im102-sender")}
 # Exact existing historical standby proof: protected successful inspection
@@ -244,10 +246,8 @@ def native_template(template, stage):
             and all(not val or field in ("name","storageType","storageName") for field,val in volume.items())
             and all(not val or field in ("volumeName","mountPath") for field,val in mount.items()))
     env, side = exact_env(dispatcher), exact_env(supervisor)
-    disabled = "false" if "Intelliman__RoutingRevision" in env else "False"
     require(value(env, "Intelliman__Environment") == stage and value(env, "Intelliman__Role") == "Dispatcher"
-            and value(env, "Intelliman__WhatsApp__Runtime__Enabled") == disabled
-            and value(env, "Intelliman__Dispatch__Enabled") == disabled)
+            and all(value(env, name) in FALSE_STRINGS for name in RUNTIME_FALSE_FLAGS))
     secret(env, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
     secret(env, "WHATSAPP_SENDER_OPERATOR_KEY", "operator-key")
     secret(side, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
@@ -270,7 +270,12 @@ def native_template(template, stage):
             require(set(entry) <= {"name", "value", "secretRef"})
             ref = entry.get("secretRef")
             if ref in (None, ""):
-                result[name] = ("value", value(fields, name))
+                scalar = value(fields, name)
+                # Only the two generated string(false) ARM flags have
+                # evidenced case variants; keep all other values exact.
+                if name in RUNTIME_FALSE_FLAGS:
+                    require(scalar in FALSE_STRINGS);scalar = "false"
+                result[name] = ("value", scalar)
             else:
                 require(isinstance(ref, str) and bool(ref))
                 secret(fields, name, ref)
@@ -330,7 +335,8 @@ def catalog_metadata(app, stage, managed_client, worker):
               "Intelliman__Dapr__PublisherAppId": "intelliman-edge-" + stage.lower(),
               "Intelliman__Dapr__PublisherComponent": "intelliman-edge-queues"}
     require(set(env) == set(direct) | {"WHATSAPP_SENDER_GUARD_KEY", "WHATSAPP_SENDER_OPERATOR_KEY"} | set(targets)
-            and all(value(env, name) == expected for name, expected in direct.items())
+            and all(value(env, name) in FALSE_STRINGS if name in RUNTIME_FALSE_FLAGS
+                    else value(env, name) == expected for name, expected in direct.items())
             and set(side) == {"INTELLIMAN_SENDER_MODE", "WHATSAPP_SENDER_GUARD_KEY", "INTELLIMAN_CATALOG_SLOT",
                               "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT"}
             and value(side, "INTELLIMAN_SENDER_MODE") == "standby")
@@ -361,7 +367,15 @@ def recognized_model(scope, stage, app, managed_client, worker):
         old_script = projection["containers"]["supervisor"]["args"][1]
         require(projection["image"] == LEGACY_IMAGE
                 and hashlib.sha256(old_script.encode()).hexdigest() == LEGACY_GUARD_SHA256)
-        check_legacy_application(app, scope, "standby", LEGACY_IMAGE, VENDOR_IMAGE, old_script,
+        # The historical comparator expects ARM's observed capitalized
+        # string(False). Normalize only the two already validated false
+        # strings in this private comparison copy, never runtime settings.
+        comparable = deepcopy(app)
+        dispatcher = next(c for c in comparable["properties"]["template"]["containers"] if c["name"] == "dispatcher")
+        for entry in dispatcher["env"]:
+            if entry["name"] in RUNTIME_FALSE_FLAGS:
+                entry["value"] = "False"
+        check_legacy_application(comparable, scope, "standby", LEGACY_IMAGE, VENDOR_IMAGE, old_script,
             projection["revision"], [], managed_client, f"https://intellimanstd{stage.lower()}.blob.core.windows.net/",
             live=True, production=(stage == "PROD"))
         secret_inventory(app["properties"]["configuration"], {"guard-key", "operator-key"})
@@ -387,9 +401,14 @@ def active_sender_app(scope, stage, app, revisions, managed_client, observed, wo
             and observed["id"].lower() == active["id"].lower() and observed["name"] == active["name"]
             and ("type" not in observed or observed["type"].lower() == "microsoft.app/containerapps/revisions"))
     for row in (active["properties"], observed["properties"]):
+        # The stable Get Revision sample can omit provisioningState and
+        # healthState. Latest-ready/Succeeded app, exact active point,
+        # runningState/template and replica readback are mandatory.
+        # An explicitly reported malformed, unhealthy or failed value holds.
         require(row["active"] is True and type(row["replicas"]) is int and row["replicas"] == active["properties"]["replicas"]
-                and row["provisioningState"] == "Provisioned" and not row.get("provisioningError")
-                and row["healthState"] in ("Healthy", "None")
+                and ("provisioningState" not in row or row["provisioningState"] == "Provisioned")
+                and row.get("provisioningError") in (None, "")
+                and ("healthState" not in row or row["healthState"] in ("Healthy", "None"))
                 and row["runningState"] in (("Stopped",) if stopped else ("Stopped", "Running")))
     active_app = dict(app, properties=dict(p, template=observed["properties"]["template"]))
     desired = recognized_model(scope, stage, app, managed_client, worker)
