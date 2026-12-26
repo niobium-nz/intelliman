@@ -1,0 +1,169 @@
+name: Install reviewed stopped Edge foundation
+run-name: Install reviewed stopped Edge foundation (${{ inputs.target_environment }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Select the existing owning deployment environment
+        type: choice
+        options: [test, prod]
+        default: test
+        required: true
+      preview_run:
+        description: Public numeric ID of the successful separately approved exact model preview; no credentials
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: ${{ inputs.target_environment == 'prod' && 'intelliman-prod-foundation' || 'intelliman-test-services' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify authenticated prior preview and source-only installation contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+          PREVIEW_RUN: ${{ inputs.preview_run }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd scripts/ci
+          python3 -B -m unittest -q test_edge_handoff_foundation_inventory test_edge_handoff_foundation_preview test_edge_handoff_foundation_install
+          python3 -B -E -s edge_handoff_foundation_install.py validate
+  install:
+    needs: validate
+    name: Install only the reviewed stopped foundation
+    environment: ${{ inputs.target_environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      PREVIEW_RUN: ${{ inputs.preview_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact reviewed main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api repos/niobium-nz/intelliman/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Compile only the existing pinned Bicep model
+        run: |
+          set -euo pipefail
+          umask 077
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            --output "$RUNNER_TEMP/edge-foundation-bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/edge-foundation-bicep" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/edge-foundation-bicep"
+          "$RUNNER_TEMP/edge-foundation-bicep" build --no-restore --stdout src/Intelliman.AppHost/EdgeRoutingHandoff.bicep > "$RUNNER_TEMP/edge-handoff-foundation-preview.json"
+          (cd scripts/ci && python3 -B -E -s -c 'from pathlib import Path; import os; from edge_handoff_foundation_preview import checked_model; checked_model((Path(os.environ["RUNNER_TEMP"])/"edge-handoff-foundation-preview.json").read_bytes())')
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Verify exact admission and perform one reviewed stopped operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/edge_handoff_foundation_install.py install
+
+  readback:
+    needs: install
+    name: Independently verify the reviewed foundation and stopped state
+    environment: ${{ inputs.target_environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      PREVIEW_RUN: ${{ inputs.preview_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact reviewed main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api repos/niobium-nz/intelliman/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Compile only the existing pinned Bicep model
+        run: |
+          set -euo pipefail
+          umask 077
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            --output "$RUNNER_TEMP/edge-foundation-bicep"
+          echo "0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  $RUNNER_TEMP/edge-foundation-bicep" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/edge-foundation-bicep"
+          "$RUNNER_TEMP/edge-foundation-bicep" build --no-restore --stdout src/Intelliman.AppHost/EdgeRoutingHandoff.bicep > "$RUNNER_TEMP/edge-handoff-foundation-preview.json"
+          (cd scripts/ci && python3 -B -E -s -c 'from pathlib import Path; import os; from edge_handoff_foundation_preview import checked_model; checked_model((Path(os.environ["RUNNER_TEMP"])/"edge-handoff-foundation-preview.json").read_bytes())')
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Independently read exact management resources and stopped state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/edge_handoff_foundation_install.py readback
