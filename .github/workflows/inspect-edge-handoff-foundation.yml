@@ -1,0 +1,93 @@
+name: Inspect private Edge handoff foundation
+run-name: Read-only Edge foundation metadata (${{ inputs.target_environment }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Select the existing owning deployment environment
+        type: choice
+        options: [test, prod]
+        default: test
+        required: true
+
+permissions: {}
+concurrency:
+  group: ${{ inputs.target_environment == 'prod' && 'intelliman-prod-foundation' || 'intelliman-test-services' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      (inputs.target_environment == 'test' || inputs.target_environment == 'prod')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify management-only inventory contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd scripts/ci
+          python3 -B -m unittest -q test_edge_handoff_foundation_inventory
+  inspect:
+    needs: validate
+    name: Inspect existing Edge foundation and four intended role bindings (read-only)
+    environment: ${{ inputs.target_environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact reviewed main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api repos/niobium-nz/intelliman/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Read fixed management resources and filtered role metadata only
+        id: inspect
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/edge_handoff_foundation_inventory.py
+      - name: Preserve finite redacted management observations
+        if: always() && steps.inspect.outputs.receiptWritten == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: edge-foundation-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edge-foundation-inventory.json
+          if-no-files-found: error
+          retention-days: 30
+
