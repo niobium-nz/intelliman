@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from hosted_operator_promotion import (GitHub,Checkpoint,SEQUENCES,child_spec,checked_run,checked_job,exact_dispatch,
-                                      orchestrate,TemporaryRead,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive)
+                                      orchestrate,TemporaryRead,ChildEvidenceError,REPO,INSTALL,WINDOW,API_VERSION,inspect_original,checkpoint_archive)
 from azure_onboarding_window import require_stopped_release
 
 SOURCE="a"*40
@@ -111,6 +111,48 @@ class PromotionTests(unittest.TestCase):
             check,api=self.fixture(t,"promote-stopped-prod");api.drift="test-preview"
             with self.assertRaises(ValueError):orchestrate(api,check,now=lambda:0,sleep=lambda _:None)
             self.assertEqual(["test-preview"],api.dispatches)
+
+    def test_report_exact_child_mismatch_without_redispatch_or_provider_values(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            api.run=lambda i:run(i,"test-preview",display_title="fictional-private-title")
+            reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual({"stage":"test-preview","status":"submitted","run":1},check.data["stages"][0])
+            self.assertEqual({"stage":"test-preview","status":"child-evidence-unconfirmed","run":1,
+                              "phase":"child-run-evidence","reason":"run-title"},reports[-1])
+            self.assertNotIn("fictional-private-title",repr(reports))
+            self.assertEqual("unclassified",ChildEvidenceError("fictional-private-title").public_reason)
+
+    def test_report_terminal_preview_failure_without_later_install_or_prod(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            api.fail="test-preview";reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual({"stage":"test-preview","status":"child-terminal-not-success","run":1,
+                              "conclusion":"failure"},reports[-2])
+            self.assertEqual("run-not-success",reports[-1]["reason"])
+            self.assertEqual("submitted",check.data["stages"][0]["status"])
+
+    def test_read_transport_uncertainty_retries_only_exact_child_get_then_stops_on_mismatch(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"promote-stopped-prod")
+            called=[]
+            def observed(i):
+                called.append(i)
+                if len(called)==1:raise TemporaryRead("fictional-private-response")
+                return run(i,"test-preview",run_attempt=2)
+            api.run=observed;reports=[]
+            with self.assertRaises(ChildEvidenceError):
+                orchestrate(api,check,now=lambda:0,sleep=lambda _:None,report=reports.append)
+            self.assertEqual([1,1],called)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual("run-attempt",reports[-1]["reason"])
+            self.assertNotIn("fictional-private-response",repr(reports))
 
     def test_child_wrong_source_title_repo_attempt_or_skipped_step_refused(self):
         spec=child_spec("prod-install",SOURCE)

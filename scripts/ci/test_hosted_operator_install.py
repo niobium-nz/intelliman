@@ -1,8 +1,11 @@
 import copy
+import contextlib
+import io
+import json
 from dataclasses import replace
 import unittest
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, public_phase
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
@@ -65,12 +68,53 @@ class Fake:
 
 
 class NativeInstallTests(unittest.TestCase):
+    def test_failed_preview_reports_fixed_phase_without_mutating_or_exposing_metadata(self):
+        fake = Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        phases=[]
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=old,report_phase=phases.append)
+        # Deliberately different actual active template; the preview must not
+        # attempt to repair/recreate it or report private configuration.
+        fake.revisions[0]["properties"]["template"]["containers"][0]["image"] = "fictional-private-identity"
+        original = fake.inspect()
+        with self.assertRaises(ValueError):
+            controller.run("preview",RECEIPT)
+        self.assertEqual("plan-current-active-template",phases[-1])
+        self.assertEqual(original,fake.inspect())
+        self.assertEqual([],fake.actions)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            for phase in phases:public_phase(phase)
+        self.assertEqual([{"installPhase":phase} for phase in phases],
+                         [json.loads(line) for line in output.getvalue().splitlines()])
+        self.assertNotIn("fictional-private-identity",output.getvalue())
+        self.assertNotIn(PRINCIPAL,output.getvalue())
+
+    def test_successful_common_preview_reports_projection_without_actual_writes(self):
+        fake=Fake(installed=True)
+        old=fake.model
+        target=replace(old,schema=COMMON,configured_stable_host=old.stable_host,
+                       server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        phases=[]
+        controller=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                              sleep=lambda _:None,current_model=old,report_phase=phases.append)
+        previous=fake.inspect()
+        result=controller.run("preview",RECEIPT)
+        self.assertTrue(result["operatorPatchPrepared"])
+        self.assertFalse(result["activation"])
+        self.assertEqual("plan-target-projected-validation",phases[-1])
+        self.assertEqual(previous,fake.inspect())
+        self.assertEqual([],fake.actions)
+
     def test_preview_and_missing_secret_leave_everything_unchanged(self):
         fake = Fake(secret=False)
         info = fake.controller().run("preview", RECEIPT)
         self.assertTrue(info["requiresClientSecretSetup"])
         self.assertEqual([], fake.actions)
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(NativeClientSecretMissing):
             fake.controller().run("install", RECEIPT)
         self.assertEqual([], fake.actions)
 

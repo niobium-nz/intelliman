@@ -52,7 +52,8 @@ class Plan:
 
 
 def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, reader_catalog, current_model=None,
-         legacy_bootstrap=False):
+         legacy_bootstrap=False, report_phase=lambda _: None):
+    report_phase("plan-target-provenance")
     require(type(reader_catalog) is bool and isinstance(bootstrap, str)
             and hashlib.sha256(bootstrap.encode()).hexdigest() == model.vendor_bootstrap_sha256)
     old_model = current_model or model
@@ -61,6 +62,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         "scope", "stage", "tenant", "application_client", "operator_principals", "managed_client", "stable_host")))
     require(not (old_model.schema == COMMON and model.schema == LEGACY))
     schema_change = old_model.schema != model.schema
+    report_phase("plan-stopped-power")
     state, replicas, previous = power(app, revisions, model)
     require(state == "Stopped" and replicas == 0 and isinstance(tags, dict)
             and not any(key.lower().startswith("intelliman-operator-") for key in tags))
@@ -71,12 +73,14 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             and template["scale"].get("rules") in ([], None))
     require(managed_environment.get("id", "").lower() == model.environment_id.lower()
             and westus2(managed_environment.get("location")))
+    report_phase("plan-managed-domain")
     domain = managed_environment.get("properties", {}).get("defaultDomain")
     require(isinstance(domain, str))
     default_host = model.name + "." + domain
     require(model.valid_host.fullmatch(default_host))
     host = default_host
 
+    report_phase("plan-current-native-ingress")
     current_ingress = cfg.get("ingress")
     current_native = False
     if auth is not None:
@@ -101,6 +105,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         redirects = auth["properties"].get("login", {}).get("allowedExternalRedirectUrls")
         require(redirects in (None, [], ["https://" + default_host], ["https://" + model.stable_host]))
         current_exact = redirects == ["https://" + host]
+    report_phase("plan-existing-secret-references")
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
             and len({x["name"] for x in names}) == len(names))
@@ -117,11 +122,13 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             # and native scope before any mutation. Do not compare only desired
             # template or plan from a drifting live/previous revision.
             require(current_ingress is not None and current_exact and not needs_secret)
+            report_phase("plan-current-active-template")
             validate(app, auth, revisions, old_model, stopped=True)
     if schema_change:
         require(current_model is not None and not legacy_bootstrap and current_exact
                 and not needs_secret and current_ingress is not None)
 
+    report_phase("plan-existing-container-images")
     containers = template["containers"]
     require(isinstance(containers, list) and len(containers) == 2)
     current = {item["name"]: item for item in containers}
@@ -136,6 +143,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         # independently verified current_model for all installed releases.
         require(not schema_change and (re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[a-f0-9]{64}", old_image)
                 or model.stage == "TEST" and old_image == SDK_IMAGE))
+    report_phase("plan-existing-mounted-state")
     volumes, mounts = template.get("volumes"), waha.get("volumeMounts")
     require(isinstance(volumes, list) and len(volumes) == 1 and volumes[0].get("name") == "onboarding-auth"
             and volumes[0].get("storageType") == "AzureFile"
@@ -144,6 +152,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             and mounts[0].get("volumeName") == "onboarding-auth" and mounts[0].get("mountPath") == "/mnt/onboarding"
             and not mounts[0].get("subPath"))
 
+    report_phase("plan-existing-configuration-schema")
     old_env = exact_env(operator)
     old_prefix = onboarding_namespace(old_env, old_model)
     prefix = model.prefix
@@ -163,6 +172,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         prefix + "HostedAccess__OperatorPrincipals": ",".join(model.operator_principals), prefix + "RoutingDrafts__Enabled": "true",
         prefix + "RoutingDrafts__ReaderCatalogEnabled": "true" if reader_catalog else "false",
     }
+    report_phase("plan-saved-link-configuration")
     legacy = old_prefix + "LegacyLinksJson"
     structured = [name for name in old_env if name.startswith(old_prefix+"LegacyLinks__")]
     require(not (legacy in old_env and structured) and len(structured) <= 1024)
@@ -187,6 +197,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
                 return Plan({}, policy(model, host), host, previous, False, False)
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
+    report_phase("plan-target-template-projection")
     operator_new = {"name": "operator", "image": model.server_image,
         "env": [{"name": k, "value": v} for k, v in values.items()] +
                [{"name": prefix + suffix, "secretRef": target} for suffix, target in (
@@ -225,5 +236,6 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     row, = [item for item in projected if item["name"] == previous and item["properties"]["active"]]
     row["properties"]["template"] = deepcopy(after["properties"]["template"])
     after["properties"]["latestRevisionName"] = previous
+    report_phase("plan-target-projected-validation")
     validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True)
     return Plan(patch, desired, host, previous, needs_secret, not current_exact)

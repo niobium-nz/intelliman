@@ -29,7 +29,8 @@ def gh(path):
     return json.loads(response.stdout)
 
 
-def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, operations=("install", "reconcile-stopped")):
+def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, operations=("install", "reconcile-stopped"),
+                    report_phase=lambda _: None):
     """Verify the exact independently recorded protected workflow attempt.
 
     A failed attempt is useful only to identify the intended checked image
@@ -37,6 +38,7 @@ def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, op
     """
     require(type(run_id) is int and run_id > 0 and stage in ("TEST", "PROD"))
     base = f"actions/runs/{run_id}/attempts/1"
+    report_phase("installed-provenance-run")
     run = fetch(base)
     repos = [run.get("repository"), run.get("head_repository")]
     require(all(isinstance(repo, dict) and repo.get("full_name") == REPO and type(repo.get("id")) is int
@@ -53,6 +55,7 @@ def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, op
             and run.get("head_branch") == "main" and run.get("event") == "workflow_dispatch"
             and run.get("path") == WORKFLOW and run.get("status") == "completed"
             and run.get("conclusion") in terminal)
+    report_phase("installed-provenance-job")
     page = fetch(base + "/jobs?per_page=100")
     jobs = page.get("jobs")
     require(isinstance(jobs, list) and type(page.get("total_count")) is int and 0 < len(jobs) == page["total_count"] <= 100)
@@ -71,6 +74,7 @@ def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, op
              ("success", "failure", "cancelled", "timed_out"))):
         steps = [step for step in job.get("steps", []) if step.get("name") == name]
         require(len(steps) == 1 and steps[0].get("conclusion") in decisions)
+    report_phase("installed-provenance-publication")
     file = fetch("contents/scripts/ci/catalog-release.json?ref=" + run_source)
     require(file.get("path") == "scripts/ci/catalog-release.json" and file.get("type") == "file"
             and file.get("encoding") == "base64" and type(file.get("size")) is int and 0 < file["size"] <= 65536)
@@ -87,7 +91,8 @@ def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, op
     return value, run_source, mode
 
 
-def installed_release_metadata(tags, stage, fetch=gh):
+def installed_release_metadata(tags, stage, fetch=gh, *, report_phase=lambda _: None):
+    report_phase("installed-provenance-tags")
     require(isinstance(tags, dict) and stage in ("TEST", "PROD"))
     relevant = [key for key in tags if isinstance(key,str) and key.lower() in KEYS]
     if not relevant:
@@ -96,7 +101,8 @@ def installed_release_metadata(tags, stage, fetch=gh):
     source, run_key, vendor = (tags[key] for key in KEYS)
     require(re.fullmatch(r"[a-f0-9]{40}", source) and re.fullmatch(r"[1-9][0-9]{0,17}/1", run_key)
             and re.fullmatch(r"[a-f0-9]{64}", vendor))
-    value, _, kind = release_attempt(int(run_key.split("/")[0]), stage, fetch, source=source)
+    value, _, kind = release_attempt(int(run_key.split("/")[0]), stage, fetch, source=source, report_phase=report_phase)
+    report_phase("installed-provenance-vendor")
     verified_vendor = verified_vendor_sha256(source,fetch)
     require(vendor == verified_vendor)
     return value, verified_vendor, kind
@@ -166,11 +172,12 @@ def resolve_release(record, vendor, fetch=gh):
     return VerifiedOnboardingRelease(record["image"], vendor, record["source"], record["image_id"], disposition)
 
 
-def installed_release_record(tags, stage, fetch=gh):
-    installed = installed_release_metadata(tags, stage, fetch)
+def installed_release_record(tags, stage, fetch=gh, *, report_phase=lambda _: None):
+    installed = installed_release_metadata(tags, stage, fetch, report_phase=report_phase)
     if installed is None:
         return None
     record, vendor, kind = installed
+    report_phase("installed-image-schema")
     return replace(resolve_release(record, vendor, fetch=fetch), install_kind=kind)
 
 
