@@ -180,3 +180,59 @@ class HealthDeltaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptionalPresenceReceiptTests(unittest.TestCase):
+    def current_absent(self, installed=False):
+        issue="queue.preprocesspostcommand.missing-for-installed-preprocessor"
+        value=report([issue] if installed else [])
+        for queue in QUEUES:value["queues"][queue]["presence"]="Present"
+        value["queues"]["preprocesspostcommand"]={"presence":"VerifiedAbsent","status":None,"messageCount":None,
+            "countDetails":{k:None for k in COUNT_FIELDS}}
+        if installed:
+            value["apps"]["preprocessor"]=copy.deepcopy(value["apps"]["sender"])
+        return value
+
+    def test_new_and_historical_receipts_compare_without_fabricated_zero(self):
+        old=report(["queue.preprocesspostcommand.metadata-unconfirmed"])
+        current=self.current_absent()
+        self.assertEqual(current,validated_report(current))
+        result=compare(current,old,9)
+        self.assertEqual(["queue.preprocesspostcommand.metadata-unconfirmed"],result["resolvedFindings"])
+        self.assertEqual([],result["newFindings"])
+        self.assertEqual([],result["increasingDeadLetters"])
+        self.assertFalse(result["newAttention"])
+
+    def test_absence_cannot_mask_unknown_or_missing_required_installed_queue(self):
+        self.assertEqual(self.current_absent(True),validated_report(self.current_absent(True)))
+        for mutation in (
+            lambda v:v["queues"]["preprocesspostcommand"].update(messageCount=0),
+            lambda v:v["queues"]["dispatchpostcommand"].update(presence="VerifiedAbsent"),
+            lambda v:v["queues"]["preprocesspostcommand"].pop("presence"),
+            lambda v:v["apps"].update(preprocessor={"state":"unknown"}),
+            lambda v:v["apps"].update(preprocessor=copy.deepcopy(v["apps"]["sender"])),
+            lambda v:v["queues"]["preprocesspostcommand"].update(presence="Unknown"),
+        ):
+            value=self.current_absent()
+            mutation(value)
+            with self.assertRaises(Unconfirmed):validated_report(value)
+
+    def test_impossible_absent_predecessor_cannot_suppress_new_finding(self):
+        for change in (
+            lambda v:v["queues"]["dispatchpostcommand"].update(presence="Unknown",status=None,messageCount=None,
+                countDetails={k:None for k in COUNT_FIELDS}),
+            lambda v:v["queues"]["dispatchpostcommand"]["countDetails"].update(activeMessageCount=None),
+            lambda v:v.update(otherAppCount=None),
+            lambda v:v["apps"].update(onboarding={"state":"unknown"}),
+        ):
+            prior=self.current_absent()
+            change(prior)
+            with self.assertRaises(Unconfirmed):compare(self.current_absent(),prior,9)
+        for code in ("queue.dispatchpostcommand.metadata-unconfirmed","app.inventory.metadata-unconfirmed",
+                     "queue.preprocesspostcommand.not-active","queue.preprocesspostcommand.dead-letter",
+                     "queue.preprocesspostcommand.standby-not-empty"):
+            prior=self.current_absent()
+            prior["findings"]=[code]
+            prior["status"]="attention"
+            prior["findingSignature"]=hashlib.sha256(code.encode()).hexdigest()
+            with self.assertRaises(Unconfirmed):validated_report(prior)
