@@ -20,10 +20,10 @@ coverage, threads, release impact and any optional native findings. Record revie
 For a draft, give findings without final approval; ready current head only after green checks and closure. Native auto-review completion is not required.
 Require the separate authorized 5he11 connection; disclose actual model and reasoning effort (never guess).
 Use the structured exact-comparison agent review receipt in docs/pr-approval-handoff.md.
-Report concrete findings with file and line references. Request changes when warranted; persist draft
-objections in formal COMMENT reviews with the specified objection marker. Reconcile prior known findings
+Report concrete findings with file and line references. Request changes when warranted; persist all
+objections in formal REQUEST_CHANGES reviews (draft COMMENT) with the specified objection marker. Reconcile prior known findings
 (including previously observed native findings, even if their summary has since changed), threads and
-prior objection review IDs with explicit disposition evidence before any approval.
+prior objection/dismissed review IDs (including unmarked historical dismissals) with explicit disposition evidence before any approval.
 If required evidence or authority is missing, report the specific gap without approving.
 Recheck head, target, base and merge base immediately before recording a verdict. Only if independently justified,
 submit a formal review bound to that SHA, disclose that it is an agent review and verify

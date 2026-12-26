@@ -106,6 +106,20 @@ class ReviewTests(unittest.TestCase):
         follow=review("COMMENTED",head,REVIEWER);follow["id"]=104;follow["body"]=check_reviews.OBJECTION+"New objection"
         self.assertIsNone(independent_review([earlier,draft,approve(values),follow],head,base,base,"author"))
 
+    def test_dismissed_prior_unmarked_review_requires_explicit_reconciliation(self):
+        head,base="a"*40,"b"*40
+        dismissed=review("DISMISSED","c"*40,REVIEWER)
+        meta={"head_sha":head,"base_sha":base,"merge_base_sha":base,"model":"gpt-6.2-astra","reasoning_effort":"ultra",
+              "review_depth":"exhaustive","code_review":"pass","security_review":"pass","unresolved_findings":0,
+              "known_findings_reconciled":True,"reconciled_review_ids":[]}
+        approval=review("APPROVED",head,REVIEWER);approval["id"]=102
+        def body(values):return "Earlier dismissal independently reconciled. <!-- intelliman-independent-review:v1 "+json.dumps(values)+" -->"
+        approval["body"]=body(meta)
+        self.assertIsNone(independent_review([dismissed,approval],head,base,base,"author"))
+        approval["body"]=body({**meta,"reconciled_review_ids":[101]})
+        self.assertIsNotNone(independent_review([dismissed,approval],head,base,base,"author"))
+        self.assertIsNone(independent_review([approval,dismissed],head,base,base,"author"))
+
     def test_cli_rejects_base_change_on_same_head(self):
         head,base="a"*40,"b"*40
         pr={"head":{"sha":head},"base":{"sha":base,"ref":"main"},"user":{"login":"author"},"html_url":"fictional"}

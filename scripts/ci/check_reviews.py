@@ -109,7 +109,10 @@ def independent_review(reviews, head, base, merge_base, author):
             continue
         state = review.get("state")
         body = review.get("body")
-        if state == "CHANGES_REQUESTED" or (isinstance(body,str) and OBJECTION in body):
+        # Dismissal may hide whether the original decision objected. Reconcile
+        # every dismissed designated-reviewer record as uncertain history,
+        # even if the original body lacked the durable objection marker.
+        if state in ("CHANGES_REQUESTED", "DISMISSED") or (isinstance(body,str) and OBJECTION in body):
             identifier=review.get("id")
             if type(identifier) is not int or identifier <= 0:
                 return None
