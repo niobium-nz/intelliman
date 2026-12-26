@@ -88,6 +88,14 @@ def host_state(scope, stage, app, environment, identity, revisions):
                 and item.get("name") == "onboarding-entra-client" for item in secrets)}
 
 
+def scoped_auth_properties(auth, app_id):
+    if (isinstance(auth, dict) and isinstance(auth.get("id"), str)
+            and auth["id"].lower() == (app_id + "/authConfigs/current").lower()
+            and isinstance(auth.get("properties"), dict)):
+        return auth["properties"]
+    return None
+
+
 def install_admission_metadata(app, auth, observed, environment_id, stage, configured_stable_host):
     """Classify only existing metadata against the actual installer predicates.
 
@@ -109,9 +117,13 @@ def install_admission_metadata(app, auth, observed, environment_id, stage, confi
                             stable_host=old_alias, environment_id=environment_id)
     configured = canonical_host(configured_stable_host) and not expected.valid_host.fullmatch(configured_stable_host)
     current=cfg.get("ingress")
-    selected="Absent" if current is None else "Unverified"
-    host=None
-    if current is not None:
+    ingress_scope = (isinstance(current, dict) and current.get("fqdn") == default_host
+                     and current.get("external") is True and current.get("targetPort") == 8080
+                     and current.get("allowInsecure") is False
+                     and current.get("additionalPortMappings") in (None, []))
+    selected = "Absent" if current is None else "Unverified"
+    host = None
+    if ingress_scope:
         try:
             host=selected_host(current, expected)
             if configured:
@@ -129,17 +141,21 @@ def install_admission_metadata(app, auth, observed, environment_id, stage, confi
             same_selection = False
     else:
         same_selection=False
-    redirects="Unverified"
-    if isinstance(auth,dict) and isinstance(auth.get("properties"),dict):
-        login=auth["properties"].get("login")
+    redirects = "Unverified"
+    auth_properties = scoped_auth_properties(auth, app["id"])
+    auth_scope = auth_properties is not None
+    if auth_scope:
+        login = auth_properties.get("login")
         if isinstance(login,dict):
             actual=login.get("allowedExternalRedirectUrls")
             if actual in (None,[]):
                 redirects="Absent"
             elif host is not None and actual==["https://"+host]:
                 redirects="ExactSelectedCanonical"
+            elif host is None:
+                redirects = "Unverified"
             elif actual in (["https://"+default_host],["https://"+old_alias]):
-                redirects="OtherSameEnvironmentOrigin"
+                redirects = "OtherSameEnvironmentOrigin"
             else:
                 redirects="OtherOrMalformed"
     return {"secretReferenceShapeVerified":shape,"secretReferenceNamesUnique":unique,
@@ -147,6 +163,8 @@ def install_admission_metadata(app, auth, observed, environment_id, stage, confi
             "nativeClientReferencePresent":shape and "onboarding-entra-client" in names,
             "configuredStableHostValid":configured,
             "configuredStableHostMatchesLegacy":configured and configured_stable_host == old_alias,
+            "establishedIngressScopeAndShapeVerified": ingress_scope,
+            "nativeAuthResourceScopeVerified": auth_scope,
             "legacyAndConfiguredSelectionMatch":same_selection,"selectedIngressHost":selected,
             "nativeRedirectClassification":redirects}
 
@@ -240,8 +258,11 @@ def run(stage):
     auth = None
     try:
         auth = azure.read_resource(app_id + "/authConfigs/current", AUTH_API)
-        native = "Enabled" if auth.get("properties", {}).get("platform", {}).get("enabled") is True else "Disabled"
-    except (ValueError, RuntimeError, KeyError, TypeError):
+        auth_properties = scoped_auth_properties(auth, app_id)
+        platform = auth_properties.get("platform") if auth_properties is not None else None
+        if isinstance(platform, dict) and type(platform.get("enabled")) is bool:
+            native = "Enabled" if platform["enabled"] else "Disabled"
+    except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
         pass
     client = os.environ.get("ONBOARDING_ENTRA_CLIENT_ID") or None
     principals = os.environ.get("ONBOARDING_OPERATOR_OBJECT_IDS") or None
