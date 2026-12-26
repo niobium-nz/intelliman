@@ -136,6 +136,9 @@ jobs:
             and (tostring | contains("intellimanstdprod") and (contains("intellimanstdtest") | not))' "$root/onboarding-prod-catalog.json" >/dev/null
           catalog="$root/catalog-model"
           python3 -B scripts/ci/bundle_catalog_runtime.py "$catalog"
+          cp src/Intelliman.AppHost/GroupAdministrationHost.bicep "$catalog/"
+          "$root/bicep" build "$catalog/GroupAdministrationHost.bicep" --stdout --no-restore > "$catalog/group-admin.json"
+          python3 -B -E -s scripts/ci/check_group_administration_model.py "$catalog/group-admin.json"
           smoke="$root/catalog-test-smoke"
           python3 -B scripts/ci/catalog_test_models.py "$smoke"
           for model in CatalogSmokeOperatorTest CatalogSmokeSenderTest; do
