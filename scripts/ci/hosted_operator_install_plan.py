@@ -111,27 +111,32 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         redirects = auth["properties"].get("login", {}).get("allowedExternalRedirectUrls")
         require(redirects in (None, [], ["https://" + default_host], ["https://" + model.stable_host]))
         current_exact = redirects == ["https://" + host]
-    report_phase("plan-existing-secret-references")
+    report_phase("plan-existing-secret-reference-shape")
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in names)
             and len({x["name"] for x in names}) == len(names))
     present = {x["name"] for x in names}
+    report_phase("plan-existing-operator-runtime-references")
     require({"onboarding-operator", "onboarding-runtime"} <= present)
+    report_phase("plan-existing-native-client-reference")
     needs_secret = CLIENT_SECRET not in present
     require(current_ingress is None or not needs_secret)
     if current_model is not None:
         if legacy_bootstrap:
+            report_phase("plan-legacy-bootstrap-boundary")
             require(not schema_change and old_model.schema == LEGACY and current_ingress is None)
         else:
             # Every established installed model, including same-schema upgrades
             # and repairs, must independently verify its real active revision
             # and native scope before any mutation. Do not compare only desired
             # template or plan from a drifting live/previous revision.
+            report_phase("plan-established-exact-canonical-origin")
             require(current_ingress is not None and current_exact and not needs_secret)
             report_phase("plan-current-active-template")
             validate(app, auth, revisions, old_model, stopped=True,
                      report_phase=lambda phase: report_phase("current-" + phase))
     if schema_change:
+        report_phase("plan-legacy-to-common-exact-migration")
         require(current_model is not None and not legacy_bootstrap and current_exact
                 and not needs_secret and current_ingress is not None)
 

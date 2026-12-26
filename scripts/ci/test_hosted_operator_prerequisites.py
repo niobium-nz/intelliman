@@ -2,7 +2,7 @@ from base64 import urlsafe_b64encode
 import json
 import unittest
 
-from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status, read_step, scoped_role_assignments, PrerequisiteFailure
+from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, install_admission_metadata, known_read, object_id, registration_status, read_step, scoped_role_assignments, PrerequisiteFailure
 from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, TENANT, expect, meta
 
 
@@ -41,6 +41,58 @@ class PrerequisiteTests(unittest.TestCase):
             identity["id"] = "/unrelated"
             with self.assertRaises(ValueError):
                 host_state(model.scope, stage, app, environment, identity, rev)
+
+    def test_install_admission_metadata_reports_only_fixed_checks_in_both_environments(self):
+        for stage in ("TEST", "PROD"):
+            model = expect(stage)
+            app, auth, _ = meta(model)
+            cfg = app["properties"]["configuration"]
+            default = cfg["ingress"]["fqdn"]
+            observed = {"host": default}
+            alias = model.stable_host
+            cfg["secrets"][0]["value"] = "fictional-sensitive-not-public"
+            cfg["secrets"].append({"name": "unrelated-fictional-secret", "value": "fictional-value"})
+            def inspect(configured=alias):
+                report = install_admission_metadata(app, auth, observed, model.environment_id, stage, configured)
+                serialized = json.dumps(report)
+                for private in (default, alias, model.environment_id, "fictional-sensitive",
+                                "unrelated-fictional-secret", "fictional-value",
+                                "onboarding-operator", "onboarding-runtime", "onboarding-entra-client"):
+                    self.assertNotIn(private, serialized)
+                return report
+            report = inspect()
+            self.assertEqual({"secretReferenceShapeVerified": True, "secretReferenceNamesUnique": True,
+                "operatorRuntimeReferencesPresent": True, "nativeClientReferencePresent": True,
+                "configuredStableHostValid": True, "configuredStableHostMatchesLegacy": True,
+                "legacyAndConfiguredSelectionMatch": True, "selectedIngressHost": "Default",
+                "nativeRedirectClassification": "ExactSelectedCanonical"}, report)
+            cfg["ingress"]["customDomains"] = [{"name": alias, "bindingType": "SniEnabled",
+                "certificateId": model.environment_id + "/managedCertificates/fixture"}]
+            self.assertEqual("Stable", inspect()["selectedIngressHost"])
+            self.assertEqual("OtherSameEnvironmentOrigin", inspect()["nativeRedirectClassification"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + alias]
+            self.assertEqual("ExactSelectedCanonical", inspect()["nativeRedirectClassification"])
+            self.assertFalse(inspect("different.invalid")["legacyAndConfiguredSelectionMatch"])
+            self.assertFalse(inspect("different.invalid")["configuredStableHostMatchesLegacy"])
+            self.assertFalse(inspect(default)["configuredStableHostValid"])
+            self.assertFalse(inspect(None)["configuredStableHostValid"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = []
+            self.assertEqual("Absent", inspect()["nativeRedirectClassification"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://unrelated-fictional.invalid"]
+            self.assertEqual("OtherOrMalformed", inspect()["nativeRedirectClassification"])
+            cfg["secrets"].append({"name": "onboarding-runtime"})
+            self.assertFalse(inspect()["secretReferenceNamesUnique"])
+            cfg["secrets"] = [{"name": "onboarding-entra-client"}]
+            self.assertFalse(inspect()["operatorRuntimeReferencesPresent"])
+            cfg["secrets"] = [{"name": "onboarding-runtime"}, {"name": "onboarding-operator"}]
+            self.assertFalse(inspect()["nativeClientReferencePresent"])
+            cfg["secrets"].append(None)
+            self.assertFalse(inspect()["secretReferenceShapeVerified"])
+            cfg["ingress"]["customDomains"][0]["certificateId"] = "/unrelated"
+            self.assertEqual("Unverified", inspect()["selectedIngressHost"])
+            self.assertFalse(inspect()["legacyAndConfiguredSelectionMatch"])
+            self.assertEqual("Unverified", install_admission_metadata(
+                app, None, observed, model.environment_id, stage, alias)["nativeRedirectClassification"])
 
     def test_unavailable_native_lookup_is_reported_by_fixed_safe_step_not_provider_payload(self):
         def unreadable():
