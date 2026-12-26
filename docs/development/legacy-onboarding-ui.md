@@ -8,7 +8,7 @@ The browser won't start the old runtime, re-pair its account, transfer its
 credentials, read a message, or configure delivery.
 
 The old owner must already be available in its dedicated, explicitly enabled
-TEST catalog-only mode, with dispatch disabled. Use the private local console
+TEST catalog-only mode, with dispatch disabled. The existing wrapper remains historical TEST-only, even though the common [existing-owner source admission](legacy-owner-inventory.md) validates explicit configuration and account custody in either hosted label. Use the private local console
 with `scripts/direct/onboarding_test_proxy.py --with-existing-sender`. By
 default the proxy does not connect to the old runtime. It authorizes the
 request against the new TEST Sender catalog, checks the exact historical

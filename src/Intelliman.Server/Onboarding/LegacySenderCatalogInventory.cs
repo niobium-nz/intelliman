@@ -1,4 +1,6 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using Intelliman.Server.Direct;
 
 namespace Intelliman.Server.Onboarding;
@@ -12,8 +14,9 @@ internal sealed class LegacySenderCatalogInventory : IDisposable
     private const int Maximum = 4 * 1024 * 1024 + 65536;
     private readonly HttpClient client;
     private readonly string key;
+    private readonly byte[] fingerprint;
 
-    internal LegacySenderCatalogInventory(string guardKey, HttpMessageHandler? fixture = null)
+    internal LegacySenderCatalogInventory(string guardKey, string expectedFingerprint, HttpMessageHandler? fixture = null)
     {
         if (guardKey.Length != 64 || !guardKey.All(char.IsAsciiHexDigitLower))
         {
@@ -21,6 +24,7 @@ internal sealed class LegacySenderCatalogInventory : IDisposable
         }
 
         key = guardKey;
+        fingerprint = Convert.FromHexString(CatalogAccountProof.RequireFingerprint(expectedFingerprint));
         GuardProof proof = new()
         {
             InnerHandler = fixture ?? new SocketsHttpHandler
@@ -51,7 +55,11 @@ internal sealed class LegacySenderCatalogInventory : IDisposable
                 throw new OnboardingException(OnboardingProblem.Unavailable);
             }
 
-            return WahaOnboardingRuntime.ParseOwnedLegacyInventory(body);
+            LegacyLiveGroupSnapshot snapshot = WahaOnboardingRuntime.ParseOwnedLegacyInventory(body);
+            if (!CryptographicOperations.FixedTimeEquals(fingerprint,
+                SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.VerifiedIdentity))))
+                throw new OnboardingException(OnboardingProblem.Unavailable);
+            return snapshot;
         }
         catch (HttpRequestException)
         {

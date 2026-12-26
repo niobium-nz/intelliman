@@ -50,6 +50,12 @@ internal static class SenderRuntime
             throw new InvalidOperationException("Configure independent supervisor and operator credentials.");
         }
 
+        // This explicitly enabled compatibility capability uses the same owning
+        // hosted configuration in either label. Qualify before registering clients.
+        LegacySenderCatalogScope? legacy = root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled")
+            ? LegacySenderCatalogScope.Read(root, profile, consuming, nativeAppName is null
+                ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName(), builder.Configuration["AZURE_CLIENT_ID"])
+            : null;
         IServiceCollection services = builder.Services;
         services.AddSingleton(new SessionOperator(root["WhatsApp:AccountAlias"] ?? "", op));
         bool durable = DurableDispatchRegistration.Enabled(root);
@@ -60,9 +66,9 @@ internal static class SenderRuntime
         services.AddTransient<IDispatchSenderReadiness, WahaDispatchReadiness>();
         services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => new GuardProof());
         services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaSender>());
-        if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
+        if (legacy is not null)
         {
-            RegisterLegacyCatalog(builder, root, consuming, key);
+            RegisterLegacyCatalog(builder, root, legacy, key);
         }
 
         if (consuming)
@@ -88,26 +94,19 @@ internal static class SenderRuntime
         }
     }
 
-    private static void RegisterLegacyCatalog(WebApplicationBuilder builder, IConfiguration root, bool consuming, string guard)
+    private static void RegisterLegacyCatalog(WebApplicationBuilder builder, IConfiguration root, LegacySenderCatalogScope scope, string guard)
     {
-        string clientId = builder.Configuration["AZURE_CLIENT_ID"] ?? "";
-        if (consuming || !string.Equals(root["Environment"], "TEST", StringComparison.OrdinalIgnoreCase)
-            || !Guid.TryParseExact(clientId, "D", out Guid identity) || identity == Guid.Empty)
-        {
-            throw new InvalidOperationException("Legacy group management requires the private TEST sender operator.");
-        }
-
-        builder.Services.AddSingleton(_ => new LegacySenderCatalogInventory(guard));
+        builder.Services.AddSingleton(scope);
+        builder.Services.AddSingleton(_ => new LegacySenderCatalogInventory(guard, scope.Fingerprint));
         builder.Services.AddSingleton(services =>
         {
-            ManagedIdentityCredential credential = new(ManagedIdentityId.FromUserAssignedClientId(clientId));
+            ManagedIdentityCredential credential = new(ManagedIdentityId.FromUserAssignedClientId(scope.ClientId.ToString("D")));
             TableClientOptions options = new();
             options.Diagnostics.IsLoggingContentEnabled = false;
-            TableClient table = new(new Uri("https://intellimanstdtest.table.core.windows.net"),
-                OnboardingEndpoint.CatalogTable(false), credential, options);
-            AzureOnboardingStore store = new(table, "Test-Sender");
+            TableClient table = new(scope.TableEndpoint, OnboardingEndpoint.CatalogTable(false), credential, options);
+            AzureOnboardingStore store = new(table, scope.Partition);
             return new LegacyGroupManager(store, services.GetRequiredService<LegacySenderCatalogInventory>().ReadAsync,
-                root["WhatsApp:AccountAlias"] ?? "", root.GetSection("Destinations").GetChildren()
+                scope.AccountAlias, root.GetSection("Destinations").GetChildren()
                     .Select(d => KeyValuePair.Create(d.Key, d["GroupId"] ?? "")));
         });
     }
