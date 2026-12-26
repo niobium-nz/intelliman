@@ -69,6 +69,16 @@ class InstalledReleaseTests(unittest.TestCase):
             self.assertEqual(list(responses), calls)
         self.assertIsNone(installed_release({"other": "keep"}, "TEST", lambda _: self.fail("unexpected lookup")))
 
+    def test_historical_origin_repair_runs_cannot_establish_installed_release_provenance(self):
+        # Historical successful auth-only repair/preview records remain
+        # readable in GitHub, but cannot substitute for an installed release.
+        for stage in ("TEST","PROD"):
+            for mode in ("preview-origin-repair","repair-origin / preview 876"):
+                tags,responses,_=fixture(stage)
+                responses["actions/runs/1234/attempts/1"]["display_title"]=f"Hosted operator installation ({stage.lower()} / {mode})"
+                with self.subTest(stage=stage,mode=mode),self.assertRaises(ValueError):
+                    installed_release(tags,stage,responses.__getitem__)
+
     def test_partial_tags_and_wrong_run_source_stage_preview_or_job_never_fall_back(self):
         for fault in ("partial", "preview", "stage", "sha", "failed", "job", "file"):
             tags, responses, _ = fixture()
