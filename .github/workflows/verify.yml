@@ -257,6 +257,13 @@ jobs:
             "$root/bicep" build "$root/hosting-foundation/$stage/intelliman-hosting-foundation.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_hosting_foundation.py "$root/bicep" "$root/hosting-foundation"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/onboarding-catalog/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-onboarding-catalog
+            "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
           python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/selection-sender" --environment TEST \
@@ -346,6 +353,13 @@ jobs:
           bash scripts/ci/prepare_storage_job.sh "$RUNNER_TEMP/storage-job"
           "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
           test -s "$RUNNER_TEMP/storage-job/TestStorageJob.json"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/onboarding-catalog/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-onboarding-catalog
+            "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
       - name: Check the optional Linux image and Direct regression without networking
         id: image
         env:

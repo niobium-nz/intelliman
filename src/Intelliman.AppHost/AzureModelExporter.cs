@@ -37,13 +37,14 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
-        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer || options.IncludeHostingFoundation)
+        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer || options.IncludeHostingFoundation || options.IncludeOnboardingCatalog)
         {
             var modelInfo = new
             {
                 Scope = options switch
                 {
                     { IncludeTestIssuer: true } => "Separate TEST public identity metadata account and one container only. Disabled by default. No keys, trust or roles.",
+                    { IncludeOnboardingCatalog: true } => "Common unbound onboarding catalog: one role-specific table and its exact table-scoped grant. Disabled by default. No workload activation or account selection.",
                     { IncludeHostingFoundation: true } => "Common unbound hosting foundation: environment, Dispatcher identity and dedicated sender storage. Disabled by default. No apps or grants.",
                     { IncludeProdHosting: true } => "PROD environment, Dispatcher identity and dedicated sender storage. Disabled by default. No apps or grants.",
                     { IncludeEdgeFederation: true } => "Two TEST Edge trust bindings on existing identities. Disabled by default. No role or workload changes.",

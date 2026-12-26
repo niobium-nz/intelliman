@@ -74,6 +74,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludeOnboardingCatalog)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("OnboardingCatalog.bicep")!);
+            builder.AddBicepTemplateString("intelliman-onboarding-catalog", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeHostingFoundation)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("HostingFoundation.bicep")!);
