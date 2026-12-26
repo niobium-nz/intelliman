@@ -25,7 +25,63 @@ def properties(item):
     return value if isinstance(value, dict) else {}
 
 
-def current_queue(item, key, expected_standby, findings):
+def exact_child(row, collection, name, resource_type):
+    if (not isinstance(row, dict) or "error" in row
+            or not isinstance(row.get("id"), str) or row["id"].lower() != (collection + "/" + name).lower()
+            or ("name" in row and (not isinstance(row["name"], str) or row["name"].lower() != name.lower()))
+            or ("type" in row and (not isinstance(row["type"], str) or row["type"].lower() != resource_type.lower()))):
+        raise ValueError("Unconfirmed fixed inventory child.")
+    return row
+
+
+def exact_collection(response, collection, pattern, resource_type):
+    # Prove complete exact scoped collection, not 404/denial, partial page
+    # or foreign child. Never follow an arbitrary continuation.
+    if (not isinstance(response, dict) or set(response) - {"value", "nextLink"}
+            or response.get("nextLink") is not None or not isinstance(response.get("value"), list)
+            or len(response["value"]) > 128):
+        raise ValueError("Unconfirmed exact inventory collection.")
+    result = {}
+    for row in response["value"]:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(pattern, name) or name.lower() in result:
+            raise ValueError("Unconfirmed inventory child name.")
+        result[name.lower()] = exact_child(row, collection, name, resource_type)
+    return result
+
+
+def consistent_listed_dispatch(row, observed):
+    props = row.get("properties", {})
+    if not isinstance(props, dict) or observed["presence"] != "Present" or observed["status"] is None \
+            or observed["messageCount"] is None or any(v is None for v in observed["countDetails"].values()):
+        raise ValueError("Dispatch point metadata is incomplete.")
+    if "status" in props and props["status"] != observed["status"]:
+        raise ValueError("Dispatch point and collection disagree.")
+    if "messageCount" in props and count(props["messageCount"]) != observed["messageCount"]:
+        raise ValueError("Dispatch counts disagree.")
+    if "countDetails" in props:
+        details = props["countDetails"]
+        if not isinstance(details, dict) or any(count(details[k]) != observed["countDetails"][k]
+                                                for k in COUNT_FIELDS if k in details):
+            raise ValueError("Dispatch detail counts disagree.")
+
+
+def verify_optional_absence(scope, suffix, dispatch, apps, raw_collection):
+    queues_path = scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{suffix}/queues"
+    app_path = scope + "Microsoft.App/containerApps"
+    queues = exact_collection(raw_collection(queues_path, QUEUE_API), queues_path,
+                              r"[A-Za-z0-9._-]{1,260}", "Microsoft.ServiceBus/namespaces/queues")
+    if "dispatchpostcommand" not in queues or "preprocesspostcommand" in queues:
+        raise ValueError("Optional queue absence was not established.")
+    consistent_listed_dispatch(queues["dispatchpostcommand"], dispatch)
+    listed_apps = exact_collection(raw_collection(app_path, APP_API), app_path,
+                                   r"[a-z0-9-]{1,64}", "Microsoft.App/containerApps")
+    if apps is None or set(listed_apps) != set(apps):
+        raise ValueError("App inventories disagree.")
+    return "intelliman-preprocessor-" + suffix in listed_apps
+
+
+def current_queue(item, key, expected_standby, findings, *, present):
     props = properties(item)
     details = props.get("countDetails")
     details = details if isinstance(details, dict) else {}
@@ -41,7 +97,8 @@ def current_queue(item, key, expected_standby, findings):
         findings.add(f"queue.{key}.dead-letter")
     if expected_standby and ((total or 0) > 0 or any((value or 0) > 0 for value in counts.values())):
         findings.add(f"queue.{key}.standby-not-empty")
-    return {"status": status, "messageCount": total, "countDetails": counts}
+    return {"presence": "Present" if present else "Unknown",
+            "status": status, "messageCount": total, "countDetails": counts}
 
 
 def current_app(item, revisions, role, expected_standby, findings):
@@ -82,7 +139,7 @@ def current_app(item, revisions, role, expected_standby, findings):
             "maximumReplicas": maximum, "observedPublicImageDigests": images}
 
 
-def collect(scope, stage, expected_standby, *, read, listing):
+def collect(scope, stage, expected_standby, *, read, listing, raw_collection=None):
     if stage not in ("TEST", "PROD") or type(expected_standby) is not bool:
         raise ValueError("Unknown inventory environment or observation mode.")
     suffix = stage.lower()
@@ -90,13 +147,36 @@ def collect(scope, stage, expected_standby, *, read, listing):
         raise ValueError("Unexpected inventory scope.")
     findings = set()
     queue_summary = {}
+    # Only the reporting entrypoint supplies the exact raw collection
+    # reader. Existing stricter fixture/retention/guardian callers keep their
+    # historical exact schema and mandatory two-queue admission; absence must
+    # not relax those independently scoped operational gates.
+    report_presence = raw_collection is not None
+    collection = scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{suffix}/queues"
+    optional_unavailable = False
     for queue in QUEUES:
-        path = scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{suffix}/queues/" + queue
+        path = collection + "/" + queue
+        resource = None
         try:
-            resource = read(path, QUEUE_API)
-        except (RuntimeError, KeyError, TypeError, ValueError):
-            resource = {}
-        queue_summary[queue] = current_queue(resource, queue, expected_standby, findings)
+            # Raw fixed point transport only here: a malformed successful
+            # response must not fall into the unconfirmed transport path.
+            raw = read(path, QUEUE_API)
+        except RuntimeError:
+            if report_presence and queue == "preprocesspostcommand":
+                optional_unavailable = True
+        except (KeyError, TypeError, ValueError):
+            pass
+        else:
+            if report_presence:
+                try:
+                    resource = exact_child(raw, collection, queue, "Microsoft.ServiceBus/namespaces/queues")
+                except ValueError:
+                    pass
+            else:
+                # The existing callers provide their already scope-checked
+                # read_resource adapter and expect the legacy receipt.
+                resource = raw
+        queue_summary[queue] = current_queue(resource, queue, expected_standby, findings, present=resource is not None)
 
     app_summary = {}
     other_apps = None
@@ -153,6 +233,25 @@ def collect(scope, stage, expected_standby, *, read, listing):
             versions = None
         app_summary[role] = current_app(item, versions, role, expected_standby, findings)
 
+    # Only after the independent normal app inventory and exact dispatch
+    # point are observed can the optional queue absence fallback qualify.
+    # Even a verified absence says nothing about active private route
+    # requirements. It is a fact about the installed optional resources,
+    # never a healthy-zero count or permission to start anything.
+    if optional_unavailable and raw_collection is not None:
+        try:
+            installed_preprocessor = verify_optional_absence(scope, suffix, queue_summary["dispatchpostcommand"],
+                                                             normalized, raw_collection)
+        except (RuntimeError, KeyError, TypeError, ValueError):
+            pass
+        else:
+            queue_summary["preprocesspostcommand"]["presence"] = "VerifiedAbsent"
+            findings.discard("queue.preprocesspostcommand.metadata-unconfirmed")
+            if installed_preprocessor:
+                findings.add("queue.preprocesspostcommand.missing-for-installed-preprocessor")
+    if not report_presence:
+        for row in queue_summary.values():
+            row.pop("presence")
     codes = sorted(findings)
     return {"environment": stage, "expectedStandby": expected_standby,
             "queues": queue_summary, "apps": app_summary, "otherAppCount": other_apps,
@@ -178,7 +277,10 @@ def main():
             scope = checked_group(os.environ)
         else:
             raise ValueError("Unexpected inventory environment.")
-    report = collect(scope, stage, setting == "true", read=host.read_resource, listing=host.get_list)
+    def fixed_get(path, version):
+        return host.az("rest", "--method", "get",
+                       "--url", "https://management.azure.com" + path + "?api-version=" + version)
+    report = collect(scope, stage, setting == "true", read=fixed_get, listing=host.get_list, raw_collection=fixed_get)
     print(json.dumps(report, sort_keys=True, indent=2))
 
 

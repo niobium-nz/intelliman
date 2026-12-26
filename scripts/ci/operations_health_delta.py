@@ -29,7 +29,7 @@ QUEUE_CODES = ("metadata-unconfirmed", "not-active", "dead-letter", "standby-not
 FINDINGS = frozenset([f"app.{role}.{code}" for role in ROLES for code in APP_CODES]
                      + [f"queue.{queue}.{code}" for queue in QUEUES for code in QUEUE_CODES]
                      + ["app.inventory.standby-additional-apps-unverified", "app.inventory.metadata-unconfirmed",
-                        "app.sender.missing"])
+                        "app.sender.missing", "queue.preprocesspostcommand.missing-for-installed-preprocessor"])
 
 
 class Unconfirmed(ValueError):
@@ -77,12 +77,28 @@ def validated_report(report):
             and report["findingSignature"] == hashlib.sha256("\n".join(codes).encode()).hexdigest()
             and report["status"] == ("attention" if codes else "observed"))
     exact_keys(report["queues"], QUEUES)
-    for record in report["queues"].values():
-        exact_keys(record, ("status", "messageCount", "countDetails"))
+    # Historical retained reports did not include a presence field. A
+    # current report uses the same field consistently across both queues.
+    has_presence = ["presence" in record for record in report["queues"].values() if isinstance(record, dict)]
+    require(len(has_presence) == len(QUEUES) and len(set(has_presence)) == 1)
+    for queue, record in report["queues"].items():
+        exact_keys(record, ("status", "messageCount", "countDetails", "presence") if has_presence[0]
+                   else ("status", "messageCount", "countDetails"))
         require(record["status"] in (None, "Active", "Disabled", "SendDisabled", "ReceiveDisabled")
                 and optional_count(record["messageCount"]))
         exact_keys(record["countDetails"], COUNT_FIELDS)
         require(all(optional_count(value) for value in record["countDetails"].values()))
+        if has_presence[0]:
+            presence = record["presence"]
+            require(presence in ("Present", "Unknown", "VerifiedAbsent")
+                    and (presence != "VerifiedAbsent" or queue == "preprocesspostcommand"))
+            if presence != "Present":
+                require(record["status"] is None and record["messageCount"] is None
+                        and all(v is None for v in record["countDetails"].values()))
+            if presence == "Unknown":
+                require(f"queue.{queue}.metadata-unconfirmed" in codes)
+            if presence == "VerifiedAbsent":
+                require(f"queue.{queue}.metadata-unconfirmed" not in codes)
     exact_keys(report["apps"], ROLES)
     for record in report["apps"].values():
         if isinstance(record, dict) and set(record) == {"state"}:
@@ -97,6 +113,13 @@ def validated_report(report):
                 and isinstance(digests, list) and all(isinstance(value, str)
                     and re.fullmatch(r"sha256:[a-f0-9]{64}", value) for value in digests)
                 and sorted(set(digests)) == digests)
+    missing_code = "queue.preprocesspostcommand.missing-for-installed-preprocessor"
+    if has_presence[0] and report["queues"]["preprocesspostcommand"]["presence"] == "VerifiedAbsent":
+        preprocessor = report["apps"]["preprocessor"]
+        require(preprocessor.get("state") != "unknown"
+                and (missing_code in codes) is (preprocessor.get("state") != "not-installed"))
+    else:
+        require(missing_code not in codes)
     return report
 
 
