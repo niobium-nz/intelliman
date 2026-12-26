@@ -154,6 +154,46 @@ class PromotionTests(unittest.TestCase):
             self.assertEqual("run-attempt",reports[-1]["reason"])
             self.assertNotIn("fictional-private-response",repr(reports))
 
+    def test_pending_exact_child_title_is_read_only_polled_until_verified(self):
+        with tempfile.TemporaryDirectory() as t:
+            check,api=self.fixture(t,"preview-test")
+            calls=[];reports=[];clock=[0]
+            def wait(seconds):clock[0]+=seconds
+            def observed(i):
+                calls.append(i)
+                if len(calls)==1:
+                    return run(i,"test-preview",status="queued",conclusion=None,display_title="fictional-pending-title")
+                if len(calls)==2:
+                    return run(i,"test-preview",status="in_progress",conclusion=None)
+                return run(i,"test-preview")
+            api.run=observed
+            result=orchestrate(api,check,now=lambda:clock[0],sleep=wait,report=reports.append)
+            self.assertEqual([1,1,1],calls)
+            self.assertEqual(["test-preview"],api.dispatches)
+            self.assertEqual("verified",result["stages"][0]["status"])
+            self.assertIn({"stage":"test-preview","status":"child-title-unconfirmed-polling","run":1},reports)
+            self.assertNotIn("fictional-pending-title",repr(reports))
+
+    def test_title_deadline_or_wrong_identity_never_admits_or_dispatches_a_later_stage(self):
+        for identity_wrong in (False,True):
+            with tempfile.TemporaryDirectory() as t:
+                check,api=self.fixture(t,"promote-stopped-prod")
+                calls=[];reports=[];clock=[0]
+                def wait(seconds):clock[0]+=seconds
+                def observed(i):
+                    calls.append(i)
+                    return run(i,"test-preview",source="e"*40 if identity_wrong else SOURCE,
+                               status="queued",conclusion=None,display_title="fictional-pending-title")
+                api.run=observed
+                with self.assertRaises(ChildEvidenceError):
+                    orchestrate(api,check,now=lambda:clock[0],sleep=wait,report=reports.append)
+                self.assertEqual(["test-preview"],api.dispatches)
+                self.assertEqual("submitted",check.data["stages"][0]["status"])
+                self.assertEqual(1 if identity_wrong else 5,len(calls))
+                self.assertEqual(0 if identity_wrong else 120,clock[0])
+                self.assertEqual("run-id-source-branch" if identity_wrong else "run-title",reports[-1]["reason"])
+                self.assertNotIn("fictional-pending-title",repr(reports))
+
     def test_child_wrong_source_title_repo_attempt_or_skipped_step_refused(self):
         spec=child_spec("prod-install",SOURCE)
         checked_run(run(1,"prod-install"),1,SOURCE,spec)

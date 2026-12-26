@@ -111,16 +111,23 @@ def evidence(ok, reason):
         raise ChildEvidenceError(reason)
 
 
-def checked_run(data,i,source,spec):
+def checked_run(data,i,source,spec,*,allow_title_pending=False):
     evidence(isinstance(data,dict),"run-response-shape")
     repos=[data.get("repository"),data.get("head_repository")]
     evidence(all(isinstance(r,dict) and r.get("full_name")==REPO and type(r.get("id")) is int and r["id"]>0 for r in repos)
              and repos[0]["id"]==repos[1]["id"],"run-repository")
-    evidence(data.get("id")==i and data.get("head_sha")==source and data.get("head_branch")=="main","run-id-source-branch")
+    evidence(type(data.get("id")) is int and data["id"]==i and data.get("head_sha")==source and data.get("head_branch")=="main","run-id-source-branch")
     evidence(data.get("path")==spec["path"] and data.get("event")=="workflow_dispatch","run-workflow-event")
     evidence(type(data.get("run_attempt")) is int and data["run_attempt"]==1,"run-attempt")
-    evidence(data.get("display_title")==spec["title"],"run-title")
     evidence(data.get("status") in ("queued","in_progress","waiting","pending","requested","completed"),"run-status")
+    if data.get("display_title")!=spec["title"]:
+        if allow_title_pending and data["status"]!="completed":
+            # Native run 51898287101 initially had an unconfirmed title, then
+            # exact verified terminal metadata. Only an already exact,
+            # nonterminal child may have its metadata re-read. Never admit
+            # that response or dispatch another action before exact title.
+            raise ChildTitlePending("Exact child title not yet verified.")
+        raise ChildEvidenceError("run-title")
     if data["status"]=="completed":
         evidence(isinstance(data.get("conclusion"),str),"run-conclusion")
     return data
@@ -146,6 +153,10 @@ def checked_job(data,i,source,spec):
 
 class TemporaryRead(RuntimeError):
     """Only GET polling may repeat after this temporary response."""
+
+
+class ChildTitlePending(TemporaryRead):
+    """The exact already-returned in-flight run's title is not yet verified."""
 
 
 class GitHub:
@@ -269,12 +280,16 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
         # The PROD jobs can wait on their own native independent review.
         # A bounded parent timeout leaves the exact known child run intact.
         deadline=min(total_deadline,now()+(60 if key.startswith("prod-") else 45)*60)
+        # Title visibility has a separate small bound, not the full native
+        # PROD approval/window budget. No retry of dispatch or mismatched
+        # identity/source/attempt/workflow/status, even during this period.
+        title_deadline=min(deadline,now()+120)
         while now()<deadline:
             phase="child-run-read"
             try:
                 raw=api.run(i)
                 phase="child-run-evidence"
-                data=checked_run(raw,i,source,spec)
+                data=checked_run(raw,i,source,spec,allow_title_pending=now()<title_deadline)
                 if data["status"]=="completed":
                     if key in FAILURE_INSPECTION and data["conclusion"] in TERMINAL_FAILURES:
                         check.terminal_failure(key,i,data["conclusion"])
@@ -295,6 +310,8 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
                     phase="child-checkpoint"
                     check.verified(key,i,job);report({"stage":key,"status":"verified","run":i,"job":job})
                     break
+            except ChildTitlePending:
+                report({"stage":key,"status":"child-title-unconfirmed-polling","run":i})
             except TemporaryRead:
                 # Read-only eventual visibility of this exact returned run
                 # may be retried. Never resubmit the POST.
