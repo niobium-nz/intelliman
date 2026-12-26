@@ -1,5 +1,5 @@
 name: Install stopped hosted onboarding operator
-run-name: Hosted operator installation (${{ inputs.target_environment }} / ${{ inputs.operation }})
+run-name: Hosted operator installation (${{ inputs.target_environment }} / ${{ inputs.operation }}${{ inputs.operation == 'repair-origin' && format(' / preview {0}', inputs.repair_preview_run) || '' }})
 
 on:
   workflow_dispatch:
@@ -11,9 +11,9 @@ on:
         default: test
         required: true
       operation:
-        description: Preview or install the checked stopped operator upgrade; reconcile an exact failed attempt without qualifying it
+        description: Preview or install the checked stopped operator upgrade; one-time origin repair or stopped reconciliation
         type: choice
-        options: [preview, install, reconcile-stopped]
+        options: [preview, install, reconcile-stopped, preview-origin-repair, repair-origin]
         default: preview
         required: true
       failed_install_run:
@@ -21,8 +21,18 @@ on:
         type: string
         default: ''
         required: false
+      repair_preview_run:
+        description: Required only for repair-origin; exact successful same-source protected preview-origin-repair run ID
+        type: string
+        default: ''
+        required: false
+      repair_preview_commitment:
+        description: Required only for repair-origin; opaque commitment from the selected repair preview
+        type: string
+        default: ''
+        required: false
       expected_source:
-        description: Exact optional orchestration source SHA; mismatch never installs
+        description: Exact orchestration source SHA (required for both origin repair modes); mismatch never installs
         type: string
         default: ''
         required: false
@@ -55,6 +65,8 @@ jobs:
       OPERATION: ${{ inputs.operation }}
       EXPECTED_PARENT_SOURCE: ${{ inputs.expected_source }}
       RECONCILE_FAILED_INSTALL_RUN: ${{ inputs.failed_install_run }}
+      REPAIR_PREVIEW_RUN: ${{ inputs.repair_preview_run }}
+      REPAIR_PREVIEW_COMMITMENT: ${{ inputs.repair_preview_commitment }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
@@ -83,8 +95,10 @@ jobs:
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           fi
           case "$OPERATION" in
-            preview|install) test -z "$RECONCILE_FAILED_INSTALL_RUN" ;;
-            reconcile-stopped) [[ "$RECONCILE_FAILED_INSTALL_RUN" =~ ^[1-9][0-9]{0,17}$ ]] ;;
+            preview|install) [[ -z "$RECONCILE_FAILED_INSTALL_RUN" && -z "$REPAIR_PREVIEW_RUN" && -z "$REPAIR_PREVIEW_COMMITMENT" ]] ;;
+            reconcile-stopped) [[ "$RECONCILE_FAILED_INSTALL_RUN" =~ ^[1-9][0-9]{0,17}$ && -z "$REPAIR_PREVIEW_RUN" && -z "$REPAIR_PREVIEW_COMMITMENT" ]] ;;
+            preview-origin-repair) [[ -z "$RECONCILE_FAILED_INSTALL_RUN" && -z "$REPAIR_PREVIEW_RUN" && -z "$REPAIR_PREVIEW_COMMITMENT" && "$EXPECTED_PARENT_SOURCE" == "$GITHUB_SHA" ]] ;;
+            repair-origin) [[ -z "$RECONCILE_FAILED_INSTALL_RUN" && "$REPAIR_PREVIEW_RUN" =~ ^[1-9][0-9]{0,17}$ && "$REPAIR_PREVIEW_COMMITMENT" =~ ^[a-f0-9]{64}$ && "$EXPECTED_PARENT_SOURCE" == "$GITHUB_SHA" ]] ;;
             *) exit 1 ;;
           esac
           bash scripts/ci/check_release.sh catalog
@@ -101,6 +115,7 @@ jobs:
       - name: Apply only exact stopped operator upgrade
         env:
           GH_TOKEN: ${{ github.token }}
+          ORIGIN_REPAIR_COMMITMENT_KEY: ${{ (inputs.operation == 'preview-origin-repair' || inputs.operation == 'repair-origin') && secrets.SENDER_GUARD_KEY || '' }}
         run: |
           set -euo pipefail
           umask 077

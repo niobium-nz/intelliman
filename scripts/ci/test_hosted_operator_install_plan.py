@@ -43,6 +43,22 @@ def upgrade(stage="TEST", reader=True):
     return model, after, {"id": model.app_id + "/authConfigs/current", **result.policy}, rev, env
 
 
+
+def stable_upgrade(stage):
+    model, app, auth, revs, env = upgrade(stage)
+    ingress = app["properties"]["configuration"]["ingress"]
+    default = ingress["fqdn"]
+    ingress["customDomains"] = [{"name": model.stable_host, "bindingType": "SniEnabled",
+                                  "certificateId": model.environment_id + "/managedCertificates/fixture"}]
+    selected = plan(app, auth, revs, env, {}, model, BOOTSTRAP, reader_catalog=True)
+    p = app["properties"]
+    p["configuration"]["ingress"] = {**selected.patch["properties"]["configuration"]["ingress"], "fqdn": default}
+    p["template"].update(selected.patch["properties"]["template"])
+    auth = {"id": model.app_id + "/authConfigs/current", **selected.policy}
+    revs[0]["properties"]["template"] = copy.deepcopy(p["template"])
+    return model, app, auth, revs, env
+
+
 class InstallPlanTests(unittest.TestCase):
     def test_patch_only_owned_operator_listener_image_and_exact_guard_not_shared_storage_or_secrets(self):
         for stage in ("TEST", "PROD"):
@@ -119,6 +135,69 @@ class InstallPlanTests(unittest.TestCase):
                          current_model=old, report_phase=phases.append)
                 self.assertEqual(phase, phases[-1])
                 self.assertEqual(original, (app, auth, revs, env))
+
+    def test_only_missing_bound_stable_origin_can_be_projected_by_distinct_repair(self):
+        for stage in ("TEST", "PROD"):
+            for absent in ("missing", None, []):
+                old, app, auth, revs, env = stable_upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                if absent == "missing":
+                    auth["properties"]["login"].pop("allowedExternalRedirectUrls")
+                else:
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = absent
+                # Preserve other verified native auth properties exactly rather
+                # than replacing them with a synthesized generic policy.
+                auth["properties"]["identityProviders"]["google"] = {"enabled": False}
+                auth["properties"]["login"]["preserveFixtureSetting"] = {"fictional": True}
+                original = copy.deepcopy((app, auth, revs, env))
+                phases = []
+                with self.assertRaises(ValueError):
+                    plan(app, auth, revs, env, {}, target, BOOTSTRAP, reader_catalog=True, current_model=old)
+                repair = plan(app, auth, revs, env, {}, target, BOOTSTRAP, reader_catalog=True,
+                              current_model=old, allow_canonical_origin_repair=True, report_phase=phases.append)
+                self.assertTrue(repair.canonical_origin_repair and repair.needs_native_policy)
+                self.assertFalse(repair.needs_secret)
+                wanted = copy.deepcopy(auth["properties"])
+                wanted["login"]["allowedExternalRedirectUrls"] = ["https://" + old.stable_host]
+                self.assertEqual({"properties": wanted}, repair.policy)
+                self.assertEqual(original, (app, auth, revs, env))
+                self.assertIn("plan-current-active-template-with-only-canonical-origin-projected", phases)
+
+    def test_repair_refuses_nonmissing_origin_or_other_current_scope_and_template_drift(self):
+        for stage in ("TEST", "PROD"):
+            for fault in ("default", "foreign", "exact", "default-host", "missing-secret",
+                          "authorization", "disabled-auth", "active", "revision", "lease", "not-migration"):
+                old, app, auth, revs, env = stable_upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                del auth["properties"]["login"]["allowedExternalRedirectUrls"]
+                tags = {}
+                if fault == "default":
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + app["properties"]["configuration"]["ingress"]["fqdn"]]
+                elif fault == "foreign":
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://other.invalid"]
+                elif fault == "exact":
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + old.stable_host]
+                elif fault == "default-host":
+                    app["properties"]["configuration"]["ingress"].pop("customDomains")
+                elif fault == "missing-secret":
+                    app["properties"]["configuration"]["secrets"].pop()
+                elif fault == "authorization":
+                    auth["properties"]["identityProviders"]["azureActiveDirectory"]["validation"]["defaultAuthorizationPolicy"]["allowedPrincipals"]["identities"] = []
+                elif fault == "disabled-auth":
+                    auth["properties"]["platform"]["enabled"] = False
+                elif fault == "active":
+                    app["properties"]["runningStatus"] = "Running"
+                elif fault == "revision":
+                    revs[0]["properties"]["template"]["containers"][0]["image"] = "unrelated"
+                elif fault == "lease":
+                    tags["intelliman-operator-fictional"] = "owned"
+                elif fault == "not-migration":
+                    target = old
+                with self.assertRaises(ValueError, msg=f"{stage}/{fault}"):
+                    plan(app, auth, revs, env, tags, target, BOOTSTRAP, reader_catalog=True,
+                         current_model=old, allow_canonical_origin_repair=True)
 
     def test_both_operator_ids_derive_from_same_protected_configuration(self):
         model, app, auth, rev, env = legacy()

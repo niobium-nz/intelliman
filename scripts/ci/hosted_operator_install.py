@@ -5,6 +5,7 @@ authorized operator principal and native ACA client-secret reference. It never
 lists/exports that secret or changes directory/RBAC. The prerequisites report
 describes any real missing setup before this workflow runs.
 """
+from copy import deepcopy
 from dataclasses import dataclass, replace
 import hashlib
 import http.client
@@ -20,9 +21,11 @@ import azure_test as azure
 from azure_onboarding_window import once, power, require_scope, scoped_revision_inventory
 from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, plan
+from hosted_origin_repair import (derive_commitment_key, observation_commitment, verify_commitment,
+                                  repair_attempt_once, current_protected_main)
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
-from hosted_release import gh, installed_release_record, resolve_release, reconciliation_prior
+from hosted_release import gh, installed_release_record, resolve_release, reconciliation_prior, release_attempt
 from onboarding_vendor_provenance import verified_vendor_sha256
 from onboarding_release_schema import COMMON, LEGACY
 
@@ -108,6 +111,14 @@ def current_release_model(observed, target, *, prior=None, legacy_image=None, le
     return replace(target, server_image=legacy_image, vendor_bootstrap_sha256=legacy_vendor, schema=LEGACY)
 
 
+def verify_origin_repair_preview(run_id, stage, source, release, fetch=gh, report_phase=lambda _: None):
+    # An ordinary preview, old source, other environment, failed/retried run,
+    # or different checked publication cannot authorize this one-time repair.
+    value, _, _ = release_attempt(run_id, stage, fetch, source=source,
+                                  operations=("preview-origin-repair",), report_phase=report_phase)
+    require(value == release)
+
+
 class NativeClientSecretMissing(PermissionError):
     """Exact plan verified absence of the existing native client-secret reference."""
 
@@ -142,13 +153,14 @@ class Controller:
         self.reconciled_same_target = reconciled_same_target
         self.report_phase = best_effort_phase(report_phase)
 
-    def planned(self, observed):
+    def planned(self, observed, *, allow_canonical_origin_repair=False):
         self.report_phase("receipt-tag-recheck")
         if self.expected_receipt is not None:
             require({key: observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags} == self.expected_receipt)
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
                     self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model,
-                    legacy_bootstrap=self.legacy_bootstrap, report_phase=self.report_phase)
+                    legacy_bootstrap=self.legacy_bootstrap, allow_canonical_origin_repair=allow_canonical_origin_repair,
+                    report_phase=self.report_phase)
 
     def wait_auth(self, previous, host):
         for _ in range(24):
@@ -257,6 +269,77 @@ class Controller:
                 "operatorStartRequested":False,"providerRunningObserved":provider_running,"observedReplicaMaximum":0}
 
 
+    def repair_origin(self, operation, *, attest, expected_commitment=None, verify_attempt=None, verify_source=None):
+        """A one-time, separately gated auth-only repair. Never installs an image."""
+        require(operation in ("preview-origin-repair", "repair-origin")
+                and self.current_model is not None and self.expected_receipt is not None
+                and set(self.expected_receipt) == set(RECEIPT_TAGS) and not self.legacy_bootstrap
+                and not self.reconciled_same_target and callable(attest))
+        require((expected_commitment is None and verify_attempt is None and verify_source is None)
+                if operation == "preview-origin-repair" else isinstance(expected_commitment, str)
+                and callable(verify_attempt) and callable(verify_source))
+        self.report_phase("repair-origin-native-inventory")
+        before = self.inspect()
+        first = self.planned(before, allow_canonical_origin_repair=True)
+        require(first.canonical_origin_repair and first.needs_native_policy
+                and not first.needs_secret and bool(first.patch))
+        result = {"environment": self.model.stage, "authOnly": True,
+                  "requiresCanonicalOriginRepair": True, "exactStableOriginOnly": True,
+                  "targetUpgradeProjectionVerified": True,
+                  "verifiedStopped": True, "replicas": 0, "activation": False,
+                  "operatorPatchPrepared": False, "releaseReceiptChanged": False,
+                  "resourceWrites": 0, "nativeAuthWrites": 0}
+        proof = attest(before, first)
+        require(isinstance(proof, str) and re.fullmatch(r"[a-f0-9]{64}", proof))
+        if operation == "preview-origin-repair":
+            result["repairPreviewCommitment"] = proof
+            return result
+        verify_commitment(expected_commitment, proof)
+        self.report_phase("repair-origin-once-admission")
+        verify_attempt()
+        # This control-plane API exposes a PUT, not a documented conditional
+        # field PATCH. Re-read actual scope, tags, auth, template, all revisions
+        # and power before issuing the one protected operation; a drifted
+        # observation is a refusal. Never retry an uncertain result.
+        self.report_phase("repair-origin-fresh-admission")
+        fresh = self.inspect()
+        require(fresh == before)
+        again = self.planned(fresh, allow_canonical_origin_repair=True)
+        require(again == first)
+        verify_commitment(expected_commitment, attest(fresh, again))
+        # Recheck the actual current protected branch after the fresh native
+        # observation, immediately before the one exact auth PUT.
+        self.report_phase("repair-origin-current-main")
+        verify_source()
+        self.report_phase("repair-origin-native-write")
+        self.auth_put(deepcopy(first.policy))
+        self.report_phase("repair-origin-native-readback")
+        current = self.wait_auth(first.previous_revision, first.host)
+        # Exact same properties except the independently projected one missing
+        # return origin. Provider normalization, partial readback, unrelated
+        # change or a live revision are unconfirmed, never permit a template
+        # mutation or new release receipt here.
+        require(current.auth["properties"] == first.policy["properties"]
+                and current.tags == before.tags
+                and current.app["identity"] == before.app["identity"]
+                and current.app["properties"]["configuration"] == before.app["properties"]["configuration"]
+                and current.app["properties"]["template"] == before.app["properties"]["template"]
+                and current.revisions == before.revisions
+                and current.environment == before.environment)
+        current_result = validate(current.app, current.auth, current.revisions, self.current_model, stopped=True)
+        require(current_result["privateRevision"] == first.previous_revision
+                and current_result["privateHost"] == first.host)
+        # The ordinary installer must now pass its unchanged actual-current
+        # gate. This is read-only planning, not a second operation.
+        post = self.planned(current)
+        require(post.previous_revision == first.previous_revision and not post.needs_native_policy
+                and not post.needs_secret and not post.canonical_origin_repair)
+        result.update(requiresCanonicalOriginRepair=False, resourceWrites=1,
+                      nativeAuthWrites=1, nativeAuthenticationVerified=True,
+                      canonicalOriginRepairVerified=True)
+        return result
+
+
     def reconcile(self, receipt, *, already_reconciled=False):
         # This is not installation or acceptance of the failed attempt. Only
         # the exact already-stopped verified target can acquire a separately
@@ -305,6 +388,11 @@ class Native:
     def auth_put(self, body):
         require(once("PUT", self.model.app_id + "/authConfigs/current", AUTH_API, body) in (200, 201, 202))
 
+    def auth_put_existing(self, body):
+        # This repair has independently verified an already existing authConfig.
+        # 201 is not expected and cannot qualify; do not reissue the PUT.
+        require(once("PUT", self.model.app_id + "/authConfigs/current", AUTH_API, body) in (200, 202))
+
     def patch(self, body):
         require(once("PATCH", self.model.app_id, APP_API, body) in (200, 201, 202))
 
@@ -328,11 +416,26 @@ def main(report_phase=public_phase):
     stage, operation = os.environ["STAGE"], os.environ["OPERATION"]
     require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
-            and stage in ("TEST", "PROD") and operation in ("preview", "install", "reconcile-stopped")
+            and stage in ("TEST", "PROD") and operation in ("preview", "install", "reconcile-stopped", "preview-origin-repair", "repair-origin")
             and re.fullmatch(r"[a-f0-9]{40}", os.environ["GITHUB_SHA"])
             and re.fullmatch(r"[1-9][0-9]{0,17}", os.environ["GITHUB_RUN_ID"]))
     failed_run = os.environ.get("RECONCILE_FAILED_INSTALL_RUN", "")
     require(bool(re.fullmatch(r"[1-9][0-9]{0,17}",failed_run)) if operation == "reconcile-stopped" else not failed_run)
+    repair_preview = os.environ.get("REPAIR_PREVIEW_RUN", "")
+    preview_commitment = os.environ.get("REPAIR_PREVIEW_COMMITMENT", "")
+    repair_operation = operation in ("preview-origin-repair", "repair-origin")
+    require(bool(re.fullmatch(r"[1-9][0-9]{0,17}", repair_preview)
+                 and re.fullmatch(r"[a-f0-9]{64}", preview_commitment))
+            if operation == "repair-origin" else not repair_preview and not preview_commitment)
+    # Existing environment credential, supplied only to this step in the two
+    # exceptional modes. Remove it before *any* GH/Azure subprocess and retain
+    # only a domain-separated HMAC key in memory.
+    raw = os.environ.pop("ORIGIN_REPAIR_COMMITMENT_KEY", "")
+    key = derive_commitment_key(raw) if repair_operation else None
+    require(repair_operation or not raw)
+    del raw
+    if repair_operation:
+        require(os.environ.get("EXPECTED_PARENT_SOURCE") == os.environ["GITHUB_SHA"])
     report_phase("deployment-scope")
     scope = require_scope(stage)
     short = stage.lower()
@@ -349,6 +452,10 @@ def main(report_phase=public_phase):
     require(verified_vendor_sha256(os.environ["GITHUB_SHA"], gh) == vendor_hash)
     report_phase("target-image-schema")
     target_release = resolve_release(release, vendor_hash)
+    if operation == "repair-origin":
+        report_phase("repair-origin-preview-provenance")
+        verify_origin_repair_preview(int(repair_preview), stage, os.environ["GITHUB_SHA"], release,
+                                     report_phase=report_phase)
     report_phase("target-operator-model")
     model = Expected(scope, stage, target_release.image, guid(os.environ["EXPECTED_TENANT"]),
                      guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
@@ -390,13 +497,28 @@ def main(report_phase=public_phase):
         report_phase("installed-release-model")
         current_model = current_release_model(observed, model, prior=installed,
             legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
-        controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
+        controller = Controller(model, bootstrap, reader_catalog, native.inspect,
+                                native.auth_put_existing if repair_operation else native.auth_put, native.patch,
                                 native.stop, native.tags, current_model=current_model, expected_receipt=tag_receipt,
                                 legacy_bootstrap=(installed is None and model.schema == LEGACY
                                                   and observed.app["properties"]["configuration"].get("ingress") is None),
                                 reconciled_same_target=(installed is not None and installed.install_kind == "reconcile-stopped"
                                                         and installed.image == model.server_image), report_phase=report_phase)
-        result = controller.run(operation, receipt)
+        if repair_operation:
+            require(installed is not None and installed.install_kind == "install" and current_model is not None)
+            source = os.environ["GITHUB_SHA"]
+            run = int(os.environ["GITHUB_RUN_ID"])
+            preview = int(repair_preview) if operation == "repair-origin" else run
+            deployment_client = guid(os.environ["EXPECTED_CLIENT"])  # already verified by require_scope
+            def attest(observation, candidate):
+                return observation_commitment(key, source, preview, deployment_client, model, current_model,
+                                              observation, candidate)
+            result = controller.repair_origin(operation, attest=attest,
+                expected_commitment=preview_commitment if operation == "repair-origin" else None,
+                verify_attempt=(lambda:repair_attempt_once(run, stage, source, preview)) if operation == "repair-origin" else None,
+                verify_source=(lambda:current_protected_main(source)) if operation == "repair-origin" else None)
+        else:
+            result = controller.run(operation, receipt)
     report_phase("result-receipt")
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
@@ -418,4 +540,6 @@ if __name__ == "__main__":
     except NativeClientSecretMissing:
         sys.exit("STOP - one-time native ACA client-secret reference is missing. Complete the exact app registration and secret setup; no hosted ingress was installed.")
     except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException, subprocess.SubprocessError):
+        if os.environ.get("OPERATION") == "repair-origin":
+            sys.exit("STOP - one-time origin repair did not qualify. No repeat or promotion; independently reconcile the same app native policy and actual stopped/zero-replica state. No template operation requested by this repair.")
         sys.exit("STOP - exact stopped hosted install unconfirmed. Inspect the same app and native policy before retrying; no route or worker activation.")

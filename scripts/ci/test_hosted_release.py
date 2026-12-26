@@ -4,6 +4,7 @@ import json
 import unittest
 
 from hosted_release import installed_release, installed_release_record, legacy_bootstrap_image, failed_install_record, reconciliation_prior, KEYS, REPO, WORKFLOW
+from hosted_operator_install import verify_origin_repair_preview
 from onboarding_release_schema import COMMON, LEGACY, DIRECTORY, MARKER
 from test_onboarding_release_schema import fixture as source_fixture, SOURCE as TEST_SOURCE
 from test_onboarding_vendor_provenance import ACTUAL_VENDOR, vendor_fixture
@@ -68,6 +69,44 @@ class InstalledReleaseTests(unittest.TestCase):
             self.assertEqual((image, ACTUAL_VENDOR), installed_release(tags, stage, fetch))
             self.assertEqual(list(responses), calls)
         self.assertIsNone(installed_release({"other": "keep"}, "TEST", lambda _: self.fail("unexpected lookup")))
+
+    def test_repair_requires_exact_successful_same_source_same_environment_repair_preview(self):
+        for stage in ("TEST","PROD"):
+            for fault in (None, "ordinary-preview", "install", "other-source", "other-environment",
+                          "failed", "retry", "skipped-job", "different-publication"):
+                tags, responses, _ = fixture(stage)
+                source="a"*40
+                file=responses["contents/scripts/ci/catalog-release.json?ref="+source]
+                from base64 import b64decode
+                record=json.loads(b64decode(file["content"]))
+                base="actions/runs/1234/attempts/1"
+                run=responses[base]
+                run["display_title"]=f"Hosted operator installation ({stage.lower()} / preview-origin-repair)"
+                if fault=="ordinary-preview":
+                    run["display_title"]=f"Hosted operator installation ({stage.lower()} / preview)"
+                elif fault=="install":
+                    run["display_title"]=f"Hosted operator installation ({stage.lower()} / install)"
+                elif fault=="other-source":
+                    run["head_sha"]="f"*40
+                elif fault=="other-environment":
+                    run["display_title"]=f"Hosted operator installation ({'prod' if stage=='TEST' else 'test'} / preview-origin-repair)"
+                elif fault=="failed":
+                    run["conclusion"]="failure"
+                elif fault=="retry":
+                    run["run_attempt"]=2
+                elif fault=="skipped-job":
+                    responses[base+"/jobs?per_page=100"]["jobs"][0]["steps"][1]["conclusion"]="skipped"
+                elif fault=="different-publication":
+                    record["image"]="docker.io/niobiumnz/intelliman@sha256:"+"f"*64
+                if fault:
+                    with self.assertRaises(ValueError, msg=f"{stage}/{fault}"):
+                        verify_origin_repair_preview(1234, stage, source, record, responses.__getitem__)
+                else:
+                    verify_origin_repair_preview(1234, stage, source, record, responses.__getitem__)
+                    # A native auth repair preview must never be mistaken for
+                    # installed image/release provenance.
+                    with self.assertRaises(ValueError):
+                        installed_release(tags, stage, responses.__getitem__)
 
     def test_partial_tags_and_wrong_run_source_stage_preview_or_job_never_fall_back(self):
         for fault in ("partial", "preview", "stage", "sha", "failed", "job", "file"):
