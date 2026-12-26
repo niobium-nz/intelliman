@@ -1,4 +1,4 @@
-# Optional TEST invitation consent point-reader (#172)
+# Optional invitation consent point-reader (#172, #184)
 
 This is an optional transport for the existing
 `IInvitationConsentReader`. It is **not a consent issuer** and does not
@@ -8,24 +8,31 @@ A trusted issuer's own suitable API/custom reader remains supported
 instead. No issuer or real recipient, group, account, producer, identity,
 credential, or activation is selected here.
 
-When the existing independent private TEST invitation worker is
+When the independent private hosted invitation worker is
 explicitly configured, set `Intelliman:Invitation:ConsentStore=AzureTable`
 if the issuer uses this projection. No selection means exactly one
 explicit custom `IInvitationConsentReader` must already have been
 registered. Missing, unknown, nested, duplicate or competing selection
 fails startup; the ordinary/default disabled role registers no consent
 reader. The worker uses its existing validated producer, exact current
-configured group binding digests, `CommitmentKeyVersion`, and
-`AZURE_CLIENT_ID`; no separate operator-maintained lists, access key,
+configured group binding digests, `CommitmentKeyVersion`, its explicit
+`Intelliman:Invitation:OwningAppName` bound to actual native Container
+Apps process metadata (not merged application configuration),
+`Intelliman:Storage:ApplicationState`, and `AZURE_CLIENT_ID`; no separate operator-maintained lists, access key,
 new provider, or default dummy consent.
 
 ## Exact Table contract
 
-One point-read in the existing TEST storage endpoint
-`https://intellimanstdtest.table.core.windows.net`, separate table
-`InvitationConsents`. The current grant identity is:
+One point-read in the explicitly configured environment-owned Azure
+Table HTTPS endpoint, `Intelliman:Storage:ApplicationState`, separate
+table `InvitationConsents`. The deployed protected role supplies the
+owning app name and distinct managed identity and messaging component.
+The same implementation and consent/authority rules apply in either
+hosted scope; scope is persisted identity, not a feature selector.
+The current grant identity is:
 
-- PartitionKey = `TEST|<CommitmentKeyVersion>|<Producer>`.
+- PartitionKey = `<Scope>|<CommitmentKeyVersion>|<Producer>` (the exact
+  owning durable deployment scope, TEST or PROD).
 - RowKey = `<RecipientCommitment>-<BindingDigest>` (both exactly 64
   lowercase hex characters). Existing logical alias syntax prevents
   delimiter ambiguity; these identifiers are case-sensitive.
@@ -76,21 +83,31 @@ remains in the existing invitation admission and proven owning runtime.
 ## Exact future resource projection (not deployed)
 
 When an actual consent issuer and this Table contract are authorized,
-the deployment operator may prepare the following **separate** two
-items in TEST, not in the ordinary relay/default bootstrap:
+the protected deployment must derive the following from the same
+environment configuration and isolated invitation role model, not
+special TEST resources or a default bootstrap:
 
-1. Table resource: existing storage `intellimanstdtest`, existing
-   `tableServices/default`, child `tables/InvitationConsents`
+1. Table resource: the environment-owned application-state storage
+   account, existing `tableServices/default`, child
+   `tables/InvitationConsents`
    (Microsoft.Storage/storageAccounts/tableServices/tables@2024-01-01).
 2. Exactly one scoped role assignment on that **table resource only**:
    Storage Table Data Reader, role definition
    `76199698-9eea-4c19-bc75-cec21354c6b6`, with principal ID obtained
-   from the existing verified invitation worker managed identity whose
-   client ID equals that worker's `AZURE_CLIENT_ID`. Deterministic
-   role assignment name `guid(table.id, workerIdentity.id, readerRoleId)`
-   per the existing [DashboardTestAccess.bicep](../../src/Intelliman.AppHost/DashboardTestAccess.bicep)
-   pattern. Consent Table reader is separate from InvitationAudits
-   writer/quota access; never give the worker write on InvitationConsents.
+   from the verified invitation worker managed identity whose client
+   ID equals that worker's `AZURE_CLIENT_ID`. Deterministic role
+   assignment name `guid(table.id, workerIdentity.id, readerRoleId)`.
+   The separate existing audit/quota contract uses the exact owning
+   `InvitationAudits` table, with table-scoped Storage Table Data
+   Contributor for that worker. Never give the worker consent writes.
+
+The role's app name, component, account projection, producer binding,
+consent issuer and audit storage remain explicitly owned by the
+protected deployment. The audit store rejects another scope before
+any native point operation, conditional update or quota transaction.
+Actual role modeling, resource/grant readback, disabled standby and
+controlled real acceptance remain separate (#185). The source does not
+create a resource, grant permission, configure a recipient or send.
 
 This projection deliberately creates no issuer/writer grant. A genuine
 upstream owner-approved issuer with its own independently verified
@@ -100,7 +117,7 @@ grant/deployment and issuer configuration are not performed or implied
 by this source. If the issuer exposes another trustworthy lookup, use
 the custom reader with no duplicate Table.
 
-## Offline verification receipt
+## Historical offline verification receipt (#172)
 
 Exact source baseline [96a874c4](https://github.com/niobium-nz/intelliman/commit/96a874c400b8fa73bfa48b38a3edc82a1ec9564b)
 (tree 115fdbd66bc400127e0bf7037bd12ed825badf94) and reviewed shared

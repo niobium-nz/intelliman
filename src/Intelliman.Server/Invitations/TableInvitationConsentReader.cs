@@ -11,7 +11,6 @@ namespace Intelliman.Server.Invitations;
 internal sealed class TableInvitationConsentReader : IInvitationConsentReader
 {
     internal const string TableName = "InvitationConsents";
-    internal const string TestEndpoint = "https://intellimanstdtest.table.core.windows.net";
     private static readonly string[] Fields = [
         "PartitionKey", "RowKey", "Schema", "KeyVersion", "Environment", "Producer",
         "RecipientCommitment", "BindingDigest", "ConsentReference", "VerifiedAt", "ExpiresAt",
@@ -24,8 +23,8 @@ internal sealed class TableInvitationConsentReader : IInvitationConsentReader
     internal TableInvitationConsentReader(TableClient table, string environment, string producer,
         string keyVersion, IEnumerable<string> bindingDigests)
     {
-        if (environment != "TEST" || table.Name != TableName)
-            throw new InvalidOperationException("Consent store must belong to the private TEST invitation projection.");
+        if (environment is not ("TEST" or "PROD") || table.Name != TableName)
+            throw new InvalidOperationException("Consent store must belong to the owning private invitation projection.");
         this.table = table;
         this.environment = environment;
         this.producer = SourceIdentity.RequireAlias(producer);
