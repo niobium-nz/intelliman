@@ -78,15 +78,16 @@ guest=$(docker create "${common[@]}" --interactive --network "container:$storage
     "$image" /input/album-guest.sh)
 if ! printf '%s' "$provider" | docker start --attach --interactive "$guest" >"$work/result" 2>/dev/null; then
     echo 'Album verification did not complete.'
-    grep -Ex 'Stage (storage|scan|transfer|readback|dispatch|routing-storage (isolation|table-create|role-seed|hosted-mapped-endpoints|reader-groups|unknown-reader|preview|preview-bytes|preview-readback|save|save-receipt|duplicate-save|prepare|prepare-receipt|independent-table-read|reopened-host|final-readback|unknown))' "$work/result" || true
+    grep -Ex 'Stage (storage|scan|transfer|readback|dispatch|routing-storage (isolation|table-create|role-seed|hosted-mapped-endpoints|reader-groups|unknown-reader|preview|preview-bytes|preview-readback|save|save-receipt|duplicate-save|prepare|prepare-receipt|independent-table-read|reopened-host|final-readback|planner-handoff|unknown))' "$work/result" || true
     grep -Ex 'Routing HTTP status [1-5][0-9]{2} expected [1-5][0-9]{2}' "$work/result" || true
     exit 1
 fi
 unset provider
 test "$(docker wait "$guest")" = 0
+test "$(wc -c < "$work/result")" -le 17408
 mapfile -t lines < "$work/result"
 if [[ "$mode" == fixture ]]; then
-    test "${#lines[@]}" = 2
+    test "${#lines[@]}" = 3
     test "${lines[1]}" = 'PASS hosted routing Table SDK: two roles, Page and WhatsApp, direct and queue, one immutable draft/revision, independent reopen, zero runtime operations.'
 else
     test "${#lines[@]}" = 1
@@ -96,4 +97,9 @@ pattern="^PASS $mode batches=[1-8] photos=([2-9]|1[0-2]) blobs=([2-9]|1[0-2]) si
 [[ "$receipt" =~ $pattern ]] || exit 1
 (( BASH_REMATCH[2] <= BASH_REMATCH[1] && BASH_REMATCH[3] == BASH_REMATCH[1] )) || exit 1
 printf '%s\n' "$receipt"
-if [[ "$mode" == fixture ]]; then printf '%s\n' "${lines[1]}"; fi
+if [[ "$mode" == fixture ]]; then
+    printf '%s\n' "${lines[1]}"
+    # Real SDK fixture bytes go only to a bounded offline reader via stdin.
+    # Neither private projections nor any row data are printed or retained.
+    printf '%s\n' "${lines[2]}" | python3 -B -E -s scripts/ci/verify_routing_storage_handoff.py
+fi

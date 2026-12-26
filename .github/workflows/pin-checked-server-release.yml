@@ -1,34 +1,28 @@
-name: Pin checked Server release
-run-name: Checked Server release pin (${{ inputs.profile }} / ${{ inputs.operation }})
+name: Prepare checked Server release pin
+run-name: Checked Server release proposal (${{ inputs.profile }})
 
 on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Use the already-published ordinary or optional Server release
+        description: Select an already-published ordinary or optional Server release
         type: choice
         options: [ordinary, optional]
         default: optional
         required: true
-      operation:
-        description: Preview exact compatible receipt, or apply its one verified pin to main
-        type: choice
-        options: [preview, pin]
-        default: preview
-        required: true
       origin_run:
-        description: Exact originating publication run (automatically supplied when publication requests a pin)
+        description: Bind an exact successful publication run (optional pair with origin_source)
         type: string
         default: ''
         required: false
       origin_source:
-        description: Exact originating publication source (automatically supplied together with origin run)
+        description: Bind the exact originating source SHA
         type: string
         default: ''
         required: false
 permissions: {}
 concurrency:
-  group: intelliman-checked-release-pin
+  group: intelliman-checked-release-proposal
   cancel-in-progress: false
 jobs:
   preview:
@@ -38,49 +32,24 @@ jobs:
     permissions:
       actions: read
       contents: read
-    outputs:
-      record_digest: ${{ steps.select.outputs.record_digest }}
-      changed: ${{ steps.select.outputs.changed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Independently verify latest compatible checked public receipt
-        id: select
+      - name: Independently verify exact checked public receipt and prepare one reviewable record
         env:
           GH_TOKEN: ${{ github.token }}
           PROFILE: ${{ inputs.profile }}
-          PIN_OPERATION: preview
           BOUND_ORIGIN_RUN: ${{ inputs.origin_run }}
           BOUND_ORIGIN_SOURCE: ${{ inputs.origin_source }}
-          REQUESTED_OPERATION: ${{ inputs.operation }}
         run: python3 -B -E -s scripts/ci/checked_release_pin.py
-  pin:
-    needs: preview
-    if: inputs.operation == 'pin' && needs.preview.outputs.changed == 'true' && github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    # Only this explicit job can change the single fixed public release-record
-    # file, using a normal non-force Git ref update. No Azure login, deployment,
-    # registry credentials, other repo, or arbitrary user-controlled file.
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Retain reviewable release-record proposal (no repository mutation)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify identical receipt, update only its checked pin, trigger verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PROFILE: ${{ inputs.profile }}
-          PIN_OPERATION: apply
-          BOUND_ORIGIN_RUN: ${{ inputs.origin_run }}
-          BOUND_ORIGIN_SOURCE: ${{ inputs.origin_source }}
-          REQUESTED_OPERATION: ${{ inputs.operation }}
-          EXPECTED_RECORD_DIGEST: ${{ needs.preview.outputs.record_digest }}
-        run: python3 -B -E -s scripts/ci/checked_release_pin.py
+          name: checked-release-proposal-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/checked-release-proposal.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
