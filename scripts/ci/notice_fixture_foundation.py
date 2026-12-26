@@ -216,7 +216,6 @@ def run(operation, path=MODEL):
 
 
 if __name__=="__main__":
-    try:
-        run(os.environ["OPERATION"])
-    except Exception:
-        sys.exit("STOP - dedicated TEST foundation unconfirmed. Inspect; do not retry a write.")
+    # Retired by owner correction: this proposal is preserved only for
+    # historical synthetic contract tests, not a normal QA runtime.
+    sys.exit("STOP - dedicated TEST fixture proposal withdrawn; offline source proof only.")

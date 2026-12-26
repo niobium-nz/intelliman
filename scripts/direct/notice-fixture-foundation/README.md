@@ -1,5 +1,8 @@
 # Dedicated TEST synthetic notice fixture foundation
 
+> **Withdrawn design, historical source only (26 December 2026).** No foundation account, identity, grant, per-run table or job was created. Its protected native workflow and command entry point are retired; only offline fictional tests remain. This deliberately different infrastructure is not acceptance evidence for ordinary QA. See [environment parity](../../../docs/development/environment-parity-audit.md) and [#178](https://github.com/niobium-nz/intelliman/issues/178). The original proposal below is retained for provenance, not deployment instructions.
+
+
 This is a separate, **inactive** fixture foundation for #178. It does not change the immutable historical four-create proof at 877519124673b841866806610d5dc0b76f76b5df or allow that fixture to run against this account. The separate [reusable per-run model and verified source overlay](../notice-hosted-reusable/README.md) use this exact isolated fixture account; neither source qualification nor the old historical fixture installs the foundation. No runtime storage/account, provider, messages, worker, job start, production resources, secrets or RBAC writes are included here.
 
 Exact resources in existing rg-intelliman-test / westus2:

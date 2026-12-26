@@ -203,27 +203,8 @@ used, and this does not stand in for actual DLQ or recipient evidence.
 
 The [corrected protected diagnostic preview 51860638685](https://github.com/niobium-nz/intelliman/actions/runs/51860638685) identified ARM provider validation, code `InvalidTemplateDeployment`, before what-if. It did not create or start anything. When the exact original CLI Provider validation refuses, the next version may perform one additional **diagnostic-only** ARM [Validate request](https://learn.microsoft.com/en-us/rest/api/resources/deployments/validate?view=rest-resources-2025-04-01) using the same immutable model, TEST scope/nonce and Provider validation level. The response is bounded, only structured error-code categories and fixed target/message classifications are emitted; raw response/identity/values are not. A 200 or 202 diagnostic cannot override the original refusal, initiate what-if, authorize a deployment or advance the fixture. This is a read-only means to distinguish ARM nested validation errors without operator-local diagnostics.
 
-### Dedicated reusable notice-fixture foundation (new isolated scenario)
+### Withdrawn separate notice-fixture foundation proposal
 
-The [reusable isolated notice fixture](../../.github/workflows/notice-hosted-reusable.yml)
-keeps the historical four-create fixture and its pinned source and package
-evidence intact. A trusted source change automatically rehearses its
-fictional ownership/cleanup contracts and exact pinned real-minute offline
-integration without Azure credentials, billable provider calls or native
-work. The hosted `offline` choice is also available on demand.
+The proposed extra storage account and identity were withdrawn before any creation or grant. Its [model](../../scripts/direct/notice-fixture-foundation/README.md) and [reusable scenario](../../scripts/direct/notice-hosted-reusable/README.md) remain as historical source/fictional contract evidence. The two workflows now offer offline proof only, with no Azure login or native action. Do not execute the old design.
 
-The protected TEST native lane requires one dedicated, independently
-verified empty fixture storage account and fixed UAMI in the existing TEST
-resource group, with the exact isolated account-scoped Table data grant
-only. Its separate [foundation workflow](../../.github/workflows/notice-fixture-foundation.yml)
-previews exactly two resources and verifies the independently approved
-one-time grant; it never grants a role itself. The reusable native
-scenario then creates one nonce Table and one bounded, manually triggered
-job, verifies exact ownership and cleans just those two resources.
-Choose `preview`, `run`, or the planned `interrupt-after-readback` mode
-in protected main; `inspect` and `reconcile` require the exact original
-terminal run ID, not developer-shell edits. The one-time fixture foundation
-and its native acceptance are not presumed installed by this source
-change. See the [foundation contract](../../scripts/direct/notice-fixture-foundation/README.md)
-and [reusable scenario contract](../../scripts/direct/notice-hosted-reusable/README.md)
-for exact admissibility, cleanup and evidence limits.
+[#178](https://github.com/niobium-nz/intelliman/issues/178) must instead use representative QA deployment roles/configuration and actual normal permissions for any claimed acceptance. An isolated synthetic harness may exercise model and failure paths offline, but cannot qualify the real runtime. See the [parity audit](environment-parity-audit.md).

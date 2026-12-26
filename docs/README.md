@@ -12,6 +12,10 @@ The [scaffold verification](development/verification.md) covers the local host, 
 
 The [eight bounded checks](evidence/core-poc.md) include [queue delivery from zero](evidence/core-poc.md#f05-live-queue-delivery), sender ownership and the CheckpointNZ source trial. The [IM-104 Go](evidence/core-poc.md#release-owner-decision) covers development and the required Niobium packages. Production, new live messages and membership changes need separate decisions.
 
+## Environment parity
+
+- [QA/PROD configuration and runtime parity audit (26 December 2026)](development/environment-parity-audit.md): exact findings, unresolved implementation gaps and acceptance standard.
+
 ## Implemented scaffold
 
 - [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.

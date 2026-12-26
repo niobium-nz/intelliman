@@ -1,5 +1,8 @@
 # Reusable hosted notice fixture (#178)
 
+> **Withdrawn design, historical source only (26 December 2026).** No foundation account, identity, grant, per-run table or job was created. Its protected native workflow and command entry point are retired; only offline fictional tests remain. This deliberately different infrastructure is not acceptance evidence for ordinary QA. See [environment parity](../../../docs/development/environment-parity-audit.md) and [#178](https://github.com/niobium-nz/intelliman/issues/178). The original proposal below is retained for provenance, not deployment instructions.
+
+
 Separate manual **Verify reusable isolated notice fixture** scenario. Keep the original historical notice model, receipts, workflow and source pin immutable.
 
 Precondition: dedicated TEST foundation verified, exactly one independently authorized Table Data Contributor grant to the fixed identity at the isolated account. Never use the runtime storage account or broad deployment principal data grants. The new workflow uses only current protected main, exact first-attempt source, fixed TEST OIDC and GitHub-hosted runner. The offline action can be run without Azure, fixture-specific paths and source/SDK proof are frozen.

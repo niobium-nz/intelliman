@@ -230,9 +230,6 @@ def main():
 
 
 if __name__=="__main__":
-    try:main()
-    except PreviewRefusal as error:
-        print(json.dumps({**error.public(),"scenario":SCENARIO},sort_keys=True),flush=True)
-        sys.exit("STOP - reusable fixture preview unconfirmed; no deployment or start.")
-    except Exception:
-        sys.exit("STOP - reusable fixture admission/readback unconfirmed. Inspect originating run; never retry uncertain writes.")
+    # Retired by owner correction: this proposal is preserved only for
+    # historical synthetic contract tests, not a normal QA runtime.
+    sys.exit("STOP - dedicated TEST fixture proposal withdrawn; offline source proof only.")
