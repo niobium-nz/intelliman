@@ -156,6 +156,8 @@ HostProfile profile = ReadProfile(builder.Configuration);
 var roleRoot = builder.Configuration.GetSection(IntellimanOptions.SectionName);
 if (roleRoot.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
     LegacySenderCatalogScope.RequireCompatibleRole(roleRoot, profile, roleRoot.GetValue<bool>("Dispatch:Enabled"));
+if (roleRoot.GetValue<bool>("Relay:DurableDispatch:RepairExecution:Enabled"))
+    _ = ConfiguredDeadLetterCustody.ReadExecution(roleRoot, profile);
 if (historyRequested && !historyCommand!.IsAdmissible(profile, builder.Configuration))
 {
     await Console.Out.WriteLineAsync("Page history recovery rejected: expected the owning opted-in Edge Page runtime and matching hosted scope.");

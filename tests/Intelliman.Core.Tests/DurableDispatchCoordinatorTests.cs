@@ -33,7 +33,8 @@ public sealed class DurableDispatchCoordinatorTests
         public FrozenDispatchPlan? Plan;
         public readonly Dictionary<string, TargetDeliveryState> Rows = [];
         public readonly List<(string Group, int Index)> Calls = [];
-        public int HistoryCalls, GateCalls;
+        public int HistoryCalls, GateCalls, RepairReads;
+        internal readonly DeadLetterScope OwningScope;
         public bool GatePaused, ExpirePermitAtClaim;
         public TaskCompletionSource? TwoGateBarrier;
         private int gateArrivals;
@@ -51,8 +52,9 @@ public sealed class DurableDispatchCoordinatorTests
         public Func<DispatchSubmissionRequest, DispatchSubmissionResult>? Submit;
         public TargetHistoryEvidence Evidence = new(HistoryStrength.Absent, 0, null);
 
-        public Fixture(bool album = false)
+        public Fixture(bool album = false, DeadLetterScope? owningScope = null)
         {
+            OwningScope = owningScope ?? Scope;
             Command = DispatchPostCommand.Create("route", Revision,
                 new(new(SourceKind.WhatsApp, "source"), "post", Start, Start, "fixture",
                     album ? [new(new string('c',64), "image/jpeg"), new(new string('d',64), "image/png")] : []),
@@ -61,8 +63,8 @@ public sealed class DurableDispatchCoordinatorTests
             Intent = PublicationIntentTransitions.Claim(PublicationIntentTransitions.Create(Command, Payload, Start), Start, TimeSpan.FromMinutes(1))!;
         }
 
-        public DurableDispatchCoordinator Coordinator(bool withGate = false, TargetRetryPolicy? policy = null) => new(this, this, this, this, this, this, Clock,
-            withGate ? this : null,withGate ? this : null, policy);
+        public DurableDispatchCoordinator Coordinator(bool withGate = false, TargetRetryPolicy? policy = null, bool withRepairAuthority = true) => new(this, this, this, this, this, this, Clock,
+            withGate ? this : null,withGate ? this : null, policy, withGate && withRepairAuthority ? new(OwningScope,Tenant,Subject) : null);
         public async Task<DispatchAdmissionPermit?> TryGrantAsync(DispatchPostCommand command,StoredPublicationIntent publication,
             FrozenDispatchPlan plan,TargetDeliveryState target,string claimId,Guid? repairId,CancellationToken token)
         {
@@ -84,15 +86,15 @@ public sealed class DurableDispatchCoordinatorTests
         public Task<bool> AuthorizesAsync(DeadLetterRepairRequest request,CancellationToken token) => Task.FromResult(request==ApprovedPreview);
         public Task<bool> AuthorizesAsync(ConfirmedDeadLetterRepair repair,CancellationToken token) => Task.FromResult(repair==ApprovedRepair);
         Task<DeadLetterRepairIntent?> IDeadLetterRepairIntentStore.ReadAsync(string scope,string key,CancellationToken token)
-            => Task.FromResult(Grants.GetValueOrDefault(key));
+        { RepairReads++; return Task.FromResult(Grants.GetValueOrDefault(key)); }
         public Task<bool> TryCreateAsync(DeadLetterRepairIntent intent,CancellationToken token)
             => Task.FromResult(Grants.TryAdd(intent.OwnershipKey,intent with { ETag="repair-etag-"+intent.RepairId }));
         public async Task<DeadLetterRepairIntent> AdmitRepairAsync()
         {
             var decoder = new DaprDispatchDeadLetterDecoder("edge","producer");
-            var actual = new DurableDeadLetterRecoveryState(Scope,decoder,this,this,this,
+            var actual = new DurableDeadLetterRecoveryState(OwningScope,decoder,this,this,this,
                 (command,plan) => Verified && Revision == command.ConfigurationVersion && plan.Targets[0].BindingSha256==Binding,Clock);
-            var inspection = new DeadLetterInspection(Scope,this,decoder,actual,this);
+            var inspection = new DeadLetterInspection(OwningScope,this,decoder,actual,this);
             var evidence=(await inspection.InspectAsync(0,1,default)).Items.Single();
             var selection=Rows.Values.Single(r=>r.Target.GroupAlias=="one").Target.TargetKey;
             var request=ApprovedPreview=new(evidence,RepairAction.ResumeExhausted,"fixture-approval",selection);
@@ -101,7 +103,7 @@ public sealed class DurableDispatchCoordinatorTests
             return await new DeadLetterRepairAdmission(inspection,this,this,Clock).RecordAsync(repair,default);
         }
         public Task<DurableDispatchRepairResult> Execute(DeadLetterRepairIntent grant)
-            => Coordinator(true).RunRepairAsync(Scope,grant.OwnershipKey,Guid.ParseExact(grant.RepairId,"N"),Tenant,Subject,default);
+            => Coordinator(true).RunRepairAsync(OwningScope,grant.OwnershipKey,Guid.ParseExact(grant.RepairId,"N"),Tenant,Subject,default);
         public Task<StoredPublicationIntent?> ReadAsync(string source, string post, CancellationToken token)
             => Task.FromResult<StoredPublicationIntent?>(Intent.Source == source && Intent.Post == post ? new(Intent, "publication-etag") : null);
         public Task<bool> TryCreateAsync(PublicationIntent intent, CancellationToken token) => throw new NotSupportedException();
@@ -163,9 +165,9 @@ public sealed class DurableDispatchCoordinatorTests
         }
     }
 
-    private static async Task<Fixture> ExhaustedAlbum()
+    private static async Task<Fixture> ExhaustedAlbum(DeadLetterScope? owningScope=null)
     {
-        var f = new Fixture(album:true);
+        var f = new Fixture(album:true,owningScope:owningScope);
         f.Submit = r => r.Target.GroupAlias == "one" && r.OperationIndex == 1
             ? new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure)
             : new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt);
@@ -177,6 +179,31 @@ public sealed class DurableDispatchCoordinatorTests
         Assert.AreEqual(3,f.Rows.Values.Single(r=>r.Target.GroupAlias=="one").Attempts);
         Assert.HasCount(6,f.Calls);
         return f;
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ExplicitConfiguredOwnerAndActorAreRequiredBeforeRepairGrantRead(DeploymentEnvironment stage)
+    {
+        var owner=new DeadLetterScope(stage,"fixture-"+stage.ToString().ToLowerInvariant()+"-bus",RelayQueue.Dispatch);
+        var other=stage==DeploymentEnvironment.Test?DeploymentEnvironment.Prod:DeploymentEnvironment.Test;
+        var f=await ExhaustedAlbum(owner);
+        var grant=await f.AdmitRepairAsync();
+        var id=Guid.ParseExact(grant.RepairId,"N");
+        int reads=f.RepairReads;
+        foreach(var wrong in new[]{new DeadLetterScope(other,owner.NamespaceAlias,RelayQueue.Dispatch),
+            new DeadLetterScope(stage,"foreign-fixture-bus",RelayQueue.Dispatch),new DeadLetterScope(stage,owner.NamespaceAlias,RelayQueue.Preprocess)})
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Coordinator(true).RunRepairAsync(wrong,grant.OwnershipKey,id,Tenant,Subject,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Coordinator(true,withRepairAuthority:false)
+            .RunRepairAsync(owner,grant.OwnershipKey,id,Tenant,Subject,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Coordinator(true)
+            .RunRepairAsync(owner,grant.OwnershipKey,id,Tenant,Guid.NewGuid(),default));
+        Assert.AreEqual(reads,f.RepairReads);
+        Assert.HasCount(6,f.Calls);
+        f.Submit=null;
+        Assert.IsTrue((await f.Execute(grant)).OperationAccepted);
+        Assert.HasCount(7,f.Calls);
     }
 
     [TestMethod]

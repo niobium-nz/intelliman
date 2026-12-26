@@ -44,12 +44,19 @@ public sealed record DurableDispatchResult(string JobId, ImmutableArray<DurableD
     public bool AllProviderAccepted => Targets.All(t => t.Outcome == DurableDispatchOutcome.ProviderAccepted);
 }
 
+// Only the owning configured role may attach this execution authority. An incoming
+// request cannot choose a scope or actor even if it knows a durable grant key.
+public sealed record DeadLetterExecutionAuthority(DeadLetterScope Scope, Guid ActorTenant, Guid ActorSubject)
+{
+    public override string ToString() => nameof(DeadLetterExecutionAuthority);
+}
+
 // No worker wiring or delivery activation. All durable state is #19 publication and
 // #20 manifest/target state. A queue retry invokes this coordinator, not the transport.
 public sealed class DurableDispatchCoordinator(IPublicationIntentStore publications, IPublicationPayloadStore payloads,
     ITargetDeliveryStore targets, IDispatchBindingResolver bindings, IDurableDispatchTransport transport,
     ITargetHistory history, TimeProvider clock, IDispatchAdmissionGate? gate = null, IDeadLetterRepairIntentStore? repairIntents = null,
-    TargetRetryPolicy? retryPolicy = null)
+    TargetRetryPolicy? retryPolicy = null, DeadLetterExecutionAuthority? repairAuthority = null)
 {
     // Compatibility name for existing callers/tests; actual limit is per target.
     public const int MaximumAttemptsPerOperation = TargetRetryPolicy.DefaultAttemptLimit;
@@ -316,8 +323,8 @@ public sealed class DurableDispatchCoordinator(IPublicationIntentStore publicati
     // The normal Dispatcher must supply its actual gate and authoritative store.
     public async Task<DurableDispatchRepairResult> RunRepairAsync(DeadLetterScope scope,string ownershipKey,Guid repairId,Guid actorTenant,Guid actorSubject,CancellationToken token)
     {
-        if (gate == null || repairIntents == null || scope.Environment != Intelliman.Contracts.Configuration.DeploymentEnvironment.Test
-            || scope.NamespaceAlias != "intelliman-sb-test" || scope.Queue != RelayQueue.Dispatch
+        if (gate == null || repairIntents == null || repairAuthority is null || scope is null || repairAuthority.Scope != scope
+            || repairAuthority.ActorTenant != actorTenant || repairAuthority.ActorSubject != actorSubject || scope.Queue != RelayQueue.Dispatch
             || repairId == Guid.Empty || actorTenant == Guid.Empty || actorSubject == Guid.Empty || !Digest(ownershipKey))
             throw new InvalidOperationException("Audited repair execution is unavailable.");
         string scopeKey = DeadLetterRepairAdmission.ScopeKey(scope);
