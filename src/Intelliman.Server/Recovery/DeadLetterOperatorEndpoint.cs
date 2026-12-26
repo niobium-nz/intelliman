@@ -136,10 +136,15 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         // WAHA, Dapr, sender or watcher. The actual sender must verify live identity
         // before any future repair execution.
         bool preprocessing=config.GetValue<bool>("PreprocessorPublisherEnabled");
-        if(preprocessing && (recoveryApp is null
-            ||config["PreprocessorPublisherApp"]!=PreprocessRegistration.AppId
-            ||config["PreprocessorPublisherComponent"]!=PreprocessRegistration.Component))
-            throw new InvalidOperationException("Configure the exact separate TEST preprocessing publisher for inspection.");
+        PreprocessorAuthority? preprocess=null;
+        if(preprocessing)
+        {
+            if(recoveryApp is null)
+                throw new InvalidOperationException("Configure the independently owned recovery publisher for preprocessing inspection.");
+            preprocess=PreprocessorAuthority.Require(config["PreprocessorPublisherApp"],config["PreprocessorPublisherComponent"]);
+            preprocess.RequireIndependent(settings.PublisherApp,settings.PublisherComponent);
+            preprocess.RequireIndependent(recoveryApp,recoveryComponent);
+        }
         var configuredRoutes = Enum.GetValues<SourceKind>().SelectMany(kind => config.GetSection($"Routes:{kind}").GetChildren()
                 .Select(route => PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToArray();
         if (configuredRoutes.Length == 0)
@@ -154,7 +159,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new DaprDispatchDeadLetterDecoder(settings.PublisherApp, settings.PublisherComponent,
             settings.RecoveryPublisherApp,settings.RecoveryPublisherComponent,
-            preprocessing?PreprocessRegistration.AppId:null,preprocessing?PreprocessRegistration.Component:null));
+            preprocess?.AppId,preprocess?.Component));
         services.AddSingleton(new DeadLetterConfiguredRoute(routes, destinations, fingerprint));
         services.AddSingleton(_ => new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D"))));
         services.AddSingleton(sp => new ServiceBusClient(Namespace, sp.GetRequiredService<ManagedIdentityCredential>(),

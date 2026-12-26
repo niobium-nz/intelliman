@@ -66,16 +66,22 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
-    public void LegacyPreprocessorDispatcherCannotBeAdmittedByGeneralProdRecovery()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void PreprocessorDispatchRequiresExplicitIndependentPairInBothHostedScopes(DeploymentEnvironment environment)
     {
-        // The existing optional Preprocessor configuration still uses fixed TEST
-        // publisher identities. Its separate authority migration is tracked in #184.
-        var builder=Builder(environment:DeploymentEnvironment.Prod);
+        var builder=Builder(environment:environment);
         builder.Configuration["Intelliman:Relay:PreprocessorDispatch:Enabled"]="true";
-        Assert.ThrowsExactly<InvalidOperationException>(()=>builder.AddDirect(For(DeploymentEnvironment.Prod),
+        Assert.ThrowsExactly<InvalidOperationException>(()=>builder.AddDirect(For(environment),
             () => builder.Configuration["CONTAINER_APP_NAME"]));
-        var ordinary=Builder(environment:DeploymentEnvironment.Prod);
-        Assert.IsTrue(ordinary.AddDirect(For(DeploymentEnvironment.Prod), () => ordinary.Configuration["CONTAINER_APP_NAME"]));
+        var ordinary=Builder(environment:environment);
+        Assert.IsTrue(ordinary.AddDirect(For(environment), () => ordinary.Configuration["CONTAINER_APP_NAME"]));
+        var configured=Builder(environment:environment);
+        configured.Configuration["Intelliman:Relay:PreprocessorDispatch:Enabled"]="true";
+        configured.Configuration["Intelliman:Dapr:PreprocessorPublisherAppId"]="fixture-processor";
+        configured.Configuration["Intelliman:Dapr:PreprocessorPublisherComponent"]="fixture-processor-bus";
+        Assert.IsTrue(configured.AddDirect(For(environment), () => configured.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsTrue(configured.Services.Any(x=>x.ServiceType==typeof(Intelliman.Core.Preprocessing.PreprocessDispatchCustody)));
     }
 
     [TestMethod]
