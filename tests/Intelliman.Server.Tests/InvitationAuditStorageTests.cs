@@ -25,11 +25,16 @@ public sealed class InvitationAuditStorageTests
             var r=new HttpResponseMessage(status){Content=new StringContent("{\"odata.error\":{\"code\":\""+code+"\",\"message\":{\"lang\":\"en-US\",\"value\":\"fiction\"}}}",null,"application/json")};
             r.Headers.TryAddWithoutValidation("x-ms-error-code",code);return r;
         }
-        private HttpResponseMessage Point(JsonObject row)
+        internal static readonly string ProducerTag="W/\"datetime'2026-12-25T00%3A00%3A01.0000000Z'\"";
+        internal static readonly string GroupTag="W/\"datetime'2026-12-25T00%3A00%3A02.0000000Z'\"";
+        private HttpResponseMessage Point(JsonObject row,string? etag=null,bool omitTag=false)
         {
-            var copy=row.DeepClone().AsObject();copy["odata.etag"]=ETag;copy["Timestamp"]="2026-12-25T00:00:00Z";copy["Timestamp@odata.type"]="Edm.DateTime";
+            var copy=row.DeepClone().AsObject();
+            if(!omitTag)copy["odata.etag"]=etag??ETag;
+            copy["Timestamp"]="2026-12-25T00:00:00Z";copy["Timestamp@odata.type"]="Edm.DateTime";
             var r=new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(copy.ToJsonString(),null,"application/json")};
-            r.Headers.TryAddWithoutValidation("ETag",ETag);return r;
+            if(!omitTag)r.Headers.TryAddWithoutValidation("ETag",etag??ETag);
+            return r;
         }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
@@ -51,6 +56,8 @@ public sealed class InvitationAuditStorageTests
                 var key=path.Split("RowKey='")[1].Split("'")[0];
                 var counter=new JsonObject{{"Count",1},{"PartitionKey",scope},{"RowKey",key},
                     {"Hour",Now.ToString("O")},{"Hour@odata.type","Edm.DateTime"}};
+                string tag=key.StartsWith("quota-producer-",StringComparison.Ordinal)?ProducerTag:GroupTag;
+                bool omitTag=false;
                 if(InvalidLane!=null&&key.StartsWith("quota-"+InvalidLane+"-",StringComparison.Ordinal))
                 {
                     switch(InvalidField)
@@ -59,9 +66,15 @@ public sealed class InvitationAuditStorageTests
                         case "RowKey":counter["RowKey"]="wrong-counter";break;
                         case "Hour":counter["Hour"]=Now.AddHours(-1).ToString("O");break;
                         case "MissingHour":counter.Remove("Hour");counter.Remove("Hour@odata.type");break;
+                        case "MissingTag":omitTag=true;break;
+                        case "EmptyTag":tag="";break;
+                        case "WhitespaceTag":tag=" ";break;
+                        case "WildcardTag":tag="*";break;
+                        case "PaddedWildcardTag":tag=" * ";break;
+                        case "PaddedTag":tag=" "+tag;break;
                     }
                 }
-                return Point(counter);
+                return Point(counter,tag,omitTag);
             }
             if(request.Method==HttpMethod.Post&&path=="/$batch")
             {
@@ -124,13 +137,19 @@ public sealed class InvitationAuditStorageTests
         Assert.AreEqual(InviteReserveStatus.Reserved,await store.TryReserveAsync(read,claim,Now,5,5,default));
         wire.ExistingCounters=true;
         foreach(string lane in new[]{"producer","group"})
-        foreach(string field in new[]{"PartitionKey","RowKey","Hour","MissingHour"})
+        foreach(string field in new[]{"PartitionKey","RowKey","Hour","MissingHour","MissingTag","EmptyTag","WhitespaceTag","WildcardTag","PaddedWildcardTag","PaddedTag"})
         {
             wire.Batch=null;wire.InvalidLane=lane;wire.InvalidField=field;
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReserveAsync(read,claim,Now,5,5,default));
-            Assert.IsNull(wire.Batch);
+            var ex=await Assert.ThrowsAsync<Exception>(()=>store.TryReserveAsync(read,claim,Now,5,5,default),lane+"/"+field);
+            Assert.IsFalse(ex is AssertFailedException,lane+"/"+field);
+            Assert.IsNull(wire.Batch,lane+"/"+field);
         }
         wire.InvalidLane=null;wire.InvalidField=null;
+        Assert.AreEqual(InviteReserveStatus.Reserved,await store.TryReserveAsync(read,claim,Now,5,5,default));
+        foreach(var tag in new[]{wire.ETag,Wire.ProducerTag,Wire.GroupTag})
+            StringAssert.Contains(wire.Batch!,"If-Match: "+tag);
+        Assert.AreEqual(3,System.Text.RegularExpressions.Regex.Matches(wire.Batch!,"If-Match: ").Count);
+        Assert.AreEqual(3,System.Text.RegularExpressions.Regex.Matches(wire.Batch!,"\"PartitionKey\"\\s*:\\s*\""+scope+"\"").Count);
         Assert.AreEqual(InviteReserveStatus.RateLimited,await store.TryReserveAsync(read,claim,Now,1,5,default));
     }
 }

@@ -14,7 +14,12 @@ internal sealed class TableInvitationAuditStore(TableClient table,string owningS
     {UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
     private static string Key(Guid id)=>id==Guid.Empty?throw new InvalidOperationException("Invalid invitation ID."):"audit-"+id.ToString("D");
     private string Env(string environment)=>environment==owningScope && environment is ("TEST" or "PROD")?environment:throw new InvalidOperationException("Invalid invitation environment.");
-    private static string Tag(ETag tag)=>tag==default||tag==ETag.All?throw new InvalidOperationException("Missing conditional invitation token."):tag.ToString();
+    private static string Tag(ETag tag)
+    {
+        string token=tag.ToString();
+        return tag==default||tag==ETag.All||string.IsNullOrWhiteSpace(token)||token!=token.Trim()
+            ?throw new InvalidOperationException("Missing conditional invitation token."):token;
+    }
     private static string Content(InvitationAudit audit)=>JsonSerializer.Serialize(audit with {StoreETag=null},Json);
     private TableEntity Audit(InvitationAudit audit)=>new(Env(audit.Environment),Key(audit.CommandId))
     {["Schema"]=1,["AuditJson"]=Content(audit),["Version"]=audit.Version};
