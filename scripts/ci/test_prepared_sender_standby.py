@@ -2,6 +2,7 @@
 from copy import deepcopy
 from contextlib import redirect_stdout
 from io import StringIO
+import http.client
 import json
 import os
 import subprocess
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 from hosted_operator_policy import VENDOR_IMAGE
 from prepared_sender_standby import changed_sender, existing_keys, scoped_app, template, verify_model
-from azure_prepared_sender import AdmissionRefused, Native, QUEUE_API, APP_API, main as preview_main
+from azure_prepared_sender import AdmissionRefused, Native, QUEUE_API, APP_API, complete_names, main as preview_main
 from test_prepared_routing import Fixture
 from prepared_routing import reopen
 
@@ -161,67 +162,66 @@ class StandbyTests(unittest.TestCase):
             native = Native(scope, stage, CLIENT)
             collection = scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{short}/queues"
             app_collection = scope + "Microsoft.App/containerApps"
-            queues = [{"name": "dispatchpostcommand", "id": collection + "/dispatchpostcommand"}]
-            apps = [{"name": "intelliman-" + role + "-" + short, "id": app_collection + "/intelliman-" + role + "-" + short}
-                    for role in ("sender", "onboarding")]
+            queues = [{"name": "dispatchpostcommand", "id": collection + "/dispatchpostcommand", "type": "Microsoft.ServiceBus/namespaces/queues"}]
+            apps = [{"name": "intelliman-" + role + "-" + short, "id": app_collection + "/intelliman-" + role + "-" + short,
+                     "type": "Microsoft.App/containerApps"} for role in ("sender", "onboarding")]
 
-            for case in ("absent", "denied", "unknown-list", "duplicate", "foreign", "optional-present", "missing-dispatch",
-                         "preprocessor-present", "missing-app", "foreign-app", "paged", "queue-route", "drift"):
+            for case in ("absent", "absent-null-link", "denied", "unknown-list", "duplicate", "foreign", "optional-present", "missing-dispatch",
+                         "preprocessor-present", "missing-app", "foreign-app", "paged", "queue-route", "drift", "queue-extra", "queue-error",
+                         "queue-row-type", "queue-row-error", "app-extra", "app-error", "app-paged", "app-row-type", "app-row-error"):
                 def read(path, version):
                     self.assertEqual(QUEUE_API, version)
                     self.assertEqual(collection + "/dispatchpostcommand", path)
                     return deepcopy(queue)
 
-                def optional_point(*args):
-                    self.assertEqual(("rest", "--method", "get", "--url",
-                        "https://management.azure.com" + collection + "/preprocesspostcommand?api-version=" + QUEUE_API), args)
-                    raise RuntimeError("fictional redacted unavailable point read")
-
-                def listing(path, api):
-                    if path.endswith("/replicas"):
-                        self.assertEqual(APP_API, api)
-                        return []
-                    if path == collection:
-                        self.assertEqual(QUEUE_API, api)
-                        if case in ("denied", "paged"):
-                            raise RuntimeError("fictional incomplete or unauthorized listing")
-                        if case == "unknown-list":
-                            return None
-                        if case == "duplicate":
-                            return [*queues, deepcopy(queues[0])]
-                        if case == "foreign":
-                            return [{"name": "dispatchpostcommand", "id": collection + "/foreign"}]
-                        if case == "optional-present":
-                            return [*queues, {"name": "preprocesspostcommand", "id": collection + "/preprocesspostcommand"}]
-                        if case == "missing-dispatch":
-                            return []
-                        return queues
-                    self.assertEqual(app_collection, path)
-                    self.assertEqual(APP_API, api)
-                    if case == "preprocessor-present":
-                        name = "intelliman-preprocessor-" + short
-                        return [*apps, {"name": name, "id": app_collection + "/" + name}]
-                    if case == "missing-app":
-                        return apps[:1]
-                    if case == "foreign-app":
-                        return [apps[0], dict(apps[1], id=apps[1]["id"] + "-foreign")]
-                    return apps
+                def cli(*args):
+                    self.assertEqual(("rest", "--method", "get", "--url"),args[:4])
+                    point_url="https://management.azure.com"+collection+"/preprocesspostcommand?api-version="+QUEUE_API
+                    queue_url="https://management.azure.com"+collection+"?api-version="+QUEUE_API
+                    app_url="https://management.azure.com"+app_collection+"?api-version="+APP_API
+                    if args[4]==point_url:
+                        raise RuntimeError("fictional redacted unavailable point read")
+                    if args[4]==queue_url:
+                        if case=="denied":raise RuntimeError("fictional unauthorized listing")
+                        if case=="unknown-list":return None
+                        if case=="paged":return {"value":queues,"nextLink":"https://invalid.example/never-follow"}
+                        if case=="queue-extra":return {"value":queues,"unexpected":"metadata"}
+                        if case=="queue-error":return {"value":queues,"error":{}}
+                        if case=="queue-row-type":return {"value":[dict(queues[0],type="Microsoft.App/containerApps")]}
+                        if case=="queue-row-error":return {"value":[dict(queues[0],error={})]}
+                        if case=="duplicate":return {"value":[*queues,deepcopy(queues[0])]}
+                        if case=="foreign":return {"value":[dict(queues[0],id=collection+"/foreign")]}
+                        if case=="optional-present":return {"value":[*queues,{"name":"preprocesspostcommand","id":collection+"/preprocesspostcommand"}]}
+                        if case=="missing-dispatch":return {"value":[]}
+                        return {"value":queues,"nextLink":None} if case=="absent-null-link" else {"value":queues}
+                    self.assertEqual(app_url,args[4])
+                    if case=="app-extra":return {"value":apps,"unexpected":"metadata"}
+                    if case=="app-error":return {"value":apps,"error":{}}
+                    if case=="app-paged":return {"value":apps,"nextLink":""}
+                    if case=="app-row-type":return {"value":[apps[0],dict(apps[1],type="Microsoft.ServiceBus/namespaces/queues")]}
+                    if case=="app-row-error":return {"value":[apps[0],dict(apps[1],error={})]}
+                    if case=="preprocessor-present":
+                        name="intelliman-preprocessor-"+short
+                        return {"value":[*apps,{"name":name,"id":app_collection+"/"+name}]}
+                    if case=="missing-app":return {"value":apps[:1]}
+                    if case=="foreign-app":return {"value":[apps[0],dict(apps[1],id=apps[1]["id"]+"-foreign")]}
+                    return {"value":apps,"nextLink":None} if case=="absent-null-link" else {"value":apps}
 
                 with self.subTest(stage=stage, case=case), \
                         patch.object(native, "read_app", side_effect=lambda role: fake(stage, role)[1:3]), \
                         patch("azure_prepared_sender.azure.read_resource", side_effect=read) as mandatory, \
-                        patch("azure_prepared_sender.azure.az", side_effect=optional_point) as point, \
-                        patch("azure_prepared_sender.azure.get_list", side_effect=listing) as listings:
-                    if case == "absent":
+                        patch("azure_prepared_sender.azure.az", side_effect=cli) as management, \
+                        patch("azure_prepared_sender.azure.get_list", return_value=[]) as listings:
+                    if case in ("absent","absent-null-link"):
                         self.assertEqual("VerifiedAbsent", native.boundary(0))
-                        self.assertEqual(1, point.call_count)
+                        self.assertEqual(3, management.call_count)  # optional fixed point + two complete lists
                         self.assertEqual(1, mandatory.call_count)
-                        self.assertEqual(4, listings.call_count)  # two replica inventories + two scope listings
+                        self.assertEqual(2, listings.call_count)  # independent replica inventories
                     elif case == "queue-route":
                         for value in (1, True, None, "0"):
                             with self.assertRaisesRegex(AdmissionRefused, "direct-revision-unconfirmed"):
                                 native.boundary(value)
-                        self.assertEqual(0, point.call_count)
+                        self.assertEqual(0, management.call_count)
                         self.assertEqual(0, mandatory.call_count)
                         self.assertEqual(0, listings.call_count)
                     elif case == "drift":
@@ -236,7 +236,7 @@ class StandbyTests(unittest.TestCase):
         empty = {"properties": {"status": "Active", "messageCount": 0, "countDetails": {key: 0 for key in COUNT_FIELDS}}}
         for stage in ("TEST", "PROD"):
             native = Native(fake(stage)[0], stage, CLIENT)
-            for case in ("inactive", "pending", "dead", "unknown", "bool", "foreign-id", "missing-id"):
+            for case in ("inactive", "pending", "dead", "unknown", "bool", "foreign-id", "missing-id", "foreign-name", "foreign-type", "error"):
                 optional = deepcopy(empty)
                 optional["id"] = native.scope + "Microsoft.ServiceBus/namespaces/intelliman-sb-" + stage.lower() + "/queues/preprocesspostcommand"
                 properties = optional["properties"]
@@ -246,15 +246,19 @@ class StandbyTests(unittest.TestCase):
                 elif case == "unknown": del properties["countDetails"]["scheduledMessageCount"]
                 elif case == "bool": properties["messageCount"] = False
                 elif case == "foreign-id": optional["id"] += "-foreign"
+                elif case == "foreign-name": optional["name"] = "foreign"
+                elif case == "foreign-type": optional["type"] = "Microsoft.App/containerApps"
+                elif case == "error": optional["error"] = {"code":"fictional contradiction"}
                 else: del optional["id"]
                 with self.subTest(stage=stage, case=case), \
                         patch.object(native, "read_app", side_effect=lambda role: fake(stage, role)[1:3]), \
                         patch("azure_prepared_sender.azure.read_resource", return_value=deepcopy(empty)), \
-                        patch("azure_prepared_sender.azure.az", return_value=optional), \
+                        patch("azure_prepared_sender.azure.az", return_value=optional) as management, \
                         patch("azure_prepared_sender.azure.get_list", return_value=[]) as listing:
                     with self.assertRaisesRegex(AdmissionRefused, "optional-queue-state-unconfirmed"):
                         native.boundary(0)
                     self.assertEqual(2, listing.call_count)  # only replica lists, no absence fallback
+                    self.assertEqual(1, management.call_count)  # point only; never reinterpret malformed success as absence
 
     def test_actual_direct_page_preview_opens_saved_fixture_and_preserves_absence_across_what_if(self):
         from operations_health import COUNT_FIELDS
@@ -272,7 +276,11 @@ class StandbyTests(unittest.TestCase):
             app_collection = scope + "Microsoft.App/containerApps"
             app_id = app_collection + "/intelliman-sender-" + short
             optional_id = collection + "/preprocesspostcommand"
-            for changed in (False, True):
+            for case in ("preview-absent","preview-drift","install-expected-present-actual-absent",
+                         "install-expected-absent-actual-present","standalone-install-absent"):
+                install=case.startswith("install-") or case.startswith("standalone-")
+                expected={"install-expected-present-actual-absent":"PresentEmpty",
+                          "install-expected-absent-actual-present":"VerifiedAbsent"}.get(case,"")
                 point_reads = []
                 whatifs = []
                 key_reads = []
@@ -283,18 +291,18 @@ class StandbyTests(unittest.TestCase):
                     return deepcopy(queue)
 
                 def listing(path, version):
-                    if path.endswith("/replicas"):return []
-                    if path == collection:return [{"name":"dispatchpostcommand","id":collection+"/dispatchpostcommand"}]
-                    self.assertEqual(app_collection,path)
-                    return [{"name": f"intelliman-{role}-{short}", "id": app_collection + f"/intelliman-{role}-{short}"}
-                            for role in ("sender", "onboarding")]
+                    self.assertTrue(path.endswith("/replicas"));self.assertEqual(APP_API,version)
+                    return []
 
                 def cli(*args):
                     if args[:3] == ("rest", "--method", "get"):
-                        self.assertEqual(("rest", "--method", "get", "--url",
-                            "https://management.azure.com" + optional_id + "?api-version=" + QUEUE_API), args)
-                        point_reads.append(args)
-                        if changed and len(point_reads) > 1:
+                        point_url="https://management.azure.com"+optional_id+"?api-version="+QUEUE_API
+                        queue_url="https://management.azure.com"+collection+"?api-version="+QUEUE_API
+                        app_url="https://management.azure.com"+app_collection+"?api-version="+APP_API
+                        if args[4]==queue_url:return {"value":[{"name":"dispatchpostcommand","id":collection+"/dispatchpostcommand"}]}
+                        if args[4]==app_url:return {"value":[{"name":f"intelliman-{role}-{short}","id":app_collection+f"/intelliman-{role}-{short}"} for role in ("sender","onboarding")]}
+                        self.assertEqual(point_url,args[4]);point_reads.append(args)
+                        if case=="install-expected-absent-actual-present" or case=="preview-drift" and len(point_reads)>1:
                             return dict(deepcopy(queue),id=optional_id)
                         raise RuntimeError("fictional unavailable optional queue point")
                     if args[:3] == ("rest", "--method", "post"):
@@ -318,9 +326,9 @@ class StandbyTests(unittest.TestCase):
                     model.with_suffix(".json").write_text("{}")
                     return subprocess.CompletedProcess(args,0,b"",b"")
 
-                with self.subTest(stage=stage,changed=changed),tempfile.TemporaryDirectory() as t:
+                with self.subTest(stage=stage,case=case),tempfile.TemporaryDirectory() as t:
                     summary=Path(t)/"summary";out=StringIO()
-                    env={"STAGE":stage,"OPERATION":"preview","GITHUB_REPOSITORY":"niobium-nz/intelliman",
+                    env={"STAGE":stage,"OPERATION":"install" if install else "preview","APPROVED_OPTIONAL_PREPROCESS_QUEUE":expected,"GITHUB_REPOSITORY":"niobium-nz/intelliman",
                         "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
                         "PREPARED_REVISION":fixture.rev,"PINNED_BICEP":"fixture-pinned-compiler","GITHUB_STEP_SUMMARY":str(summary)}
                     with patch.dict(os.environ,env),patch("azure_prepared_sender.require_scope",return_value=scope), \
@@ -331,7 +339,7 @@ class StandbyTests(unittest.TestCase):
                             patch("azure_prepared_sender.azure.az",side_effect=cli), \
                             patch("azure_prepared_sender.subprocess.run",side_effect=compiler), \
                             patch("azure_prepared_sender.once",side_effect=AssertionError("no native write in preview")) as mutate, redirect_stdout(out):
-                        if changed:
+                        if case!="preview-absent":
                             with self.assertRaisesRegex(AdmissionRefused,"optional-queue-changed"):preview_main()
                             self.assertFalse(summary.exists());self.assertEqual([],whatifs)
                         else:
@@ -341,17 +349,42 @@ class StandbyTests(unittest.TestCase):
                             self.assertFalse(result["activation"]);self.assertFalse(result["dispatcherStoppedVerified"])
                             self.assertEqual(1,result["destinationCount"]);self.assertEqual(1,len(whatifs))
                             self.assertNotIn("@g.us",out.getvalue());self.assertNotIn(KEYS["guardKey"],out.getvalue())
-                        self.assertEqual(0,mutate.call_count);self.assertEqual(2,len(point_reads));self.assertEqual(1,len(key_reads))
+                        self.assertEqual(0,mutate.call_count)
+                        self.assertEqual(1 if install else 2,len(point_reads))
+                        self.assertEqual(0 if install else 1,len(key_reads))
 
     def test_native_collection_reader_refuses_unexpected_continuation(self):
-        from azure_prepared_sender import azure
         for stage in ("TEST", "PROD"):
             short = stage.lower()
             collection = fake(stage)[0] + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{short}/queues"
             with patch("azure_prepared_sender.azure.az", return_value={"value": [], "nextLink": "https://invalid.example/never-follow"}) as call:
-                with self.assertRaises(RuntimeError):
-                    azure.get_list(collection, QUEUE_API)
+                with self.assertRaises(ValueError):
+                    complete_names(collection, QUEUE_API, r"[a-z-]+", "Microsoft.ServiceBus/namespaces/queues")
                 self.assertEqual(1, call.call_count)
+
+    def test_terminal_observed_disagreement_is_not_retried(self):
+        for stage in ("TEST","PROD"):
+            native=Native(fake(stage)[0],stage,CLIENT)
+            with self.subTest(stage=stage),patch.object(native,"verify",return_value="Stopped") as verify, \
+                    patch.object(native,"same_boundary",side_effect=[AdmissionRefused("optional-queue-changed"),None]) as boundary, \
+                    patch("azure_prepared_sender.time.sleep") as sleep,patch("azure_prepared_sender.once") as mutate:
+                with self.assertRaisesRegex(AdmissionRefused,"optional-queue-changed"):
+                    native.wait_stopped({"queueRoutes":0},IMAGE,WORKER,KEYS,"PresentEmpty")
+                self.assertEqual(1,verify.call_count);self.assertEqual(1,boundary.call_count)
+                sleep.assert_not_called();mutate.assert_not_called()
+
+    def test_private_catalog_transport_exception_is_redacted_before_any_boundary_or_write(self):
+        for stage in ("TEST","PROD"):
+            scope=fake(stage)[0]
+            env={"STAGE":stage,"OPERATION":"preview","GITHUB_REPOSITORY":"niobium-nz/intelliman",
+                "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
+                "PREPARED_REVISION":"r-"+"a"*64}
+            with self.subTest(stage=stage),patch.dict(os.environ,env),patch("azure_prepared_sender.require_scope",return_value=scope), \
+                    patch("azure_prepared_sender.azure.read_resource",return_value={"properties":{"clientId":CLIENT}}), \
+                    patch("azure_prepared_sender.read_prepared",side_effect=http.client.HTTPException("fictional private exception")), \
+                    patch.object(Native,"boundary") as boundary,patch("azure_prepared_sender.once") as mutate:
+                with self.assertRaisesRegex(AdmissionRefused,"^direct-revision-unconfirmed$") as exc:preview_main()
+                self.assertIsNone(exc.exception.__cause__);boundary.assert_not_called();mutate.assert_not_called()
 
 
 if __name__ == "__main__":

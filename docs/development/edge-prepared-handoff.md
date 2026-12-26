@@ -50,10 +50,14 @@ check. For a verified Direct-only revision, an unavailable optional queue point
 read is not proof of absence: only a complete exact same-namespace collection
 that includes the dispatch queue and omits the optional queue plus a complete
 same-resource-group app inventory showing the existing stopped sender/operator
-and no preprocessor can establish `VerifiedAbsent`. A foreign or malformed
-successful point response, inaccessible/incomplete list, unsupported paging,
-foreign/duplicate resource identity, nonempty queue, any queue route, or any
-change in the reviewed optional state blocks preparation. These predicates are
+and no preprocessor can establish `VerifiedAbsent`. Both collection responses
+must contain exactly `value` plus an absent or null `nextLink`; any extra/error
+metadata, contradictory child name/type/identity or unsupported continuation
+refuses. A foreign or malformed successful point response (including an error
+member) is not an unavailable point read and cannot use the absence path.
+An inaccessible/incomplete list, foreign/duplicate resource identity, nonempty
+queue, any queue route, or any change in the reviewed optional state blocks
+preparation. These predicates are
 identical for both environments and do not grant additional roles or create a
 resource. No raw resource response, secret, selected group/alias or diagnostic
 exception appears in the public receipt.
@@ -61,8 +65,15 @@ exception appears in the public receipt.
 The existing protected plan's fixed failing substage and a finite stopped
 sender admission reason identify where read-only checks failed, without exposing
 private child stderr. Do not retry an uncertain deployment. The native protected
-write job still repeats the whole exact plan, verifies the same queue state
-before any write and on terminal stopped readback, and holds on any mismatch.
+write job still repeats the whole exact plan, passes its approved optional
+queue observation only into the fixed stopped-sender install child, requires
+that state on the child's very first native admission before reading keys or
+what-if, verifies the same state before any write and on terminal stopped
+readback, and holds immediately on a mismatch once the exact stopped sender
+model is observed (no eventual-consistency retry of that disagreement). The
+older standalone install lane has no
+immutable approved plan and retains the original present-and-empty optional
+queue requirement; it cannot use the new verified-absence admission.
 An actual separately reviewed command is still required; this preparation never
 activates a route or starts a sender, provider or Edge worker.
 

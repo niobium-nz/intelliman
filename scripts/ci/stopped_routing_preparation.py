@@ -97,13 +97,18 @@ def write(path,value):
     finally:os.close(fd)
 
 
-def run_native(key):
+def run_native(key,expected_optional_queue=None):
     script,operation=ACTIONS[key]
     env=dict(os.environ)
     current=subprocess.run(["gh","api","repos/niobium-nz/intelliman/git/ref/heads/main","--jq",".object.sha"],
                            stdin=subprocess.DEVNULL,capture_output=True,timeout=30,check=False)
     require(current.returncode==0 and current.stdout.decode().strip()==env["GITHUB_SHA"])
     env.pop("GH_TOKEN",None)
+    env.pop("APPROVED_OPTIONAL_PREPROCESS_QUEUE",None)
+    if key=="sender-install":
+        require(isinstance(expected_optional_queue,str) and expected_optional_queue in OPTIONAL_QUEUE_STATES)
+        env["APPROVED_OPTIONAL_PREPROCESS_QUEUE"]=expected_optional_queue
+    else:require(expected_optional_queue is None)
     if operation:env["OPERATION"]=operation
     else:env.pop("OPERATION",None)
     # Fixed checked source only; no provider credentials or arbitrary
@@ -154,7 +159,12 @@ def prepare(ctx,approved,execute,journal):
     for key in ("sender-install","edge-stage","verify"):
         row={"stage":key,"status":"intent"}
         state["stages"].append(row);write(path,state)
-        receipt=verify_result(key,execute(key),ctx)
+        # A stable repeated parent plan is not enough: the child's FIRST
+        # stopped boundary must match it before it can submit the exact PUT.
+        if key=="sender-install":
+            expected=approved["results"]["sender-preview"]["optionalPreprocessQueue"]
+            receipt=verify_result(key,execute(key,expected),ctx)
+        else:receipt=verify_result(key,execute(key),ctx)
         if key=="sender-install":
             require(receipt["destinationCount"]==approved["results"]["sender-preview"]["destinationCount"]
                     and receipt["sourceProfiles"]==approved["results"]["sender-preview"]["sourceProfiles"]

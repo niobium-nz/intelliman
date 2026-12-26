@@ -1,5 +1,6 @@
 """Native protected stopped Dispatcher preparation from one private revision."""
 from contextlib import contextmanager
+import http.client
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ from bundle_catalog_runtime import bundle
 from catalog_worker_inputs import create
 from operations_health import COUNT_FIELDS
 from prepared_route_plan import plan as route_plan, sender_parameters
-from prepared_sender_standby import (SENDER_ADMISSION_CODES, changed_sender, existing_keys, require,
+from prepared_sender_standby import (OPTIONAL_QUEUE_STATES, SENDER_ADMISSION_CODES, changed_sender, existing_keys, require,
                                      scoped_app, template, verify_model)
 from standby_candidate import publication
 
@@ -37,22 +38,33 @@ def admission(code):
         yield
     except AdmissionRefused:
         raise
-    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, subprocess.SubprocessError, http.client.HTTPException):
         # The code is fixed by the caller, never derived from a private ARM
         # response, credential, binding, exception string or caller input.
         raise AdmissionRefused(code) from None
 
 
-def complete_names(rows, collection, pattern):
-    # azure.get_list has already required a complete response (no unsupported
-    # continuation). Every direct child must match the original exact scope.
-    require(isinstance(rows, list) and len(rows) <= 128)
+def exact_child(row, collection, name, resource_type):
+    require(isinstance(row, dict) and "error" not in row
+            and isinstance(row.get("id"), str) and row["id"].lower() == (collection + "/" + name).lower()
+            and ("name" not in row or isinstance(row["name"], str) and row["name"].lower() == name.lower())
+            and ("type" not in row or isinstance(row["type"], str) and row["type"].lower() == resource_type.lower()))
+
+
+def complete_names(collection, version, pattern, resource_type):
+    # For absence, consume the actual documented ARM collection envelope and
+    # reject any surprising metadata, partial listing or contradiction. Never
+    # follow a nextLink, or infer absence from an authorization/transport error.
+    response = azure.az("rest", "--method", "get", "--url",
+                        "https://management.azure.com" + collection + "?api-version=" + version)
+    require(isinstance(response, dict) and set(response) <= {"value", "nextLink"}
+            and response.get("nextLink") is None and isinstance(response.get("value"), list)
+            and len(response["value"]) <= 128)
     names = set()
-    for row in rows:
+    for row in response["value"]:
         require(isinstance(row, dict) and isinstance(row.get("name"), str)
-                and re.fullmatch(pattern, row["name"]) and isinstance(row.get("id"), str)
-                and row["id"].lower() == (collection + "/" + row["name"]).lower()
-                and row["name"].lower() not in names)
+                and re.fullmatch(pattern, row["name"]) and row["name"].lower() not in names)
+        exact_child(row, collection, row["name"], resource_type)
         names.add(row["name"].lower())
     return names
 
@@ -100,15 +112,14 @@ class Native:
                 optional = azure.az("rest", "--method", "get", "--url",
                                     "https://management.azure.com" + optional_id + "?api-version=" + QUEUE_API)
             except RuntimeError:
-                names = complete_names(azure.get_list(collection, QUEUE_API), collection, r"[A-Za-z0-9._-]{1,260}")
+                names = complete_names(collection, QUEUE_API, r"[A-Za-z0-9._-]{1,260}", "Microsoft.ServiceBus/namespaces/queues")
                 require("dispatchpostcommand" in names and "preprocesspostcommand" not in names)
                 app_collection = self.scope + "Microsoft.App/containerApps"
-                apps = complete_names(azure.get_list(app_collection, APP_API), app_collection, r"[a-z0-9-]{1,64}")
+                apps = complete_names(app_collection, APP_API, r"[a-z0-9-]{1,64}", "Microsoft.App/containerApps")
                 require({"intelliman-sender-" + self.short, "intelliman-onboarding-" + self.short} <= apps
                         and "intelliman-preprocessor-" + self.short not in apps)
                 return "VerifiedAbsent"
-            require(isinstance(optional, dict) and isinstance(optional.get("id"), str)
-                    and optional["id"].lower() == optional_id.lower())
+            exact_child(optional, collection, "preprocesspostcommand", "Microsoft.ServiceBus/namespaces/queues")
             empty_queue(optional)
             return "PresentEmpty"
 
@@ -138,10 +149,13 @@ class Native:
         for _ in range(40):
             try:
                 self.verify(route, image, worker, keys, stopped=True)
-                self.same_boundary(route, queue_state)
-                return
             except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                 pass
+            else:
+                # Once the selected stopped model is observed, a boundary
+                # disagreement is terminal, not an eventual-consistency wait.
+                self.same_boundary(route, queue_state)
+                return
             if not closed:
                 # Apply may wake the resource's power state despite min=0;
                 # close only this exact independently verified no-runtime model.
@@ -171,6 +185,18 @@ def main():
         # Queue routes still require the separately installed/prepared role.
         require(type(route["queueRoutes"]) is int and route["queueRoutes"] == 0)
     queue_state = native.boundary(route["queueRoutes"])
+    # The combined protected write child receives this state only from its
+    # exact immutable reviewed plan. Bind it at the FIRST native observation,
+    # before keys, compilation, what-if or any PUT. The older standalone native
+    # install lane has no immutable plan receipt: retain its original required
+    # present-and-empty optional queue boundary, not the new absence path.
+    reviewed_queue = os.environ.get("APPROVED_OPTIONAL_PREPROCESS_QUEUE", "")
+    with admission("optional-queue-changed"):
+        if operation == "install":
+            require((not reviewed_queue or reviewed_queue in OPTIONAL_QUEUE_STATES)
+                    and queue_state == (reviewed_queue or "PresentEmpty"))
+        else:
+            require(not reviewed_queue)
     with admission("existing-runtime-keys-unconfirmed"):
         keys = existing_keys(native.secrets)
     with admission("prepared-template-unconfirmed"):
@@ -255,5 +281,5 @@ if __name__ == "__main__":
         main()
     except AdmissionRefused as error:
         sys.exit("STOP - stopped sender admission: " + error.code)
-    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, subprocess.SubprocessError, http.client.HTTPException):
         sys.exit("STOP - exact prepared stopped sender preview/deployment unconfirmed. Inspect current custody before any repeat; no activation requested.")
