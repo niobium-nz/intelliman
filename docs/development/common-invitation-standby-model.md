@@ -25,10 +25,15 @@ have no environment-dependent feature switch and are not deployed.
   queue, supervisor, and scale semantics are identical; no app resource,
   no grant, no auto-wake, zero minimum replicas.
 
-Offline CI compiles one shared source for each template, uses two fictional
-parameter profiles with different names and scopes, rejects unexpected
-resources/role changes or altered identities, and verifies the exact
-inert behavior and equivalent normalized contracts. These are compiler/
+Offline CI compiles one shared source for each template with the checksum-pinned
+Bicep compiler. Its complete unbound ARM contract includes the exact schema,
+content version, generator and remaining metadata (only the derived numeric
+template hash is omitted), all parameter constraints, expressions, resource
+properties and outputs. It uses two fictional parameter profiles with different
+names and scopes, refuses unexpected or mistyped snapshot fields and resolves
+only the permitted exact resource names/context before comparing complete
+normalized inert snapshots. Header, metadata, expression, unexpected role,
+changed property/key and JSON type mutations are covered. These are compiler/
 model checks, not actual cloud resource or provider proofs. QA acceptance
 must use the actual deployed common product with same configuration
 schema and separate environment-local state, identity and resources.

@@ -4,7 +4,7 @@ using Niobium.WhatsApp.Waha;
 
 namespace Intelliman.Server.Direct;
 
-// Registered only for the explicit TEST target-history candidate. The role-local
+// Registered only for the explicit owning hosted target-history capability. The role-local
 // caller owns the durable reservation and exact immutable binding. The private
 // guard verifies the selected live account and returns an identity-only proof.
 internal sealed class ScopedWahaTargetHistory(IWahaRetainedTargetHistory reader,ITargetDeliveryStore store,

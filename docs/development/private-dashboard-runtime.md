@@ -115,7 +115,7 @@ with the optional exact opaque JobId filter. The stored JobId field is validated
 against the normalized serialized intent, source/post keys and content-addressed
 payload. This table schema is new and has not been deployed; do not interpret
 missing or inconsistent JobId as valid old input. The existing TEST Dispatcher
-read roles for PreprocessInputs and RewriteResults in PreprocessorTest.bicep
+read roles for PreprocessInputs and RewriteResults in the common PreprocessorHost.bicep
 already cover the additional reads; no write grants or new credential.
 
 The route/account/version binding and frozen profile must match. Captured-only

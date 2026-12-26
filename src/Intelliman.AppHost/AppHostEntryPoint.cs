@@ -26,8 +26,10 @@ internal static class AppHostEntryPoint
         intelliman TEST export in westus2. The guard jobs run WAHA with an unpaired, stopped session.
         For IM-102 operator access, add --include-test-sender alone to a separate intelliman TEST
         export in westus2. It adds a sender with no queue subscription and no send operation.
-        Add --include-prod-hosting alone in an empty intelliman PROD export directory
-        to model the environment, Dispatcher identity and sender storage. Provisioning defaults off.
+        Add --include-hosting-foundation alone in an empty TEST or PROD export directory
+        for one common unbound model of the environment, Dispatcher identity and dedicated sender storage.
+        The owning protected deployment supplies explicit resource names and location; export does not deploy.
+        The historical --include-prod-hosting export remains pinned for existing release evidence.
         Add --include-direct-access alone in an empty intelliman TEST or PROD export directory
         to plan the six scoped Direct assignments. Every assignment defaults to disabled.
         Add --include-test-issuer alone to export only dedicated TEST public metadata storage.

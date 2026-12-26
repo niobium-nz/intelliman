@@ -29,27 +29,21 @@ def projection(profile):
 
 class InvitationStandbySnapshotChecks(unittest.TestCase):
     def test_compiled_contract_guards_allow_only_explicit_inputs_inert_resources_and_exact_outputs(self):
-        state_template = {"parameters": {
-            "applicationStateStorageName": {"type": "string", "minLength": 3, "maxLength": 24},
-            "messagingNamespaceName": {"type": "string", "minLength": 6, "maxLength": 50},
-            "provision": {"type": "bool", "defaultValue": False},
-        }, "resources": [
-            {"type": check.QUEUE_TYPE, "condition": "[parameters('provision')]"},
-            {"type": check.AUDIT_TYPE, "condition": "[parameters('provision')]"},
-        ]}
-        role_template = {"parameters": {
-            "owningScope": {"type": "string", "allowedValues": ["TEST", "PROD"]},
-            "owningAppName": {"type": "string", "minLength": 2, "maxLength": 32},
-        }, "resources": [], "outputs": {"worker": {"type": "object", "value": {
-            **copy.deepcopy(check.WORKER), "environment": "[parameters('owningScope')]",
-            "owningAppName": "[parameters('owningAppName')]",
-        }}}}
+        models = check.read(check.CONTRACT)
+        state_template = models[check.STATE]
+        role_template = models[check.PROJECTION]
+        for model in models.values():
+            model["metadata"]["_generator"]["templateHash"] = "12345"
         check.check_templates(state_template, role_template)
         state_mutators = (
             lambda x: x["parameters"]["provision"].update(defaultValue=True),
             lambda x: x["parameters"]["applicationStateStorageName"].update(defaultValue="fiction"),
             lambda x: x["resources"][0].pop("condition"),
             lambda x: x["resources"].append({"type": "Microsoft.Authorization/roleAssignments"}),
+            lambda x: x["resources"][0]["properties"].update(maxDeliveryCount=100),
+            lambda x: x["resources"][0]["properties"].update(enablePartitioning=0),
+            lambda x: x["resources"][0].update(name="fictional"),
+            lambda x: x.update(outputs={}),
         )
         role_mutators = (
             lambda x: x["parameters"]["owningScope"].update(defaultValue="TEST"),
@@ -58,6 +52,7 @@ class InvitationStandbySnapshotChecks(unittest.TestCase):
             lambda x: x["outputs"]["worker"]["value"].update(owningAppName="fictional-hardcoded"),
             lambda x: x["outputs"].update(extra={"type": "string", "value": "fiction"}),
             lambda x: x["resources"].append({"type": "Microsoft.App/containerApps"}),
+            lambda x: x["outputs"]["worker"]["value"].update(invitationEnabled=0),
         )
         for mutation in state_mutators:
             altered = copy.deepcopy(state_template)
@@ -69,6 +64,40 @@ class InvitationStandbySnapshotChecks(unittest.TestCase):
             mutation(altered)
             with self.assertRaises(ValueError):
                 check.check_templates(state_template, altered)
+
+    def test_full_pinned_envelope_only_derived_hash_varies(self):
+        def reference():
+            models = check.read(check.CONTRACT)
+            for model in models.values():
+                model["metadata"]["_generator"]["templateHash"] = "12345"
+            return models
+        models = reference()
+        models[check.STATE]["metadata"]["_generator"]["templateHash"] = "9876543210"
+        check.check_templates(models[check.STATE], models[check.PROJECTION])
+        mutations = (
+            lambda x: x.pop("$schema"),
+            lambda x: x.update({"$schema": "fictional"}),
+            lambda x: x.pop("contentVersion"),
+            lambda x: x.update(contentVersion="2.0.0.0"),
+            lambda x: x.pop("metadata"),
+            lambda x: x["metadata"].pop("_generator"),
+            lambda x: x["metadata"]["_generator"].pop("templateHash"),
+            lambda x: x["metadata"]["_generator"].update(templateHash=123),
+            lambda x: x["metadata"]["_generator"].update(templateHash="1" * 21),
+            lambda x: x["metadata"]["_generator"].update(name="other"),
+            lambda x: x["metadata"]["_generator"].update(version="0.0.0"),
+            lambda x: x["metadata"].update(extra="fictional"),
+            lambda x: x["metadata"]["_generator"].update(extra="fictional"),
+            lambda x: x.update(functions=[]),
+        )
+        for name in (check.STATE, check.PROJECTION):
+            for mutation in mutations:
+                models = reference()
+                mutation(models[name])
+                with self.assertRaises(ValueError):
+                    check.check_templates(models[check.STATE], models[check.PROJECTION])
+        with self.assertRaises(ValueError):
+            check.unique([("duplicate", 1), ("duplicate", 2)])
 
     def test_normalized_fictional_models_equal_and_default_off(self):
         qa, prod = check.PROFILES
@@ -91,6 +120,10 @@ class InvitationStandbySnapshotChecks(unittest.TestCase):
             for change in (
                 lambda x: x["predictedResources"][0]["properties"].update(status="Active"),
                 lambda x: x["predictedResources"][0]["properties"].update(maxDeliveryCount=100),
+                lambda x: x["predictedResources"][0]["properties"].update(maxDeliveryCount=3.0),
+                lambda x: x["predictedResources"][0]["properties"].update(enablePartitioning=0),
+                lambda x: x["predictedResources"][0].update(extra="fictional"),
+                lambda x: x.update(unrecognized="fictional"),
                 lambda x: x["predictedResources"].append({"type": "Microsoft.Authorization/roleAssignments"}),
                 lambda x: x["predictedResources"].pop(),
                 lambda x: x["diagnostics"].append({"message": "fictional uncertain output"}),
@@ -109,6 +142,10 @@ class InvitationStandbySnapshotChecks(unittest.TestCase):
                 lambda x: x["outputs"]["worker"].update(invitationEnabled=True),
                 lambda x: x["outputs"]["worker"].update(ordinaryRelayEnabled=True),
                 lambda x: x["outputs"]["worker"]["scale"].update(minReplicas=1),
+                lambda x: x["outputs"]["worker"]["scale"].update(minReplicas=False),
+                lambda x: x["outputs"]["worker"]["scale"].update(maxReplicas=True),
+                lambda x: x["outputs"]["worker"].update(invitationEnabled=0),
+                lambda x: x.update(unrecognized="fictional"),
                 lambda x: x["outputs"]["worker"]["scale"].update(rules=[{"name": "fiction"}]),
                 lambda x: x["predictedResources"].append({"type": "Microsoft.App/containerApps"}),
                 lambda x: x["outputs"].update(extra="fictional output"),

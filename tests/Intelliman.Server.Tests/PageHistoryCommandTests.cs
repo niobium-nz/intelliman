@@ -7,6 +7,9 @@ using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 using Intelliman.Server.Direct;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Core.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Intelliman.Server.Tests;
@@ -14,16 +17,20 @@ namespace Intelliman.Server.Tests;
 public sealed partial class PagePollingTests
 {
     private static string[] RecoveryArgs(string alias = "page", string from = "2025-01-01T00:00:00Z",
-        string through = "2025-01-02T00:00:00Z", string pages = "2")
-        => [PageHistoryCommand.Command, "TEST", alias, from, through, pages, "10", "10"];
+        string through = "2025-01-02T00:00:00Z", string pages = "2", string scope = "TEST")
+        => [PageHistoryCommand.Command, scope, alias, from, through, pages, "10", "10"];
 
     [TestMethod]
-    public void ExplicitHistoryCommandRejectsWrongStageAndUnboundedOrMalformedInput()
+    public void ExplicitHistoryCommandRejectsUnknownScopeAndUnboundedOrMalformedInput()
     {
         Assert.IsNotNull(PageHistoryCommand.Parse(RecoveryArgs()));
         string[] wrongStage = RecoveryArgs();
-        wrongStage[1] = "PROD";
-        Assert.IsNull(PageHistoryCommand.Parse(wrongStage));
+        Assert.IsNotNull(PageHistoryCommand.Parse(RecoveryArgs(scope: "PROD")));
+        foreach (string scope in new[]{"LOCAL","test","default","0","unknown"})
+        {
+            wrongStage[1]=scope;
+            Assert.IsNull(PageHistoryCommand.Parse(wrongStage));
+        }
         Assert.IsNull(PageHistoryCommand.Parse(RecoveryArgs(alias: "not/a/source")));
         Assert.IsNull(PageHistoryCommand.Parse(RecoveryArgs(pages: "9")));
         Assert.IsNull(PageHistoryCommand.Parse(RecoveryArgs(from: "2025-01-03T00:00:00Z")));
@@ -32,13 +39,49 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
-    public async Task ExplicitPageGapCommandCapturesRetainedOriginalAndRestartSkipsItWithoutClaimingCompleteCoverage()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public void MatchingScopeStillRequiresOwningRoleAndExplicitHistoryCapabilities(string scope)
+    {
+        var settings=Settings();
+        settings["Intelliman:Environment"]=scope;
+        settings["Intelliman:Relay:PublicationOutbox:Enabled"]="true";
+        settings["Intelliman:Relay:HistoryRecovery:Enabled"]="true";
+        var config=new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var stage=Enum.Parse<DeploymentEnvironment>(scope,true);
+        HostProfile Profile(HostRole role,DeploymentEnvironment env,bool page=true)
+        {
+            var options=new IntellimanOptions { Environment=env,Role=role };
+            options.Watchers.FacebookPage.Enabled=page;
+            return HostProfile.Create(options);
+        }
+        var command=PageHistoryCommand.Parse(RecoveryArgs(scope:scope))!;
+        var edge=Profile(HostRole.Edge,stage);
+        Assert.IsTrue(command.IsAdmissible(edge,config));
+        Assert.IsFalse(command.IsAdmissible(Profile(HostRole.Dispatcher,stage),config));
+        Assert.IsFalse(command.IsAdmissible(Profile(HostRole.Edge,DeploymentEnvironment.Local),config));
+        Assert.IsFalse(command.IsAdmissible(Profile(HostRole.Edge,stage,false),config));
+        foreach(string key in new[]{"Intelliman:Relay:PublicationOutbox:Enabled","Intelliman:Relay:HistoryRecovery:Enabled",Watch+"Polling:Enabled"})
+        {
+            config[key]="false";
+            Assert.IsFalse(command.IsAdmissible(edge,config),key);
+            config[key]="true";
+        }
+    }
+
+    [TestMethod]
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task ExplicitPageGapCommandCapturesRetainedOriginalAndRestartSkipsItWithoutClaimingCompleteCoverage(string scope,string foreignScope)
     {
         var settings = Settings();
+        settings["Intelliman:Environment"] = scope;
+        settings["Intelliman:Storage:Media"] = $"https://example{scope.ToLowerInvariant()}.blob.core.windows.net";
+        settings["Intelliman:Storage:ApplicationState"] = $"https://example{scope.ToLowerInvariant()}.table.core.windows.net";
         settings["Intelliman:Relay:PublicationOutbox:Enabled"] = "true";
         settings["Intelliman:Relay:HistoryRecovery:Enabled"] = "true";
         settings["SCRAPECREATORS_API_KEY"] = "fixture-scrape";
-        using DirectHostTests.TableTransport table = new();
+        using DirectHostTests.TableTransport table = new($"example{scope.ToLowerInvariant()}");
         SourceOutboxFixture durable = new();
         HistoryFixture history = new();
         MemoryFiles files = new();
@@ -55,10 +98,10 @@ public sealed partial class PagePollingTests
             {
                 await using ScaffoldServerFactory factory = new("Staging", settings);
                 await using var app = Create(factory, provider, table, files, sink, configure: Configure);
-                // Wrong alias, future window and excessive configured budget do
-                // not contact the provider or initialize a durable watermark.
-                foreach (string[] invalid in new[] { RecoveryArgs(alias: "wrong"),
-                    RecoveryArgs(through: "2027-01-01T00:00:00Z"), RecoveryArgs(pages: "4") })
+                // Wrong scope, alias, future window and excessive configured budget
+                // do not contact the provider or initialize a durable watermark.
+                foreach (string[] invalid in new[] { RecoveryArgs(scope: foreignScope), RecoveryArgs(alias: "wrong",scope:scope),
+                    RecoveryArgs(through: "2027-01-01T00:00:00Z",scope:scope), RecoveryArgs(pages: "4",scope:scope) })
                 {
                     using StringWriter failed = new();
                     Assert.AreEqual(2, await PageHistoryCommand.Parse(invalid)!.RunAsync(app.Services, failed, lease, default));
@@ -66,7 +109,7 @@ public sealed partial class PagePollingTests
                 Assert.AreEqual(0, provider.FeedReads);
                 Assert.IsNull(history.Mark);
                 using StringWriter output = new();
-                var command = PageHistoryCommand.Parse(RecoveryArgs())!;
+                var command = PageHistoryCommand.Parse(RecoveryArgs(scope:scope))!;
                 Assert.AreEqual(4, await command.RunAsync(app.Services, output, lease, default));
                 using JsonDocument receipt = JsonDocument.Parse(output.ToString());
                 Assert.AreEqual(1, receipt.RootElement.GetProperty("Captured").GetInt32());
@@ -83,7 +126,7 @@ public sealed partial class PagePollingTests
                 await using ScaffoldServerFactory factory = new("Staging", settings);
                 await using var app = Create(factory, provider, table, files, sink, configure: Configure);
                 using StringWriter output = new();
-                Assert.AreEqual(4, await PageHistoryCommand.Parse(RecoveryArgs())!.RunAsync(app.Services, output, lease, default));
+                Assert.AreEqual(4, await PageHistoryCommand.Parse(RecoveryArgs(scope:scope))!.RunAsync(app.Services, output, lease, default));
                 using JsonDocument receipt = JsonDocument.Parse(output.ToString());
                 Assert.AreEqual(1, receipt.RootElement.GetProperty("AlreadyKnown").GetInt32());
                 Assert.AreEqual(0, receipt.RootElement.GetProperty("Captured").GetInt32());

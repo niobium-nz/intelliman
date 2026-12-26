@@ -7,6 +7,7 @@ using Azure.Data.Tables;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Invitations;
 using Intelliman.Core.Hosting;
+using Intelliman.Server.Direct;
 using Intelliman.Core.Invitations;
 using Intelliman.Server.Invitations;
 using Microsoft.AspNetCore.Builder;
@@ -26,14 +27,14 @@ public sealed class InvitationConsentReaderTests
     private static readonly InvitationAdmission Admission=new(new byte[32],Version);
     private static InviteWhatsAppGroupMemberCommand Command()=>new(1,Guid.NewGuid(),"+15550000001","fixture-group",
         "fixture-sender",Now,Now.AddMinutes(10));
-    private static string Recipient(InviteWhatsAppGroupMemberCommand command)=>Admission.RecipientCommitment("TEST",command);
-    private static InvitationPolicy Policy()=>new("TEST",[new("fixture-sender","fixture-group",Binding,Link,true,InviteMode.ExistingLink)],
+    private static string Recipient(InviteWhatsAppGroupMemberCommand command,string scope="TEST")=>Admission.RecipientCommitment(scope,command);
+    private static InvitationPolicy Policy(string scope="TEST")=>new(scope,[new("fixture-sender","fixture-group",Binding,Link,true,InviteMode.ExistingLink)],
         [(Producer,"fixture-sender","fixture-group")],true);
-    private static JsonObject Current(string recipient) => new()
+    private static JsonObject Current(string recipient,string scope="TEST",string? binding=null) => new()
     {
-        ["PartitionKey"]="TEST|"+Version+"|"+Producer,["RowKey"]=recipient+"-"+Binding,
-        ["Schema"]=1,["KeyVersion"]=Version,["Environment"]="TEST",["Producer"]=Producer,
-        ["RecipientCommitment"]=recipient,["BindingDigest"]=Binding,["ConsentReference"]=Reference,
+        ["PartitionKey"]=scope+"|"+Version+"|"+Producer,["RowKey"]=recipient+"-"+(binding??Binding),
+        ["Schema"]=1,["KeyVersion"]=Version,["Environment"]=scope,["Producer"]=Producer,
+        ["RecipientCommitment"]=recipient,["BindingDigest"]=binding??Binding,["ConsentReference"]=Reference,
         ["VerifiedAt"]=Now.AddMinutes(-1).ToString("O"),["VerifiedAt@odata.type"]="Edm.DateTime",
         ["ExpiresAt"]=Now.AddMinutes(5).ToString("O"),["ExpiresAt@odata.type"]="Edm.DateTime",
         ["AuthorizedToInvite"]=true,["ExplicitConsent"]=true,["OptedOut"]=false,
@@ -41,17 +42,17 @@ public sealed class InvitationConsentReaderTests
         ["odata.etag"]="W/\"datetime'2026-12-25T00%3A00%3A00.0000000Z'\""
     };
 
-    private sealed class Wire(string recipient) : HttpMessageHandler
+    private sealed class Wire(string recipient,string scope="TEST",string? binding=null,string host="fiction.table.invalid") : HttpMessageHandler
     {
         internal int Reads;
         internal HttpStatusCode Status=HttpStatusCode.OK;
         internal bool LoseResponse;
-        internal JsonObject Data=Current(recipient);
+        internal JsonObject Data=Current(recipient,scope,binding);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
-            Assert.AreEqual("fiction.table.invalid",request.RequestUri!.Host);
+            Assert.AreEqual(host,request.RequestUri!.Host);
             Assert.AreEqual(HttpMethod.Get,request.Method);
-            Assert.AreEqual($"/InvitationConsents(PartitionKey='TEST|{Version}|{Producer}',RowKey='{recipient}-{Binding}')",
+            Assert.AreEqual($"/InvitationConsents(PartitionKey='{scope}|{Version}|{Producer}',RowKey='{recipient}-{binding??Binding}')",
                 Uri.UnescapeDataString(request.RequestUri.AbsolutePath));
             // No list, scan, write, filters, or raw command/phone. Point read
             // returns only explicit consent schema fields, not evidence bodies.
@@ -87,27 +88,30 @@ public sealed class InvitationConsentReaderTests
         internal readonly TableInvitationConsentReader Reader;
         internal readonly InviteWhatsAppGroupMemberCommand Command=InvitationConsentReaderTests.Command();
         internal readonly string Recipient;
-        internal Fixture()
+        internal readonly string Scope;
+        internal Fixture(string scope="TEST")
         {
-            Recipient=InvitationConsentReaderTests.Recipient(Command);
-            Wire=new Wire(Recipient);http=new HttpClient(Wire,false);
+            Scope=scope;Recipient=InvitationConsentReaderTests.Recipient(Command,scope);
+            Wire=new Wire(Recipient,scope);http=new HttpClient(Wire,false);
             var options=new TableClientOptions{Transport=new HttpClientTransport(http),Retry={MaxRetries=0}};
             options.Diagnostics.IsLoggingContentEnabled=false;
             var table=new TableClient(new Uri("https://fiction.table.invalid"),TableInvitationConsentReader.TableName,
                 new TableSharedKeyCredential("fiction",Convert.ToBase64String(new byte[32])),options);
-            Reader=new TableInvitationConsentReader(table,"TEST",Producer,Version,[Binding]);
+            Reader=new TableInvitationConsentReader(table,scope,Producer,Version,[Binding]);
         }
-        internal Task<InvitationConsent?> Read()=>Reader.ReadAsync("TEST",Producer,Recipient,Binding,default);
-        internal InviteState State(InvitationConsent? grant)=>Admission.Capture(Policy(),Producer,Command,grant,Now).State;
+        internal Task<InvitationConsent?> Read()=>Reader.ReadAsync(Scope,Producer,Recipient,Binding,default);
+        internal InviteState State(InvitationConsent? grant)=>Admission.Capture(Policy(Scope),Producer,Command,grant,Now).State;
         public void Dispose(){http.Dispose();Wire.Dispose();}
     }
 
     [TestMethod]
-    public async Task ExactCurrentPointReadRevocationExpiryAndAbsenceAreFreshAndUnchanged()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ExactCurrentPointReadRevocationExpiryAndAbsenceAreFreshAndUnchanged(string scope)
     {
-        using var f=new Fixture();
+        using var f=new Fixture(scope);
         var result=await f.Read();Assert.IsNotNull(result);
-        Assert.AreEqual(new InvitationConsent("TEST",Producer,f.Recipient,Binding,Reference,Now.AddMinutes(-1),Now.AddMinutes(5),
+        Assert.AreEqual(new InvitationConsent(scope,Producer,f.Recipient,Binding,Reference,Now.AddMinutes(-1),Now.AddMinutes(5),
             true,true,false),result);
         Assert.AreEqual(InviteState.Ready,f.State(result));Assert.AreEqual(1,f.Wire.Reads);
         f.Wire.Data["OptedOut"]=true;
@@ -120,22 +124,24 @@ public sealed class InvitationConsentReaderTests
         f.Wire.Status=HttpStatusCode.NotFound;
         Assert.IsNull(await f.Read());Assert.AreEqual(InviteState.Unauthorized,f.State(null));Assert.AreEqual(4,f.Wire.Reads);
         // Even a previous null is not cached; a new verified issuer row is read.
-        f.Wire.Status=HttpStatusCode.OK;f.Wire.Data=Current(f.Recipient);
+        f.Wire.Status=HttpStatusCode.OK;f.Wire.Data=Current(f.Recipient,scope);
         f.Wire.Data["ConsentReference"]=new string('e',64);
         Assert.AreEqual(new string('e',64),(await f.Read())!.ConsentReference);
         Assert.AreEqual(5,f.Wire.Reads);
     }
 
     [TestMethod]
-    public async Task InvalidOrCrossScopeRequestNeverReachesTable()
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task InvalidOrCrossScopeRequestNeverReachesTable(string scope,string foreign)
     {
-        using var f=new Fixture();
+        using var f=new Fixture(scope);
         foreach(var tuple in new[]{
-            ("PROD",Producer,f.Recipient,Binding),("TEST","other",f.Recipient,Binding),
-            ("TEST",Producer,"raw-number-not-commitment",Binding),
-            ("TEST",Producer,f.Recipient,new string('a',64)),
-            ("TEST",Producer,f.Recipient,"malformed-binding"),
-            ("TEST",Producer,f.Recipient.ToUpperInvariant(),Binding)})
+            (foreign,Producer,f.Recipient,Binding),(scope,"other",f.Recipient,Binding),
+            (scope,Producer,"raw-number-not-commitment",Binding),
+            (scope,Producer,f.Recipient,new string('a',64)),
+            (scope,Producer,f.Recipient,"malformed-binding"),
+            (scope,Producer,f.Recipient.ToUpperInvariant(),Binding)})
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Reader.ReadAsync(tuple.Item1,tuple.Item2,tuple.Item3,tuple.Item4,default));
         Assert.AreEqual(0,f.Wire.Reads);
     }
@@ -168,6 +174,27 @@ public sealed class InvitationConsentReaderTests
             Assert.IsFalse(error is AssertFailedException,field);
         }
         Assert.AreEqual(changes.Length,f.Wire.Reads);
+    }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task UnverifiedOpaqueIssuerTagsCannotQualifyConsent(string scope)
+    {
+        using var f=new Fixture(scope);
+        string valid=Current(f.Recipient,scope)["odata.etag"]!.GetValue<string>();
+        foreach(string? tag in new string?[]{null,""," ","*"," * "," "+valid,valid+" "})
+        {
+            f.Wire.Data=Current(f.Recipient,scope);
+            if(tag==null)f.Wire.Data.Remove("odata.etag");
+            else f.Wire.Data["odata.etag"]=tag;
+            var error=await Assert.ThrowsAsync<Exception>(()=>f.Read(),"Malformed issuer token");
+            Assert.IsFalse(error is AssertFailedException);
+        }
+        Assert.AreEqual(7,f.Wire.Reads);
+        f.Wire.Data=Current(f.Recipient,scope);
+        Assert.IsNotNull(await f.Read());
+        Assert.AreEqual(8,f.Wire.Reads);
     }
 
     [TestMethod]
@@ -207,11 +234,13 @@ public sealed class InvitationConsentReaderTests
             =>throw new InvalidOperationException("Startup probe must never read consent.");
     }
 
-    private static WebApplicationBuilder Worker(string? selection,bool enabled=true)
+    private static WebApplicationBuilder Worker(string? selection,bool enabled=true,string scope="TEST")
     {
         var b=WebApplication.CreateSlimBuilder();
         b.Configuration.AddInMemoryCollection(new Dictionary<string,string?> {
             ["Intelliman:Invitation:Enabled"]=enabled?"true":"false",
+            ["Intelliman:Invitation:OwningAppName"]=NativeApp(scope),
+            ["Intelliman:Storage:ApplicationState"]=$"https://fiction{scope.ToLowerInvariant()}.table.core.windows.net",
             ["Intelliman:Invitation:ConsentStore"]=selection,["Intelliman:Invitation:Producer"]=Producer,
             ["Intelliman:Invitation:PublisherApp"]="fixture-app",["Intelliman:Invitation:PublisherComponent"]="fixture-publisher",
             ["Intelliman:Invitation:Component"]="fictional-invitation-bus",["Intelliman:Invitation:CommitmentKeyVersion"]=Version,
@@ -220,45 +249,98 @@ public sealed class InvitationConsentReaderTests
             ["Intelliman:Destinations:fixture-group:GroupId"]="100-10@g.us",
             ["WHATSAPP_SENDER_GUARD_KEY"]=new string('f',64),
             ["INTELLIMAN_INVITATION_COMMITMENT_KEY"]=Convert.ToBase64String(new byte[32]),
-            ["AZURE_CLIENT_ID"]="10000000-0000-0000-0000-000000000001"
+            ["AZURE_CLIENT_ID"]=Identity(scope).ToString("D")
         });
         return b;
     }
 
+    private static string NativeApp(string scope)=>scope=="TEST"?"fictional-orchid":"fictional-maple";
+    private static Guid Identity(string scope)=>Guid.Parse(scope=="TEST"?"10000000-0000-0000-0000-000000000001":"20000000-0000-0000-0000-000000000002");
     private static HostProfile Profile(DeploymentEnvironment env=DeploymentEnvironment.Test,HostRole role=HostRole.Dispatcher)
         =>HostProfile.Create(new IntellimanOptions{Environment=env,Role=role});
 
-    [TestMethod]
-    public async Task OptInTableStartupAndExistingCustomReaderAreSeparateAndNoNetwork()
+    private sealed class AuditWire(string scope,Guid commandId,string host) : HttpMessageHandler
     {
-        var off=Worker("AzureTable",false);
-        Assert.IsFalse(InvitationWorkerRegistration.Register(off,Profile()));
-        Assert.IsFalse(off.Services.Any(x=>x.ServiceType==typeof(IInvitationConsentReader)));
-        var optional=Worker("AzureTable");
-        Assert.IsTrue(InvitationWorkerRegistration.Register(optional,Profile()));
-        await using(var app=optional.Build())
-            Assert.IsInstanceOfType<TableInvitationConsentReader>(app.Services.GetRequiredService<IInvitationConsentReader>());
-        var custom=Worker(null);var selected=new CustomReader();
-        custom.Services.AddSingleton<IInvitationConsentReader>(selected);
-        Assert.IsTrue(InvitationWorkerRegistration.Register(custom,Profile()));
-        await using(var app=custom.Build())
-            Assert.AreSame(selected,app.Services.GetRequiredService<IInvitationConsentReader>());
+        internal int Reads;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            Assert.AreEqual(host,request.RequestUri!.Host);
+            Assert.AreEqual(HttpMethod.Get,request.Method);
+            Assert.AreEqual($"/InvitationAudits(PartitionKey='{scope}',RowKey='audit-{commandId:D}')",
+                Uri.UnescapeDataString(request.RequestUri.AbsolutePath));
+            Reads++;
+            var response=new HttpResponseMessage(HttpStatusCode.NotFound){Content=new StringContent(
+                "{\"odata.error\":{\"code\":\"ResourceNotFound\",\"message\":{\"lang\":\"en-US\",\"value\":\"fiction\"}}}",null,"application/json")};
+            response.Headers.TryAddWithoutValidation("x-ms-error-code","ResourceNotFound");
+            return Task.FromResult(response);
+        }
     }
 
     [TestMethod]
-    public void MissingUnknownConflictingOrCrossRoleSelectionCannotEnable()
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task OptInTableStartupAndExistingCustomReaderAreSeparateAndNoNetwork(string scope,string foreign)
     {
+        var profile=Profile(Enum.Parse<DeploymentEnvironment>(scope,true));
+        var off=Worker("AzureTable",false,scope);
+        Assert.IsFalse(InvitationWorkerRegistration.Register(off,profile));
+        Assert.IsFalse(off.Services.Any(x=>x.ServiceType==typeof(IInvitationConsentReader)));
+        var optional=Worker("AzureTable",scope:scope);
+        var command=Command();string recipient=Recipient(command,scope);
+        string binding=CatalogDispatchBindings.BindingDigest("fixture-sender","fixture-group","100-10@g.us",new string('a',64));
+        string host=$"fiction{scope.ToLowerInvariant()}.table.core.windows.net";
+        using var consentWire=new Wire(recipient,scope,binding,host);using var consentHttp=new HttpClient(consentWire,false);
+        using var auditWire=new AuditWire(scope,command.CommandId,host);using var auditHttp=new HttpClient(auditWire,false);
+        var constructed=new List<string>();
+        TableClient Create(Uri endpoint,string name,Guid identity,TableClientOptions options)
+        {
+            Assert.AreEqual($"https://{host}/",endpoint.AbsoluteUri);Assert.AreEqual(Identity(scope),identity);
+            Assert.AreEqual(0,options.Retry.MaxRetries);Assert.IsFalse(options.Diagnostics.IsLoggingEnabled);
+            Assert.IsFalse(options.Diagnostics.IsLoggingContentEnabled);Assert.IsFalse(options.Diagnostics.IsDistributedTracingEnabled);
+            Assert.IsTrue(name is "InvitationConsents" or "InvitationAudits");constructed.Add(name);
+            options.Transport=new HttpClientTransport(name=="InvitationConsents"?consentHttp:auditHttp);
+            return new TableClient(endpoint,name,new TableSharedKeyCredential("fiction",Convert.ToBase64String(new byte[32])),options);
+        }
+        Assert.IsTrue(InvitationWorkerRegistration.Register(optional,profile,()=>NativeApp(scope),Create));
+        await using(var app=optional.Build())
+        {
+            var reader=app.Services.GetRequiredService<IInvitationConsentReader>();
+            Assert.IsInstanceOfType<TableInvitationConsentReader>(reader);
+            Assert.AreEqual(scope,(await reader.ReadAsync(scope,Producer,recipient,binding,default))!.Environment);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>reader.ReadAsync(foreign,Producer,recipient,binding,default));
+            var audit=app.Services.GetRequiredService<IInvitationAuditStore>();
+            Assert.IsInstanceOfType<TableInvitationAuditStore>(audit);
+            Assert.IsNull(await audit.ReadAsync(scope,command.CommandId,default));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>audit.ReadAsync(foreign,command.CommandId,default));
+            Assert.AreEqual(1,consentWire.Reads);Assert.AreEqual(1,auditWire.Reads);
+        }
+        CollectionAssert.AreEquivalent(new[]{"InvitationConsents","InvitationAudits"},constructed);
+        var custom=Worker(null,scope:scope);var selected=new CustomReader();
+        custom.Services.AddSingleton<IInvitationConsentReader>(selected);
+        Assert.IsTrue(InvitationWorkerRegistration.Register(custom,profile,()=>NativeApp(scope),Create));
+        await using(var app=custom.Build())
+            Assert.AreSame(selected,app.Services.GetRequiredService<IInvitationConsentReader>());
+        Assert.AreEqual(2,constructed.Count);
+    }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public void MissingUnknownConflictingOrCrossRoleSelectionCannotEnable(string scope)
+    {
+        var profile=Profile(Enum.Parse<DeploymentEnvironment>(scope,true));
+        bool Register(WebApplicationBuilder b)=>InvitationWorkerRegistration.Register(b,profile,()=>NativeApp(scope));
         foreach(string? store in new string?[]{null,"unknown","azuretable",""})
-            Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(Worker(store),Profile()));
-        var both=Worker("AzureTable");both.Services.AddSingleton<IInvitationConsentReader>(new CustomReader());
-        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(both,Profile()));
-        var duplicate=Worker(null);duplicate.Services.AddSingleton<IInvitationConsentReader>(new CustomReader());
+            Assert.ThrowsExactly<InvalidOperationException>(()=>Register(Worker(store,scope:scope)));
+        var both=Worker("AzureTable",scope:scope);both.Services.AddSingleton<IInvitationConsentReader>(new CustomReader());
+        Assert.ThrowsExactly<InvalidOperationException>(()=>Register(both));
+        var duplicate=Worker(null,scope:scope);duplicate.Services.AddSingleton<IInvitationConsentReader>(new CustomReader());
         duplicate.Services.AddSingleton<IInvitationConsentReader>(new CustomReader());
-        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(duplicate,Profile()));
-        var nested=Worker("AzureTable");nested.Configuration["Intelliman:Invitation:ConsentStore:Other"]="x";
-        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(nested,Profile()));
-        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(Worker("AzureTable"),Profile(DeploymentEnvironment.Prod)));
-        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(Worker("AzureTable"),Profile(role:HostRole.Edge)));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>Register(duplicate));
+        var nested=Worker("AzureTable",scope:scope);nested.Configuration["Intelliman:Invitation:ConsentStore:Other"]="x";
+        Assert.ThrowsExactly<InvalidOperationException>(()=>Register(nested));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(Worker("AzureTable",scope:scope),Profile(DeploymentEnvironment.Local),()=>NativeApp(scope)));
+        Assert.ThrowsExactly<InvalidOperationException>(()=>InvitationWorkerRegistration.Register(Worker("AzureTable",scope:scope),Profile(Enum.Parse<DeploymentEnvironment>(scope,true),HostRole.Edge),()=>NativeApp(scope)));
     }
 }
 #endif

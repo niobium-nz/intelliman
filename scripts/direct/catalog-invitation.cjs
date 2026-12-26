@@ -54,7 +54,10 @@ function checkedBindings(bindings) {
     assert.ok(Array.isArray(bindings)&&bindings.length>=1&&bindings.length<=100);
     const map=new Map();
     for(const row of bindings) {
-        assert.ok(shape(row,'existingLinkDigest,group')&&groupPattern.test(row.group)&&fingerprintPattern.test(row.existingLinkDigest));
+        assert.ok(shape(row,'existingLinkDigest,group')
+            &&typeof row.group==='string'&&row.group===row.group.trim()&&groupPattern.test(row.group)
+            &&typeof row.existingLinkDigest==='string'&&row.existingLinkDigest===row.existingLinkDigest.trim()
+            &&fingerprintPattern.test(row.existingLinkDigest));
         assert.ok(!map.has(row.group));map.set(row.group,row.existingLinkDigest);
     }
     return map;

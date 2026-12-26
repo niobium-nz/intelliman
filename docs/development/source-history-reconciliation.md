@@ -169,11 +169,16 @@ operator path, selected source alias, stored numeric Page ID and normal route;
 it starts neither hosted watchers nor a web listener, requires no new operator
 key, accepts no raw Page/post/recipient ID and is disabled unless the existing
 `Intelliman:Relay:HistoryRecovery:Enabled` and publication outbox are enabled.
-Current candidate is TEST only. Stage `HistoryRecoveryTestState.bicep` for the
-two history tables and exact Edge storage grants before deliberate use. This is
-not an automatic extra paid poll.
+The history command now uses the same admitted role/capability path in both
+hosted scopes. Its explicit TEST or PROD argument must match the owning
+runtime's configured custody label exactly; LOCAL, mismatch, disabled
+history and wrong role cannot scan. The existing historical
+`HistoryRecoveryTestState.bicep` was used for TEST verification only;
+common environment-local infrastructure/roles remain tracked in #185.
+Do not enable a new PROD account/source/recovery or perform paid polls
+merely because the source is common. This is not an automatic extra poll.
 
-From the authorized **existing TEST Edge** container, use the following form
+From the authorized **existing opted-in Edge** container, use the following form
 with the configured alias and exact past half-open UTC interval; this fictional
 example must be replaced with the intended window:
 

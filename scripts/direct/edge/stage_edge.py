@@ -214,7 +214,7 @@ def route_destinations(route, sender_account=None, *, preprocessing=False):
     return result
 
 
-def source_features(root, pod, pages, trial, reader, reader_trial):
+def source_features(root, pod, pages, reader, reader_trial):
     """Read the same canonical Relay switches consumed by the Server, not another alias list."""
     relay = root.get("relay", {})
     if not isinstance(relay, dict):
@@ -237,7 +237,7 @@ def source_features(root, pod, pages, trial, reader, reader_trial):
         raise ValueError("Durable source features require Relay:Enabled.")
     if features["preprocesssource"] and not features["publicationoutbox"]:
         raise ValueError("Preprocessing requires the durable publication outbox.")
-    if features["historyrecovery"] and (not features["publicationoutbox"] or not pages or trial):
+    if features["historyrecovery"] and (not features["publicationoutbox"] or not pages):
         raise ValueError("Explicit history recovery requires a normal durable Page source.")
     if features["whatsapphistory"] and (not features["publicationoutbox"] or not reader or reader_trial):
         raise ValueError("WhatsApp history requires the normal durable TEST reader, not the bounded rehearsal.")
@@ -316,7 +316,7 @@ def checked_whatsapp_history(private_settings):
         raise ValueError("No explicitly enabled history source belongs to this reader.")
 
 
-def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
+def checked_settings(pod, pages, reader, reader_trial=False):
     """Compare the local settings with the approved Dispatcher references before any create."""
     try:
         version, aliases = bindings.route_settings()
@@ -331,7 +331,7 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         configured = root.get("routingrevision", root.get("configurationversion"))
         if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
             raise ValueError("Incorrect route version.")
-        features = source_features(root, pod, pages, trial, reader, reader_trial)
+        features = source_features(root, pod, pages, reader, reader_trial)
         if features["whatsapphistory"]:
             # The .NET source keys retain their original spelling; the
             # ordinary staging parser folded it only for property lookups.
@@ -342,15 +342,12 @@ def checked_settings(pod, pages, reader, trial=False, reader_trial=False):
         if pages:
             settings = root.get("watchers", {}).get("facebookpage", {})
             page_credential = PAGE_CREDENTIALS[settings.get("backend", "ScrapeCreatorsPublic")]
-            post_id = settings.get("trialpostid")
-            if trial:
-                routes = root["routes"]["facebookpage"]
-                if (not isinstance(post_id, str) or not bindings.matches("[A-Za-z0-9_.:-]{1,256}", post_id)
-                        or not isinstance(routes, dict) or len(routes) != 1
-                        or len(route_destinations(next(iter(routes.values())), sender_account, preprocessing=preprocessing)) != 1):
-                    raise ValueError("Expected one bounded Page trial route.")
-            elif "trialpostid" in settings:
-                raise ValueError("The trial post ID requires the Page trial profile.")
+            # Never turn a previously bounded one-post scope into an ordinary
+            # continuous watch, including when staging an older normal image.
+            prior_trial = settings.get("trialenabled", False)
+            explicit_off = prior_trial is False or (isinstance(prior_trial, str) and prior_trial.strip().lower() == "false")
+            if "trialpostid" in settings or not explicit_off:
+                raise ValueError("Historical Page trial settings are not supported by the current product.")
         for kind, enabled in (("facebookpage", pages), ("whatsapp", reader)):
             if not enabled:
                 continue
@@ -444,11 +441,12 @@ def azure(pod, purpose):
 
 
 def stage(environment, profile, image, daprd, *, offline=False):
-    trial = profile == "pages-trial"
+    if profile == "pages-trial":
+        raise ValueError("Historical Page trial profile is retired; current product staging is continuous and never substitutes for a bounded trial.")
     reader_trial = profile == "reader-trial"
-    if (offline or trial or reader_trial) and environment != "TEST":
+    if (offline or reader_trial) and environment != "TEST":
         raise ValueError("Offline rehearsals and trial profiles require TEST.")
-    if environment not in ("TEST", "PROD") or profile not in ("pages", "pages-trial", "reader", "reader-trial", "both"):
+    if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "reader-trial", "both"):
         raise ValueError("Choose one environment and watcher profile.")
     approved, server_id = select_release(environment, image)
     suffix = environment.lower()
@@ -457,13 +455,13 @@ def stage(environment, profile, image, daprd, *, offline=False):
     if ":" in str(binary):
         raise ValueError("Invalid daprd mount path.")
     component = checked_queue_component(Path(__file__).resolve().parent / suffix / "queues.yaml")
-    check_local_image(image, server_id, trial)
-    pages = profile in ("pages", "pages-trial", "both")
+    check_local_image(image, server_id)
+    pages = profile in ("pages", "both")
     reader = profile in ("reader", "reader-trial", "both")
     volume = pod + "-reader-auth"
     check_identities(pod)
     names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
-    settings_id, page_credential, reader_trial_id, features = checked_settings(pod, pages, reader, trial, reader_trial)
+    settings_id, page_credential, reader_trial_id, features = checked_settings(pod, pages, reader, reader_trial)
     if any(features.values()):
         if podman("image", "inspect", "--format",
                   '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}', image) != "1":
@@ -539,7 +537,6 @@ def stage(environment, profile, image, daprd, *, offline=False):
            "-e", f"Intelliman__Storage__Media={storage}.blob.core.windows.net",
            "-e", f"Intelliman__Watchers__FacebookPage__Enabled={str(pages).lower()}",
            "-e", f"Intelliman__Watchers__FacebookPage__Polling__Enabled={str(pages).lower()}",
-           "-e", f"Intelliman__Watchers__FacebookPage__TrialEnabled={str(trial).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
            "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
            "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)

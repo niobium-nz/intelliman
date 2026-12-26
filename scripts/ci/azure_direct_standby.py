@@ -302,9 +302,7 @@ def run(directory):
     operation = os.environ.get("OPERATION")
     require(operation in (INSPECT, INSTALL, REFRESH, ROLLBACK) and os.environ["ATTEMPT"] == "1" and not os.getenv("QUEUE_RUN"),
             "Use a fresh standby operation without a queue run.")
-    if operation == ROLLBACK:
-        require(os.environ.get("GITHUB_REF_PROTECTED") == "true" and not os.environ.get("TEST_CANDIDATE_SHA"),
-                "A TEST rollback requires protected main.")
+    resolver.protected_context()
     # Remove private deployment inputs before any child process, including read-only checks.
     token = os.environ.pop("GH_TOKEN", "")
     trust = os.environ.pop("EDGE_FEDERATION", "")

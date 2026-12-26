@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import catalog_worker_inputs as catalog
 import catalog_test_models as models
 import reliability_test_models as reliability
+import preprocessor_host_model as host
 
 SENDER_MODEL = 'CatalogPreprocessorDispatchTest.bicep'
 PREPROCESS_MODEL = 'PreprocessorReliabilityTest.bicep'
@@ -19,9 +20,24 @@ EDGE_APP = 'intelliman-edge-test'
 EDGE_BUS = 'intelliman-edge-queues'
 PREPROCESS_APP = 'intelliman-preprocessor-test'
 PREPROCESS_BUS = 'intelliman-preprocessor-test-bus'
+PREPROCESS_SOURCE = host.SOURCE
 QUEUE = 'preprocesspostcommand'
 DISPATCH = 'dispatchpostcommand'
 CHECK = catalog.checks.require
+
+
+def legacy_test_context():
+    # Historical TEST generator compatibility only; the deployable source
+    # has no inferred environment names and requires all of these inputs.
+    return host.host_context('TEST', {
+        'deploymentLocation': 'westus2', 'preprocessorAppName': PREPROCESS_APP,
+        'hostingEnvironmentName': 'intelliman-aca-test', 'edgeStorageIdentityName': 'intelliman-edge-storage-test-identity',
+        'edgePublisherIdentityName': 'intelliman-edge-publisher-test-identity',
+        'dispatcherIdentityName': 'intelliman-dispatcher-test-identity',
+        'preprocessorIdentityName': PREPROCESS_APP + '-identity', 'storageAccountName': 'intellimanstdtest',
+        'serviceBusNamespaceName': 'intelliman-sb-test', 'edgePublisherAppName': EDGE_APP,
+        'edgePublisherComponentName': EDGE_BUS,
+    })
 
 
 def alias(value):
@@ -191,61 +207,20 @@ var preprocessEnv = consuming ? [
 
 
 def preprocessor_model(source):
-    replace = models.replace_one
-    # Reuse role names, permissions, tables and existing queue/cron model.
-    source = replace(source, "@description('Private exact route projection, profile and provider environment settings. Do not include the credential or another role.')\nparam privateSettings object = {}",
-                     """@description('Exact shared canonical Edge route snapshot; no provider secrets or physical group addresses.')
-param routeProjection object = {}
-param configurationVersion string = ''
-@secure()
-@description('Private typed provider settings and profiles, only this role.')
-param profileProjection object = {}
-""")
-    source = replace(source, "var component = '${appId}-bus'\n", """var component = '${appId}-bus'
-var consuming = enableWorker && """ + ROUTE_GATE + """ && (profileProjection.?provider ?? '') == 'OpenAI' && !empty(profileProjection.?endpoint ?? '') && !empty(profileProjection.?model ?? '') && !empty(profileProjection.?profiles ?? []) && !empty(providerKey)
-""" + ROUTE_ENV + """
-var profileEnv = flatten(map(profileProjection.?profiles ?? [], profile => concat([
-  { name: 'Intelliman__Preprocessing__Profiles__${profile.id}__Version', value: profile.version }
-  { name: 'Intelliman__Preprocessing__Profiles__${profile.id}__Instructions', value: profile.instructions }
-  { name: 'Intelliman__Preprocessing__Profiles__${profile.id}__MaximumTextLength', value: string(profile.maximumTextLength) }
-], map(range(0, length(profile.requiredVerbatim)), index => {
-  name: 'Intelliman__Preprocessing__Profiles__${profile.id}__RequiredVerbatim__${index}'
-  value: profile.requiredVerbatim[index]
-}))))
-""")
-    source = replace(source, "      {\n        name: 'maxActiveMessages'", """      {
-        name: 'allowedTopics'
-        value: 'preprocesspostcommand,dispatchpostcommand'
-      }
-      {
-        name: 'publishingScopes'
-        value: '${appId}=dispatchpostcommand'
-      }
-      {
-        name: 'subscriptionScopes'
-        value: '${appId}=preprocesspostcommand'
-      }
-      {
-        name: 'maxActiveMessages'""")
-    source = replace(source, "      activeRevisionsMode: 'Single'\n", "      activeRevisionsMode: 'Single'\n      ingress: null\n")
-    source = replace(source, 'enabled: enableWorker', 'enabled: consuming')
-    source = replace(source, 'secrets: enableWorker ?', 'secrets: consuming ?')
-    source = replace(source, "value: enableWorker ? 'true' : 'false'", "value: string(consuming)")
-    source = replace(source, '], enableWorker ? concat(privateSettings.?environment ?? [], [', """], consuming ? concat(routeEnv, profileEnv, [
-            { name: 'Intelliman__RoutingRevision', value: configurationVersion }
-            { name: 'Intelliman__Dapr__PublisherAppId', value: 'intelliman-edge-test' }
-            { name: 'Intelliman__Dapr__PublisherComponent', value: 'intelliman-edge-queues' }
-            { name: 'Intelliman__Preprocessing__Provider', value: profileProjection.provider }
-            { name: 'Intelliman__Preprocessing__Endpoint', value: profileProjection.endpoint }
-            { name: 'Intelliman__Preprocessing__Model', value: profileProjection.model }""")
-    return replace(source, 'rules: enableWorker ?', 'rules: consuming ?')
+    # The historical TEST generator uses the same canonical deployable
+    # template by passing its explicit context, not string-rewriting a
+    # separate role or maintaining a stage-specific copy.
+    CHECK(ROUTE_ENV in source and "param deploymentStage string" in source
+          and "param provision bool = false" in source and 'privateSettings' not in source,
+          'canonical shared typed Preprocessor source')
+    return source
 
 
 def materialize(output):
     path = Path(output)
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
     (path / SENDER_MODEL).write_text(sender_model((models.ROOT / 'CatalogWorkerProd.bicep').read_text()))
-    (path / PREPROCESS_MODEL).write_text(preprocessor_model((models.ROOT / 'PreprocessorTest.bicep').read_text()))
+    (path / PREPROCESS_MODEL).write_text(preprocessor_model((models.ROOT / PREPROCESS_SOURCE).read_text()))
     shutil.copyfile(models.ROOT / reliability.SCALE, path / reliability.SCALE)
     (path / 'catalog-worker-bundle.cjs').write_text(reliability.bundler.bundle('./catalog-worker-runtime.cjs'))
 
@@ -273,6 +248,7 @@ def parameters(binding, edge_config, private_config, digest, keys, enable_worker
     sender['parameters'].update(reliability.retry_parameters(target_retry, enable_worker))
     preprocessor = {'$schema': sender['$schema'], 'contentVersion': '1.0.0.0',
                     'parameters': {key: {'value': value} for key, value in {
+        **legacy_test_context(), 'provision': True,
         'serverImage': 'docker.io/niobiumnz/intelliman@sha256:' + digest,
         'enableWorker': enable_worker, 'configurationVersion': revision,
         'routeProjection': route_projection, 'profileProjection': profile_projection,
@@ -288,6 +264,8 @@ def check_compiled(sender_path, preprocessor_path):
         sender = json.load(stream)
     with Path(preprocessor_path).open() as stream:
         pre = json.load(stream)
+    host.check_common_preprocessor_model(pre)
+    host.check_common_compiled_refusals(pre)
     sp, pp = sender['parameters'], pre['parameters']
     sv, pv = sender['variables'], pre['variables']
     CHECK(sp['mode']['defaultValue'] == 'standby' and pp['enableWorker']['defaultValue'] is False,
@@ -300,16 +278,16 @@ def check_compiled(sender_path, preprocessor_path):
           and 'binding' not in pp and 'guardKey' not in pp and 'operatorKey' not in pp,
           'separate role input ownership')
     CHECK(sv['senderName'] == reliability.APP and sv['stage'] == 'TEST'
-          and pv['appId'] == PREPROCESS_APP, 'exact independent TEST apps')
+          and pv['appId'] == "[parameters('preprocessorAppName')]", 'legacy TEST sender and common independent Preprocessor app')
     CHECK(sv['routeEnv'] == pv['routeEnv']
           and all(part in sv['routeEnv'] for part in ('__NextHop__Queue', QUEUE,
                 '__Preprocess__ProfileId', '__Preprocess__ProfileVersion', 'Preprocess__', 'NextHop__',
                 'Destinations__{3}', "lambdaVariables('route').targets",
                 "lambdaVariables('route').scoped", "lambdaVariables('route').explicit")),
           'identical typed, ordered route projection')
-    for expression in (sv['consuming'], pv['consuming']):
-        CHECK(all(x in expression for x in ("'environment'", "'TEST'", "'role'", "'Edge'", "'routingRevision'",
-              "'preprocessingEnabled'", "lambdaVariables('route').queue")), 'common TEST route consumption guard')
+    for expression, owner in ((sv['consuming'],"'TEST'"),(pv['consuming'],"variables('stage')")):
+        CHECK(all(x in expression for x in ("'environment'", owner, "'role'", "'Edge'", "'routingRevision'",
+              "'preprocessingEnabled'", "lambdaVariables('route').queue")), 'same owning route consumption guard')
     CHECK("parameters('providerKey')" in pv['consuming'] and "'OpenAI'" in pv['consuming'], 'provider guard')
     CHECK(sv['preprocessEnv'].startswith("[if(variables('consuming'),") and
           all(x in sv['preprocessEnv'] for x in ('__PreprocessorDispatch__Enabled',
@@ -329,8 +307,9 @@ def check_compiled(sender_path, preprocessor_path):
           'Dispatcher retains Edge and recovery authority without provider settings')
     CHECK("variables('routeEnv')" in pre_env and "variables('profileEnv')" in pre_env
           and "'Intelliman__Role', 'value', 'Preprocessor'" in pre_env
-          and "'Intelliman__Dapr__PublisherAppId', 'value', 'intelliman-edge-test'" in pre_env
-          and "'Intelliman__Dapr__PublisherComponent', 'value', 'intelliman-edge-queues'" in pre_env
+          and "'Intelliman__Dapr__PublisherAppId', 'value', parameters('edgePublisherAppName')" in pre_env
+          and "'Intelliman__Dapr__PublisherComponent', 'value', parameters('edgePublisherComponentName')" in pre_env
+          and "'Intelliman__Environment', 'value', variables('stage')" in pre_env
           and "'OPENAI_API_KEY', 'secretRef', 'preprocess-provider-key'" in pre_env
           and 'WHATSAPP_' not in pre_env and 'CatalogAccountFingerprint' not in pre_env and '__Destinations__' not in pre_env,
           'Preprocessor owns provider credential but no sender/account configuration')

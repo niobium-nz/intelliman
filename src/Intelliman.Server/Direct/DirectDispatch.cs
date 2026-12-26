@@ -16,7 +16,7 @@ internal sealed class DispatchSubscription
     private readonly DaprPublisherSource? preprocessPublisher;
     public string RoutingRevision { get; }
 
-    public DispatchSubscription(IConfiguration root)
+    public DispatchSubscription(IConfiguration root, string? nativeAppName)
     {
         RoutingRevision = RelaySettings.RoutingRevision(root);
         queue = new(root["Dapr:PubSubName"] ?? "");
@@ -24,22 +24,26 @@ internal sealed class DispatchSubscription
         component = root["Dapr:PublisherComponent"] ?? "";
         if (root.GetValue<bool>("Relay:PublicationRecovery:Enabled"))
         {
-            // TEST deployment's own Dapr AppId/component are fixed and independent of Edge.
-            string appId = root["Dapr:RecoveryPublisherAppId"] ?? "";
+            // The generated ACA model uses the same app name for Dapr's
+            // local AppId and the recovery publisher. Verify it against the
+            // platform's current app name, not an environment-name constant.
+            // The Dapr component remains scoped by the deployed host model;
+            // this is not authorization to publish from a different role.
+            string appId = SourceIdentity.RequireAlias(root["Dapr:RecoveryPublisherAppId"] ?? "");
             string ownComponent = root["Dapr:PubSubName"] ?? "";
-            if (appId != "intelliman-sender-test" || ownComponent != "intelliman-sender-test-bus"
+            if (string.IsNullOrWhiteSpace(nativeAppName) || appId != nativeAppName
                 || publisher == appId || component == ownComponent)
-                throw new InvalidOperationException("Configure the exact independent TEST recovery publisher.");
+                throw new InvalidOperationException("Configure the exact independent owning recovery publisher.");
             recoveryPublisher = new(appId, ownComponent);
         }
         if(root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled"))
         {
-            if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root)
-                || root["Dapr:PreprocessorPublisherAppId"]!=PreprocessRegistration.AppId 
-                || root["Dapr:PreprocessorPublisherComponent"]!=PreprocessRegistration.Component
-                || publisher==PreprocessRegistration.AppId || component==PreprocessRegistration.Component)
-                throw new InvalidOperationException("Configure the exact independent TEST Preprocessor publisher.");
-            preprocessPublisher=new(PreprocessRegistration.AppId,PreprocessRegistration.Component);
+            if(recoveryPublisher is null || !DurableDispatchRegistration.Enabled(root))
+                throw new InvalidOperationException("Preprocessor dispatch requires independently configured durable recovery.");
+            var preprocess=PreprocessorAuthority.Require(root["Dapr:PreprocessorPublisherAppId"],root["Dapr:PreprocessorPublisherComponent"]);
+            preprocess.RequireIndependent(publisher,component);
+            preprocess.RequireIndependent(root["Dapr:RecoveryPublisherAppId"],root["Dapr:PubSubName"]);
+            preprocessPublisher=new(preprocess.AppId,preprocess.Component);
         }
     }
 

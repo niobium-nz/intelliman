@@ -24,9 +24,6 @@ namespace Intelliman.Server.Preprocessing;
 
 internal static class PreprocessRegistration
 {
-    internal const string AppId = "intelliman-preprocessor-test";
-    internal const string Component = "intelliman-preprocessor-test-bus";
-
     internal static void RegisterInputStorage(IServiceCollection services)
     {
         services.AddRepository<PreprocessInputRecord>(PreprocessInputRecord.Table);
@@ -41,9 +38,8 @@ internal static class PreprocessRegistration
 
     internal static void RegisterSource(WebApplicationBuilder builder,IConfiguration root,RuntimeRoutes selection)
     {
-        if(!string.Equals(root["Environment"],"TEST",StringComparison.OrdinalIgnoreCase)
-            || !root.GetValue<bool>("Relay:PublicationOutbox:Enabled"))
-            throw new InvalidOperationException("Preprocessing source requires TEST durable capture.");
+        if(!root.GetValue<bool>("Relay:PublicationOutbox:Enabled"))
+            throw new InvalidOperationException("Preprocessing source requires durable capture.");
         var services=builder.Services;
         services.AddSingleton(selection.Preprocess);
         RegisterInputStorage(services);
@@ -62,6 +58,59 @@ internal static class PreprocessRegistration
         RegisterInputStorage(services);
         RegisterResults(services);
         services.AddScoped<PreprocessDispatchCustody>();
+    }
+}
+
+// The hosted model binds a component scoped to the configured
+// preprocessor app (appId + "-bus"). The role's own AppId must also match
+// native ACA metadata, not a setting or stage-name constant. Consumers use
+// the exact configured remote pair; never share the Edge or recovery role.
+internal sealed class PreprocessorAuthority
+{
+    private PreprocessorAuthority(string appId,string component)
+    {
+        AppId=appId;
+        Component=component;
+    }
+    internal string AppId { get; }
+    internal string Component { get; }
+
+    internal static PreprocessorAuthority Require(string? appId,string? component)
+    {
+        try
+        {
+            if(appId is null || component is null || component!=appId+"-bus")
+                throw new ArgumentException("Invalid pair.");
+            _=SourceIdentity.RequireAlias(appId);
+            _=SourceIdentity.RequireAlias(component);
+            return new(appId,component);
+        }
+        catch(ArgumentException)
+        {
+            throw new InvalidOperationException("Configure the exact independent Preprocessor publisher pair.");
+        }
+    }
+
+    internal void RequireIndependent(string? otherApp,string? otherComponent)
+    {
+        try
+        {
+            _=SourceIdentity.RequireAlias(otherApp??"");
+            _=SourceIdentity.RequireAlias(otherComponent??"");
+            if(string.Equals(AppId,otherApp,StringComparison.OrdinalIgnoreCase)
+                ||string.Equals(Component,otherComponent,StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Overlapping pair.");
+        }
+        catch(ArgumentException)
+        {
+            throw new InvalidOperationException("Configure independent Preprocessor and relay publisher pairs.");
+        }
+    }
+
+    internal void RequireNativeApp(string? nativeApp)
+    {
+        if(string.IsNullOrWhiteSpace(nativeApp)||nativeApp!=AppId)
+            throw new InvalidOperationException("Preprocessor requires its exact native hosted app identity.");
     }
 }
 
@@ -104,15 +153,14 @@ internal sealed class PreprocessorSettings
             : throw new InvalidDataException("Frozen rewrite profile is not configured.");
 }
 
-internal sealed class PreprocessorSubscription(IConfiguration root)
+internal sealed class PreprocessorSubscription(PreprocessorAuthority own,string publisher,string component)
 {
     internal void Map(WebApplication app)
     {
-        var queue=new DaprQueue<PreprocessPostCommand>(PreprocessRegistration.Component);
-        var publisher=SourceIdentity.RequireAlias(root["Dapr:PublisherAppId"]??"");
-        string component=SourceIdentity.RequireAlias(root["Dapr:PublisherComponent"]??"");
-        if(publisher==PreprocessRegistration.AppId||component==PreprocessRegistration.Component)
-            throw new InvalidOperationException("Select exact independent Edge publisher.");
+        var queue=new DaprQueue<PreprocessPostCommand>(own.Component);
+        _=SourceIdentity.RequireAlias(publisher);
+        _=SourceIdentity.RequireAlias(component);
+        own.RequireIndependent(publisher,component);
         var local=app.MapGroup("");
         local.AddEndpointFilter((context,next)=>
             context.HttpContext.Request.Headers.ContainsKey("Forwarded")||
@@ -124,18 +172,22 @@ internal sealed class PreprocessorSubscription(IConfiguration root)
 
 internal static class PreprocessorHost
 {
-    internal static bool Register(WebApplicationBuilder builder,HostProfile profile)
+    internal static bool Register(WebApplicationBuilder builder,HostProfile profile,Func<string?>? nativeAppName=null)
     {
         var root=builder.Configuration.GetSection("Intelliman");
         var settings=root.GetSection("Preprocessing");
         if(!settings.GetValue<bool>("Enabled")) return false;
-        if(profile.Environment!=DeploymentEnvironment.Test||profile.Role!=HostRole.Preprocessor||
+        if(profile.Environment==DeploymentEnvironment.Local||profile.Role!=HostRole.Preprocessor||
             RelaySettings.Enabled(root)||root.GetValue<bool>("Dispatch:Enabled")||
             root.GetValue<bool>("WhatsApp:Runtime:Enabled")||root.GetValue<bool>("WhatsAppOnboarding:Enabled")||
             root.GetValue<bool>("DeadLetterOperator:Enabled")||root.GetValue<bool>("SenderSignIn:Enabled")
-            ||root.GetValue<bool>("GroupAdministration:Enabled")||root.GetValue<bool>("Relay:RecoveryControl:Enabled")
-            ||root["Dapr:AppId"]!=PreprocessRegistration.AppId||root["Dapr:PubSubName"]!=PreprocessRegistration.Component)
-            throw new InvalidOperationException("Preprocessor requires its isolated TEST-only role and exact component.");
+            ||root.GetValue<bool>("GroupAdministration:Enabled")||root.GetValue<bool>("Relay:RecoveryControl:Enabled"))
+            throw new InvalidOperationException("Preprocessor requires its isolated hosted role.");
+        var own=PreprocessorAuthority.Require(root["Dapr:AppId"],root["Dapr:PubSubName"]);
+        own.RequireNativeApp(nativeAppName is null ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName());
+        string publisher=SourceIdentity.RequireAlias(root["Dapr:PublisherAppId"]??"");
+        string component=SourceIdentity.RequireAlias(root["Dapr:PublisherComponent"]??"");
+        own.RequireIndependent(publisher,component);
 #if !INTELLIMAN_NIOBIUM_AI
         throw new InvalidOperationException("The Niobium AI package/source is not enabled in this build.");
 #else
@@ -174,7 +226,7 @@ internal static class PreprocessorHost
         builder.Services.AddScoped<IMessageHandler<PreprocessPostCommand>>(sp=>sp.GetRequiredService<PreprocessorWorker>());
         builder.Services.AddScoped<TablePreprocessScan>();
         builder.Services.AddHostedService<PreprocessRecoveryHostedService>();
-        builder.Services.AddSingleton(new PreprocessorSubscription(root));
+        builder.Services.AddSingleton(new PreprocessorSubscription(own,publisher,component));
         return true;
 #endif
     }
