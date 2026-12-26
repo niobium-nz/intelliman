@@ -1,7 +1,9 @@
 // Canonical onboarding catalog model. All target names are supplied by the
 // owning deployment from its protected environment configuration.
 // Compile offline only; provisioning would create one table and its exact
-// table-scoped grant to an existing identity. Default is inert.
+// table-scoped grant to an existing identity. Default is inert for source export.
+// Future separately approved deployment must be Incremental only; never treat
+// false/mismatched conditions as a stop, deletion, rollback or qualified plan.
 targetScope = 'resourceGroup'
 
 param provision bool = false

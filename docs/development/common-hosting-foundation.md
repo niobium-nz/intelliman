@@ -44,7 +44,13 @@ there are no applications, account links, queue settings, or output secrets.
 Actual deployment requires separate protected ownership/identity-continuity,
 resource and exact what-if checks, and explicit authorization. A resource-group
 name check alone does not prove the existing principal, role, or account
-identity. The historical TEST/PROD catalog templates and their current scoped
+identity. A future protected migration must use Incremental mode only and
+refuse any owning resource-group, location or identity mismatch rather than
+accept an empty conditional result. Require the exact intended table and its
+one table-only assignment, refuse any unexpected delete/write or broader
+scope, and never use provision=false to undo a deployed table or grant.
+Conditional resources are not a stop/deprovision action; Complete mode is
+not admitted. The historical TEST/PROD catalog templates and their current scoped
 installers remain unchanged until covered by a verified migration. This is
 not an execution instruction for an operator.
 
