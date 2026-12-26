@@ -82,49 +82,57 @@ state and queue/DLQ counts, and separate approval for any actual operation
 beyond readback. No live broker, provider, data, settlement or redrive was
 used for this candidate.
 
-## Dedicated callable TEST operator profile
+## Dedicated callable hosted operator profile
 
 Opt in with Intelliman:DeadLetterOperator:Enabled = true on a **dedicated
-TEST Dispatcher** with Direct/Relay, Dapr workers, onboarding, WAHA runtime,
-watchers and probes disabled. This host is separate from the active relay;
-Program returns before any normal worker registration or mapping.
+configured hosted Dispatcher** with Direct/Relay, consuming workers,
+onboarding, WAHA runtime, watchers, other optional roles and probes disabled.
+This host is separate from the active relay; Program returns before any normal
+worker registration or mapping. The historical TEST-only deployment evidence
+below is preserved for exactly its old scope and is not PROD qualification.
 
-Use the existing exact TEST Service Bus namespace and storage endpoints:
+The owning deployment injects one verified scope: `Relay:RecoveryControl:CustodyEnvironment`
+matches the configured hosted label only for durable key naming;
+`Relay:RecoveryControl:ServiceBusNamespace` names the exact canonical owning
+namespace; `Storage:ApplicationState` and `Storage:Media` are the exact canonical
+owning Azure endpoints. The dedicated `DeadLetterOperator` settings
+`Namespace`, `TableEndpoint` and `BlobEndpoint` must match those values.
+The namespace alias and fixed dispatch queue keep the existing historical
+durable scope key when the same owning resources are configured.
 
-- Namespace: intelliman-sb-test.servicebus.windows.net
-- TableEndpoint: https://intellimanstdtest.table.core.windows.net/
-- BlobEndpoint: https://intellimanstdtest.blob.core.windows.net/
-
-All settings are under Intelliman:DeadLetterOperator. Supply ClientId
-(the reviewed user-assigned operator managed identity). Reuse the existing
+All remaining role settings are under Intelliman:DeadLetterOperator.
+Supply OwningAppName matching actual native app metadata and ClientId matching
+both the selected existing managed identity and its native process metadata. Reuse the existing
 WHATSAPP_SENDER_OPERATOR_KEY and Relay:RecoveryControl:OperatorTenantId /
-OperatorSubjectId (the configured owning actor); no second credential or
-actor configuration. Set PublisherApp and PublisherComponent (one exact
-trusted Edge Dapr producer), optionally RecoveryPublisherApp and
-RecoveryPublisherComponent for the exact intelliman-sender-test /
-intelliman-sender-test-bus recovery pair. Cross-pair combinations are rejected.
+OperatorSubjectId (the configured owning actor); no additional credential or
+actor. PublisherApp/PublisherComponent, optional RecoveryPublisherApp/
+RecoveryPublisherComponent and explicitly enabled independent Preprocessor pair
+must match the corresponding existing owning Dapr projection exactly.
 RoutingRevision, AccountAlias, CatalogAccountFingerprint, Routes and
-Destinations from the existing private owning route projection. The current
-attempt cap is authoritative from each target row (legacy/default 3); the old
-inspection-only MaximumAttempts configuration is not authority. The profile
-rejects cross-environment or cohosted
-worker settings. It constructs the candidate ServiceBus inspector with
-managed identity only, Table through existing Niobium repositories (query
-publication/manifest/target and add only to the repair-intent table), and
-the existing publication payload store with an explicitly managed identity
-read-only bounded Blob adapter. Names and account details are not request
-parameters. Actual deployment must apply corresponding least-privilege Azure
-grants; no deployment or grants are included here.
+Destinations are its private owning route projection. The current attempt cap
+is authoritative from each target row (legacy/default 3). No names or account
+details are supplied by a request; all clients use the explicitly selected
+existing managed identity. Scope configuration is not proof of actual cloud
+role assignment; a future protected deployment must separately verify real
+native ownership, exact existing data-plane authority and least-privilege
+scope. Old installations must be qualified with the exact existing settings,
+not guessed or rekeyed. No actual deployment or new grants are included in
+this source change.
 
-All endpoints are POST, loopback only, no query or forwarded requests,
-no-cache, existing private operator bearer convention plus
+The browser asset shell and its static script use GET; operation endpoints
+use POST. All are loopback only, no query or forwarded requests, no-cache;
+operations require the existing private operator bearer convention plus
 X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
 rather than public ingress. Never include credentials in URL or logs.
 
 For the private browser review at /operator/dead-letter, open the
 authenticated private loopback shell (not public ingress). Enter the existing
 operator credential once in memory, inspect the first page, follow opaque next
-pages, select evidence and preview the exact action/target. The UI locks
+pages, select evidence and preview the exact action/target. The safe validated owning custody label (TEST or PROD) is rendered by the server;
+no namespace or identity is placed in the shell. Browser evidence selection
+requires the label's exact environment and dispatch queue representation and
+consistent already-private scope across the page/continuation; actual server
+scope authorization still controls every preview and record. The UI locks
 additional changes on an ambiguous recording and offers readback of the same
 receipt; it never executes a delivery. Browser-only /ui API serializes exact
 numeric versions as decimal strings, without changing the machine API.

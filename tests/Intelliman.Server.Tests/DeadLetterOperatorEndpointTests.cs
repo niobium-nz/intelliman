@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Intelliman.Server.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class DeadLetterOperatorEndpointTests
 {
     private const string Section = "Intelliman:DeadLetterOperator:";
@@ -31,18 +32,60 @@ public sealed class DeadLetterOperatorEndpointTests
     private static readonly string OperatorKey = new('a',64), Fingerprint = new('c',64);
     private static readonly Guid Tenant = Guid.NewGuid(), Subject = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026,12,25,0,0,0,TimeSpan.Zero);
-    private static readonly DeadLetterScope Scope = new(DeploymentEnvironment.Test,"intelliman-sb-test",RelayQueue.Dispatch);
-
-    private static Dictionary<string,string?> Settings() => new()
+    private const string NativeFixtureApp = "fictional-dlq-operator";
+    private const string Client = "11111111-1111-1111-1111-111111111111";
+    private bool fixtureNative;
+    [TestInitialize]
+    public void EstablishFictionalProcessMetadata()
     {
-        ["Intelliman:Environment"] = "Test", ["Intelliman:Role"] = "Dispatcher",
-        [Section+"Enabled"] = "true", [Section+"Namespace"] = DeadLetterOperatorEndpoint.Namespace,
-        [Section+"TableEndpoint"] = DeadLetterOperatorEndpoint.TableEndpoint,
-        [Section+"BlobEndpoint"] = DeadLetterOperatorEndpoint.BlobEndpoint,
+        Assert.IsNull(Environment.GetEnvironmentVariable("CONTAINER_APP_NAME"),
+            "This isolated fictional test must not replace native owning deployment metadata.");
+        Assert.IsNull(Environment.GetEnvironmentVariable("AZURE_CLIENT_ID"),
+            "This isolated fictional test must not replace a selected native workload identity.");
+        Environment.SetEnvironmentVariable("CONTAINER_APP_NAME",NativeFixtureApp);
+        Environment.SetEnvironmentVariable("AZURE_CLIENT_ID",Client);
+        fixtureNative = true;
+    }
+
+    [TestCleanup]
+    public void ClearFictionalProcessMetadata()
+    {
+        if (fixtureNative)
+        {
+            try
+            {
+                Assert.AreEqual(NativeFixtureApp,Environment.GetEnvironmentVariable("CONTAINER_APP_NAME"));
+                Assert.AreEqual(Client,Environment.GetEnvironmentVariable("AZURE_CLIENT_ID"));
+            }
+            finally
+            {
+                // The fixture established both from an absent process state.
+                Environment.SetEnvironmentVariable("CONTAINER_APP_NAME",null);
+                Environment.SetEnvironmentVariable("AZURE_CLIENT_ID",null);
+                fixtureNative = false;
+            }
+        }
+    }
+
+    private static DeadLetterScope Owner(DeploymentEnvironment stage) => new(stage,"fixture-"+stage.ToString().ToLowerInvariant()+"-bus",RelayQueue.Dispatch);
+    private static readonly DeadLetterScope Scope = Owner(DeploymentEnvironment.Test);
+    private static string Storage(DeploymentEnvironment stage,string service) => "https://fixture"+stage.ToString().ToLowerInvariant()+"."+service+".core.windows.net/";
+
+    private static Dictionary<string,string?> Settings(DeploymentEnvironment stage=DeploymentEnvironment.Test) => new()
+    {
+        ["Intelliman:Environment"] = stage.ToString(), ["Intelliman:Role"] = "Dispatcher",
+        [Section+"Enabled"] = "true", [Section+"OwningAppName"] = NativeFixtureApp,
+        [Section+"Namespace"] = Owner(stage).NamespaceAlias+".servicebus.windows.net",
+        [Section+"TableEndpoint"] = Storage(stage,"table"), [Section+"BlobEndpoint"] = Storage(stage,"blob"),
+        ["Intelliman:Relay:RecoveryControl:CustodyEnvironment"] = stage.ToString(),
+        ["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"] = Owner(stage).NamespaceAlias+".servicebus.windows.net",
+        ["Intelliman:Storage:ApplicationState"]=Storage(stage,"table"),["Intelliman:Storage:Media"]=Storage(stage,"blob"),
         ["WHATSAPP_SENDER_OPERATOR_KEY"] = OperatorKey,
         ["Intelliman:Relay:RecoveryControl:OperatorTenantId"] = Tenant.ToString("D"), ["Intelliman:Relay:RecoveryControl:OperatorSubjectId"] = Subject.ToString("D"),
-        [Section+"ClientId"] = Guid.NewGuid().ToString("D"), [Section+"PublisherApp"] = "edge",
-        [Section+"PublisherComponent"] = "producer", [Section+"CatalogAccountFingerprint"] = Fingerprint,
+        [Section+"ClientId"] = Client, ["AZURE_CLIENT_ID"]=Client,
+        [Section+"PublisherApp"] = "edge", [Section+"PublisherComponent"] = "producer",
+        ["Intelliman:Dapr:PublisherAppId"]="edge",["Intelliman:Dapr:PublisherComponent"]="producer",
+        [Section+"CatalogAccountFingerprint"] = Fingerprint,
         [Section+"RoutingRevision"] = "rev", [Section+"AccountAlias"] = "sender",
         [Section+"Routes:WhatsApp:route:SourceId"] = "source", [Section+"Routes:WhatsApp:route:Destinations:0"] = "one",
         [Section+"Destinations:one:GroupId"] = "123456@g.us"
@@ -59,8 +102,10 @@ public sealed class DeadLetterOperatorEndpointTests
         internal readonly byte[] Payload, Envelope;
         internal readonly FrozenDispatchPlan Plan;
         internal TargetDeliveryState State;
-        public Fixture()
+        private readonly DeadLetterScope owner;
+        public Fixture(DeadLetterScope? configuredScope=null)
         {
+            owner=configuredScope??Scope;
             Command = DispatchPostCommand.Create("route","rev",new(new(SourceKind.WhatsApp,"source"),"fixture-post",Now,Now,"private fixture text",[]),
                 [new("one")]);
             Payload = JsonSerializer.SerializeToUtf8Bytes(Command,JsonSerializerOptions.Web);
@@ -75,12 +120,12 @@ public sealed class DeadLetterOperatorEndpointTests
                 State = TargetDeliveryLedger.RefuseBeforeSubmit(claim,claim.Version,claim.ClaimId!,Now) with { StoreETag = "tag-"+i };
             }
             Envelope = JsonSerializer.SerializeToUtf8Bytes(new { specversion="1.0",type="com.dapr.event.sent",id="event",source="edge",
-                pubsubname="producer",topic=Scope.QueueName,datacontenttype="application/json",data=Command },JsonSerializerOptions.Web);
+                pubsubname="producer",topic=owner.QueueName,datacontenttype="application/json",data=Command },JsonSerializerOptions.Web);
         }
 
         public Task<IReadOnlyList<PeekedDeadLetter>> PeekAsync(DeadLetterScope scope,long sequence,int max,CancellationToken token)
         {
-            Assert.AreEqual(Scope,scope);
+            Assert.AreEqual(owner,scope);
             Assert.IsTrue(max <= 50);
             Peeks++;
             return Task.FromResult<IReadOnlyList<PeekedDeadLetter>>(sequence <= Sequence
@@ -91,21 +136,21 @@ public sealed class DeadLetterOperatorEndpointTests
             false,"MaxDeliveryCountExceeded",10,new string('e',64));
         public Task<OpaqueDeadLetterPage> InspectAsync(DeadLetterScope scope,string? continuation,int max,CancellationToken token)
         {
-            Assert.AreEqual(Scope,scope); Peeks++;
+            Assert.AreEqual(owner,scope); Peeks++;
             return Task.FromResult(new OpaqueDeadLetterPage(continuation == null ? [Observation] : [],
                 continuation == null ? "opaque-next" : null));
         }
         public Task<OpaqueDeadLetterObservation?> ReadEvidenceAsync(DeadLetterScope scope,string reference,CancellationToken token)
         {
-            Peeks++; return Task.FromResult<OpaqueDeadLetterObservation?>(scope == Scope && reference == Reference ? Observation : null);
+            Peeks++; return Task.FromResult<OpaqueDeadLetterObservation?>(scope == owner && reference == Reference ? Observation : null);
         }
         public Task<PeekedDeadLetter?> ReadLegacyEvidenceAsync(DeadLetterScope scope,long sequence,CancellationToken token)
         {
-            Peeks++; return Task.FromResult<PeekedDeadLetter?>(scope == Scope && sequence == Sequence
+            Peeks++; return Task.FromResult<PeekedDeadLetter?>(scope == owner && sequence == Sequence
                 ? new(Sequence,Envelope,"MaxDeliveryCountExceeded",10,new string('e',64)) : null);
         }
         public long LegacyCustodySequence(DeadLetterScope scope,string reference)
-            => scope == Scope && reference == Reference ? Sequence : throw new ArgumentException("Unknown scope/reference.");
+            => scope == owner && reference == Reference ? Sequence : throw new ArgumentException("Unknown scope/reference.");
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             => Task.FromResult<StoredPublicationIntent?>(source==Publication.Source && post==Publication.Post ? new(Publication,"publication") : null);
         public Task<bool> TryCreateAsync(PublicationIntent intent,CancellationToken token) => throw new NotSupportedException();
@@ -152,11 +197,15 @@ public sealed class DeadLetterOperatorEndpointTests
     private static Dictionary<string,string?> PreprocessorSettings()
     {
         var settings=Settings();
-        settings[Section+"RecoveryPublisherApp"]="intelliman-sender-test";
-        settings[Section+"RecoveryPublisherComponent"]="intelliman-sender-test-bus";
+        settings[Section+"RecoveryPublisherApp"]="fictional-sender";
+        settings[Section+"RecoveryPublisherComponent"]="fictional-sender-bus";
+        settings["Intelliman:Dapr:RecoveryPublisherAppId"]="fictional-sender";
+        settings["Intelliman:Dapr:PubSubName"]="fictional-sender-bus";
         settings[Section+"PreprocessorPublisherEnabled"]="true";
         settings[Section+"PreprocessorPublisherApp"]="fixture-processor";
         settings[Section+"PreprocessorPublisherComponent"]="fixture-processor-bus";
+        settings["Intelliman:Dapr:PreprocessorPublisherAppId"]="fixture-processor";
+        settings["Intelliman:Dapr:PreprocessorPublisherComponent"]="fixture-processor-bus";
         return settings;
     }
 
@@ -193,12 +242,14 @@ public sealed class DeadLetterOperatorEndpointTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PrivateOptInRequiresActorBoundPreviewAndExplicitConfirmationBeforeRecordingOnly(bool opaque)
+    [DataRow(DeploymentEnvironment.Test,false)]
+    [DataRow(DeploymentEnvironment.Test,true)]
+    [DataRow(DeploymentEnvironment.Prod,false)]
+    [DataRow(DeploymentEnvironment.Prod,true)]
+    public async Task PrivateOptInRequiresActorBoundPreviewAndExplicitConfirmationBeforeRecordingOnly(DeploymentEnvironment stage,bool opaque)
     {
-        var f = new Fixture();
-        await using var origin = new ScaffoldServerFactory("Production",Settings());
+        var f = new Fixture(Owner(stage));
+        await using var origin = new ScaffoldServerFactory("Production",Settings(stage));
         await using var app = WithFakes(origin,f);
         using var client = app.CreateClient();
         object scan = opaque ? new { maximumMessages=1 } : (object)new { fromSequenceNumber=0L,maximumMessages=1 };
@@ -212,6 +263,7 @@ public sealed class DeadLetterOperatorEndpointTests
         var page = await response.Content.ReadFromJsonAsync<DeadLetterPage>();
         Assert.IsNotNull(page);
         var evidence = page.Items.Single();
+        Assert.AreEqual(Owner(stage),evidence.Scope);
         Assert.AreEqual(opaque ? -1L : 20L,evidence.SequenceNumber);
         Assert.AreEqual(opaque ? "opaque-next" : null,page.Continuation);
         Assert.AreEqual(opaque,evidence.EvidenceReference != null);
@@ -220,6 +272,11 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.IsFalse(redacted.Contains("123456@g.us",StringComparison.Ordinal));
         Guid id = Guid.NewGuid();
         string reason = "controlled fixture";
+        int beforeForeign=f.Peeks;
+        var other=stage==DeploymentEnvironment.Test?DeploymentEnvironment.Prod:DeploymentEnvironment.Test;
+        var crossed=evidence with {Scope=Owner(other)};
+        Assert.AreEqual(HttpStatusCode.Conflict,(await Post(client,"preview",new {evidence=crossed,action=RepairAction.ResumeExhausted,repairId=id,reason,targetKey=f.State.Target.TargetKey})).StatusCode);
+        Assert.AreEqual(beforeForeign,f.Peeks); Assert.AreEqual(0,f.Creates);
         var previewResponse = await Post(client,"preview",new { evidence, action=RepairAction.ResumeExhausted, repairId=id, reason, targetKey=f.State.Target.TargetKey });
         Assert.AreEqual(HttpStatusCode.OK,previewResponse.StatusCode);
         using var preview = JsonDocument.Parse(await previewResponse.Content.ReadAsStringAsync());
@@ -245,7 +302,8 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(id.ToString("N"),result.RootElement.GetProperty("repairId").GetString());
         Assert.IsFalse(result.RootElement.GetProperty("executionAvailable").GetBoolean());
         Assert.IsTrue(result.RootElement.GetProperty("originalNotSettledByOperator").GetBoolean());
-        Assert.AreEqual(Tenant,f.Intent!.ActorTenant);
+        Assert.AreEqual(DeadLetterRepairAdmission.ScopeKey(Owner(stage)),f.Intent!.ScopeKey);
+        Assert.AreEqual(Tenant,f.Intent.ActorTenant);
         Assert.AreEqual(Subject,f.Intent.ActorSubject);
         Assert.AreEqual(f.Command.JobId,f.Intent.JobId);
         Assert.AreEqual(1,f.Creates);
@@ -261,12 +319,14 @@ public sealed class DeadLetterOperatorEndpointTests
     }
 
     [TestMethod]
-    public async Task PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion(DeploymentEnvironment stage)
     {
         const long sequence = 9007199254740993L, version = 9007199254740995L;
-        var f = new Fixture { Sequence=sequence };
+        var f = new Fixture(Owner(stage)) { Sequence=sequence };
         f.State = f.State with { Version = version };
-        await using var origin = new ScaffoldServerFactory("Production",Settings());
+        await using var origin = new ScaffoldServerFactory("Production",Settings(stage));
         await using var nonLocal = WithFakes(origin,f,"192.0.2.1");
         using var remote = nonLocal.CreateClient();
         Assert.AreEqual(HttpStatusCode.NotFound,(await remote.GetAsync(Path)).StatusCode);
@@ -276,6 +336,10 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(HttpStatusCode.OK,shell.StatusCode);
         Assert.IsTrue(shell.Headers.CacheControl!.NoStore);
         Assert.IsTrue(shell.Headers.Contains("Content-Security-Policy"));
+        string html=await shell.Content.ReadAsStringAsync();
+        StringAssert.Contains(html,"PRIVATE · "+stage.ToString().ToUpperInvariant());
+        Assert.IsFalse(html.Contains(Owner(stage).NamespaceAlias,StringComparison.Ordinal));
+        Assert.IsFalse(html.Contains("__CUSTODY_LABEL__",StringComparison.Ordinal));
         Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(Path+"/app.js")).StatusCode);
         Assert.AreEqual(0,f.Peeks);
         var scan=new { maximumMessages="5" };
@@ -293,6 +357,9 @@ public sealed class DeadLetterOperatorEndpointTests
         Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
         using var page=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var evidence=page.RootElement.GetProperty("items")[0];
+        Assert.AreEqual((int)stage,evidence.GetProperty("scope").GetProperty("environment").GetInt32());
+        Assert.AreEqual((int)RelayQueue.Dispatch,evidence.GetProperty("scope").GetProperty("queue").GetInt32());
+        Assert.AreEqual("dispatchpostcommand",evidence.GetProperty("scope").GetProperty("queueName").GetString());
         Assert.AreEqual("-1",evidence.GetProperty("sequenceNumber").GetString());
         Assert.AreEqual("opaque-source-fixture",evidence.GetProperty("evidenceReference").GetString());
         Assert.AreEqual("opaque-next",page.RootElement.GetProperty("continuation").GetString());
@@ -312,16 +379,16 @@ public sealed class DeadLetterOperatorEndpointTests
 
         if(Environment.GetEnvironmentVariable("INTELLIMAN_REAL_HOSTED_BROWSER")=="1")
         {
-            await RunDeadLetterChrome(client,f);
+            await RunDeadLetterChrome(client,f,stage);
             Assert.AreEqual(1,f.Creates);
             Assert.AreEqual(sequence,f.Intent!.SequenceNumber);
             Assert.AreEqual(version,f.Intent.TargetVersion);
             Assert.AreEqual("opaque-source-fixture",f.Intent.EvidenceReference);
-            Console.WriteLine("PASS DLQ_REAL_BROWSER: actual mapped private review, opaque continuation, exact durable version, lost admission response and status; no provider or execution.");
+            Console.WriteLine($"PASS DLQ_REAL_BROWSER: {stage.ToString().ToUpperInvariant()} actual mapped private review, opaque continuation, exact durable version, lost admission response and status; no provider or execution.");
         }
     }
 
-    private static async Task RunDeadLetterChrome(HttpClient product,Fixture fixture)
+    private static async Task RunDeadLetterChrome(HttpClient product,Fixture fixture,DeploymentEnvironment stage)
     {
         var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args=[] });
         builder.Logging.ClearProviders();
@@ -377,6 +444,7 @@ public sealed class DeadLetterOperatorEndpointTests
             start.ArgumentList.Add(System.IO.Path.Combine(dir,"scripts/ci/dead-letter-hosted-real-browser.mjs"));
             start.Environment["INTELLIMAN_REAL_BROWSER_ORIGIN"]=address;
             start.Environment["INTELLIMAN_FIXTURE_OPERATOR_KEY"]=OperatorKey;
+            start.Environment["INTELLIMAN_FIXTURE_CUSTODY_LABEL"]=stage.ToString().ToUpperInvariant();
             using Process process=Process.Start(start)??throw new InvalidOperationException("Cannot start browser fixture.");
             var stdout=process.StandardOutput.ReadToEndAsync(deadline.Token);
             var stderr=process.StandardError.ReadToEndAsync(deadline.Token);
@@ -397,13 +465,52 @@ public sealed class DeadLetterOperatorEndpointTests
     [DataRow("Intelliman:Role","Edge")]
     [DataRow("Intelliman:Relay:Enabled","true")]
     [DataRow("Intelliman:WhatsAppOnboarding:Enabled","true")]
-    [DataRow(Section+"Namespace","intelliman-sb-prod.servicebus.windows.net")]
+    [DataRow(Section+"Namespace","fixture-prod-bus.servicebus.windows.net")]
+    [DataRow(Section+"TableEndpoint","https://fixtureprod.table.core.windows.net/")]
+    [DataRow(Section+"BlobEndpoint","https://fixtureprod.blob.core.windows.net/")]
+    [DataRow(Section+"OwningAppName","other-app")]
+    [DataRow(Section+"ClientId","22222222-2222-2222-2222-222222222222")]
+    [DataRow("AZURE_CLIENT_ID","22222222-2222-2222-2222-222222222222")]
+    [DataRow("Intelliman:Storage:ApplicationState","https://fixturetest.table.core.windows.net/?invalid=true")]
+    [DataRow("Intelliman:Relay:RecoveryControl:ServiceBusNamespace","fixture-prod-bus.servicebus.windows.net")]
+    [DataRow("Intelliman:Dapr:PublisherAppId","foreign-publisher")]
+    [DataRow("Intelliman:GroupAdministration:Enabled","true")]
     [DataRow("WHATSAPP_SENDER_OPERATOR_KEY","weak")]
     public async Task RefusesCrossEnvironmentAndCoHostedWorkerProfiles(string setting,string value)
     {
         var settings = Settings(); settings[setting]=value;
         await using var origin = new ScaffoldServerFactory("Production",settings);
         Assert.ThrowsExactly<InvalidOperationException>(() => origin.CreateClient());
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public async Task ConfiguredCustodyCannotBorrowForeignRoleResourcesOrImitateNativeIdentity(DeploymentEnvironment stage)
+    {
+        var other=stage==DeploymentEnvironment.Test?DeploymentEnvironment.Prod:DeploymentEnvironment.Test;
+        foreach(var changes in new Dictionary<string,string?>[]
+        {
+            new(){["Intelliman:Relay:RecoveryControl:CustodyEnvironment"]=other.ToString()},
+            new(){["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]=null},
+            new(){[Section+"Namespace"]=Owner(other).NamespaceAlias+".servicebus.windows.net"},
+            new(){[Section+"Namespace"]="https://"+Owner(stage).NamespaceAlias+".servicebus.windows.net",
+                ["Intelliman:Relay:RecoveryControl:ServiceBusNamespace"]="https://"+Owner(stage).NamespaceAlias+".servicebus.windows.net"},
+            new(){[Section+"TableEndpoint"]=Storage(other,"table")},
+            new(){[Section+"BlobEndpoint"]=Storage(other,"blob")},
+            new(){["Intelliman:Storage:Media"]=Storage(stage,"blob")+"foreign"},
+            new(){[Section+"OwningAppName"]="fixture-foreign-app",["CONTAINER_APP_NAME"]="fixture-foreign-app"},
+            new(){[Section+"ClientId"]="22222222-2222-2222-2222-222222222222",
+                ["AZURE_CLIENT_ID"]="22222222-2222-2222-2222-222222222222"},
+            new(){[Section+"PublisherApp"]="foreign-edge"},
+            new(){["Intelliman:Relay:DurableDispatch:RepairExecution:Enabled"]="true"}
+        })
+        {
+            var settings=Settings(stage);
+            foreach(var (key,value) in changes)settings[key]=value;
+            await using var origin=new ScaffoldServerFactory("Production",settings);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>origin.CreateClient());
+        }
     }
 
     [TestMethod]
