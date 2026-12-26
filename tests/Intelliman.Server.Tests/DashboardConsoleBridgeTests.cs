@@ -69,6 +69,27 @@ public sealed class DashboardConsoleBridgeTests
             wrong["Intelliman__" + name] = value;
             Assert.IsFalse(DashboardConsoleBridge.ValidProfile(key => wrong.GetValueOrDefault(key)), name);
         }
+        foreach (string name in new[] { "Invitation__Enabled", "GroupAdministration__Enabled",
+            "Preprocessing__Enabled", "DeadLetterOperator__Enabled", "Relay__PreprocessSource__Enabled" })
+        {
+            foreach(string value in new[] { "true", "invalid", "" })
+            {
+                var competing=Profile(stage);
+                competing["Intelliman__"+name]=value;
+                Assert.IsFalse(DashboardConsoleBridge.ValidProfile(key=>competing.GetValueOrDefault(key)),name);
+            }
+            var disabled=Profile(stage);
+            disabled["Intelliman__"+name]="false";
+            Assert.IsTrue(DashboardConsoleBridge.ValidProfile(key=>disabled.GetValueOrDefault(key)),name);
+        }
+        foreach (string name in new[] { "StartupProbeRunId", "TransportProbeRunId", "DirectProbe",
+            "DirectProbe__RunId", "DirectProbe__Target" })
+        foreach (string value in new[] { "fixture", "" })
+        {
+            var probe=Profile(stage);
+            probe["Intelliman__"+name]=value;
+            Assert.IsFalse(DashboardConsoleBridge.ValidProfile(key=>probe.GetValueOrDefault(key)),name);
+        }
         profile["CONTAINER_APP_NAME"] = Name(stage,"alternate");
         Assert.IsFalse(DashboardConsoleBridge.ValidProfile(name=>profile.GetValueOrDefault(name)));
         profile["CONTAINER_APP_NAME"] = Name(stage,"dispatcher");

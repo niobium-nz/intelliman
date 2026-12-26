@@ -22,8 +22,12 @@ configured durable publication/recovery/gate, native owning app, route revision
 and independent Dapr publisher/component pairs using the same role metadata in
 either supported hosted label,
 and exits instead of starting the ordinary host if that profile is unavailable
-or the command is malformed. An inactive app is not started or otherwise
-altered. Closing the console ends the local bridge, not the worker.
+or the command is malformed. The fixed nonsecret role projection also refuses
+competing role switches and known probe markers, including malformed switches.
+This preflight does not prove the current listener exists or that its effective
+configuration equals the local metadata; the mapped private endpoints remain
+responsible for all actual authorization and durable checks. An inactive app
+is not started or otherwise altered. Closing the console ends the local bridge, not the worker.
 
 Enter the existing recovery operator bearer in the browser dashboard as
 already required. The console never retrieves it from Azure or the container

@@ -45,13 +45,25 @@ internal sealed class DashboardConsoleBridge(HttpClient client)
             && IsAbsentOrOff("OperatorProbe__Enabled");
     }
 
-    // The running Dispatcher independently admitted these same configured
-    // publisher/receiver values and route revision. Verify the native local app
+    // Qualify the local nonsecret configuration using the same publisher/receiver
+    // and route metadata contract as the owning Dispatcher. Verify the native local app
     // name and independent pairs before opening the console. This projection
-    // deliberately reads only a fixed allowlist of nonsecret role metadata.
+    // deliberately reads only a fixed allowlist of nonsecret role metadata. It
+    // cannot prove the current listener exists or its configuration is identical;
+    // the downstream mapped private endpoints remain the actual authority.
     internal static bool ValidProfile(Func<string, string?> setting)
     {
         if (!ValidRoleProfile(setting)) return false;
+        // A console is not an alternate startup path for an incompatible role.
+        // Do not enumerate process environment or read probe/operator secrets.
+        string[] competing = ["Invitation__Enabled", "GroupAdministration__Enabled",
+            "Preprocessing__Enabled", "DeadLetterOperator__Enabled", "Relay__PreprocessSource__Enabled"];
+        if (competing.Any(name =>
+            setting("Intelliman__" + name) is string value && (!bool.TryParse(value, out bool enabled) || enabled)))
+            return false;
+        string[] probes = ["StartupProbeRunId", "TransportProbeRunId", "DirectProbe",
+            "DirectProbe__RunId", "DirectProbe__Target"];
+        if (probes.Any(name => setting("Intelliman__" + name) is not null)) return false;
         var fields = new[] { "RoutingRevision", "ConfigurationVersion",
             "Dapr:PubSubName", "Dapr:PublisherAppId", "Dapr:PublisherComponent",
             "Dapr:RecoveryPublisherAppId", "Relay:PublicationRecovery:Enabled",
