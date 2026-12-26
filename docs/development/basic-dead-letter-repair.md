@@ -82,7 +82,7 @@ state and queue/DLQ counts, and separate approval for any actual operation
 beyond readback. No live broker, provider, data, settlement or redrive was
 used for this candidate.
 
-## Dedicated callable TEST operator profile
+## Dedicated callable hosted operator profile
 
 Opt in with Intelliman:DeadLetterOperator:Enabled = true on a **dedicated
 configured hosted Dispatcher** with Direct/Relay, consuming workers,
@@ -119,8 +119,9 @@ scope. Old installations must be qualified with the exact existing settings,
 not guessed or rekeyed. No actual deployment or new grants are included in
 this source change.
 
-All endpoints are POST, loopback only, no query or forwarded requests,
-no-cache, existing private operator bearer convention plus
+The browser asset shell and its static script use GET; operation endpoints
+use POST. All are loopback only, no query or forwarded requests, no-cache;
+operations require the existing private operator bearer convention plus
 X-Intelliman-Operation: dead-letter. Use a private container exec/bridge
 rather than public ingress. Never include credentials in URL or logs.
 

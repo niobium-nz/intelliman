@@ -62,6 +62,12 @@ jobs:
             --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
           grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+            --filter 'FullyQualifiedName~DeadLetterOperatorEndpointTests.PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 2 \
+            --output Detailed --show-stdout All | tee artifacts/verification/dlq-browser-integration.log
+          for label in TEST PROD; do
+            test "$(grep -Fc "PASS DLQ_REAL_BROWSER: $label " artifacts/verification/dlq-browser-integration.log)" -eq 1
+          done
       - name: Check Direct telemetry and private values on loopback
         run: node --test scripts/ci/test-telemetry.cjs
       - name: Compile Direct worker, hosting and administrator definitions without credentials
@@ -316,6 +322,12 @@ jobs:
             --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
           grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
+            --filter 'FullyQualifiedName~DeadLetterOperatorEndpointTests.PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 2 \
+            --output Detailed --show-stdout All | tee artifacts/verification/dlq-browser-integration.log
+          for label in TEST PROD; do
+            test "$(grep -Fc "PASS DLQ_REAL_BROWSER: $label " artifacts/verification/dlq-browser-integration.log)" -eq 1
+          done
       - name: Compile the isolated storage job model for the optional image
         run: |
           set -euo pipefail

@@ -384,7 +384,7 @@ public sealed class DeadLetterOperatorEndpointTests
             Assert.AreEqual(sequence,f.Intent!.SequenceNumber);
             Assert.AreEqual(version,f.Intent.TargetVersion);
             Assert.AreEqual("opaque-source-fixture",f.Intent.EvidenceReference);
-            Console.WriteLine("PASS DLQ_REAL_BROWSER: actual mapped private review, opaque continuation, exact durable version, lost admission response and status; no provider or execution.");
+            Console.WriteLine($"PASS DLQ_REAL_BROWSER: {stage.ToString().ToUpperInvariant()} actual mapped private review, opaque continuation, exact durable version, lost admission response and status; no provider or execution.");
         }
     }
 
