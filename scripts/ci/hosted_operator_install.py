@@ -21,7 +21,8 @@ from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, plan
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
-from hosted_release import installed_release_record, resolve_release, reconciliation_prior
+from hosted_release import gh, installed_release_record, resolve_release, reconciliation_prior
+from onboarding_vendor_provenance import verified_vendor_sha256
 from onboarding_release_schema import COMMON, LEGACY
 
 REPOSITORY = "niobium-nz/intelliman"
@@ -295,6 +296,9 @@ def main():
     release = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
     bootstrap = bundle("./catalog-operator-runtime.cjs")
     vendor_hash = hashlib.sha256(bootstrap.encode()).hexdigest()
+    # Before any native mutation, prove this checked-out workflow's current
+    # recipe will be independently readable from immutable source afterward.
+    require(verified_vendor_sha256(os.environ["GITHUB_SHA"], gh) == vendor_hash)
     target_release = resolve_release(release, vendor_hash)
     model = Expected(scope, stage, target_release.image, guid(os.environ["EXPECTED_TENANT"]),
                      guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),

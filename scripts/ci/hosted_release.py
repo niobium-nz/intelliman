@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 from onboarding_release_schema import LEGACY, source_schema
+from onboarding_vendor_provenance import verified_vendor_sha256
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/install-hosted-operator.yml"
@@ -96,12 +97,14 @@ def installed_release_metadata(tags, stage, fetch=gh):
     require(re.fullmatch(r"[a-f0-9]{40}", source) and re.fullmatch(r"[1-9][0-9]{0,17}/1", run_key)
             and re.fullmatch(r"[a-f0-9]{64}", vendor))
     value, _, kind = release_attempt(int(run_key.split("/")[0]), stage, fetch, source=source)
-    return value, vendor, kind
+    verified_vendor = verified_vendor_sha256(source,fetch)
+    require(vendor == verified_vendor)
+    return value, verified_vendor, kind
 
 
-def failed_install_record(run_id, stage, target, fetch=gh):
+def failed_install_record(run_id, stage, target, vendor, fetch=gh):
     value, source, _ = release_attempt(run_id, stage, fetch, successful=False, operations=("install",))
-    require(value == target)
+    require(value == target and verified_vendor_sha256(source,fetch) == vendor)
     return source
 
 
@@ -113,7 +116,7 @@ def reconciliation_prior(tags, stage, target, vendor, failed_run, fetch=gh):
     write itself was uncertain, the failed exact install/reconcile tag can be
     reopened without treating it as a successfully installed release.
     """
-    failed_source = failed_install_record(failed_run, stage, target, fetch)
+    failed_source = failed_install_record(failed_run, stage, target, vendor, fetch)
     require(isinstance(tags,dict) and all(key in tags and isinstance(tags[key],str) for key in KEYS)
             and {key for key in tags if isinstance(key,str) and key.lower() in KEYS} == set(KEYS))
     try:
@@ -128,7 +131,7 @@ def reconciliation_prior(tags, stage, target, vendor, failed_run, fetch=gh):
         else:
             value, _, _ = release_attempt(run_id,stage,fetch,source=source,successful=False,
                                           operations=("reconcile-stopped",))
-            require(value == target)
+            require(value == target and verified_vendor_sha256(source,fetch) == vendor)
         return False
     require(prior is not None)
     if prior.image == target["image"]:
