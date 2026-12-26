@@ -36,8 +36,10 @@ internal sealed class LegacyGroupManager
     internal Task<GroupInventory> InventoryAsync(CancellationToken token) => SerializedAsync(async () =>
     {
         LegacyLiveGroupSnapshot current = await inspect(token);
+        await RequireUnclaimedLegacyAliasAsync(token);
         Dictionary<string, RuntimeGroup> eligible = current.ReceivingGroups.ToDictionary(x => x.Address, StringComparer.Ordinal);
         IReadOnlyList<GroupBinding> saved = await store.GroupsAsync(account, token);
+        await RequireUnclaimedLegacyAliasAsync(token);
         Dictionary<string, string> draft = installed.ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
         foreach (GroupBinding mapping in saved)
         {
@@ -56,13 +58,15 @@ internal sealed class LegacyGroupManager
     internal Task<GroupView> AddAsync(string? name, string? choice, CancellationToken token) => SerializedAsync(async () =>
     {
         string alias = WhatsAppOnboarding.RequireAlias(name);
+        // No catalog observation or collision result until the fresh owning runtime proof.
+        LegacyLiveGroupSnapshot fresh = await inspect(token);
+        await RequireUnclaimedLegacyAliasAsync(token);
         if (installed.ContainsKey(alias) || (await store.GroupsAsync(account, token))
             .Any(x => x.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase)))
         {
             throw new OnboardingException(OnboardingProblem.Conflict);
         }
 
-        LegacyLiveGroupSnapshot fresh = await inspect(token);
         RuntimeGroup? selected = fresh.ReceivingGroups.SingleOrDefault(x => Choice(fresh.VerifiedIdentity, x) == choice);
         if (selected is null)
         {
@@ -70,15 +74,32 @@ internal sealed class LegacyGroupManager
         }
 
         GroupBinding desired = new(account, alias, selected.Address, selected.Label);
+        await RequireUnclaimedLegacyAliasAsync(token);
         await store.InsertGroupAsync(desired, token);
         if ((await store.GroupsAsync(account, token)).SingleOrDefault(x => x.Alias == alias) != desired)
         {
             throw new OnboardingException(OnboardingProblem.Conflict);
         }
 
+        await RequireUnclaimedLegacyAliasAsync(token);
         // Saving the verified alias is not a deployment or a send.
         return new GroupView(desired.Alias, desired.Label, true);
     }, token);
+
+    // A legacy default-slot link has no ordinary onboarding AccountBinding.
+    // Even a matching identity in a separate ordinary named slot is not proof
+    // of ownership of the original historical runtime. Never adopt that row.
+    // Check only the exact historical alias and its ordinary normalized key;
+    // do not enumerate other accounts or write an account binding. The separate
+    // deployment must reserve the configured historical alias in ordinary onboarding.
+    private async Task RequireUnclaimedLegacyAliasAsync(CancellationToken token)
+    {
+        if (await store.AccountAsync(account, token) is not null)
+            throw new OnboardingException(OnboardingProblem.Conflict);
+        string normalized = account.ToLowerInvariant();
+        if (normalized != account && await store.AccountAsync(normalized, token) is not null)
+            throw new OnboardingException(OnboardingProblem.Conflict);
+    }
 
     private string Choice(string identity, RuntimeGroup group) => Convert.ToHexStringLower(
         HMACSHA256.HashData(choices, JsonSerializer.SerializeToUtf8Bytes(new { account, identity, group })));

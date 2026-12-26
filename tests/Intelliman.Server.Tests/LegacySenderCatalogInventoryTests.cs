@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Intelliman.Server.Onboarding;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,7 +14,7 @@ public sealed class LegacySenderCatalogInventoryTests
     public async Task ReadsOnlyTheLocalOwnedExistingOperatorGroupMetadata()
     {
         using Fixture fixture = new();
-        using LegacySenderCatalogInventory runtime = new(Fixture.Key, fixture);
+        using LegacySenderCatalogInventory runtime = new(Fixture.Key, Fixture.Fingerprint, fixture);
         LegacyLiveGroupSnapshot found = await runtime.ReadAsync(CancellationToken.None);
         Assert.AreEqual("44@c.us", found.VerifiedIdentity);
         Assert.AreEqual(new RuntimeGroup("111@g.us", "Ordinary group", 2, null), found.ReceivingGroups.Single());
@@ -24,10 +26,11 @@ public sealed class LegacySenderCatalogInventoryTests
     [DataRow("inactive")]
     [DataRow("malformed")]
     [DataRow("count")]
+    [DataRow("different-account")]
     public async Task RefusesAnInactiveUnownedOrInconsistentExistingLink(string mode)
     {
         using Fixture fixture = new() { Mode = mode };
-        using LegacySenderCatalogInventory runtime = new(Fixture.Key, fixture);
+        using LegacySenderCatalogInventory runtime = new(Fixture.Key, Fixture.Fingerprint, fixture);
         OnboardingException ex = await Assert.ThrowsExactlyAsync<OnboardingException>(
             () => runtime.ReadAsync(CancellationToken.None));
         Assert.AreEqual(OnboardingProblem.Unavailable, ex.Problem);
@@ -36,6 +39,7 @@ public sealed class LegacySenderCatalogInventoryTests
     private sealed class Fixture : HttpMessageHandler
     {
         internal static readonly string Key = new('a', 64);
+        internal static readonly string Fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("44@c.us")));
         internal string? Mode { get; init; }
         internal int Calls { get; private set; }
 
@@ -54,7 +58,7 @@ public sealed class LegacySenderCatalogInventoryTests
             result.Content = Mode == "malformed" ? JsonContent.Create(new { invalid = true })
                 : JsonContent.Create(new
                 {
-                    account = new { id = "44@s.whatsapp.net" },
+                    account = new { id = Mode == "different-account" ? "45@s.whatsapp.net" : "44@s.whatsapp.net" },
                     count = new { count = Mode == "count" ? 2 : 1 },
                     groups = new Dictionary<string, object>
                     {

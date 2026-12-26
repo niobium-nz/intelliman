@@ -48,13 +48,14 @@ internal sealed class SessionOperator
         }
     }
 
-    private bool Authorized(HttpContext context) => PrivatePeer(context)
-        && CryptographicOperations.FixedTimeEquals(authorization,
-            Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()));
+    private bool HasCredential(HttpContext context) => CryptographicOperations.FixedTimeEquals(authorization,
+        Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()));
+
+    private bool Authorized(HttpContext context) => PrivatePeer(context) && HasCredential(context);
 
     private async Task<IResult> ManageLegacyAsync(HttpContext context, Func<Task<IResult>> run, CancellationToken token)
     {
-        if (!Authorized(context))
+        if (!PrivateLoopbackAuthority(context) || !HasCredential(context))
         {
             return Results.NotFound();
         }
