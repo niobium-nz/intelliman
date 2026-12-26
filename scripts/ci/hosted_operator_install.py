@@ -21,6 +21,8 @@ import azure_test as azure
 from azure_onboarding_window import once, power, require_scope, scoped_revision_inventory
 from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, plan
+from hosted_origin_repair import (derive_commitment_key, observation_commitment, verify_commitment,
+                                  repair_attempt_once, current_protected_main)
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
 from standby_candidate import publication
 from hosted_release import gh, installed_release_record, resolve_release, reconciliation_prior, release_attempt
@@ -267,12 +269,15 @@ class Controller:
                 "operatorStartRequested":False,"providerRunningObserved":provider_running,"observedReplicaMaximum":0}
 
 
-    def repair_origin(self, operation):
+    def repair_origin(self, operation, *, attest, expected_commitment=None, verify_attempt=None, verify_source=None):
         """A one-time, separately gated auth-only repair. Never installs an image."""
         require(operation in ("preview-origin-repair", "repair-origin")
                 and self.current_model is not None and self.expected_receipt is not None
                 and set(self.expected_receipt) == set(RECEIPT_TAGS) and not self.legacy_bootstrap
-                and not self.reconciled_same_target)
+                and not self.reconciled_same_target and callable(attest))
+        require((expected_commitment is None and verify_attempt is None and verify_source is None)
+                if operation == "preview-origin-repair" else isinstance(expected_commitment, str)
+                and callable(verify_attempt) and callable(verify_source))
         self.report_phase("repair-origin-native-inventory")
         before = self.inspect()
         first = self.planned(before, allow_canonical_origin_repair=True)
@@ -284,8 +289,14 @@ class Controller:
                   "verifiedStopped": True, "replicas": 0, "activation": False,
                   "operatorPatchPrepared": False, "releaseReceiptChanged": False,
                   "resourceWrites": 0, "nativeAuthWrites": 0}
+        proof = attest(before, first)
+        require(isinstance(proof, str) and re.fullmatch(r"[a-f0-9]{64}", proof))
         if operation == "preview-origin-repair":
+            result["repairPreviewCommitment"] = proof
             return result
+        verify_commitment(expected_commitment, proof)
+        self.report_phase("repair-origin-once-admission")
+        verify_attempt()
         # This control-plane API exposes a PUT, not a documented conditional
         # field PATCH. Re-read actual scope, tags, auth, template, all revisions
         # and power before issuing the one protected operation; a drifted
@@ -295,6 +306,11 @@ class Controller:
         require(fresh == before)
         again = self.planned(fresh, allow_canonical_origin_repair=True)
         require(again == first)
+        verify_commitment(expected_commitment, attest(fresh, again))
+        # Recheck the actual current protected branch after the fresh native
+        # observation, immediately before the one exact auth PUT.
+        self.report_phase("repair-origin-current-main")
+        verify_source()
         self.report_phase("repair-origin-native-write")
         self.auth_put(deepcopy(first.policy))
         self.report_phase("repair-origin-native-readback")
@@ -406,8 +422,18 @@ def main(report_phase=public_phase):
     failed_run = os.environ.get("RECONCILE_FAILED_INSTALL_RUN", "")
     require(bool(re.fullmatch(r"[1-9][0-9]{0,17}",failed_run)) if operation == "reconcile-stopped" else not failed_run)
     repair_preview = os.environ.get("REPAIR_PREVIEW_RUN", "")
+    preview_commitment = os.environ.get("REPAIR_PREVIEW_COMMITMENT", "")
     repair_operation = operation in ("preview-origin-repair", "repair-origin")
-    require(bool(re.fullmatch(r"[1-9][0-9]{0,17}", repair_preview)) if operation == "repair-origin" else not repair_preview)
+    require(bool(re.fullmatch(r"[1-9][0-9]{0,17}", repair_preview)
+                 and re.fullmatch(r"[a-f0-9]{64}", preview_commitment))
+            if operation == "repair-origin" else not repair_preview and not preview_commitment)
+    # Existing environment credential, supplied only to this step in the two
+    # exceptional modes. Remove it before *any* GH/Azure subprocess and retain
+    # only a domain-separated HMAC key in memory.
+    raw = os.environ.pop("ORIGIN_REPAIR_COMMITMENT_KEY", "")
+    key = derive_commitment_key(raw) if repair_operation else None
+    require(repair_operation or not raw)
+    del raw
     if repair_operation:
         require(os.environ.get("EXPECTED_PARENT_SOURCE") == os.environ["GITHUB_SHA"])
     report_phase("deployment-scope")
@@ -478,7 +504,19 @@ def main(report_phase=public_phase):
                                                   and observed.app["properties"]["configuration"].get("ingress") is None),
                                 reconciled_same_target=(installed is not None and installed.install_kind == "reconcile-stopped"
                                                         and installed.image == model.server_image), report_phase=report_phase)
-        result = controller.repair_origin(operation) if repair_operation else controller.run(operation, receipt)
+        if repair_operation:
+            require(installed is not None and installed.install_kind == "install" and current_model is not None)
+            source = os.environ["GITHUB_SHA"]
+            run = int(os.environ["GITHUB_RUN_ID"])
+            preview = int(repair_preview) if operation == "repair-origin" else run
+            def attest(observation, candidate):
+                return observation_commitment(key, source, preview, model, current_model, observation, candidate)
+            result = controller.repair_origin(operation, attest=attest,
+                expected_commitment=preview_commitment if operation == "repair-origin" else None,
+                verify_attempt=(lambda:repair_attempt_once(run, stage, source, preview)) if operation == "repair-origin" else None,
+                verify_source=(lambda:current_protected_main(source)) if operation == "repair-origin" else None)
+        else:
+            result = controller.run(operation, receipt)
     report_phase("result-receipt")
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
@@ -500,4 +538,6 @@ if __name__ == "__main__":
     except NativeClientSecretMissing:
         sys.exit("STOP - one-time native ACA client-secret reference is missing. Complete the exact app registration and secret setup; no hosted ingress was installed.")
     except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException, subprocess.SubprocessError):
+        if os.environ.get("OPERATION") == "repair-origin":
+            sys.exit("STOP - one-time origin repair did not qualify. No repeat or promotion; independently reconcile the same app native policy and actual stopped/zero-replica state. No template operation requested by this repair.")
         sys.exit("STOP - exact stopped hosted install unconfirmed. Inspect the same app and native policy before retrying; no route or worker activation.")
