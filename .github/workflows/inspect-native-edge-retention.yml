@@ -1,0 +1,70 @@
+name: Inspect native TEST Edge owner retention metadata
+run-name: Native Edge owner retention (TEST / inspect)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# Serialize with the existing native transition/health request lane and the
+# exact TEST operations lane; no auto trigger or other environment.
+concurrency:
+  group: intelliman-native-edge-test
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    environment:
+      name: test
+      deployment: false
+    concurrency:
+      group: intelliman-test-services
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 33
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no'
+      AZURE_RESOURCE_PREFIX: intelliman
+      EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      RUNNER_KIND: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact protected source, controller contract and fictional checks before Azure sign-in
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          (cd scripts/ci; python3 -B -E -s -m unittest -q test_azure_native_retention test_native_retention_binding test_owner_retention_split)
+          # Deliberately refuses until the separately checked native package
+          # contains and calls the fixed retention hook.
+          python3 -B -E -s scripts/ci/azure_native_retention.py --check-source
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Inspect only native TEST owner metadata through existing private authority
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -E -s scripts/ci/azure_native_retention.py

@@ -335,3 +335,65 @@ No complete retention graph, unreferenced suggestion or deletion
 authorization is ever inferred. The actual controller/package integration,
 role-grant presence and protected observed acceptance are separate future
 gates.
+
+### Protected native owner controller (source-only)
+
+The new manual **Inspect native TEST Edge owner retention metadata**
+workflow is first-attempt protected-main only, TEST OIDC on GitHub-hosted
+runner, serialized with both the native transition/health and TEST services
+lanes. There is no scheduled trigger, PROD, selectable command, role,
+destination, resource, or host path. The workflow is intentionally refused
+**before Azure sign-in** while the current native package remains
+unintegrated. A separate reviewed native package change must include the
+retention source dependencies and import the fixed
+`tick_native as tick_native_retention` hook in `edge_control_host.py`.
+The fixed `main` invocation must pass the existing storage-only `token`,
+actual held native lifecycle `lock` and bounded service
+`remaining_seconds`. The static source gate does not claim this invocation
+ran; the actual native receipt and operational acceptance must establish it.
+No package allowlist, issuer, stable guardian, timer or service change is
+made here.
+
+Once that separately checked package is installed, the controller verifies
+the exact scoped protected login, stopped five-app/empty known queue state
+and existing private handoff/receipt container management settings and
+direct role-pair metadata. The fixed native Edge storage principal must be
+the direct request Reader and receipt Contributor; the same distinct
+deployment counterpart is request Contributor and receipt Reader. Unexpected
+direct grants and a known inherited Blob writer/owner for that counterpart
+refuse. This corroborates the existing private ACL trust boundary and
+protected OIDC/storage authority; it is not a new cryptographic signature or
+proof against tenant administrators or every possible inherited custom
+authority. No additional permission, membership or key is granted or
+requested, nor is access-token content decoded.
+
+An independently requested and re-opened fresh ordinary native health receipt identifies
+the currently selected controller and verifies stopped capacity and the
+exact manifest rebuilt from public immutable ancestor source files; it
+does **not** supply the new native custody digest. A legacy health-only
+receipt or unintegrated historical controller is a refusal. The protected
+controller then renews its exact cloud pre-observation, binds it into the
+fixed conditional native-retention request and awaits that request's private
+before/after/final receipts. It independently reopens them and the pointer,
+recomputes all immutable evidence identities, verifies actual origin/run/
+source/nonce/request, rebuilds the selected manifest again for the native
+phase evidence, and rechecks the same stopped cloud/queue and management
+authority after the candidate. The split qualifier receives the actual
+canonical stopped native custody digest and independent phase evidence IDs
+from the owner module, never a substitute created from health counts.
+Sample timing and existing qualification limits apply; late, stale,
+missing, partial or drifting evidence is held or labelled partial. A
+bounded wait never reissues an uncertain request or changes normal native
+operations.
+
+Only the final bounded split aggregate is printed to Actions. Private
+proof IDs, raw role/identity values, controller manifests, graph paths,
+object/row keys, tokens, private receipt and payload content are never
+published. All outcomes are metadata review only, no unreferenced
+suggestions or deletions. Fictional tests exercise exact controlled origin,
+manifest/capability preflight, private role-pair validation, actual typed
+receipt reconstruction, stale/foreign/tampered/held evidence and cloud/ACL
+drift; they do not prove actual Azure role visibility or host integration.
+Actual installation of the future hook and its independently verified
+native state is a separate gate; do not run this source against today's host
+merely to simulate success.
