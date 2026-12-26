@@ -26,22 +26,26 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
 
     // Existing owner-only private operator key is bound to one configured actor.
     // No actor, group address, sender identity or revision is trusted from the request.
-    internal static bool Register(WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
+    internal static bool Register(WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null,
+        Func<Uri,string,Guid,TableClientOptions,TableClient>? createAuditClient = null)
     {
         var root = builder.Configuration.GetSection("Intelliman");
         var config = root.GetSection("GroupAdministration");
         if (!config.GetValue<bool>("Enabled")) return false;
+        string[] competingFeatures = [
+            "Dispatch:Enabled", "WhatsApp:Runtime:Enabled", "WhatsAppOnboarding:Enabled", "SenderSignIn:Enabled",
+            "OperatorProbe:Enabled", "Preprocessing:Enabled", "DeadLetterOperator:Enabled", "Invitation:Enabled",
+            "Watchers:WhatsApp:Enabled", "Watchers:FacebookPage:Enabled", "WhatsApp:LegacyCatalog:Enabled",
+            "Relay:RecoveryControl:Enabled", "Relay:PublicationRecovery:Enabled", "Relay:DurableDispatch:Enabled",
+            "Relay:DurableDispatch:RepairExecution:Enabled", "Relay:HistoryRecovery:Enabled",
+            "Relay:HistoryRecovery:TargetEnabled", "Relay:HistoryRecovery:WhatsAppEnabled",
+            "Relay:SessionNotices:Enabled", "Relay:PublicationOutbox:Enabled", "Relay:PreprocessSource:Enabled",
+            "Relay:PreprocessorDispatch:Enabled"
+        ];
         if (profile.Role != HostRole.Dispatcher || profile.Environment == DeploymentEnvironment.Local
             || profile.WhatsAppWatcherConfigured || profile.FacebookPageWatcherConfigured || RelaySettings.Enabled(root)
-            || root.GetValue<bool>("Dispatch:Enabled") || root.GetValue<bool>("WhatsApp:Runtime:Enabled")
-            || root.GetValue<bool>("WhatsAppOnboarding:Enabled") || root.GetValue<bool>("SenderSignIn:Enabled")
-            || root.GetValue<bool>("OperatorProbe:Enabled") || root.GetSection("DirectProbe").Exists()
-            || root.GetValue<bool>("Preprocessing:Enabled") || root.GetValue<bool>("DeadLetterOperator:Enabled")
-            || root.GetValue<bool>("Relay:RecoveryControl:Enabled")
-            || root.GetValue<bool>("Relay:PublicationRecovery:Enabled") || root.GetValue<bool>("Relay:DurableDispatch:Enabled")
-            || root.GetValue<bool>("Relay:HistoryRecovery:TargetEnabled") || root.GetValue<bool>("Relay:HistoryRecovery:WhatsAppEnabled")
-            || root.GetValue<bool>("Watchers:WhatsApp:Enabled") || root.GetValue<bool>("Watchers:FacebookPage:Enabled")
-            || root.GetValue<bool>("Invitation:Enabled"))
+            || root.GetSection("DirectProbe").Exists() || root["StartupProbeRunId"] is not null
+            || root["TransportProbeRunId"] is not null || competingFeatures.Any(flag=>root.GetValue<bool>(flag)))
             throw new InvalidOperationException("Use the independent private hosted group administration role.");
 #if !INTELLIMAN_WAHA_ADMIN
         throw new InvalidOperationException("Group administration requires the independently verified WAHA adapter build.");
@@ -49,8 +53,13 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
         // The deployment scope is a durable audit namespace, never a feature
         // switch. Match the real ACA host before registering network clients.
         string scopeName = profile.Environment.ToString().ToUpperInvariant();
+        string? expectedApp = config["OwningAppName"];
         string? actualApp = nativeAppName is null ? Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") : nativeAppName();
-        if (actualApp != "intelliman-group-admin-" + scopeName.ToLowerInvariant())
+        // Expected app name is emitted by the protected environment model,
+        // never derived from the durability scope. A merged config imitation
+        // of the native runtime identity cannot satisfy the process read.
+        if (expectedApp is null || !System.Text.RegularExpressions.Regex.IsMatch(expectedApp, @"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
+            || expectedApp.Contains("--",StringComparison.Ordinal) || actualApp != expectedApp)
             throw new InvalidOperationException("Group administration requires the owning hosted app.");
         string guard = builder.Configuration["WHATSAPP_SENDER_GUARD_KEY"] ?? "";
         string key = builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"] ?? "";
@@ -95,8 +104,14 @@ internal sealed class GroupAdminEndpoint(string key, AdminActor actor, IReadOnly
         {
             var opts = new TableClientOptions(); opts.Diagnostics.IsLoggingContentEnabled=false;
             opts.Retry.MaxRetries=0;
-            return new TableGroupAdminAuditStore(new TableClient(uri,"GroupAdminAudits",
-                new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity.ToString("D"))),opts),scopeName);
+            // Only a deliberately supplied internal fixture factory substitutes
+            // the terminal SDK client; keep actual registration, URI, identity,
+            // table and owning-scope selection on the ordinary code path.
+            const string tableName = "GroupAdminAudits";
+            var client = createAuditClient is null
+                ? new TableClient(uri,tableName,new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(identity.ToString("D"))),opts)
+                : createAuditClient(uri,tableName,identity,opts);
+            return new TableGroupAdminAuditStore(client,scopeName);
         });
         builder.Services.AddScoped<GroupAdminRuntime>();
         return true;

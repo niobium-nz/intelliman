@@ -104,6 +104,7 @@ resource admin 'Microsoft.App/containerApps@2025-07-01' = {
             {name:'Intelliman__Environment',value:'TEST'}
             {name:'Intelliman__Role',value:'Dispatcher'}
             {name:'Intelliman__GroupAdministration__Enabled',value:string(enabled)}
+            {name:'Intelliman__GroupAdministration__OwningAppName',value:senderName}
             {name:'Intelliman__RoutingRevision',value:routingRevision}
             {name:'Intelliman__WhatsApp__AccountAlias',value:binding.accountAlias}
             {name:'Intelliman__WhatsApp__CatalogAccountFingerprint',secretRef:'catalog-account-fingerprint'}

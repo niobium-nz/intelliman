@@ -166,7 +166,7 @@ public sealed class GroupAdminRuntimeTests
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.AddInMemoryCollection(settings);
         var profile = HostProfile.Create(new IntellimanOptions { Environment=Enum.Parse<DeploymentEnvironment>(environment,true),Role=HostRole.Dispatcher });
-        Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile,()=>"intelliman-group-admin-"+environment.ToLowerInvariant()));
+        Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile,()=>FixtureOwningApp(environment)));
         using var wire=new Wire();
         // Use the real registration's typed client and proof; replace its transport
         // and table audit only, never contact the configured fictional account.
@@ -235,9 +235,11 @@ public sealed class GroupAdminRuntimeTests
         Assert.AreEqual(1,wire.Mutations);
     }
 
+    private static string FixtureOwningApp(string environment) => environment=="TEST" ? "alpha-owned-fixture" : "beta-owned-fiction";
     private static Dictionary<string,string?> AdminSettings(string environment="TEST")=>new()
     {
         ["Intelliman:GroupAdministration:Enabled"]="true",
+        ["Intelliman:GroupAdministration:OwningAppName"]=FixtureOwningApp(environment),
         ["WHATSAPP_SENDER_GUARD_KEY"]=new string('a',64),
         ["WHATSAPP_SENDER_OPERATOR_KEY"]=new string('c',64),
         ["Intelliman:GroupAdministration:Operator:TenantId"]=Actor.TenantId.ToString(),
@@ -265,14 +267,16 @@ public sealed class GroupAdminRuntimeTests
         foreach(var profile in new[]{edge,local})
         {
             var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(AdminSettings());
-            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile,()=>"intelliman-group-admin-test"));
+            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile,()=>FixtureOwningApp("TEST")));
         }
-        foreach(var (profile,env,wrong) in new[]{(test,"TEST","prod"),(prod,"PROD","test")})
+        foreach(var (profile,env,wrong) in new[]{(test,"TEST","PROD"),(prod,"PROD","TEST")})
         {
-            var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(AdminSettings(env));
-            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile,()=>"intelliman-group-admin-"+wrong));
+            var config=AdminSettings(env);
+            config["CONTAINER_APP_NAME"]=FixtureOwningApp(env); // merged configuration must not impersonate process metadata.
+            var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(config);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile,()=>FixtureOwningApp(wrong)));
             Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,profile,()=>null));
-            Assert.IsTrue(GroupAdminEndpoint.Register(b,profile,()=>"intelliman-group-admin-"+env.ToLowerInvariant()));
+            Assert.IsTrue(GroupAdminEndpoint.Register(b,profile,()=>FixtureOwningApp(env)));
         }
         foreach(var profile in new[]{test,prod})
         {
@@ -283,7 +287,7 @@ public sealed class GroupAdminRuntimeTests
                 config["Intelliman:GroupAdministration:TableEndpoint"]=config["Intelliman:Storage:ApplicationState"];
                 if(!both) config.Remove("Intelliman:Storage:ApplicationState");
                 var b=WebApplication.CreateSlimBuilder(); b.Configuration.AddInMemoryCollection(config);
-                Assert.IsTrue(GroupAdminEndpoint.Register(b,profile,()=>"intelliman-group-admin-"+env.ToLowerInvariant()));
+                Assert.IsTrue(GroupAdminEndpoint.Register(b,profile,()=>FixtureOwningApp(env)));
             }
         }
         foreach(var (key,value) in new (string,string?)[]
@@ -302,11 +306,17 @@ public sealed class GroupAdminRuntimeTests
             ("Intelliman:GroupAdministration:TableEndpoint","https://fictionalcontractother.table.core.windows.net/"),
             ("Intelliman:GroupAdministration:TableEndpoint","https://other.invalid/"),
             ("Intelliman:Watchers:WhatsApp:Enabled","true"),("Intelliman:Relay:DurableDispatch:Enabled","true"),
-            ("Intelliman:Invitation:Enabled","true")
+            ("Intelliman:Invitation:Enabled","true"),("Intelliman:Relay:SessionNotices:Enabled","true"),
+            ("Intelliman:Relay:HistoryRecovery:Enabled","true"),("Intelliman:Relay:PublicationOutbox:Enabled","true"),
+            ("Intelliman:Relay:PreprocessSource:Enabled","true"),("Intelliman:Relay:PreprocessorDispatch:Enabled","true"),
+            ("Intelliman:WhatsApp:LegacyCatalog:Enabled","true"),("Intelliman:Relay:DurableDispatch:RepairExecution:Enabled","true"),
+            ("Intelliman:GroupAdministration:OwningAppName",null),
+            ("Intelliman:GroupAdministration:OwningAppName","not-the-owning-app"),
+            ("Intelliman:GroupAdministration:OwningAppName","invalid--app")
         })
         {
             var config=AdminSettings();config[key]=value;var b=WebApplication.CreateSlimBuilder();b.Configuration.AddInMemoryCollection(config);
-            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,test,()=>"intelliman-group-admin-test"),key);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>GroupAdminEndpoint.Register(b,test,()=>FixtureOwningApp("TEST")),key);
         }
     }
 }

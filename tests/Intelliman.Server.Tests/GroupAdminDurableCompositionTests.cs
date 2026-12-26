@@ -47,6 +47,8 @@ public sealed class GroupAdminDurableCompositionTests
         internal string Row => Path.Combine(directory, "one-fictional-row.json");
         internal Guid Id { get; } = Guid.NewGuid();
         internal string ScopeName { get; init; } = "TEST";
+        internal string OwningAppName => ScopeName=="TEST" ? "qa-admin-fixture-a" : "fiction-owned-b";
+        internal string StorageAccount => "fictionalcontract"+ScopeName.ToLowerInvariant();
         internal readonly ManualClock Clock = new();
         internal Loss LossMode;
         internal bool LoseProvider, RevokeOnReserve, RaceFinalOnExpiry;
@@ -84,7 +86,7 @@ public sealed class GroupAdminDurableCompositionTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Assert.AreEqual("fixture.table.invalid", request.RequestUri!.Host);
+            Assert.AreEqual(fixture.StorageAccount+".table.core.windows.net", request.RequestUri!.Host);
             string path = Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
             var prior = fixture.Saved();
             if (request.Method == HttpMethod.Post)
@@ -213,6 +215,7 @@ public sealed class GroupAdminDurableCompositionTests
             var builder = WebApplication.CreateSlimBuilder();
             builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?> {
                 ["Intelliman:GroupAdministration:Enabled"]="true",
+                ["Intelliman:GroupAdministration:OwningAppName"]=fixture.OwningAppName,
                 ["WHATSAPP_SENDER_GUARD_KEY"]=new string('a',64),["WHATSAPP_SENDER_OPERATOR_KEY"]=OperatorKey,
                 ["Intelliman:GroupAdministration:Operator:TenantId"]=actor.TenantId.ToString(),
                 ["Intelliman:GroupAdministration:Operator:SubjectId"]=actor.SubjectId.ToString(),
@@ -224,24 +227,32 @@ public sealed class GroupAdminDurableCompositionTests
                 ["Intelliman:Destinations:fixture-group:GroupId"]=groupAddress,
                 ["Intelliman:GroupAdministration:Groups:fixture-group:OwnerAdminIds:0"]="900@c.us",
                 ["Intelliman:GroupAdministration:Groups:fixture-group:OwnerAdminIds:1"]="901@lid",
-                ["Intelliman:Storage:ApplicationState"]=$"https://fictionalcontract{fixture.ScopeName.ToLowerInvariant()}.table.core.windows.net/"
+                ["Intelliman:Storage:ApplicationState"]=$"https://{fixture.StorageAccount}.table.core.windows.net/"
             });
             var profile = HostProfile.Create(new IntellimanOptions { Environment=Enum.Parse<DeploymentEnvironment>(fixture.ScopeName,true), Role=HostRole.Dispatcher });
-            Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile,()=>"intelliman-group-admin-"+fixture.ScopeName.ToLowerInvariant()));
-            // Keep the real typed client, existing proof delegating handler, role
-            // registration and actual endpoint; terminal transports cannot network.
+            var http = new HttpClient(new TableWire(fixture));
+            var constructed=0;
+            Assert.IsTrue(GroupAdminEndpoint.Register(builder,profile,()=>fixture.OwningAppName,(uri,name,identity,options)=>
+            {
+                constructed++;
+                Assert.AreEqual($"https://{fixture.StorageAccount}.table.core.windows.net/",uri.AbsoluteUri);
+                Assert.AreEqual("GroupAdminAudits",name);
+                Assert.AreEqual(Guid.Parse("30000000-0000-0000-0000-000000000001"),identity);
+                Assert.AreEqual(0,options.Retry.MaxRetries);
+                Assert.IsFalse(options.Diagnostics.IsLoggingContentEnabled);
+                options.Transport=new HttpClientTransport(http);
+                return new TableClient(uri,name,new TableSharedKeyCredential(fixture.StorageAccount,
+                    Convert.ToBase64String(new byte[32])),options);
+            }));
+            // Keep the actual registered audit store, real typed client and
+            // role/endpoint; only their terminal transports are fictional.
             builder.Services.AddHttpClient(typeof(IWahaGroupAdmin).FullName!)
                 .AddHttpMessageHandler(()=>new ProviderWire(fixture));
-            var http = new HttpClient(new TableWire(fixture));
-            var options = new TableClientOptions{Transport=new HttpClientTransport(http),Retry={MaxRetries=0}};
-            options.Diagnostics.IsLoggingContentEnabled=false;
-            var client = new TableClient(new Uri("https://fixture.table.invalid"),"GroupAdminAudits",
-                new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),options);
             builder.Services.RemoveAll<TimeProvider>();
             builder.Services.AddSingleton<TimeProvider>(fixture.Clock);
-            builder.Services.RemoveAll<IGroupAdminAuditStore>();
-            builder.Services.AddSingleton<IGroupAdminAuditStore>(new TableGroupAdminAuditStore(client,fixture.ScopeName));
             var app=builder.Build();
+            Assert.IsInstanceOfType<TableGroupAdminAuditStore>(app.Services.GetRequiredService<IGroupAdminAuditStore>());
+            Assert.AreEqual(1,constructed);
             app.Services.GetRequiredService<GroupAdminEndpoint>().Map(app);
             var route=((IEndpointRouteBuilder)app).DataSources.SelectMany(x=>x.Endpoints).OfType<RouteEndpoint>()
                 .Single(x=>x.RoutePattern.RawText=="/operator/group-administration/{group}/commands");

@@ -66,7 +66,10 @@ public sealed class GroupAdminAuditStorageTests
         var otherPlan=GroupAdministration.Plan(scope with {Environment=foreignScope},actor,
             cmd with {Environment=foreignScope},inventory with {Environment=foreignScope},at);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryCreateAsync(otherPlan,default));
-        Assert.AreEqual(0,wire.Creates);
+        var otherClaim=GroupAdministration.Reserve(otherPlan,otherPlan.Version,scope with {Environment=foreignScope},actor,
+            inventory with {Environment=foreignScope},at);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryReplaceAsync(otherPlan,otherClaim,default));
+        Assert.AreEqual(0,wire.Creates);Assert.AreEqual(0,wire.Replaces);
         Assert.IsNull(await store.ReadAsync(scopeName,cmd.CommandId,default));
         Assert.IsTrue(await store.TryCreateAsync(plan,default));
         Assert.IsFalse(await store.TryCreateAsync(plan,default));
