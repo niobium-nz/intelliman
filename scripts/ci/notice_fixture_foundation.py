@@ -1,4 +1,5 @@
 """Dedicated synthetic TEST fixture foundation: no role assignment or data operations."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -168,49 +169,88 @@ def baseline(scope):
     return stable_baseline(scope, SimpleNamespace(ids={**paths(scope), "assignment": ""},name=NAME))
 
 
+PHASES=frozenset(("source-model","test-scope","stopped-baseline","foundation-inventory",
+                  "existing-resource-readback","existing-role-readback","existing-child-inventory",
+                  "name-availability","provider-validation","provider-what-if","stopped-recheck",
+                  "deployment-history","install-recheck","install-submit-readback"))
+CODES=frozenset(("AuthorizationFailed","Forbidden","InvalidTemplate","InvalidTemplateDeployment",
+                 "InvalidRequestContent","InvalidResourceType","NoRegisteredProviderFound",
+                 "MissingSubscriptionRegistration","ResourceNotFound","InvalidResourceReference",
+                 "InvalidResourceLocation","InvalidParameter","RequestDisallowedByPolicy",
+                 "Conflict","BadRequest","ValidationFailed","StorageAccountAlreadyTaken",
+                 "StorageAccountAlreadyExists","AccountNameInvalid","SkuNotAvailable",
+                 "SubscriptionNotRegistered","DeploymentFailed"))
+
+class FoundationRefusal(ValueError):
+    def __init__(self,phase,operation,error):
+        require(phase in PHASES)
+        super().__init__("Dedicated isolated TEST foundation refused.")
+        message=str(error) if isinstance(error,RuntimeError) else ""
+        cli_failure=message.startswith("Azure CLI failed during ")
+        self.facts={"status":"foundation-unconfirmed","phase":phase,
+                    "operation":operation if operation in OPS else "unrecognized",
+                    "azureCliFailure":cli_failure,
+                    "azureCodes":sorted(code for code in CODES if re.search(r"\b"+code+r"\b",message)) if cli_failure else [],
+                    "writeMayHaveBeenSubmitted":phase=="install-submit-readback",
+                    "jobStartRequested":False,"roleChangeRequested":False}
+    def public(self):return self.facts
+
+@contextmanager
+def phase(name,operation):
+    try:yield
+    except FoundationRefusal:raise
+    except (ValueError,KeyError,RuntimeError,OSError,TypeError,AttributeError) as error:
+        # No raw CLI error, private identifiers, model fields or resource
+        # responses; retain only a fixed phase and allowlisted service codes.
+        raise FoundationRefusal(name,operation,error) from None
+
+
 def run(operation, path=MODEL):
-    require(operation in OPS and os.environ.get("GITHUB_RUN_ATTEMPT")=="1")
-    model(path)
-    scope=require_scope("TEST")
-    before=baseline(scope)
-    present=inventory(scope)
+    with phase("source-model",operation):
+        require(operation in OPS and os.environ.get("GITHUB_RUN_ATTEMPT")=="1")
+        model(path)
+    with phase("test-scope",operation):scope=require_scope("TEST")
+    with phase("stopped-baseline",operation):before=baseline(scope)
+    with phase("foundation-inventory",operation):present=inventory(scope)
     if present:
-        principal=readback(scope)
-        grants=check_grants(scope,principal,operation=="verify-grant")
-        require(child_inventory(scope)==0)
-        require(baseline(scope)==before and inventory(scope))
+        with phase("existing-resource-readback",operation):principal=readback(scope)
+        with phase("existing-role-readback",operation):grants=check_grants(scope,principal,operation=="verify-grant")
+        with phase("existing-child-inventory",operation):require(child_inventory(scope)==0)
+        with phase("stopped-recheck",operation):require(baseline(scope)==before and inventory(scope))
         print(json.dumps({"status":"verified-existing","foundationResources":2,"exactFixtureGrantCount":grants,
                           "created":0,"roleAssignmentsChanged":0,"jobsStarted":0}))
         return
-    require(operation in ("preview","install"))
-    available()
+    with phase("foundation-inventory",operation):require(operation in ("preview","install"))
+    with phase("name-availability",operation):available()
     args=("--resource-group",azure.GROUP,"--name",NAME,"--mode","Incremental","--validation-level","Provider",
           "--template-file",str(path))
-    validation=azure.az("deployment","group","validate",*args)
-    props=validation.get("properties")
-    require(isinstance(props,dict) and not validation.get("error") and not props.get("error")
-            and props.get("provisioningState") in (None,"Succeeded"))
-    check_preview(scope,azure.az("deployment","group","what-if",*args,"--no-pretty-print","--no-prompt",
-                                 "--result-format","FullResourcePayloads"))
-    require(baseline(scope)==before and not inventory(scope))
+    with phase("provider-validation",operation):
+        validation=azure.az("deployment","group","validate",*args)
+        props=validation.get("properties")
+        require(isinstance(props,dict) and not validation.get("error") and not props.get("error")
+                and props.get("provisioningState") in (None,"Succeeded"))
+    with phase("provider-what-if",operation):
+        check_preview(scope,azure.az("deployment","group","what-if",*args,"--no-pretty-print","--no-prompt",
+                                     "--result-format","FullResourcePayloads"))
+    with phase("stopped-recheck",operation):require(baseline(scope)==before and not inventory(scope))
     if operation=="preview":
         print(json.dumps({"status":"preview-verified","expectedCreates":2,"created":0,
                           "roleAssignmentsChanged":0,"jobsStarted":0}))
         return
     # No rerun after a submitted or uncertain deployment; check existing history.
-    require(azure.az("deployment","group","list","--resource-group",azure.GROUP,
-                     "--query","[?name=='"+NAME+"'].name")==[])
-    model(path);available()
-    require(baseline(scope)==before and not inventory(scope))
-    try:
+    with phase("deployment-history",operation):
+        require(azure.az("deployment","group","list","--resource-group",azure.GROUP,
+                         "--query","[?name=='"+NAME+"'].name")==[])
+    with phase("install-recheck",operation):
+        model(path);available()
+        require(baseline(scope)==before and not inventory(scope))
+    with phase("install-submit-readback",operation):
         result=azure.az("deployment","group","create",*args,"--no-prompt")
         require(result["properties"]["provisioningState"]=="Succeeded")
         require(inventory(scope))
         principal=readback(scope)
         require(check_grants(scope,principal,False)==0 and child_inventory(scope)==0)
         require(baseline(scope)==before)
-    except Exception:
-        raise RuntimeError("Foundation installation unconfirmed. Inspect; do not retry a write.") from None
     print(json.dumps({"status":"installed-verified","foundationResources":2,"created":2,
                       "exactFixtureGrantCount":0,"roleAssignmentsChanged":0,"jobsStarted":0}))
 
@@ -218,5 +258,8 @@ def run(operation, path=MODEL):
 if __name__=="__main__":
     try:
         run(os.environ["OPERATION"])
+    except FoundationRefusal as error:
+        print(json.dumps(error.public(),sort_keys=True),flush=True)
+        sys.exit("STOP - dedicated TEST foundation unconfirmed. Inspect; do not retry a write.")
     except Exception:
         sys.exit("STOP - dedicated TEST foundation unconfirmed. Inspect; do not retry a write.")
