@@ -21,7 +21,7 @@ internal interface IRecoveryGateControl : IRecoveryControlStore
     Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope, Guid actionId, CancellationToken token);
 }
 
-internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory)
+internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory,RecoveryScope owningScope)
     : IRecoveryGateControl
 {
     internal const string Table = "RecoveryControl";
@@ -38,8 +38,30 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
             throw new InvalidOperationException("Wrong recovery control scope.");
         return $"{scope.Environment}-sender-{SourceIdentity.RequireAlias(scope.AccountAlias)}";
     }
-    private static string Partition(RecoveryGate gate)
-        => Partition(new RecoveryScope(gate.Environment, RecoveryRole.Sender, gate.AccountAlias, [], []));
+    private string OwnerPartition()
+    {
+        if(owningScope.Operators.IsDefaultOrEmpty||owningScope.Operators.Any(a=>a.TenantId==Guid.Empty||a.SubjectId==Guid.Empty)
+            ||owningScope.SourceKeys.IsDefault)
+            throw new InvalidOperationException("Recovery control owning scope denied.");
+        return Partition(owningScope);
+    }
+
+    private string RequireOwnedScope(RecoveryScope scope)
+    {
+        if(!ReferenceEquals(scope,owningScope))
+            throw new InvalidOperationException("Recovery control owning scope denied.");
+        return OwnerPartition();
+    }
+
+    private string RequireOwnedGate(RecoveryGate gate)
+    {
+        if(gate.Environment!=owningScope.Environment||gate.AccountAlias!=owningScope.AccountAlias)
+            throw new InvalidOperationException("Recovery control owning gate denied.");
+        return OwnerPartition();
+    }
+
+    private bool OwnsSource(string sourceKey)
+        => owningScope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal);
 
     private async Task<TableClient> ClientAsync(string partition, DatabasePermissions[] permissions, CancellationToken token)
         => (await factory.CreateClientAsync(permissions, Table, partition, token)).GetTableClient(Table);
@@ -76,7 +98,7 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
 
     public async Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope, CancellationToken token)
     {
-        string partition = Partition(scope);
+        string partition = RequireOwnedScope(scope);
         var table = await ClientAsync(partition, [DatabasePermissions.Query], token);
         var entry = await ReadAsync(table, partition, GateRow, token);
         if (entry is null) return null;
@@ -91,7 +113,8 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
     // never overwritten or implicitly unpaused after restart.
     internal async Task<bool> TryInitializeAsync(RecoveryScope scope, bool paused, CancellationToken token)
     {
-        string partition = Partition(scope);
+        string partition = RequireOwnedScope(scope);
+        if(!paused)throw new InvalidOperationException("Recovery gate initialization must be paused.");
         var table = await ClientAsync(partition, [DatabasePermissions.Add], token);
         try
         {
@@ -103,7 +126,8 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
 
     public async Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope, Guid actionId, CancellationToken token)
     {
-        string partition = Partition(scope);
+        string partition = RequireOwnedScope(scope);
+        if(actionId==Guid.Empty)throw new InvalidOperationException("Recovery audit identity denied.");
         var table = await ClientAsync(partition, [DatabasePermissions.Query], token);
         var row = await ReadAsync(table, partition, "action-" + actionId.ToString("N"), token);
         if (row is null) return null;
@@ -116,6 +140,7 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
 
     public Task<bool> TryApplyAsync(RecoveryGate expected, RecoveryGate replacement, RecoveryActionAudit audit, CancellationToken token)
     {
+        OperatorRecovery.Authorize(owningScope,audit.Action.Actor);
         if (audit.Action.ActionId == Guid.Empty || audit.Action.Environment != expected.Environment
             || audit.Action.AccountAlias != expected.AccountAlias || audit.GateVersion != replacement.Version)
             throw new InvalidOperationException("Recovery audit differs from gate transition.");
@@ -126,7 +151,7 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
     {
         if (permit.PermitId == Guid.Empty || permit.Environment != expected.Environment
             || permit.AccountAlias != expected.AccountAlias || permit.GateVersion != replacement.Version
-            || expected.Paused || replacement.Paused)
+            || !OwnsSource(permit.SourceKey)||expected.Paused || replacement.Paused)
             throw new InvalidOperationException("Recovery permit differs from gate transition.");
         return ReplaceAndCreateAsync(expected, replacement, "permit-" + permit.PermitId.ToString("N"), permit, token);
     }
@@ -137,7 +162,7 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
     internal Task<bool> TryGrantDispatchAsync(RecoveryGate expected, RecoveryGate replacement,
         DispatchGrant grant, CancellationToken token)
     {
-        if (grant.PermitId == Guid.Empty || grant.GateVersion != replacement.Version || expected.Paused || replacement.Paused
+        if (grant.PermitId == Guid.Empty || grant.GateVersion != replacement.Version || !OwnsSource(grant.SourceKey)||expected.Paused || replacement.Paused
             || grant.AdmittedAt.Offset != TimeSpan.Zero || grant.Permit.ExpiresAt <= grant.AdmittedAt)
             throw new InvalidOperationException("Dispatch grant is not an admitted gate transition.");
         return ReplaceAndCreateAsync(expected, replacement, "dispatch-" + grant.PermitId.ToString("N"), grant, token);
@@ -148,7 +173,7 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
 
     internal Task<bool> TryGrantReplayAsync(RecoveryGate expected,RecoveryGate replacement,ReplayGrant grant,CancellationToken token)
     {
-        if(grant.PermitId==Guid.Empty||grant.Permit.ReplayId==Guid.Empty||grant.GateVersion!=replacement.Version
+        if(grant.PermitId==Guid.Empty||grant.Permit.ReplayId==Guid.Empty||grant.GateVersion!=replacement.Version||!OwnsSource(grant.SourceKey)
             ||expected.Paused||replacement.Paused||grant.AdmittedAt.Offset!=TimeSpan.Zero
             ||grant.Permit.ExpiresAt<=grant.AdmittedAt||!ReplayLedger.Digest(grant.EvidenceSha256)
             ||!ReplayLedger.Tag(grant.Permit.ReplayETag)||!ReplayLedger.Tag(grant.PublicationETag)
@@ -160,8 +185,8 @@ internal sealed class TableRecoveryControlStore(IAzureTableClientFactory factory
     private async Task<bool> ReplaceAndCreateAsync<T>(RecoveryGate expected, RecoveryGate replacement, string newRow,
         T record, CancellationToken token)
     {
-        string partition = Partition(expected);
-        if (Partition(replacement) != partition || replacement.Version != checked(expected.Version + 1)
+        string partition = RequireOwnedGate(expected);
+        if (RequireOwnedGate(replacement) != partition || replacement.Version != checked(expected.Version + 1)
             || replacement.StoreETag != expected.StoreETag || expected.Version < 0)
             throw new InvalidOperationException("Recovery gate transition mismatch.");
         var tag = Tag(expected.StoreETag);
