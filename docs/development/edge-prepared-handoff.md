@@ -43,7 +43,7 @@ account or messages were touched. The **Prepare private Edge handoff from a veri
 ## Stopped Direct preparation and optional queue inventory
 
 The combined protected stopped-route preparation binds the exact optional
-queue observation in its schema-two reviewed plan and stopped sender receipt.
+queue observation in its schema-three reviewed plan and stopped sender receipt.
 The dispatch queue must be Active and entirely empty, with all five counts
 verified. A present optional preprocessor queue must satisfy the same empty
 check. For a verified Direct-only revision, an unavailable optional queue point
@@ -80,6 +80,72 @@ immutable approved plan and retains the original present-and-empty optional
 queue requirement; it cannot use the new verified-absence admission.
 An actual separately reviewed command is still required; this preparation never
 activates a route or starts a sender, provider or Edge worker.
+
+### Resource-ID-only sender deployment preview
+
+The checked sender plan uses ARM `ResourceIdOnly` rather than returning full
+resource payloads containing private parameters. Microsoft documents that
+[`Deploy` is the resource-ID-only result for an existing resource][what-if];
+it does **not** prove property-level `Modify`. The protected read-only
+[51944102419](https://github.com/niobium-nz/intelliman/actions/runs/51944102419)
+passed the earlier native admission and refused at the what-if boundary,
+with the write job skipped. Its private raw result was not retained. The
+old validator's Modify/NoChange-only contract did not represent this
+documented result format; the actual suppressed response is not inferred.
+
+The read-only admission compares the full compiled unbound pinned-Bicep
+contract for each existing owning scope: all six parameter declarations,
+variables, metadata, app identity, volume, image/binding/secret references,
+containers, executable settings and standby expressions. Only the compiler's
+generated template hash and the worker script are omitted from the normalized
+projection; the actual script must independently equal the checked public
+bundle. The private parameters specify standby and both files' exact bytes
+are rechecked before the resource-ID-only preview and possible write. The
+ordinary credential-free hosted compiler check also verifies the complete
+contract. No environment-specific runtime feature is added.
+
+It accepts `Deploy` only for that one existing sender already independently
+verified stopped with empty required queues. The [Azure CLI flattened
+what-if result][what-if-cli] and [ARM change schema][what-if-rest] are
+validated explicitly. Error/diagnostic/potential/unknown metadata, nested
+response envelopes, nonempty property snapshots/deltas/extension identifiers,
+malformed or foreign resource IDs, duplicate/unsupported/unknown changes
+refuse. Other well-formed same-scope unchanged/ignored resources cannot
+authorize a write. When supplied, the deployment ID must equal the same
+explicit run-bound what-if and write name. Finite categories diagnose CLI,
+response, analysis, scope or change refusal without copying native payloads,
+private diagnostics, parameters or keys into public logs.
+
+The actual current desired **and point-read ready revision** must independently
+agree on the same private normalized idle runtime model, with stopped scope,
+complete zero replica readback, exact active revision identity, valid immutable
+image/route and stable existing keys. A different well-formed image or route is
+a positive observed mismatch; the exact documented historical unbound standby
+shapes are recognized as legacy observations, not active configurations.
+When the current image and route already match, the complete selected desired
+and actual ready model plus private selected binding must both independently
+verify. Access failure, malformed/unknown state, ambiguous active revision,
+or failed selected binding verification is never treated as a mismatch.
+The opaque current fingerprint binds the exact current active revision, public
+image and opaque routing revision, not group/alias/secret values.
+
+The schema-three immutable reviewed plan binds the exact what-if classification,
+verified current-model state/fingerprint and optional queue state. The fixed
+combined write child repeats native admission and what-if, refuses drift before
+a PUT, and rereads the same verified current model and exact template/parameter
+bytes before its sole possible Incremental deployment. `Deploy` or `Modify`
+can allow replacement only with the positive different-model observation; a
+`NoChange` response that disagrees with the independent model cannot trigger
+a write. The older standalone lane has neither the immutable approved plan nor
+the new Deploy write admission. A matched model performs no deployment.
+Independent selected desired/active configuration and stopped readback establish
+actual installation; resource-ID-only output alone never does. No new image,
+credentials, grants, provider call or runtime activation.
+
+[what-if-cli]: https://learn.microsoft.com/en-us/cli/azure/deployment/group#az-deployment-group-what-if
+[what-if-rest]: https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if?view=rest-resources-2025-04-01
+
+[what-if]: https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-what-if#result-format
 
 ## Public repository: outbound-only native health path
 
