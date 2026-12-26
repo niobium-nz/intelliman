@@ -261,3 +261,77 @@ candidate; never extend the deployment principal's data roles merely to
 obtain a report. No actual Azure/host binding, agent, job, role or deployment
 is implemented here. The fictional tests do not certify real identity or
 custody evidence.
+
+### Native Edge candidate binding (source-only)
+
+The isolated `native_retention_mailbox.py` and
+`scripts/direct/edge/native_retention_host.py` define a future fixed native
+TEST observation hook. The ordinary health issuer, stable guardian, package
+allowlist, timer and service behavior are unchanged. **No current signer mode,
+timer dispatch, workflow or host installation invokes this hook.** It can
+only consume the existing storage-only token in memory after the checked
+owner controller has acquired the existing native lifecycle lock and has a
+bounded amount of its service window left. The protected controller still
+must verify stopped exact ARM/queue state and the installed source before
+dispatch. No new identity, publisher assertion, copied signer, key, credential
+or Azure data grant is required.
+
+The exact private pointer `control/retention-edge-current.json` in the
+existing handoff container accepts only first-attempt TEST Edge owner
+observation, role/source/run/nonce, expected checked controller identity,
+private cloud pre-observation receipt identity/time, and a fixed expiry.
+The fixed transport rejects every other container/path and any receipt replacement. The Edge identity reads that one conditional pointer; immutable
+before/after/final receipt blobs under the exact nonce in
+`edge-control-receipts/retention-edge/` bind the original request and
+independently observed evidence. The deployment identity has only existing
+receipt read authority there. No arbitrary command, table, shell, path,
+token output, or operation can be selected by the request. Starting a
+metadata sample first requires exact durable before-receipt readback;
+an incomplete or uncertain sample is held, not repeated by the next tick.
+Lost conditional receipt response is read back, not retried. An expired or
+foreign pointer cannot qualify an observation. Held receipts contain no
+candidate. The returned hook status is a fixed string, not raw receipt or
+runtime logs.
+
+**Native custody projection.** Two exact owner-local graph views use only
+selected Podman metadata: rootless engine/expected graph root, private
+canonical root identity (path, owner, device and inode), full owned pod IDs,
+name/status/container member IDs, and independently listed full container
+IDs, pod membership, stopped state, restart count and start/exit times.
+Unowned, unexpected, running, unknown, truncated, duplicate or mismatched
+pod/container metadata is a refusal, not a cleanup opportunity. Both graph
+roots must be distinct and independently above the existing 12.5 GB free reserve before and after inventory,
+and the exact executing controller/source manifest is independently reopened
+before and after each view. Timestamp and remaining disk space are checked
+per sample, but excluded from the stable private digest; pod identity,
+container identity/lifetime and controller identity are included. The
+native phase receipts have independent sample identities, not a digest
+derived from today's aggregate health counts or a reused receipt hash.
+This remains sampled state evidence, not proof that unsynchronized external
+activity could never occur between reads. Coordinate exclusive TEST native
+work and preserve the existing guardian lock.
+
+The Edge sampler requests only `$top=1` key-presence GET on the five exact
+owner-partition tables. System timestamp/ETag, if returned by the storage
+service, are discarded; no application properties, provider, message body,
+session, blob listing, table projection or mutation is requested. Denied
+response bodies are never read. Two scoped snapshots retain the existing
+60-second owner limit and fixed 10-query ceiling; an offered remaining
+service window is additionally bounded to at most 90 seconds with bounded
+storage connections. Graph/controller and capacity checks are separately
+performed before and after both local reads. The future wrapper must
+supply actual remaining systemd deadline and verify vendor CLI field/graph
+shape on both existing engines before integration; source tests are
+fictional and no actual host was contacted.
+
+The private final candidate must still be independently authenticated from
+these existing authorized receipt containers and qualified with the separate
+fresh controller cloud/native before/after contract. In particular, the
+protected controller must verify original immutable request provenance,
+its actual cloud pre-observation, installed source and both exact native
+phase receipts, plus current fresh cloud recheck. Neither mailbox contents
+nor a locally generated digest alone authenticate a cloud observation.
+No complete retention graph, unreferenced suggestion or deletion
+authorization is ever inferred. The actual controller/package integration,
+role-grant presence and protected observed acceptance are separate future
+gates.
