@@ -70,7 +70,7 @@ public sealed class RoutingRevisionServiceTests
         var reader = ReaderSources.Select(root.GetSection("Watchers:WhatsApp"), routes.Projection);
         Assert.AreEqual("north", reader.AccountAlias);
         Assert.IsTrue(reader.Groups.ContainsKey("200@g.us"));
-        var (schedule, _, _) = PagePolling.ReadConfiguration(root.GetSection("Watchers:FacebookPage"), Env, true, routes.Projection);
+        var (schedule, _, _) = PagePolling.ReadConfiguration(root.GetSection("Watchers:FacebookPage"), routes.Projection);
         Assert.AreEqual(TimeSpan.FromSeconds(720), schedule.Pages.Single().Interval);
     }
 

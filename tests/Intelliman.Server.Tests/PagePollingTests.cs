@@ -2,13 +2,17 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Server.Direct;
+using Intelliman.Server.Preprocessing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Database.StorageTable;
@@ -308,18 +312,31 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task HostedPageWatcherHasNoWhatsAppDependency(bool fail)
+    [DataRow("TEST", false)]
+    [DataRow("TEST", true)]
+    [DataRow("PROD", false)]
+    [DataRow("PROD", true)]
+    public async Task HostedPageWatcherHasNoWhatsAppDependency(string environment, bool fail)
     {
         using Provider source = new();
-        using DirectHostTests.TableTransport tables = new();
+        string account = $"example{environment.ToLowerInvariant()}";
+        using DirectHostTests.TableTransport tables = new(account);
         MemoryFiles files = new();
         Sink sink = new(fail);
-        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        var settings = Settings();
+        settings["Intelliman:Environment"] = environment;
+        settings["Intelliman:Storage:ApplicationState"] = $"https://{account}.table.core.windows.net";
+        settings["Intelliman:Storage:Media"] = $"https://{account}.blob.core.windows.net";
+        settings[Watch + "TrialEnabled"] = "false"; // backward-compatible ordinary projection
+        await using ScaffoldServerFactory factory = new("Staging", settings);
         await using var app = Create(factory, source, tables, files, sink, background: true);
         using HttpClient client = app.CreateClient();
         Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+        IConfiguration registered = app.Services.GetRequiredService<IConfiguration>();
+        Assert.AreEqual($"https://{account}.table.core.windows.net", registered["Intelliman:Storage:ApplicationState"]);
+        Assert.AreEqual($"https://{account}.blob.core.windows.net", registered["Intelliman:Storage:Media"]);
+        // The intercepted SDK independently asserts that every actual Table
+        // request uses this scope-specific account hostname.
         await sink.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(8));
         BackgroundService worker = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
             .Single(service => service.GetType().Name == "PageWatcher");
@@ -340,21 +357,20 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
-    public async Task HostedTrialPollsOnceAndOnlyForwardsTheExactPost()
+    public async Task IsolatedOneShotFixtureOnlyForwardsTheExactPost()
     {
         using Provider source = new(rolling: true);
         using DirectHostTests.TableTransport tables = new();
         MemoryFiles files = new();
         Sink sink = new();
-        var settings = Settings();
-        settings[Watch + "TrialEnabled"] = "true";
-        settings[Watch + "TrialPostId"] = "album";
-        await using ScaffoldServerFactory factory = new("Staging", settings);
-        await using var app = Create(factory, source, tables, files, sink, background: true);
-        using HttpClient client = app.CreateClient();
-        BackgroundService worker = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
-            .Single(service => service.GetType().Name == "PageWatcher");
-        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(8));
+        await using ScaffoldServerFactory factory = new("Staging", Settings());
+        // No background watcher, only an explicitly invoked fictional one-shot
+        // fixture. The ordinary runtime has no configuration path to this.
+        await using var app = Create(factory, source, tables, files, sink);
+        await using var scope = app.Services.CreateAsyncScope();
+        PageSelection selection = new("page", "125", Page, Selection.WatchStartUtc, "album");
+        PagePoller poller = scope.ServiceProvider.GetRequiredService<PagePoller>();
+        _ = await poller.PollAsync(selection, 3, default);
         var command = sink.Messages.Single();
         Assert.AreEqual(0, source.ProfileReads);
         CollectionAssert.AreEqual(new[] { "?pageId=125", "?pageId=125&cursor=next" }, source.FeedQueries.ToArray());
@@ -366,9 +382,7 @@ public sealed partial class PagePollingTests
         Assert.AreEqual(2, files.Count);
         Assert.AreEqual(1, tables.Count, "The trial must not advance the timeline checkpoint.");
 
-        PageSelection selection = new("page", "125", Page, Selection.WatchStartUtc, "album");
-        await using var scope = app.Services.CreateAsyncScope();
-        var repeat = await scope.ServiceProvider.GetRequiredService<PagePoller>().PollAsync(selection, 3, default);
+        var repeat = await poller.PollAsync(selection, 3, default);
         Assert.AreEqual(1, repeat.Known);
         Assert.AreEqual(0, repeat.Published);
         Assert.HasCount(1, sink.Messages);
@@ -417,46 +431,90 @@ public sealed partial class PagePollingTests
     }
 
     [TestMethod]
-    [DataRow("environment")]
-    [DataRow("fanout")]
-    [DataRow("mixed")]
-    [DataRow("budget")]
-    [DataRow("id")]
-    [DataRow("missing")]
-    [DataRow("not-enabled")]
-    [DataRow("nested")]
-    public async Task PageTrialRefusesBroaderConfiguration(string variant)
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ContinuousProductRefusesHistoricalPageTrialSettings(string environment)
     {
-        var settings = Settings();
-        settings[Watch + "TrialEnabled"] = variant == "not-enabled" ? "false" : "true";
-        if (variant != "missing")
+        foreach (var legacy in new Dictionary<string, string?>[]
         {
-            settings[Watch + "TrialPostId"] = variant == "id" ? "not a post" : "album";
-        }
-        if (variant == "nested")
+            new() { ["TrialEnabled"] = "true", ["TrialPostId"] = "album" },
+            new() { ["TrialPostId"] = "album" },
+            new() { ["TrialEnabled"] = "true" },
+            new() { ["TrialEnabled"] = "false", ["TrialPostId"] = "album" },
+            new() { ["TrialPostId:nested"] = "album" },
+            new() { ["trialpostid"] = null },
+            new() { ["TrialPostId"] = "" },
+            new() { ["TrialEnabled"] = null },
+            new() { ["TrialEnabled"] = "" },
+            new() { ["TrialEnabled"] = "invalid" },
+            new() { ["TrialEnabled"] = "false", ["TrialEnabled:nested"] = "true" },
+        })
         {
-            settings[Watch + "TrialPostId:invalid"] = "nested";
+            var settings = Settings();
+            settings["Intelliman:Environment"] = environment;
+            settings["Intelliman:Storage:ApplicationState"] = $"https://example{environment.ToLowerInvariant()}.table.core.windows.net";
+            settings["Intelliman:Storage:Media"] = $"https://example{environment.ToLowerInvariant()}.blob.core.windows.net";
+            foreach (var item in legacy) settings[Watch + item.Key] = item.Value;
+            using Provider source = new();
+            using DirectHostTests.TableTransport tables = new("example" + environment.ToLowerInvariant());
+            MemoryFiles files = new();
+            Sink sink = new();
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, source, tables, files, sink);
+            var refusal = Assert.Throws<InvalidOperationException>(() => app.CreateClient());
+            StringAssert.Contains(refusal.Message, "Historical Page trial settings");
+            Assert.IsEmpty(source.FeedQueries);
+            Assert.AreEqual(0, source.ProfileReads);
+            Assert.AreEqual(0, source.Photos);
+            Assert.AreEqual(0, tables.ClientRequests);
+            Assert.AreEqual(0, tables.Count);
+            Assert.AreEqual(0, files.Count);
+            Assert.IsEmpty(sink.Messages);
         }
-        if (variant == "environment")
+    }
+
+    [TestMethod]
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task ContinuousProductRefusesPresentNullAndEmptyJsonTrialSections(string environment)
+    {
+        foreach (string legacy in new[] { "{\"TrialPostId\":null}", "{\"TrialPostId\":{}}", "{\"TrialPostId\":[]}",
+            "{\"TrialEnabled\":null}", "{\"TrialEnabled\":{}}", "{\"TrialEnabled\":[]}",
+            "{\"TrialEnabled\":{\"child\":{}}}", "{\"TrialPostId\":{\"child\":[]}}" })
         {
-            settings["Intelliman:Environment"] = "PROD";
+            var settings = Settings();
+            settings["Intelliman:Environment"] = environment;
+            settings["Intelliman:Storage:ApplicationState"] = $"https://example{environment.ToLowerInvariant()}.table.core.windows.net";
+            settings["Intelliman:Storage:Media"] = $"https://example{environment.ToLowerInvariant()}.blob.core.windows.net";
+            string json = "{\"Intelliman\":{\"Watchers\":{\"FacebookPage\":" + legacy + "}}}";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            var jsonConfig = new ConfigurationBuilder().AddJsonStream(stream).Build();
+            foreach (var item in jsonConfig.AsEnumerable()) settings[item.Key] = item.Value;
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var root = configuration.GetSection("Intelliman");
+            var routes = PreprocessRouteSettings.Read(root, [SourceKind.FacebookPage], false);
+            var refusal = Assert.Throws<InvalidOperationException>(() => PagePolling.ReadConfiguration(
+                root.GetSection("Watchers:FacebookPage"), routes.Projection), legacy);
+            StringAssert.Contains(refusal.Message, "Historical Page trial settings");
+            // Use the actual parsed configuration keys in the hosted product;
+            // isolate all provider/storage/message dependencies even if the
+            // assertion unexpectedly fails in a future regression.
+            using Provider source = new();
+            using DirectHostTests.TableTransport tables = new("example" + environment.ToLowerInvariant());
+            MemoryFiles files = new();
+            Sink sink = new();
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, source, tables, files, sink);
+            var hosted = Assert.Throws<InvalidOperationException>(() => app.CreateClient(), legacy);
+            StringAssert.Contains(hosted.Message, "Historical Page trial settings");
+            Assert.IsEmpty(source.FeedQueries);
+            Assert.AreEqual(0, source.ProfileReads);
+            Assert.AreEqual(0, source.Photos);
+            Assert.AreEqual(0, tables.ClientRequests);
+            Assert.AreEqual(0, tables.Count);
+            Assert.AreEqual(0, files.Count);
+            Assert.IsEmpty(sink.Messages);
         }
-        if (variant == "fanout")
-        {
-            settings["Intelliman:Routes:FacebookPage:pages:Destinations:1"] = "second";
-        }
-        if (variant == "mixed")
-        {
-            settings["Intelliman:Watchers:WhatsApp:Enabled"] = "true";
-            settings["Intelliman:Routes:WhatsApp:chat:SourceId"] = "chat";
-            settings["Intelliman:Routes:WhatsApp:chat:Destinations:0"] = "no-send";
-        }
-        if (variant == "budget")
-        {
-            settings[Watch + "Polling:BatchLimit"] = "9";
-        }
-        await using ScaffoldServerFactory factory = new("Staging", settings);
-        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
     [TestMethod]
