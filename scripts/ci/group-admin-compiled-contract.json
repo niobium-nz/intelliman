@@ -1,0 +1,206 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "administration": {
+      "type": "secureObject"
+    },
+    "applicationStateStorageName": {
+      "maxLength": 24,
+      "minLength": 3,
+      "type": "string"
+    },
+    "binding": {
+      "type": "secureObject"
+    },
+    "guardKey": {
+      "type": "securestring"
+    },
+    "location": {
+      "type": "string"
+    },
+    "managedEnvironmentName": {
+      "type": "string"
+    },
+    "mode": {
+      "allowedValues": [
+        "standby",
+        "operator"
+      ],
+      "defaultValue": "standby",
+      "type": "string"
+    },
+    "operatorKey": {
+      "type": "securestring"
+    },
+    "owningAppName": {
+      "maxLength": 32,
+      "minLength": 2,
+      "type": "string"
+    },
+    "owningScope": {
+      "allowedValues": [
+        "TEST",
+        "PROD"
+      ],
+      "type": "string"
+    },
+    "routingRevision": {
+      "type": "string"
+    },
+    "senderMountName": {
+      "type": "string"
+    },
+    "serverDigest": {
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('applicationStateStorageName'), 'default', 'GroupAdminAudits')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables"
+    },
+    {
+      "apiVersion": "2024-11-30",
+      "location": "[parameters('location')]",
+      "name": "[format('{0}-identity', variables('senderName'))]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities"
+    },
+    {
+      "apiVersion": "2022-04-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('applicationStateStorageName'), 'default', 'GroupAdminAudits')]",
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName')))]"
+      ],
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('applicationStateStorageName'), 'default', 'GroupAdminAudits'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName'))), variables('tableContributor'))]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName'))), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[variables('tableContributor')]"
+      },
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('applicationStateStorageName'), 'default', 'GroupAdminAudits')]",
+      "type": "Microsoft.Authorization/roleAssignments"
+    },
+    {
+      "apiVersion": "2025-07-01",
+      "dependsOn": [
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName')))]"
+      ],
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName'))))]": {}
+        }
+      },
+      "location": "[parameters('location')]",
+      "name": "[variables('senderName')]",
+      "properties": {
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "dapr": null,
+          "ingress": null,
+          "secrets": "[concat(createArray(createObject('name', 'guard-key', 'value', parameters('guardKey')), createObject('name', 'operator-key', 'value', parameters('operatorKey')), createObject('name', 'catalog-slot', 'value', parameters('binding').slot), createObject('name', 'catalog-account-fingerprint', 'value', parameters('binding').accountFingerprint), createObject('name', 'admin-sender', 'value', parameters('administration').senderId), createObject('name', 'operator-tenant', 'value', parameters('administration').operatorTenantId), createObject('name', 'operator-subject', 'value', parameters('administration').operatorSubjectId), createObject('name', 'admin-groups', 'value', string(map(variables('aliases'), lambda('alias', parameters('binding').destinationGroups[lambdaVariables('alias')]))))), variables('groupSecrets'), map(variables('ownerPairs'), lambda('owner', createObject('name', format('owner-{0}-{1}', lambdaVariables('owner').index, lambdaVariables('owner').ownerIndex), 'value', lambdaVariables('owner').value))))]"
+        },
+        "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('managedEnvironmentName'))]",
+        "template": {
+          "containers": [
+            {
+              "env": "[concat(createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-identity', variables('senderName'))), '2024-11-30').clientId), createObject('name', 'Intelliman__Environment', 'value', parameters('owningScope')), createObject('name', 'Intelliman__Role', 'value', 'Dispatcher'), createObject('name', 'Intelliman__GroupAdministration__Enabled', 'value', string(variables('enabled'))), createObject('name', 'Intelliman__GroupAdministration__OwningAppName', 'value', variables('senderName')), createObject('name', 'Intelliman__RoutingRevision', 'value', parameters('routingRevision')), createObject('name', 'Intelliman__WhatsApp__AccountAlias', 'value', parameters('binding').accountAlias), createObject('name', 'Intelliman__WhatsApp__CatalogAccountFingerprint', 'secretRef', 'catalog-account-fingerprint'), createObject('name', 'Intelliman__Storage__ApplicationState', 'value', reference(resourceId('Microsoft.Storage/storageAccounts', parameters('applicationStateStorageName')), '2024-01-01').primaryEndpoints.table), createObject('name', 'Intelliman__GroupAdministration__SenderId', 'secretRef', 'admin-sender'), createObject('name', 'Intelliman__GroupAdministration__Operator__TenantId', 'secretRef', 'operator-tenant'), createObject('name', 'Intelliman__GroupAdministration__Operator__SubjectId', 'secretRef', 'operator-subject'), createObject('name', 'WHATSAPP_SENDER_GUARD_KEY', 'secretRef', 'guard-key'), createObject('name', 'WHATSAPP_SENDER_OPERATOR_KEY', 'secretRef', 'operator-key')), map(range(0, length(variables('aliases'))), lambda('index', createObject('name', format('Intelliman__Destinations__{0}__GroupId', variables('aliases')[lambdaVariables('index')]), 'secretRef', format('group-{0}', lambdaVariables('index'))))), map(variables('ownerPairs'), lambda('owner', createObject('name', format('Intelliman__GroupAdministration__Groups__{0}__OwnerAdminIds__{1}', lambdaVariables('owner').alias, lambdaVariables('owner').ownerIndex), 'secretRef', format('owner-{0}-{1}', lambdaVariables('owner').index, lambdaVariables('owner').ownerIndex)))))]",
+              "image": "[format('docker.io/niobiumnz/intelliman@sha256:{0}', parameters('serverDigest'))]",
+              "name": "admin",
+              "resources": {
+                "cpu": "[json('0.5')]",
+                "memory": "1Gi"
+              }
+            },
+            {
+              "args": [
+                "--eval",
+                "[variables('script')]"
+              ],
+              "command": [
+                "/usr/local/bin/node"
+              ],
+              "env": [
+                {
+                  "name": "WHATSAPP_SENDER_GUARD_KEY",
+                  "secretRef": "guard-key"
+                },
+                {
+                  "name": "INTELLIMAN_SENDER_MODE",
+                  "value": "[if(variables('enabled'), 'administration', 'standby')]"
+                },
+                {
+                  "name": "INTELLIMAN_CATALOG_SLOT",
+                  "secretRef": "catalog-slot"
+                },
+                {
+                  "name": "INTELLIMAN_CATALOG_ACCOUNT_FINGERPRINT",
+                  "secretRef": "catalog-account-fingerprint"
+                },
+                {
+                  "name": "INTELLIMAN_ADMIN_GROUPS",
+                  "secretRef": "admin-groups"
+                }
+              ],
+              "image": "[variables('vendor')]",
+              "name": "supervisor",
+              "resources": {
+                "cpu": 1,
+                "memory": "2Gi"
+              },
+              "volumeMounts": [
+                {
+                  "mountPath": "/mnt/sender",
+                  "volumeName": "sender"
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "maxReplicas": 1,
+            "minReplicas": "[if(variables('enabled'), 1, 0)]",
+            "rules": []
+          },
+          "terminationGracePeriodSeconds": 60,
+          "volumes": [
+            {
+              "name": "sender",
+              "storageName": "[parameters('senderMountName')]",
+              "storageType": "AzureFile"
+            }
+          ]
+        },
+        "workloadProfileName": "Consumption"
+      },
+      "type": "Microsoft.App/containerApps"
+    }
+  ],
+  "variables": {
+    "aliases": "[map(items(parameters('administration').groups), lambda('group', lambdaVariables('group').key))]",
+    "copy": [
+      {
+        "count": "[length(variables('aliases'))]",
+        "input": {
+          "name": "[format('group-{0}', copyIndex('groupSecrets'))]",
+          "value": "[parameters('binding').destinationGroups[variables('aliases')[copyIndex('groupSecrets')]]]"
+        },
+        "name": "groupSecrets"
+      }
+    ],
+    "enabled": "[equals(parameters('mode'), 'operator')]",
+    "ownerPairs": "[flatten(map(range(0, length(variables('aliases'))), lambda('index', map(range(0, length(parameters('administration').groups[variables('aliases')[lambdaVariables('index')]].ownerAdminIds)), lambda('ownerIndex', createObject('alias', variables('aliases')[lambdaVariables('index')], 'index', lambdaVariables('index'), 'ownerIndex', lambdaVariables('ownerIndex'), 'value', parameters('administration').groups[variables('aliases')[lambdaVariables('index')]].ownerAdminIds[lambdaVariables('ownerIndex')]))))))]",
+    "senderName": "[parameters('owningAppName')]",
+    "tableContributor": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]",
+    "vendor": "docker.io/devlikeapro/waha@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf"
+  }
+}
