@@ -155,6 +155,47 @@ class HostedPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=False)
         self.assertTrue(validate(app,auth,revisions,expected,stopped=False,require_ready=False)["hostedAccessVerified"])
 
+    def test_running_replica_must_belong_to_the_exact_active_revision(self):
+        expected=expect();app,auth,revisions=meta(expected,stopped=False)
+        inactive=copy.deepcopy(revisions[0])
+        inactive["name"]=expected.name+"--older"
+        inactive["id"]=expected.app_id+"/revisions/"+inactive["name"]
+        inactive["properties"]["active"]=False
+        revisions[0]["properties"]["replicas"]=0
+        revisions.append(inactive)
+        for ready in (False,True):
+            with self.assertRaises(ValueError):
+                validate(app,auth,revisions,expected,stopped=False,require_ready=ready)
+        inactive["properties"]["replicas"]=0
+        revisions[0]["properties"]["replicas"]=1
+        self.assertEqual(1,validate(app,auth,revisions,expected,stopped=False)["replicas"])
+
+    def test_identical_desired_active_templates_with_incompatible_role_settings_are_refused(self):
+        for stage in ("TEST","PROD"):
+            for schema in (LEGACY,COMMON):
+                expected=replace(expect(stage),schema=schema,configured_stable_host="qa.fixture.invalid" if schema==COMMON else None)
+                for name, value in (
+                    ("Intelliman__Watchers__WhatsApp__Enabled","true"),
+                    ("Intelliman__Watchers__FacebookPage__Enabled","true"),
+                    ("Intelliman__GroupAdministration__Enabled","true"),
+                    ("Intelliman__StartupProbeRunId","fixture"),
+                    ("Intelliman__TransportProbeRunId","fixture"),
+                    ("Intelliman__DirectProbe__Target","fixture"),
+                    ("Intelliman__Preprocessing__Enabled","true"),
+                    ("Intelliman__Relay__RecoveryControl__Enabled","true"),
+                    ("Intelliman__Invitation__Enabled","true"),
+                    ("DOTNET_ENVIRONMENT","Development"),
+                    (expected.prefix+"RoutingDrafts__PreprocessingEnabled","true")):
+                    with self.subTest(stage=stage,schema=schema,name=name):
+                        app,auth,revisions=meta(expected)
+                        for template in (app["properties"]["template"],revisions[0]["properties"]["template"]):
+                            template["containers"][0]["env"].append({"name":name,"value":value})
+                        with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=True)
+                app,auth,revisions=meta(expected)
+                for template in (app["properties"]["template"],revisions[0]["properties"]["template"]):
+                    template["containers"][0]["env"].append({"name":"Intelliman__Watchers__WhatsApp__Enabled","value":"false"})
+                self.assertTrue(validate(app,auth,revisions,expected,stopped=True)["nativeAuthenticationVerified"])
+
     def test_two_distinct_operators_same_set_on_native_and_application_layers(self):
         second = "12345678-1234-1234-1234-123456789abc"
         principals = operator_ids(PRINCIPAL + "," + second)

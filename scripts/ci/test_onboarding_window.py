@@ -73,6 +73,17 @@ class Fixture:
 
 
 class WindowTests(unittest.TestCase):
+    def test_rejected_claim_guard_never_starts_and_retires_only_own_stopped_lease(self):
+        for fails_after_claim in (False,True):
+            f=Fixture()
+            def guard(snapshot):
+                return fails_after_claim and WINDOW not in snapshot.tags
+            with self.assertRaises(ValueError):
+                f.controller().open(owner="123/1",source=SOURCE,minutes=10,claim_guard=guard)
+            self.assertEqual((0,0),(f.starts,f.stops))
+            self.assertEqual({"other-owner":"preserved"}, f.tags)
+            self.assertEqual(["Merge","Delete"] if fails_after_claim else [],[x[0] for x in f.patch_calls])
+
     def test_bounded_window_single_start_stop_and_only_owned_tags_retired(self):
         for minutes in (10, 20, 30):
             f = Fixture()

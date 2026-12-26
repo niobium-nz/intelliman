@@ -97,7 +97,7 @@ def once(method, path, version, body=None):
         connection.close()
 
 
-def power(app, revisions, model):
+def scoped_revision_inventory(app, revisions, model):
     # Shutdown admission does not depend on the ingress/auth policy continuing
     # to be healthy, but still proves the exact app, dedicated environment, identity
     # and active revision before it may stop an owned window.
@@ -111,7 +111,7 @@ def power(app, revisions, model):
             and all(key.lower() == model.identity_id.lower() for key in assigned)
             and guid(next(iter(assigned.values())).get("clientId")) == model.managed_client)
     require(p.get("runningStatus") in ("Stopped", "Running", "Progressing") and isinstance(revisions, list) and revisions)
-    names, active, replicas = set(), [], 0
+    names, inventory = set(), []
     for row in revisions:
         name, details = row.get("name"), row.get("properties", {})
         require(isinstance(name, str) and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name)
@@ -119,10 +119,20 @@ def power(app, revisions, model):
                 and type(details.get("active")) is bool and type(details.get("replicas")) is int
                 and details["replicas"] >= 0)
         names.add(name)
-        if details["active"]:
-            active.append(name)
-        replicas += details["replicas"]
-    require(len(active) == 1 and replicas <= 1)
+        inventory.append((name, details["active"], details["replicas"]))
+    return inventory
+
+
+def power(app, revisions, model):
+    # Inventory is observations, not action admission. In particular, a
+    # transitional inventory with multiple active revisions/replicas conveys
+    # replica evidence even when it cannot authorize a power operation.
+    inventory = scoped_revision_inventory(app, revisions, model)
+    active = [name for name, selected, _ in inventory if selected]
+    replicas = sum(count for _, _, count in inventory)
+    require(len(active) == 1 and replicas <= 1
+            and not any(count for _, selected, count in inventory if not selected))
+    p = app["properties"]
     state = p["runningStatus"]
     if p.get("provisioningState") == "InProgress" or (state == "Stopped" and p.get("provisioningState") != "Succeeded"):
         state = "Progressing"
@@ -253,6 +263,14 @@ def require_linked_preflight(model, runner, read_installed=installed_release):
     return previous
 
 
+def linked_preflight_guard(model, runner, previous, observed):
+    # Bind the preflight's exact installed receipt, revision and selected
+    # stable origin to both sides of the claim and later acceptance reads.
+    # The ordinary Window controller owns serialization/cleanup.
+    return (observed.native_verified and observed.active_revision == previous.active_revision
+            and Window.unrelated(observed) == previous.tags and runner.host == model.stable_host)
+
+
 def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
@@ -292,6 +310,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     maintenance = None
+    claim_guard = None
     if operation == "renew-certificate":
         renew = Renewal(model, inspect=runner.inspect, read=azure.read_resource,
                         put=lambda path, version, body: once("PUT", path, version, body), report=report)
@@ -303,12 +322,17 @@ def main():
         # Exact immutable installed image and stable TLS/Entra policy were
         # verified independently, with a native release receipt (no legacy
         # pin fallback for this TEST-only action).
-        require_linked_preflight(model, runner)
+        previous = require_linked_preflight(model, runner)
         verify_linked_release(model)
-        maintenance = lambda lease: verify_linked_test(model, lease, runner.inspect, report,
+        claim_guard = lambda observed: linked_preflight_guard(model, runner, previous, observed)
+        def inspect_linked():
+            observed = runner.inspect()
+            require(claim_guard(observed))
+            return observed
+        maintenance = lambda lease: verify_linked_test(model, lease, inspect_linked, report,
             groups_only=operation=="verify-linked-test-groups")
     window.open(owner=os.environ["GITHUB_RUN_ID"] + "/1", source=os.environ["GITHUB_SHA"],
-                minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance)
+                minutes=int(os.environ["WINDOW_MINUTES"]), maintenance=maintenance, claim_guard=claim_guard)
 
 
 if __name__ == "__main__":

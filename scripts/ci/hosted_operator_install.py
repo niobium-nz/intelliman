@@ -16,7 +16,7 @@ import sys
 import time
 
 import azure_test as azure
-from azure_onboarding_window import once, power, require_scope
+from azure_onboarding_window import once, power, require_scope, scoped_revision_inventory
 from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, plan
 from hosted_operator_policy import APP_API, AUTH_API, Expected, exact_env, guid, operator_ids, native_policy, validate, value
@@ -107,6 +107,10 @@ class ReplicaObserved(RuntimeError):
     """Unexpected provider replica was independently returned to stopped; no receipt."""
 
 
+class ReplicaObservationUnconfirmed(RuntimeError):
+    """Post-patch replica observation was incomplete; stopped readback only."""
+
+
 class Controller:
     def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None):
         self.model, self.bootstrap, self.reader_catalog = model, bootstrap, reader_catalog
@@ -140,21 +144,29 @@ class Controller:
         stopped_once = False
         provider_running = False
         observed_replica_max = 0
+        observation_incomplete = False
         for _ in range(48):
-            observed = self.inspect()
             try:
-                state, replicas, _ = power(observed.app, observed.revisions, self.model)
-                provider_running |= state == "Running"
-                observed_replica_max = max(observed_replica_max, replicas)
-            except (ValueError, KeyError, TypeError, AttributeError):
-                # ACA may be switching the active revision. Observe again
-                # without another mutation; do not act on unknown ownership.
+                observed = self.inspect()
+                inventory = scoped_revision_inventory(observed.app, observed.revisions, self.model)
+                # Keep valid scoped replica counts before the stricter
+                # active revision/power checks, which may reject transitions.
+                observed_replica_max = max(observed_replica_max, sum(count for _, _, count in inventory))
+                provider_running |= observed.app["properties"]["runningStatus"] == "Running"
+                state, _, _ = power(observed.app, observed.revisions, self.model)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
+                # A missing or transitional scope/inventory can never support
+                # a zero-observed claim; reconcile read-only until exact
+                # ownership/power can be independently established.
+                observation_incomplete = True
                 self.sleep(5)
                 continue
             try:
                 result = admitted(self.model, observed, self.reader_catalog, stopped=True)
                 if observed_replica_max:
                     raise ReplicaObserved("Provider replica was observed and exact operator is now independently stopped; no install receipt.")
+                if observation_incomplete:
+                    raise ReplicaObservationUnconfirmed("Post-patch replica observation incomplete; exact operator independently stopped, no install receipt.")
                 return result, observed, provider_running
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
@@ -289,6 +301,10 @@ if __name__ == "__main__":
         print(json.dumps({"status":"unexpected-provider-replica-observed","verifiedStopped":True,"replicas":0,
                           "installReceiptWritten":False,"activation":False}),flush=True)
         sys.exit("STOP - provider replica observed and operator returned to stopped. No installation receipt; inspect before any further operation.")
+    except ReplicaObservationUnconfirmed:
+        print(json.dumps({"status":"provider-replica-observation-unconfirmed","verifiedStopped":True,"replicas":0,
+                          "installReceiptWritten":False,"activation":False}),flush=True)
+        sys.exit("STOP - bounded post-patch observation was incomplete; operator returned to stopped. No installation receipt; inspect before any further operation.")
     except PermissionError:
         sys.exit("STOP - one-time native ACA client-secret reference is missing. Complete the exact app registration and secret setup; no hosted ingress was installed.")
     except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException):

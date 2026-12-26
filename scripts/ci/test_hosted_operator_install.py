@@ -2,7 +2,7 @@ import copy
 from dataclasses import replace
 import unittest
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, current_release_model
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
 from test_hosted_operator_install_plan import legacy, upgrade
@@ -142,6 +142,46 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
         self.assertEqual(0,sum(row["properties"]["replicas"] for row in fake.revisions))
         self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+
+    def test_transitional_or_missing_inventory_cannot_produce_zero_observed_receipt(self):
+        for variant, failure in (("two-active-positive",ReplicaObserved),("two-replicas",ReplicaObserved),
+                                 ("inactive-replica",ReplicaObserved),("two-active-zero",ReplicaObservationUnconfirmed),
+                                 ("missing",ReplicaObservationUnconfirmed),("read-failed",ReplicaObservationUnconfirmed)):
+            with self.subTest(variant=variant):
+                fake=Fake(wakes=True)
+                original=fake.inspect
+                sampled=False
+                def inspect():
+                    nonlocal sampled
+                    current=original()
+                    if "patch" not in fake.actions or sampled:
+                        return current
+                    sampled=True
+                    if variant=="read-failed":
+                        raise OSError("fictional metadata read failed")
+                    if variant=="missing":
+                        current.revisions.clear()
+                    elif variant=="two-replicas":
+                        current.revisions[0]["properties"]["replicas"]=2
+                    else:
+                        extra=copy.deepcopy(current.revisions[0])
+                        extra["name"]=fake.model.name+"--oldfixture"
+                        extra["id"]=fake.model.app_id+"/revisions/"+extra["name"]
+                        extra["properties"]["active"]=variant!="inactive-replica"
+                        extra["properties"]["replicas"]=0 if variant=="two-active-zero" else 1
+                        current.revisions.append(extra)
+                        if variant=="two-active-positive":
+                            current.revisions[0]["properties"]["replicas"]=1
+                    return current
+                controller=Controller(fake.model,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                                      sleep=lambda _:None)
+                with self.assertRaises(failure):
+                    controller.run("install",RECEIPT)
+                self.assertTrue(sampled)
+                self.assertEqual(["auth","patch","stop"],fake.actions)
+                self.assertEqual("Stopped",fake.app["properties"]["runningStatus"])
+                self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
 
 if __name__ == "__main__":
