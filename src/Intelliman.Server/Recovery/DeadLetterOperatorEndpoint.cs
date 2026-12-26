@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Azure.Data.Tables;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
@@ -88,13 +89,9 @@ internal sealed class DeadLetterOperatorAuthorization(DeadLetterOperatorOptions 
             JsonSerializer.SerializeToUtf8Bytes(new { evidence, action, until, options.Tenant, options.Subject, repairId, reason, ownershipSha256, targetKey })));
 }
 
-internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions options)
+internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions options, DeadLetterScope scope)
 {
     internal const string Path = "/operator/dead-letter";
-    internal const string Namespace = "intelliman-sb-test.servicebus.windows.net";
-    internal const string TableEndpoint = "https://intellimanstdtest.table.core.windows.net/";
-    internal const string BlobEndpoint = "https://intellimanstdtest.blob.core.windows.net/";
-    private static readonly DeadLetterScope Scope = new(DeploymentEnvironment.Test, "intelliman-sb-test", RelayQueue.Dispatch);
     private const int MaximumInputBytes = 16 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -109,28 +106,57 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         var root = builder.Configuration.GetSection("Intelliman");
         var config = root.GetSection("DeadLetterOperator");
         if (!config.GetValue<bool>("Enabled")) return false;
-        if (profile.Environment != DeploymentEnvironment.Test || profile.Role != HostRole.Dispatcher
+        string[] competing = ["Dispatch:Enabled", "WhatsApp:Runtime:Enabled", "WhatsAppOnboarding:Enabled",
+            "SenderSignIn:Enabled", "OperatorProbe:Enabled", "Invitation:Enabled", "GroupAdministration:Enabled",
+            "Preprocessing:Enabled", "Watchers:WhatsApp:Enabled", "Watchers:FacebookPage:Enabled",
+            "WhatsApp:LegacyCatalog:Enabled", "Relay:PublicationRecovery:Enabled", "Relay:DurableDispatch:Enabled",
+            "Relay:RecoveryControl:Enabled", "Relay:DurableDispatch:RepairExecution:Enabled",
+            "Relay:SessionNotices:Enabled", "Relay:PublicationOutbox:Enabled", "Relay:HistoryRecovery:Enabled",
+            "Relay:HistoryRecovery:TargetEnabled", "Relay:HistoryRecovery:WhatsAppEnabled",
+            "Relay:PreprocessSource:Enabled", "Relay:PreprocessorDispatch:Enabled"];
+        if (profile.Environment == DeploymentEnvironment.Local || profile.Role != HostRole.Dispatcher
             || profile.WhatsAppWatcherConfigured || profile.FacebookPageWatcherConfigured || RelaySettings.Enabled(root)
-            || root.GetValue<bool>("Dispatch:Enabled") || root.GetValue<bool>("WhatsApp:Runtime:Enabled")
-            || root.GetValue<bool>("WhatsAppOnboarding:Enabled") || root.GetValue<bool>("SenderSignIn:Enabled")
-            || root.GetValue<bool>("OperatorProbe:Enabled") || root.GetSection("DirectProbe").Exists()
-            || root["TransportProbeRunId"] != null || root["StartupProbeRunId"] != null
-            || config["Namespace"] != Namespace || config["TableEndpoint"] != TableEndpoint || config["BlobEndpoint"] != BlobEndpoint)
-            throw new InvalidOperationException("Dead-letter operator requires the dedicated isolated TEST Dispatcher profile.");
+            || competing.Any(flag => root.GetValue<bool>(flag))
+            || root.GetSection("DirectProbe").Exists() || root["TransportProbeRunId"] is not null || root["StartupProbeRunId"] is not null)
+            throw new InvalidOperationException("Dead-letter operator requires the dedicated isolated configured hosted Dispatcher profile.");
+
+        var custody = ConfiguredDeadLetterCustody.Read(root, profile);
+        custody.RequireDedicatedProjection(config);
+        // Match actual platform process metadata, not a merged configuration
+        // imitation of native identity. The approved deployment must separately
+        // bind this exact role, existing identity and least-privilege resources.
+        string? expectedApp = config["OwningAppName"];
+        if (expectedApp is null || !Regex.IsMatch(expectedApp, @"\A[a-z][a-z0-9-]{0,30}[a-z0-9]\z", RegexOptions.CultureInvariant)
+            || expectedApp.Contains("--", StringComparison.Ordinal)
+            || Environment.GetEnvironmentVariable("CONTAINER_APP_NAME") != expectedApp)
+            throw new InvalidOperationException("Configure the owning native inspection app.");
         string key = builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"] ?? "";
         var actorConfig = root.GetSection("Relay:RecoveryControl");
         if (!SessionOperator.IsSecret(key)
             || !Identity(actorConfig["OperatorTenantId"], out Guid tenant) || !Identity(actorConfig["OperatorSubjectId"], out Guid subject)
-            || !Identity(config["ClientId"], out Guid clientId))
-            throw new InvalidOperationException("Configure a private operator credential and owning actor.");
+            || !Identity(config["ClientId"], out Guid clientId)
+            || !Identity(builder.Configuration["AZURE_CLIENT_ID"], out Guid selected) || selected != clientId
+            || !Identity(Environment.GetEnvironmentVariable("AZURE_CLIENT_ID"), out Guid nativeClient) || nativeClient != clientId)
+            throw new InvalidOperationException("Configure a private operator credential and exact owning actor/identity.");
         string fingerprint = config["CatalogAccountFingerprint"] ?? "";
         if (!Digest(fingerprint)) throw new InvalidOperationException("Verified configured sender binding required.");
+        string publisherApp = SourceIdentity.RequireAlias(config["PublisherApp"] ?? "");
+        string publisherComponent = SourceIdentity.RequireAlias(config["PublisherComponent"] ?? "");
         string? recoveryApp = config["RecoveryPublisherApp"], recoveryComponent = config["RecoveryPublisherComponent"];
-        if ((recoveryApp == null) != (recoveryComponent == null)
-            || (recoveryApp != null && (recoveryApp != "intelliman-sender-test" || recoveryComponent != "intelliman-sender-test-bus")))
-            throw new InvalidOperationException("Configure the exact recovery publisher pair or omit both.");
+        if (publisherApp != root["Dapr:PublisherAppId"] || publisherComponent != root["Dapr:PublisherComponent"]
+            || (recoveryApp == null) != (recoveryComponent == null)
+            || recoveryApp != root["Dapr:RecoveryPublisherAppId"] || recoveryComponent != root["Dapr:PubSubName"])
+            throw new InvalidOperationException("Configure only the exact owning publisher pairs.");
+        if (recoveryApp is not null)
+        {
+            _ = SourceIdentity.RequireAlias(recoveryApp);
+            _ = SourceIdentity.RequireAlias(recoveryComponent!);
+            if (string.Equals(recoveryApp, publisherApp, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(recoveryComponent, publisherComponent, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Configure an independent owning recovery publisher.");
+        }
         var settings = new DeadLetterOperatorOptions(key, RandomNumberGenerator.GetBytes(32), tenant, subject, clientId,
-            SourceIdentity.RequireAlias(config["PublisherApp"] ?? ""), SourceIdentity.RequireAlias(config["PublisherComponent"] ?? ""), fingerprint,recoveryApp,recoveryComponent);
+            publisherApp, publisherComponent, fingerprint,recoveryApp,recoveryComponent);
 
         // The route projection is configuration only; this profile starts no
         // WAHA, Dapr, sender or watcher. The actual sender must verify live identity
@@ -142,9 +168,15 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
             if(recoveryApp is null)
                 throw new InvalidOperationException("Configure the independently owned recovery publisher for preprocessing inspection.");
             preprocess=PreprocessorAuthority.Require(config["PreprocessorPublisherApp"],config["PreprocessorPublisherComponent"]);
+            if (preprocess.AppId != root["Dapr:PreprocessorPublisherAppId"]
+                || preprocess.Component != root["Dapr:PreprocessorPublisherComponent"])
+                throw new InvalidOperationException("Configure the exact owning Preprocessor publisher.");
             preprocess.RequireIndependent(settings.PublisherApp,settings.PublisherComponent);
             preprocess.RequireIndependent(recoveryApp,recoveryComponent);
         }
+        else if (config["PreprocessorPublisherApp"] is not null || config["PreprocessorPublisherComponent"] is not null
+            || root["Dapr:PreprocessorPublisherAppId"] is not null || root["Dapr:PreprocessorPublisherComponent"] is not null)
+            throw new InvalidOperationException("Remove inactive Preprocessor publisher metadata.");
         var configuredRoutes = Enum.GetValues<SourceKind>().SelectMany(kind => config.GetSection($"Routes:{kind}").GetChildren()
                 .Select(route => PreprocessRouteSettings.Read(route,kind,preprocessing).Projection)).ToArray();
         if (configuredRoutes.Length == 0)
@@ -154,27 +186,27 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
             config.GetSection("Destinations").GetChildren().Select(d => KeyValuePair.Create(d.Key,d["GroupId"] ?? "")));
         var services = builder.Services;
         services.AddSingleton(settings);
-        services.AddSingleton(new DeadLetterOperatorEndpoint(settings));
-        services.AddSingleton(Scope);
+        services.AddSingleton(new DeadLetterOperatorEndpoint(settings, custody.Scope));
+        services.AddSingleton(custody.Scope);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new DaprDispatchDeadLetterDecoder(settings.PublisherApp, settings.PublisherComponent,
             settings.RecoveryPublisherApp,settings.RecoveryPublisherComponent,
             preprocess?.AppId,preprocess?.Component));
         services.AddSingleton(new DeadLetterConfiguredRoute(routes, destinations, fingerprint));
         services.AddSingleton(_ => new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D"))));
-        services.AddSingleton(sp => new ServiceBusClient(Namespace, sp.GetRequiredService<ManagedIdentityCredential>(),
+        services.AddSingleton(sp => new ServiceBusClient(custody.Namespace, sp.GetRequiredService<ManagedIdentityCredential>(),
             new ServiceBusClientOptions { RetryOptions = new ServiceBusRetryOptions { MaxRetries = 0, TryTimeout = TimeSpan.FromSeconds(20) } }));
         services.AddSingleton(sp => new ServiceBusDeadLetterInspector(
-            sp.GetRequiredService<ServiceBusClient>(), Namespace, Scope.QueueName));
+            sp.GetRequiredService<ServiceBusClient>(), custody.Namespace, custody.Scope.QueueName));
         services.AddSingleton<IDeadLetterPeekTransport>(sp =>
         {
             var inspector = sp.GetRequiredService<ServiceBusDeadLetterInspector>();
-            return new ServiceBusDeadLetterTransport(Scope, Namespace, inspector, inspector, inspector.ReadLegacyEvidenceAsync);
+            return new ServiceBusDeadLetterTransport(custody.Scope, custody.Namespace, inspector, inspector, inspector.ReadLegacyEvidenceAsync);
         });
         services.AddSingleton<IAzureTableClientFactory>(sp => new DeadLetterOperatorTableFactory(new TableServiceClient(
-            new Uri(TableEndpoint), sp.GetRequiredService<ManagedIdentityCredential>(), new TableClientOptions
+            custody.Table, sp.GetRequiredService<ManagedIdentityCredential>(), new TableClientOptions
             { Retry = { MaxRetries = 0 }, Diagnostics = { IsLoggingContentEnabled = false } })));
-        services.AddSingleton<IFileService>(sp => new DeadLetterOperatorFiles(new BlobServiceClient(new Uri(BlobEndpoint),
+        services.AddSingleton<IFileService>(sp => new DeadLetterOperatorFiles(new BlobServiceClient(custody.Blob,
             sp.GetRequiredService<ManagedIdentityCredential>(), new BlobClientOptions
             { Retry = { MaxRetries = 0 }, Diagnostics = { IsLoggingContentEnabled = false } })));
         Repository<PublicationIntent>(services, PublicationIntent.Table);
@@ -188,11 +220,11 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         services.AddScoped<DeadLetterOperatorAuthorization>();
         services.AddScoped<IDeadLetterReceiptVerifier>(sp => sp.GetRequiredService<DeadLetterOperatorAuthorization>());
         services.AddScoped<IConfirmedDeadLetterRepairVerifier>(sp => sp.GetRequiredService<DeadLetterOperatorAuthorization>());
-        services.AddScoped<IDeadLetterRecoveryState>(sp => new DurableDeadLetterRecoveryState(Scope,
+        services.AddScoped<IDeadLetterRecoveryState>(sp => new DurableDeadLetterRecoveryState(custody.Scope,
             sp.GetRequiredService<DaprDispatchDeadLetterDecoder>(), sp.GetRequiredService<IPublicationIntentStore>(),
             sp.GetRequiredService<IPublicationPayloadStore>(), sp.GetRequiredService<ITargetDeliveryStore>(),
             sp.GetRequiredService<DeadLetterConfiguredRoute>().Owns, sp.GetRequiredService<TimeProvider>()));
-        services.AddScoped<DeadLetterInspection>(sp => new(Scope, sp.GetRequiredService<IDeadLetterPeekTransport>(),
+        services.AddScoped<DeadLetterInspection>(sp => new(custody.Scope, sp.GetRequiredService<IDeadLetterPeekTransport>(),
             sp.GetRequiredService<DaprDispatchDeadLetterDecoder>(), sp.GetRequiredService<IDeadLetterRecoveryState>(),
             sp.GetRequiredService<IDeadLetterReceiptVerifier>()));
         services.AddScoped<DeadLetterRepairAdmission>();
@@ -236,7 +268,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         app.MapPost(prefix + "/status", (HttpContext http, CancellationToken _) => InvokeAsync(http, async token =>
         {
             var input = await BodyAsync<StatusInput>(http, token,json);
-            if (input.Evidence.Scope != Scope) return Results.NotFound();
+            if (input.Evidence.Scope != scope) return Results.NotFound();
             var row = await http.RequestServices.GetRequiredService<DeadLetterRepairAdmission>()
                 .ReadRecordedAsync(input.Evidence,input.ExpectedOwnershipSha256,input.RepairId,options.Tenant,options.Subject,token);
             return row == null ? Results.NotFound() : Results.Json(new { repairId = row.RepairId, jobId = row.JobId,
@@ -258,10 +290,7 @@ internal sealed class DeadLetterOperatorEndpoint(DeadLetterOperatorOptions optio
         }));
     }
 
-    private static bool Private(HttpContext context) => SessionOperator.PrivatePeer(context)
-        && !context.Request.Headers.ContainsKey("X-Forwarded-Host")
-        && (context.Request.Host.Host.Equals("localhost",StringComparison.OrdinalIgnoreCase)
-            || context.Request.Host.Host is "127.0.0.1" or "[::1]");
+    private static bool Private(HttpContext context) => SessionOperator.PrivateLoopbackAuthority(context);
 
     private static IResult Asset(HttpContext context,string content,string type)
     {
