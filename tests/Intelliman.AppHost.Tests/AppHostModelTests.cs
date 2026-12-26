@@ -839,6 +839,48 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task CommonOnboardingCatalogExportsSameUnboundTemplateForBothOwningLabelsAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-onboarding-catalog-");
+        try
+        {
+            string[] Export(string stage) => ["--export-azure-model", Path.Combine(folder.FullName, stage),
+                "--environment", stage, "--prefix", "fixture", "--location", "westus2", "--include-onboarding-catalog"];
+            var paths = new List<string>();
+            foreach (string stage in new[] { "TEST", "PROD" })
+            {
+                string[] args = Export(stage);
+                foreach (string mixed in new[] { "--include-hosting-foundation", "--include-prod-hosting",
+                    "--include-direct-worker", "--include-test-sender", "--include-preprocessor", "--include-onboarding-catalog" })
+                    Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([..args, mixed]));
+                var options = AppHostOptions.Parse(args);
+                Assert.IsTrue(options.IncludeOnboardingCatalog);
+                Assert.IsFalse(options.IncludeHostingFoundation);
+                var builder = CreateBuilder();
+                AppHostComposition.Configure(builder, options);
+                await AzureModelExporter.ExportAsync(builder, options);
+                const string template = "intelliman-onboarding-catalog.bicep";
+                CollectionAssert.AreEquivalent(new[] { template, "model.json" },
+                    new DirectoryInfo(options.ExportDirectory!).GetFiles().Select(f => f.Name).ToArray());
+                using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(options.ExportDirectory!, "model.json")));
+                Assert.AreEqual(stage, manifest.RootElement.GetProperty("environment").GetString());
+                CollectionAssert.AreEquivalent(new[] { template }, manifest.RootElement.GetProperty("templates").Deserialize<string[]>()!);
+                string path = Path.Combine(options.ExportDirectory!, template);
+                paths.Add(path);
+                string content = await File.ReadAllTextAsync(path);
+                StringAssert.Contains(content, "param provision bool = false");
+                Assert.AreEqual(2, Regex.Matches(content, @"= if \(enabled\)").Count);
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+            }
+            CollectionAssert.AreEqual(await File.ReadAllBytesAsync(paths[0]), await File.ReadAllBytesAsync(paths[1]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-onboarding-catalog"]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(Export("LOCAL")));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ProdHostingExportIsSeparateFromWorkerAndApplicationStorageAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-prod-hosting-");

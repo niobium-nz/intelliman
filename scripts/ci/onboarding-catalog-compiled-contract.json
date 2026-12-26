@@ -1,0 +1,71 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provision": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "owningResourceGroupName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 90
+    },
+    "owningResourceGroupLocation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "storageAccountName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24
+    },
+    "onboardingIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "workload": {
+      "type": "string",
+      "allowedValues": [
+        "reader",
+        "sender"
+      ]
+    }
+  },
+  "variables": {
+    "enabled": "[and(and(parameters('provision'), equals(resourceGroup().name, parameters('owningResourceGroupName'))), equals(resourceGroup().location, parameters('owningResourceGroupLocation')))]",
+    "tableName": "[if(equals(parameters('workload'), 'reader'), 'WhatsAppReaderOnboarding', 'WhatsAppSenderOnboarding')]",
+    "contributor": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', variables('tableName'))]"
+    },
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', variables('tableName'))]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', variables('tableName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('onboardingIdentityName')), variables('contributor'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('contributor')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('onboardingIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', variables('tableName'))]"
+      ]
+    }
+  ]
+}
