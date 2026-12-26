@@ -52,6 +52,7 @@ class GroupAdministrationModelTests(unittest.TestCase):
             lambda x:app(x).update(environmentId=retain_wrong(app(x)["environmentId"])),
             lambda x:app(x)["configuration"].update(ingress={"external":True}),
             lambda x:app(x)["template"]["scale"].update(minReplicas=1),
+            lambda x:app(x)["template"]["scale"].update(maxReplicas=True),
             lambda x:app(x)["template"]["volumes"][0].update(storageName=retain_wrong(app(x)["template"]["volumes"][0]["storageName"])),
             lambda x:x.update(outputs={"unapproved":{"value":"fictional"}}),
             lambda x:x.update(functions=[]),
@@ -76,6 +77,7 @@ class GroupAdministrationModelTests(unittest.TestCase):
             lambda x:admin(x).update(env=admin(x)["env"].replace("OwnerAdminIds__{1}","OwnerAdminIds__0")),
             lambda x:admin(x).update(image="docker.io/niobiumnz/intelliman:latest"),
             lambda x:x["variables"].update(vendor=x["variables"]["vendor"][:-1]+"0"),
+            lambda x:sidecar(x)["resources"].update(cpu=True),
             lambda x:sidecar(x).update(command=["other"]),
             lambda x:sidecar(x).update(args=["--eval","fictional"]),
             lambda x:sidecar(x)["env"][0].update(secretRef="operator-key"),
@@ -88,7 +90,8 @@ class GroupAdministrationModelTests(unittest.TestCase):
         for change in changes:
             original=fixture()
             value=copy.deepcopy(original);change(value)
-            self.assertNotEqual(original,value,"mutation must actually alter the verified compiler expression")
+            self.assertNotEqual(json.dumps(original,sort_keys=True),json.dumps(value,sort_keys=True),
+                                "mutation must actually alter the verified compiler expression")
             with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
                 check.check(value,BUNDLE)
 

@@ -39,7 +39,11 @@ def check(model, bundle_text):
     # This detects different scope/identity/permission, altered parameter
     # defaults, secret bindings, group references, mode, images, startup
     # command, mounts, and outputs even if the old literal still occurs.
-    require(actual == expected,
+    # Canonical JSON also preserves type distinctions Python equality alone
+    # does not (e.g. true is not the expected one replica).
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    require(canonical(actual) == canonical(expected),
             "compiled common group-admin contract differs; review intended source and compiled changes")
     print("PASS exact common private group-admin ARM contract and bundled source; no Azure access")
 
