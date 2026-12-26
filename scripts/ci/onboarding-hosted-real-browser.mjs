@@ -8,6 +8,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const origin = process.env.INTELLIMAN_REAL_BROWSER_ORIGIN;
 assert.match(origin ?? '', /^http:\/\/127\.0\.0\.1:\d+$/);
+const stage = process.env.INTELLIMAN_FIXTURE_CUSTODY_LABEL;
+assert.ok(stage === 'TEST' || stage === 'PROD', 'exact fictional owning label required');
 const page = '/operator/whatsapp/onboarding';
 const probe = createServer();
 probe.listen(0, '127.0.0.1');
@@ -50,7 +52,7 @@ try {
   const status = expected => until(() => run("return document.querySelector('#selected-status').textContent===arguments[0]",[expected]), expected);
   const contains = (selector, text) => until(() => run("return document.querySelector(arguments[0]).textContent.includes(arguments[1])",[selector,text]), text);
   await call('POST', browser + '/url', {url:origin+page});
-  await until(() => run("return document.body.dataset.operatorAccess==='hosted' && !document.querySelector('#workspace').hidden && document.querySelector('#scope').textContent==='TEST · Sender'"), 'actual signed-in fixture shell');
+  await until(() => run("return document.body.dataset.operatorAccess==='hosted' && !document.querySelector('#workspace').hidden && document.querySelector('#scope').textContent===arguments[0]",[stage+' · Sender']), 'actual signed-in fixture shell');
   await idle();
   assert.equal(await run("return document.querySelector('#legacy-accounts button').textContent"),'View saved aliases');
   await run("document.querySelector('#legacy-accounts button').click()");

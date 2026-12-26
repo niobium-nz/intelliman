@@ -28,8 +28,6 @@ namespace Intelliman.Server.Tests;
 [TestClass]
 public sealed class HostedOnboardingIntegrationTests
 {
-    private const string Host = "test.intelliman.niobium.co.nz";
-    private const string Principal = "db73ab01-91df-4260-8879-42cb7b7f3644";
     private const string Page = "/operator/whatsapp/onboarding";
     private const string Api = Page + "/api";
     private const string North = "im-11111111111111111111111111111111";
@@ -39,8 +37,16 @@ public sealed class HostedOnboardingIntegrationTests
     private static readonly byte[] SyntheticQr = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
 
-    private sealed class Fixture
+    private sealed class Fixture(DeploymentEnvironment environment)
     {
+        internal DeploymentEnvironment Environment { get; } = environment;
+        internal string Label => Environment.ToString().ToUpperInvariant();
+        internal string Host => $"fixture-{Environment.ToString().ToLowerInvariant()}.example.invalid";
+        internal string Principal => Environment == DeploymentEnvironment.Test
+            ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222";
+        internal string ClientId => Environment == DeploymentEnvironment.Test
+            ? "33333333-3333-4333-8333-333333333333" : "44444444-4444-4444-8444-444444444444";
+        internal string TableEndpoint => $"https://fixtureonboarding{Environment.ToString().ToLowerInvariant()}.table.core.windows.net";
         internal readonly Store Store = new();
         internal readonly Runtime Runtime = new() { QrBytes = SyntheticQr };
         internal readonly DraftStore Drafts = new();
@@ -57,17 +63,17 @@ public sealed class HostedOnboardingIntegrationTests
         }
     }
 
-    private static Dictionary<string, string?> Settings() => new()
+    private static Dictionary<string, string?> Settings(Fixture fixture) => new()
     {
-        ["Intelliman:Environment"] = "Test", ["Intelliman:Role"] = "Dispatcher",
+        ["Intelliman:Environment"] = fixture.Environment.ToString(), ["Intelliman:Role"] = "Dispatcher",
         ["Intelliman:WhatsAppOnboarding:Enabled"] = "true",
-        [Section + "TableEndpoint"] = "https://onboardingtest.table.core.windows.net",
-        [Section + "ClientId"] = "f1ca6422-8978-44fa-9109-dfd8695ea9d0",
+        [Section + "TableEndpoint"] = fixture.TableEndpoint,
+        [Section + "ClientId"] = fixture.ClientId,
         [Section + "OperatorKey"] = "fixture-operator-key-only-0123456789",
         [Section + "RuntimeKey"] = "fixture-wa-runtime-key-only-0123456789",
         [Section + "HostedAccess:Enabled"] = "true",
-        [Section + "HostedAccess:Host"] = Host,
-        [Section + "HostedAccess:OperatorPrincipals"] = Principal,
+        [Section + "HostedAccess:Host"] = fixture.Host,
+        [Section + "HostedAccess:OperatorPrincipals"] = fixture.Principal,
         [Section + "LegacyLinksJson"] =
             """{"historical":{"VerifiedAtUtc":"2026-12-22T00:00:00.0000000+00:00","GroupAliases":["Original-News"]}}""",
         [Section + "RoutingDrafts:Enabled"] = "true",
@@ -91,18 +97,18 @@ public sealed class HostedOnboardingIntegrationTests
             services.AddSingleton<IRoutingDraftStore>(fixture.Drafts);
             services.AddSingleton<IRoutingRevisionStore>(fixture.Drafts);
             services.AddSingleton<IRoutingDraftCatalogReader>(sp => new RoutingDraftCatalogReader(
-                DeploymentEnvironment.Test, sp.GetRequiredService<IOnboardingStore>(),
+                fixture.Environment, sp.GetRequiredService<IOnboardingStore>(),
                 new CatalogStore("reader-a", "source-news"), true, [new("brief", "v1")]));
         }));
 
-    private static HttpRequestMessage Hosted(HttpMethod method, string path, string? body = null, string? operation = null)
+    private static HttpRequestMessage Hosted(Fixture fixture, HttpMethod method, string path, string? body = null, string? operation = null)
     {
         var request = new HttpRequestMessage(method, path);
-        request.Headers.Host = Host;
-        request.Headers.Add("X-MS-CLIENT-PRINCIPAL-ID", Principal);
+        request.Headers.Host = fixture.Host;
+        request.Headers.Add("X-MS-CLIENT-PRINCIPAL-ID", fixture.Principal);
         if (body is not null)
         {
-            request.Headers.Add("Origin", "https://" + Host);
+            request.Headers.Add("Origin", "https://" + fixture.Host);
             request.Headers.Add("Sec-Fetch-Site", "same-origin");
             request.Headers.Add("X-Intelliman-Operation", operation ?? "onboarding");
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
@@ -110,54 +116,87 @@ public sealed class HostedOnboardingIntegrationTests
         return request;
     }
 
-    private static async Task<JsonDocument> Json(HttpClient client, HttpMethod method, string path,
+    private static async Task<JsonDocument> Json(HttpClient client, Fixture fixture, HttpMethod method, string path,
         string? body = null, HttpStatusCode expected = HttpStatusCode.OK)
     {
-        using HttpRequestMessage request = Hosted(method, path, body);
+        using HttpRequestMessage request = Hosted(fixture, method, path, body);
         using HttpResponseMessage response = await client.SendAsync(request, Token);
         Assert.AreEqual(expected, response.StatusCode, path);
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Token));
     }
 
     [TestMethod]
-    public async Task ActualHostedEndpointsReconcileNamedPauseAndExposeOnlySupportedLegacyControls()
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    [DoNotParallelize]
+    public async Task ActualHostedEndpointsReconcileNamedPauseAndExposeOnlySupportedLegacyControls(DeploymentEnvironment environment)
     {
-        Fixture fixture = new();
+        Fixture fixture = new(environment);
         await fixture.Seed();
-        await using ScaffoldServerFactory origin = new("Production", Settings());
+        await using ScaffoldServerFactory origin = new("Production", Settings(fixture));
         await using WebApplicationFactory<global::Program> app = Application(origin, fixture);
-        using HttpClient client = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://" + Host) });
+        using HttpClient client = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://" + fixture.Host) });
 
-        using (var accounts = await Json(client, HttpMethod.Get, Api + "/accounts"))
+        // Crossed fictional hostname, verified principal and origin must refuse in both
+        // configured deployments before the account/provider can receive an operation.
+        var other = new Fixture(environment == DeploymentEnvironment.Test ? DeploymentEnvironment.Prod : DeploymentEnvironment.Test);
+        using (var foreignHost = Hosted(fixture, HttpMethod.Post, Api + "/accounts", """{"alias":"denied-host"}"""))
         {
+            foreignHost.Headers.Host = other.Host;
+            using var response = await client.SendAsync(foreignHost, Token);
+            Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        using (var foreignActor = Hosted(fixture, HttpMethod.Post, Api + "/accounts", """{"alias":"denied-actor"}"""))
+        {
+            foreignActor.Headers.Remove("X-MS-CLIENT-PRINCIPAL-ID");
+            foreignActor.Headers.Add("X-MS-CLIENT-PRINCIPAL-ID", other.Principal);
+            using var response = await client.SendAsync(foreignActor, Token);
+            Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        using (var foreignOrigin = Hosted(fixture, HttpMethod.Post, Api + "/accounts", """{"alias":"denied-origin"}"""))
+        {
+            foreignOrigin.Headers.Remove("Origin");
+            foreignOrigin.Headers.Add("Origin", "https://" + other.Host);
+            using var response = await client.SendAsync(foreignOrigin, Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+        Assert.AreEqual(0, fixture.Runtime.NewStarts);
+        Assert.AreEqual(0, fixture.Runtime.PauseRequests);
+        Assert.AreEqual(0, fixture.Drafts.Inserts);
+        Assert.AreEqual(0, fixture.Drafts.RevisionInserts);
+        foreach (string denied in new[] { "denied-host", "denied-actor", "denied-origin" })
+            Assert.IsNull(await fixture.Store.AccountAsync(denied, Token));
+        using (var accounts = await Json(client, fixture, HttpMethod.Get, Api + "/accounts"))
+        {
+            Assert.AreEqual(fixture.Label, accounts.RootElement.GetProperty("environment").GetString());
             Assert.IsFalse(accounts.RootElement.GetProperty("legacyGroupChecks").GetBoolean());
             Assert.AreEqual("historical", accounts.RootElement.GetProperty("legacyAccounts")[0].GetProperty("alias").GetString());
         }
-        using (var noLegacy = Hosted(HttpMethod.Get, Api + "/legacy/historical/groups"))
+        using (var noLegacy = Hosted(fixture, HttpMethod.Get, Api + "/legacy/historical/groups"))
         using (var unavailable = await client.SendAsync(noLegacy, Token))
             Assert.AreEqual(HttpStatusCode.NotFound, unavailable.StatusCode);
 
-        using (var groups = await Json(client, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}"))
+        using (var groups = await Json(client, fixture, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}"))
             Assert.IsTrue(groups.RootElement.GetProperty("saved")[0].GetProperty("selectable").GetBoolean());
         fixture.Runtime.RefusePause = true;
         fixture.Runtime.PauseStatusRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (var pause = await Json(client, HttpMethod.Post, Api + "/accounts/north/pause", "{}"))
+        using (var pause = await Json(client, fixture, HttpMethod.Post, Api + "/accounts/north/pause", "{}"))
             Assert.AreEqual("Pausing", pause.RootElement.GetProperty("status").GetString());
         for (int i = 0; i < 3; i++)
         {
-            using var status = await Json(client, HttpMethod.Post, Api + "/accounts/north/status", "{}");
+            using var status = await Json(client, fixture, HttpMethod.Post, Api + "/accounts/north/status", "{}");
             Assert.AreEqual("Pausing", status.RootElement.GetProperty("status").GetString());
         }
         Assert.AreEqual(1, fixture.Runtime.PauseRequests);
         Assert.AreEqual(1, fixture.Runtime.PauseReads);
-        using (var fenced = await Json(client, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}", HttpStatusCode.Conflict))
+        using (var fenced = await Json(client, fixture, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}", HttpStatusCode.Conflict))
             Assert.AreEqual("pause-not-confirmed", fenced.RootElement.GetProperty("code").GetString());
         fixture.Runtime.Accounts[North] = new(RuntimeState.Stopped, "fixture-north");
         fixture.Runtime.PauseStatusRead.SetResult(fixture.Runtime.Accounts[North]);
         bool stopped = false;
         for (int i = 0; i < 100 && !stopped; i++)
         {
-            using var status = await Json(client, HttpMethod.Post, Api + "/accounts/north/status", "{}");
+            using var status = await Json(client, fixture, HttpMethod.Post, Api + "/accounts/north/status", "{}");
             stopped = status.RootElement.GetProperty("status").GetString() == "Stopped";
             if (!stopped) await Task.Delay(10);
         }
@@ -170,7 +209,7 @@ public sealed class HostedOnboardingIntegrationTests
         bool restored = false;
         for (int i=0; i<100 && !restored; i++)
         {
-            using var request = Hosted(HttpMethod.Post, Api + "/accounts/north/groups/check", "{}");
+            using var request = Hosted(fixture, HttpMethod.Post, Api + "/accounts/north/groups/check", "{}");
             using var reply = await client.SendAsync(request, Token);
             using var groups = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(Token));
             if (reply.StatusCode == HttpStatusCode.ServiceUnavailable)
@@ -199,7 +238,7 @@ public sealed class HostedOnboardingIntegrationTests
             Assert.AreEqual(1, fixture.Drafts.RevisionInserts);
             Assert.IsFalse(fixture.Calls.Any(c => c.Contains("/legacy/", StringComparison.Ordinal)
                 || c.Contains("/send", StringComparison.Ordinal) || c.Contains("/history", StringComparison.Ordinal)));
-            Console.WriteLine("PASS HOSTED_REAL_BROWSER: actual mapped app, legacy capability, saved group checks/alias/reference, named pause/status/restore, synthetic link/cancel, drafts/prepare; no actual provider.");
+            Console.WriteLine($"PASS HOSTED_REAL_BROWSER: {fixture.Label} actual mapped app, legacy capability, saved group checks/alias/reference, named pause/status/restore, synthetic link/cancel, drafts/prepare; no actual provider.");
         }
         else
         {
@@ -264,7 +303,7 @@ public sealed class HostedOnboardingIntegrationTests
                 operation = context.Request.Headers["X-Intelliman-Operation"].ToString();
             }
             fixture.Calls.Enqueue(context.Request.Method + " " + path);
-            using HttpRequestMessage request = Hosted(new HttpMethod(context.Request.Method), path, body, operation);
+            using HttpRequestMessage request = Hosted(fixture, new HttpMethod(context.Request.Method), path, body, operation);
             using HttpResponseMessage response = await product.SendAsync(request, context.RequestAborted);
             if (path == Api + "/accounts/north/groups/check" && HttpMethods.IsPost(context.Request.Method) && groupsSettle is null)
             {
@@ -309,6 +348,7 @@ public sealed class HostedOnboardingIntegrationTests
             ProcessStartInfo start = new("node") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
             start.ArgumentList.Add(Path.Combine(directory, "scripts/ci/onboarding-hosted-real-browser.mjs"));
             start.Environment["INTELLIMAN_REAL_BROWSER_ORIGIN"] = address;
+            start.Environment["INTELLIMAN_FIXTURE_CUSTODY_LABEL"] = fixture.Label;
             using Process process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Chrome fixture.");
             Task<string> stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
             Task<string> stderr = process.StandardError.ReadToEndAsync(deadline.Token);

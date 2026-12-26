@@ -59,9 +59,11 @@ jobs:
         run: |
           set -euo pipefail
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
-            --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
+            --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 2 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
-          grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          for label in TEST PROD; do
+            test "$(grep -Fc "PASS HOSTED_REAL_BROWSER: $label " artifacts/verification/hosted-browser-integration.log)" -eq 1
+          done
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
             --filter 'FullyQualifiedName~DeadLetterOperatorEndpointTests.PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 2 \
             --output Detailed --show-stdout All | tee artifacts/verification/dlq-browser-integration.log
@@ -319,9 +321,11 @@ jobs:
         run: |
           set -euo pipefail
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
-            --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 1 \
+            --filter 'FullyQualifiedName~HostedOnboardingIntegrationTests' --minimum-expected-tests 2 \
             --output Detailed --show-stdout All | tee artifacts/verification/hosted-browser-integration.log
-          grep -F 'PASS HOSTED_REAL_BROWSER:' artifacts/verification/hosted-browser-integration.log >/dev/null
+          for label in TEST PROD; do
+            test "$(grep -Fc "PASS HOSTED_REAL_BROWSER: $label " artifacts/verification/hosted-browser-integration.log)" -eq 1
+          done
           dotnet tests/Intelliman.Server.Tests/bin/Release/net10.0/Intelliman.Server.Tests.dll \
             --filter 'FullyQualifiedName~DeadLetterOperatorEndpointTests.PrivateBrowserUsesActualMappedApiOpaquePointAndExactDurableVersion' --minimum-expected-tests 2 \
             --output Detailed --show-stdout All | tee artifacts/verification/dlq-browser-integration.log
