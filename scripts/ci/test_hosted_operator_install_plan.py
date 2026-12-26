@@ -91,6 +91,35 @@ class InstallPlanTests(unittest.TestCase):
             for container in result.patch["properties"]["template"]["containers"]:
                 self.assertNotIn("ephemeralStorage",container["resources"])
 
+    def test_established_migration_reports_precise_fixed_failure_without_relaxing_guard(self):
+        for stage in ("TEST", "PROD"):
+            for fault, phase in (("duplicate", "plan-existing-secret-reference-shape"),
+                    ("malformed", "plan-existing-secret-reference-shape"),
+                    ("runtime", "plan-existing-operator-runtime-references"),
+                    ("native", "plan-existing-native-client-reference"),
+                    ("redirect", "plan-established-exact-canonical-origin")):
+                old, app, auth, revs, env = upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                entries = app["properties"]["configuration"]["secrets"]
+                if fault == "duplicate":
+                    entries.append(copy.deepcopy(entries[0]))
+                elif fault == "malformed":
+                    entries.append({"name": 123})
+                elif fault == "runtime":
+                    entries[:] = [entry for entry in entries if entry["name"] != "onboarding-runtime"]
+                elif fault == "native":
+                    entries[:] = [entry for entry in entries if entry["name"] != "onboarding-entra-client"]
+                else:
+                    auth["properties"]["login"]["allowedExternalRedirectUrls"] = []
+                original = copy.deepcopy((app, auth, revs, env))
+                phases = []
+                with self.assertRaises(ValueError):
+                    plan(app, auth, revs, env, {}, target, BOOTSTRAP, reader_catalog=True,
+                         current_model=old, report_phase=phases.append)
+                self.assertEqual(phase, phases[-1])
+                self.assertEqual(original, (app, auth, revs, env))
+
     def test_both_operator_ids_derive_from_same_protected_configuration(self):
         model, app, auth, rev, env = legacy()
         ids = operator_ids(PRINCIPAL + ",12345678-1234-1234-1234-123456789abc")
