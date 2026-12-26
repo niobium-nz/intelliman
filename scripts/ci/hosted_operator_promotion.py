@@ -91,34 +91,72 @@ def exact_dispatch(value):
     return i
 
 
-def checked_run(data,i,source,spec):
+CHILD_REASONS=frozenset((
+    "run-response-shape","run-repository","run-id-source-branch","run-workflow-event","run-attempt",
+    "run-title","run-status","run-conclusion","run-not-success","job-response-shape","job-inventory",
+    "job-name","job-run-source-attempt","job-status","job-step-inventory","job-step-conclusion","read-body-size",
+    "read-http-status"))
+
+
+class ChildEvidenceError(ValueError):
+    """Fixed redacted reason for a failed exact child evidence check."""
+    @property
+    def public_reason(self):
+        reason=str(self)
+        return reason if reason in CHILD_REASONS or re.fullmatch(r"read-http-[1-5][0-9]{2}",reason) else "unclassified"
+
+
+def evidence(ok, reason):
+    if not ok:
+        raise ChildEvidenceError(reason)
+
+
+def checked_run(data,i,source,spec,*,allow_title_pending=False):
+    evidence(isinstance(data,dict),"run-response-shape")
     repos=[data.get("repository"),data.get("head_repository")]
-    require(all(isinstance(r,dict) and r.get("full_name")==REPO and type(r.get("id")) is int and r["id"]>0 for r in repos)
-            and repos[0]["id"]==repos[1]["id"] and data.get("id")==i and data.get("head_sha")==source
-            and data.get("head_branch")=="main" and data.get("path")==spec["path"]
-            and data.get("event")=="workflow_dispatch" and type(data.get("run_attempt")) is int and data["run_attempt"]==1
-            and data.get("display_title")==spec["title"] and data.get("status") in
-                ("queued","in_progress","waiting","pending","requested","completed"))
-    if data["status"]=="completed":require(isinstance(data.get("conclusion"),str))
+    evidence(all(isinstance(r,dict) and r.get("full_name")==REPO and type(r.get("id")) is int and r["id"]>0 for r in repos)
+             and repos[0]["id"]==repos[1]["id"],"run-repository")
+    evidence(type(data.get("id")) is int and data["id"]==i and data.get("head_sha")==source and data.get("head_branch")=="main","run-id-source-branch")
+    evidence(data.get("path")==spec["path"] and data.get("event")=="workflow_dispatch","run-workflow-event")
+    evidence(type(data.get("run_attempt")) is int and data["run_attempt"]==1,"run-attempt")
+    evidence(data.get("status") in ("queued","in_progress","waiting","pending","requested","completed"),"run-status")
+    if data.get("display_title")!=spec["title"]:
+        if allow_title_pending and data["status"]!="completed":
+            # Native run 51898287101 initially had an unconfirmed title, then
+            # exact verified terminal metadata. Only an already exact,
+            # nonterminal child may have its metadata re-read. Never admit
+            # that response or dispatch another action before exact title.
+            raise ChildTitlePending("Exact child title not yet verified.")
+        raise ChildEvidenceError("run-title")
+    if data["status"]=="completed":
+        evidence(isinstance(data.get("conclusion"),str),"run-conclusion")
     return data
 
 
 def checked_job(data,i,source,spec):
+    evidence(isinstance(data,dict),"job-response-shape")
     rows=data.get("jobs")
-    require(isinstance(rows,list) and type(data.get("total_count")) is int and 0<len(rows)==data["total_count"]<=10)
+    evidence(isinstance(rows,list) and all(isinstance(row,dict) for row in rows)
+             and type(data.get("total_count")) is int and 0<len(rows)==data["total_count"]<=10,"job-inventory")
     exact=[r for r in rows if r.get("name")==spec["job"]]
-    require(len(exact)==1)
+    evidence(len(exact)==1,"job-name")
     j=exact[0]
-    require(j.get("head_sha")==source and j.get("run_id")==i and j.get("run_attempt")==1
-            and j.get("status")=="completed" and j.get("conclusion")=="success")
+    evidence(j.get("head_sha")==source and j.get("run_id")==i and j.get("run_attempt")==1,"job-run-source-attempt")
+    evidence(j.get("status")=="completed" and j.get("conclusion")=="success","job-status")
+    steps=j.get("steps")
+    evidence(isinstance(steps,list) and all(isinstance(step,dict) for step in steps),"job-step-inventory")
     for step in spec["steps"]:
-        entries=[s for s in j.get("steps",[]) if s.get("name")==step]
-        require(len(entries)==1 and entries[0].get("conclusion")=="success")
+        entries=[s for s in steps if s.get("name")==step]
+        evidence(len(entries)==1 and entries[0].get("conclusion")=="success","job-step-conclusion")
     return run_id(j["id"])
 
 
 class TemporaryRead(RuntimeError):
     """Only GET polling may repeat after this temporary response."""
+
+
+class ChildTitlePending(TemporaryRead):
+    """The exact already-returned in-flight run's title is not yet verified."""
 
 
 class GitHub:
@@ -145,7 +183,16 @@ class GitHub:
             with conn.getresponse() as response:
                 raw=response.read(MAX+1)
                 if method=="GET" and response.status in (404,429,502,503,504):raise TemporaryRead("Temporary GitHub read status.")
-                require(len(raw)<=MAX and response.status==200 and len(raw)>0)
+                # Status is a numeric protocol observation, not provider body
+                # content. No exception text, headers, credentials, or URLs
+                # supplied by the response enter public diagnostics.
+                if method=="GET" and response.status!=200:
+                    raise ChildEvidenceError("read-http-" + str(response.status) if type(response.status) is int
+                                             and 100<=response.status<=599 else "read-http-status")
+                if method=="GET":
+                    evidence(0<len(raw)<=MAX,"read-body-size")
+                else:
+                    require(0<len(raw)<=MAX and response.status==200)
                 return json.loads(raw,object_pairs_hook=unique)
         except (OSError,http.client.HTTPException) as error:
             if method=="GET":raise TemporaryRead("Temporary read transport unavailable.") from error
@@ -233,9 +280,16 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
         # The PROD jobs can wait on their own native independent review.
         # A bounded parent timeout leaves the exact known child run intact.
         deadline=min(total_deadline,now()+(60 if key.startswith("prod-") else 45)*60)
+        # Title visibility has a separate small bound, not the full native
+        # PROD approval/window budget. No retry of dispatch or mismatched
+        # identity/source/attempt/workflow/status, even during this period.
+        title_deadline=min(deadline,now()+120)
         while now()<deadline:
+            phase="child-run-read"
             try:
-                data=checked_run(api.run(i),i,source,spec)
+                raw=api.run(i)
+                phase="child-run-evidence"
+                data=checked_run(raw,i,source,spec,allow_title_pending=now()<title_deadline)
                 if data["status"]=="completed":
                     if key in FAILURE_INSPECTION and data["conclusion"] in TERMINAL_FAILURES:
                         check.terminal_failure(key,i,data["conclusion"])
@@ -243,16 +297,36 @@ def orchestrate(api,check,*,now=time.monotonic,sleep=time.sleep,report=lambda _:
                         report({"stage":key,"status":"terminal-failed","run":i,
                                 "conclusion":data["conclusion"],"independentStopRequired":True})
                         break
-                    require(data["conclusion"]=="success")
-                    job=checked_job(api.jobs(i),i,source,spec)
+                    if data["conclusion"]!="success":
+                        # Distinguish a known terminal failure without copying
+                        # an arbitrary conclusion string into public diagnostics.
+                        report({"stage":key,"status":"child-terminal-not-success","run":i,
+                                "conclusion":data["conclusion"] if data["conclusion"] in TERMINAL_FAILURES else "unrecognized"})
+                        raise ChildEvidenceError("run-not-success")
+                    phase="child-job-read"
+                    raw=api.jobs(i)
+                    phase="child-job-evidence"
+                    job=checked_job(raw,i,source,spec)
+                    phase="child-checkpoint"
                     check.verified(key,i,job);report({"stage":key,"status":"verified","run":i,"job":job})
                     break
+            except ChildTitlePending:
+                report({"stage":key,"status":"child-title-unconfirmed-polling","run":i})
             except TemporaryRead:
                 # Read-only eventual visibility of this exact returned run
                 # may be retried. Never resubmit the POST.
                 pass
+            except ChildEvidenceError as error:
+                report({"stage":key,"status":"child-evidence-unconfirmed","run":i,
+                        "phase":phase,"reason":error.public_reason})
+                raise
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,RuntimeError):
+                report({"stage":key,"status":"child-evidence-unconfirmed","run":i,"phase":phase})
+                raise
             sleep(30)
-        else:raise RuntimeError("Exact child workflow still unconfirmed. Inspect the recorded run; never redispatch it.")
+        else:
+            report({"stage":key,"status":"child-observation-deadline","run":i})
+            raise RuntimeError("Exact child workflow still unconfirmed. Inspect the recorded run; never redispatch it.")
         require(api.main()==source)
         if failed_window is not None and key==FAILURE_INSPECTION[failed_window]:
             report({"status":"test-window-failed-stopped-inspection-verified",
@@ -337,8 +411,9 @@ def inspect_original(api,parent,archive=read_archive):
         found=checked_run(api.run(i),i,source,spec)
         observed={"stage":stage["stage"],"run":i,"status":found["status"]}
         if found["status"]=="completed":
-            observed["conclusion"]=found["conclusion"]
-            if found["conclusion"]=="success":
+            conclusion=found["conclusion"]
+            observed["conclusion"]=conclusion if conclusion in TERMINAL_FAILURES or conclusion=="success" else "unrecognized"
+            if conclusion=="success":
                 observed["job"]=checked_job(api.jobs(i),i,source,spec)
         if stage["status"]=="verified":require(observed.get("job")==stage["job"] and observed.get("conclusion")=="success")
         if stage["status"]=="terminal-failed":require(found["status"]=="completed" and observed.get("conclusion")==stage["conclusion"])
@@ -384,5 +459,5 @@ def main():
 
 if __name__=="__main__":
     try:main()
-    except (ValueError,TypeError,KeyError,OSError,RuntimeError,zipfile.BadZipFile,subprocess.SubprocessError):
+    except (ValueError,TypeError,KeyError,AttributeError,OSError,RuntimeError,zipfile.BadZipFile,subprocess.SubprocessError):
         sys.exit("STOP - exact hosted operator promotion/child receipt unconfirmed. Inspect recorded checkpoint and child run; do not repeat an uncertain dispatch.")

@@ -100,6 +100,25 @@ class InstalledReleaseTests(unittest.TestCase):
             responses.update(vendor_fixture(source,{MODULES[0][1]:b"/* different exact historical module */"}))
             with self.assertRaises(ValueError):installed_release(tags,stage,responses.__getitem__)
 
+    def test_public_provenance_phase_never_conveys_tag_values_or_raw_responses(self):
+        tags,responses,_=fixture()
+        responses.update(marker_responses("c"*40))
+        phases=[]
+        installed_release_record(tags,"TEST",responses.__getitem__,report_phase=phases.append)
+        self.assertEqual(["installed-provenance-tags","installed-provenance-run","installed-provenance-job",
+                          "installed-provenance-publication","installed-provenance-vendor","installed-image-schema"],phases)
+        for label,path in (("installed-provenance-run","actions/runs/1234/attempts/1"),
+                           ("installed-provenance-job","actions/runs/1234/attempts/1/jobs?per_page=100"),
+                           ("installed-image-schema",f"contents/{DIRECTORY}?ref="+"c"*40)):
+            bad=dict(responses)
+            bad[path]={"unexpected":"fictional-private-payload"}
+            phases=[]
+            with self.assertRaises(ValueError):
+                installed_release_record(tags,"TEST",bad.__getitem__,report_phase=phases.append)
+            self.assertEqual(label,phases[-1])
+            self.assertNotIn("fictional-private-payload",repr(phases))
+            self.assertNotIn(ACTUAL_VENDOR,repr(phases))
+
     def test_installed_release_schema_uses_image_source_not_latest_pin_or_app_metadata(self):
         for stage in ("TEST", "PROD"):
             for common in (False, True):
