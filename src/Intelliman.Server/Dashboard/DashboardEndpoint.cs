@@ -70,7 +70,9 @@ internal sealed class DashboardEndpoint(string key,RecoveryActor actor,Immutable
                     ? new(sender.Environment,RecoveryRole.Reader,alias,[actor],[Key(route.Source)]) : null;
                 return new DashboardGrant(sender,reader,route.Source,route.RouteId);
             }).ToImmutableArray();
-            if (grants.IsDefaultOrEmpty) throw new InvalidOperationException("No authorized dashboard routes.");
+            var catalog=sp.GetRequiredService<DashboardRouteCatalog>();
+            if (grants.IsDefaultOrEmpty || grants.Any(grant=>!catalog.Owns(grant)))
+                throw new InvalidOperationException("Dashboard routes do not match the configured owning sender.");
             return new DashboardEndpoint(key,actor,grants);
         });
         return true;

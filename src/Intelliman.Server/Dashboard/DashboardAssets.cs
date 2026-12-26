@@ -35,7 +35,7 @@ let catalog=[],choices=[],gate=null,preview=null,replayReady=false,busy=false;
 const recovery='/operator/recovery/', replay=recovery+'replay/';
 const buttons=['connect','refresh','admission','pause','resume','resume-job','new-replay','replay-preview','replay-admit','replay-status','replay-execute'];
 const inputs=['key','job','target','reason','replay-id'];
-const hex=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v), uuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const hex=v=>typeof v==='string'&&v.length===64&&!/[^0-9a-f]/.test(v), uuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const text=(p,t)=>{const e=document.createElement('div');e.textContent=t;p.append(e);return e};
 const choice=()=>choices[Number(target.value)]||null;
 const reason=()=>$('reason').value.trim(), id=()=>$('replay-id').value.trim().toLowerCase();
@@ -53,12 +53,44 @@ function invalidateReplay(){preview=null;replayReady=false;}
 function clearChoices(){choices=[];target.replaceChildren();invalidateReplay();}
 function clear(){ $('summary').replaceChildren();$('jobs').replaceChildren();$('listing').textContent='';clearChoices(); }
 function clearCatalog(){catalog=[];route.replaceChildren();$('scope').textContent='PRIVATE · OWNED SCOPE';}
+function clearGate(){gate=null;$('gate').textContent='';}
+function clearScope(){clearCatalog();clearGate();clear();}
+const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const alias=v=>typeof v==='string'&&v.length>=1&&v.length<=128&&!/[^A-Za-z0-9_.-]/.test(v);
+function sourceKind(key){
+  if(typeof key!=='string'||!alias(key.slice(2)))return null;
+  return key.startsWith('1-')?'WhatsApp':key.startsWith('2-')?'FacebookPage':null;
+}
 function ownedCatalog(rows){
-  if(!Array.isArray(rows)||rows.some(c=>!c||!['TEST','PROD'].includes(c.environment)
-    ||typeof c.sourceKey!=='string'||!c.sourceKey||typeof c.routeId!=='string'||!c.routeId
+  if(!Array.isArray(rows)||rows.some(c=>!obj(c)||!['TEST','PROD'].includes(c.environment)
+    ||sourceKind(c.sourceKey)===null||c.sourceKind!==sourceKind(c.sourceKey)||!alias(c.routeId)
     ||c.environment!==rows[0].environment))throw Error();
   if(new Set(rows.map(c=>JSON.stringify([c.sourceKey,c.routeId]))).size!==rows.length)throw Error();
   return rows;
+}
+const count=v=>Number.isSafeInteger(v)&&v>=0;
+const timeOrNull=v=>v===null||(typeof v==='string'&&Number.isFinite(Date.parse(v)));
+const jobStates=['Unavailable','Pending','InFlight','Uncertain','ProviderAccepted','ActionRequired'];
+const hostStates=['Unavailable','Stopped','Starting','Running'];
+const sessionStates=['Unavailable','Stopped','Starting','Working','AuthenticationNeeded'];
+function validJob(j){
+  if(!obj(j)||!hex(j.jobId)||!['Dispatch','Preprocess'].includes(j.stage)||!timeOrNull(j.capturedAt)
+    ||!obj(j.status)||!jobStates.includes(j.status.state)||!count(j.status.totalTargets)
+    ||!count(j.status.completedTargets)||j.status.totalTargets>32||j.status.completedTargets>j.status.totalTargets
+    ||!Array.isArray(j.targets)||j.targets.length>j.status.totalTargets)return false;
+  if(j.stage==='Preprocess'&&(j.status.totalTargets!==0||j.targets.length!==0))return false;
+  if(j.targets.some(t=>!obj(t)||!hex(t.targetKey)||!alias(t.groupAlias)||!jobStates.includes(t.state)
+    ||!count(t.operationCount)||t.operationCount<1||t.operationCount>16
+    ||(t.acceptedOperations!==null&&(!count(t.acceptedOperations)||t.acceptedOperations>t.operationCount))))return false;
+  return new Set(j.targets.map(t=>t.targetKey)).size===j.targets.length;
+}
+function validStatus(v,c){
+  return obj(v)&&v.environment===c.environment&&v.sourceKey===c.sourceKey&&v.routeId===c.routeId&&v.sourceKind===c.sourceKind
+    &&obj(v.source)&&typeof v.source.available==='boolean'&&timeOrNull(v.source.lastObservedAt)&&timeOrNull(v.source.lastPagePollCompletedAt)
+    &&typeof v.sourceObservationListingComplete==='boolean'&&typeof v.jobListingComplete==='boolean'
+    &&hostStates.includes(v.cloudDispatcher)&&hostStates.includes(v.edgeRoleSource)&&sessionStates.includes(v.sender)
+    &&(c.sourceKind==='WhatsApp'?sessionStates.includes(v.reader):v.reader===null)
+    &&Array.isArray(v.jobs)&&v.jobs.length<=50&&v.jobs.every(validJob)&&new Set(v.jobs.map(j=>j.jobId)).size===v.jobs.length;
 }
 function state(v){return v==null?'Not applicable':v;}
 async function call(path,body,purpose='dashboard'){
@@ -85,10 +117,13 @@ bind('connect',async()=>{clear();clearCatalog();gate=null;$('gate').textContent=
 });
 bind('refresh',async()=>{clear();const c=catalog[Number(route.value)];if(!c)return;
   const q={environment:c.environment,sourceKey:c.sourceKey,routeId:c.routeId,jobId:$('job').value.trim()||null,targetKey:$('target').value.trim()||null};
-  const v=await call('/operator/dashboard/api/status',q);
-  if(v.environment!==c.environment||v.sourceKey!==c.sourceKey||v.routeId!==c.routeId){
-    clearCatalog();gate=null;$('gate').textContent='';throw Error();
+  let v;
+  try{v=await call('/operator/dashboard/api/status',q);}
+  catch(e){
+    if(e instanceof Error&&/^Unavailable \([0-9]{3}\)$/.test(e.message))clearGate();else clearScope();
+    throw e;
   }
+  if(!validStatus(v,c)){clearScope();throw Error();}
   $('notice').textContent='';
   for(const [k,value] of Object.entries({'Source storage':v.source.available?'Verified read':'Unavailable','Latest observed post':v.sourceObservationListingComplete?(v.source.lastObservedAt||'No observation'):'Unavailable (bounded scan incomplete)','Page checkpoint':v.sourceKind==='FacebookPage'?(v.source.lastPagePollCompletedAt||'Unavailable'):'Not applicable','Cloud Dispatcher host':state(v.cloudDispatcher),'Source workload host':state(v.edgeRoleSource),'Sender session':state(v.sender),'Reader session':state(v.reader)}))text($('summary'),k+': '+value);
   $('listing').textContent=v.jobListingComplete?'Bounded query complete.':'Partial or unavailable listing; not evidence of absence.';

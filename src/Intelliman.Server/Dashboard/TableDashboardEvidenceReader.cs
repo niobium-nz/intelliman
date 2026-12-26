@@ -44,10 +44,24 @@ internal sealed class DashboardRouteCatalog(ImmutableArray<DirectRoute> routes,S
 {
     internal ImmutableArray<DirectRoute> Routes => routes;
 
-    internal bool Owns(DashboardGrant grant) => destinations.AccountAlias==grant.Sender.AccountAlias
-        && routes.Count(r=>r.Source==grant.Source && r.RouteId==grant.RouteId)==1
-        && (readerAliases.TryGetValue(grant.Source,out var alias)
-            ? grant.EdgeReader?.AccountAlias==alias : grant.EdgeReader is null);
+    internal bool Owns(DashboardGrant grant)
+    {
+        var matches=routes.Where(r=>r.Source==grant.Source && r.RouteId==grant.RouteId).Take(2).ToArray();
+        if (destinations.AccountAlias!=grant.Sender.AccountAlias || matches.Length!=1
+            || (readerAliases.TryGetValue(grant.Source,out var alias)
+                ? grant.EdgeReader?.AccountAlias!=alias : grant.EdgeReader is not null))
+            return false;
+        try
+        {
+            // Pure configuration validation: resolve the entire configured fanout
+            // before exposing a route as an authorized dashboard catalog entry.
+            var marker=new RelayPost(grant.Source,"dashboard-configuration-validation",DateTimeOffset.UnixEpoch,
+                DateTimeOffset.UnixEpoch,"Configuration validation.",[]);
+            _=destinations.Resolve(DispatchPostCommand.Create(grant.RouteId,"dashboard-config",marker,matches[0].Destinations));
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
+    }
     internal bool Admits(DispatchPostCommand command,DashboardGrant grant)
     {
         // Historical jobs may have a stale revision: expose status only for the

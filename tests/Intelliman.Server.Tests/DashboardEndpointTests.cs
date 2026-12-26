@@ -413,6 +413,28 @@ public sealed class DashboardEndpointTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CatalogRejectsSameScopeWrongSenderOrUnmappedDestinationBeforeEndpointConstruction(bool wrongAccount)
+    {
+        var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key,
+            ["Intelliman:Routes:WhatsApp:route:SourceId"]="source",["Intelliman:Routes:WhatsApp:route:NextHop:Kind"]="Destination",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:AccountAlias"]="sender",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:GroupAlias"]=wrongAccount?"one":"not-configured"
+        });
+        builder.Services.AddSingleton(wrongAccount?Sender with {AccountAlias="foreign"}:Sender);
+        builder.Services.AddSingleton(SenderGroups);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
+        await using var app=builder.Build();
+        Assert.ThrowsExactly<InvalidOperationException>(()=>app.Services.GetRequiredService<DashboardEndpoint>());
+    }
+
+    [TestMethod]
     public void DuplicateRecoveryAuthorityIsRejectedAtRegistration()
     {
         var builder=WebApplication.CreateBuilder();
@@ -461,7 +483,14 @@ public sealed class DashboardEndpointTests
         Assert.AreEqual(HttpStatusCode.NotFound,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Key);
         client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dashboard");
-        Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
+        var catalogResponse=await client.GetAsync(DashboardEndpoint.Path+"/api/catalog");
+        Assert.AreEqual(HttpStatusCode.OK,catalogResponse.StatusCode);
+        using var catalog=JsonDocument.Parse(await catalogResponse.Content.ReadAsStringAsync());
+        var entry=catalog.RootElement.EnumerateArray().Single();
+        Assert.AreEqual(stage,entry.GetProperty("environment").GetString());
+        Assert.AreEqual("1-source",entry.GetProperty("sourceKey").GetString());
+        Assert.AreEqual("WhatsApp",entry.GetProperty("sourceKind").GetString());
+        Assert.AreEqual("route",entry.GetProperty("routeId").GetString());
         Assert.AreEqual(0,wire.Reads);
         Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery(foreign,"1-source","route"))).StatusCode);
         Assert.AreEqual(0,wire.Reads);
@@ -470,6 +499,15 @@ public sealed class DashboardEndpointTests
         string status=await valid.Content.ReadAsStringAsync();
         Assert.IsTrue(status.Contains("ActionRequired",StringComparison.Ordinal));
         Assert.IsFalse(status.Contains("private fixture body",StringComparison.Ordinal));
+        using var receipt=JsonDocument.Parse(status);
+        var view=receipt.RootElement;
+        Assert.AreEqual(stage,view.GetProperty("environment").GetString());
+        Assert.AreEqual("1-source",view.GetProperty("sourceKey").GetString());
+        Assert.AreEqual("WhatsApp",view.GetProperty("sourceKind").GetString());
+        Assert.AreEqual("route",view.GetProperty("routeId").GetString());
+        Assert.AreEqual(JsonValueKind.Object,view.GetProperty("source").ValueKind);
+        Assert.AreEqual(JsonValueKind.Array,view.GetProperty("jobs").ValueKind);
+        Assert.AreEqual("Working",view.GetProperty("sender").GetString());
         Assert.IsTrue(wire.Reads>0);
         Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/replay",new {job="fixture"})).StatusCode);
     }

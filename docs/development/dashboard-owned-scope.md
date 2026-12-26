@@ -5,8 +5,13 @@ scope from its host composition. The configured hosted profile must match
 that durable scope. The registered scope, server-side route and source-level
 reader alias, exact actor, and sender account must match before any storage
 evidence is read. The browser does not choose an environment or a storage
-authority: it displays only one coherent authenticated catalog, and rejects a
-status receipt referring to a different selected scope, source or route.
+authority: the endpoint qualifies each route against the registered sender,
+reader alias and complete configured destination fanout before exposing it.
+The browser validates the returned source key/kind and logical identifiers,
+a single coherent authenticated catalog, and the full render/action-critical
+status shape before presenting any target choices. Missing or malformed status
+clears scope-specific eligibility; ordinary unavailable status clears stale
+admission and choices without treating a valid catalog as false evidence.
 
 The core scope labels TEST and PROD continue to identify durable ownership;
 LOCAL and unknown labels are not hosted recovery authorities. There is no
