@@ -195,15 +195,18 @@ def selected_host(ingress, expected):
     return alias
 
 
-def native_policy(auth, expected, host=None):
+def native_policy(auth, expected, host=None, *, report_phase=lambda _: None):
+    report_phase("auth-scoped-resource")
     require(isinstance(auth, dict) and isinstance(auth.get("id"), str)
             and auth["id"].lower() == (expected.app_id + "/authConfigs/current").lower())
     p = props(auth)
+    report_phase("auth-global-validation")
     require(p.get("platform", {}).get("enabled") is True
             and p.get("globalValidation", {}).get("unauthenticatedClientAction") == "RedirectToLoginPage"
             and p["globalValidation"].get("redirectToProvider") == "azureactivedirectory"
             and p["globalValidation"].get("excludedPaths") in (None, [])
             and p.get("httpSettings", {}).get("requireHttps") is True)
+    report_phase("auth-identity-providers")
     providers = p.get("identityProviders")
     require(isinstance(providers, dict) and isinstance(providers.get("azureActiveDirectory"), dict))
     # Azure may serialize other disabled provider defaults; no other enabled provider is permitted.
@@ -215,6 +218,7 @@ def native_policy(auth, expected, host=None):
                                                        for item in provider.values()))
         else:
             require(isinstance(provider, dict) and provider.get("enabled") in (False, None))
+    report_phase("auth-entra-registration")
     aad = providers["azureActiveDirectory"]
     registration = aad.get("registration", {})
     validation = aad.get("validation", {})
@@ -222,6 +226,7 @@ def native_policy(auth, expected, host=None):
             and registration.get("clientSecretSettingName") == "onboarding-entra-client"
             and registration.get("openIdIssuer") == f"https://login.microsoftonline.com/{expected.tenant}/v2.0"
             and validation.get("allowedAudiences") == [expected.application_client])
+    report_phase("auth-operator-authorization")
     policy = validation.get("defaultAuthorizationPolicy", {})
     allowed = policy.get("allowedPrincipals", {})
     require(isinstance(allowed.get("identities"), list)
@@ -229,22 +234,25 @@ def native_policy(auth, expected, host=None):
             and policy.get("allowedApplications") in (None, [], [expected.application_client])
             and p.get("login", {}).get("tokenStore", {}).get("enabled", False) is False)
     if host is not None:
+        report_phase("auth-canonical-redirect")
         require(isinstance(host, str) and (host == expected.stable_host or expected.valid_host.fullmatch(host))
                 and p.get("login", {}).get("allowedExternalRedirectUrls") == ["https://" + host])
 
 
-def validate(app, auth, revisions, expected, *, stopped, require_ready=True):
+def validate(app, auth, revisions, expected, *, stopped, require_ready=True, report_phase=lambda _: None):
     try:
-        return checked_metadata(app, auth, revisions, expected, stopped=stopped, require_ready=require_ready)
+        return checked_metadata(app, auth, revisions, expected, stopped=stopped, require_ready=require_ready, report_phase=report_phase)
     except (AttributeError, KeyError, TypeError) as error:
         raise ValueError("Hosted operator metadata or native authentication is not verified.") from error
 
 
-def checked_template(template, expected, host):
+def checked_template(template, expected, host, *, report_phase=lambda _: None):
+    report_phase("template-scale")
     require(isinstance(template, dict))
     scale = template.get("scale", {})
     require(type(scale.get("minReplicas")) is int and scale["minReplicas"] in (0, 1)
             and type(scale.get("maxReplicas")) is int and scale["maxReplicas"] == 1 and scale.get("rules") in (None, []))
+    report_phase("template-containers")
     containers = template.get("containers")
     require(isinstance(containers, list) and len(containers) == 2 and all(isinstance(item, dict) for item in containers))
     by_name = {item.get("name"): item for item in containers}
@@ -252,6 +260,7 @@ def checked_template(template, expected, host):
             and by_name["onboarding-waha"].get("image") == VENDOR_IMAGE)
     operator, vendor = by_name["operator"], by_name["onboarding-waha"]
     require(template.get("initContainers") in (None, []) and operator.get("command") in (None, []) and operator.get("args") in (None, []))
+    report_phase("template-onboarding-config")
     env = exact_env(operator)
     prefix = onboarding_namespace(env, expected)
     require(value(env, "ASPNETCORE_URLS") == "http://0.0.0.0:8080"
@@ -268,6 +277,7 @@ def checked_template(template, expected, host):
     # its admitted configuration, not arbitrary overrides that happen to be
     # identical on desired/active revisions. Other roles, watchers, probes
     # or runtime configuration require their own explicit reviewed model.
+    report_phase("template-allowed-config")
     config_keys = {"ASPNETCORE_URLS", "ASPNETCORE_ENVIRONMENT", "DOTNET_CLI_TELEMETRY_OPTOUT",
                    "AllowedHosts", "Intelliman__Environment", "Intelliman__Role", PREFIX + "Enabled"}
     config_keys |= {prefix + suffix for suffix in ("TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey",
@@ -294,12 +304,15 @@ def checked_template(template, expected, host):
             or (prefix + "RoutingDrafts__Enabled" in env and value(env, prefix + "RoutingDrafts__Enabled") == "true"))
     for name in structured_links + ([prefix + "LegacyLinksJson"] if prefix + "LegacyLinksJson" in env else []):
         value(env, name)
+    report_phase("template-operator-secret-references")
     secret(env, prefix + "OperatorKey", "onboarding-operator")
     secret(env, prefix + "RuntimeKey", "onboarding-runtime")
+    report_phase("template-vendor-bundle")
     args = vendor.get("args")
     require(vendor.get("command") == ["/usr/local/bin/node"] and isinstance(args, list) and len(args) == 2
             and args[0] == "--eval" and isinstance(args[1], str)
             and hashlib.sha256(args[1].encode()).hexdigest() == expected.vendor_bootstrap_sha256)
+    report_phase("template-vendor-config")
     waha = exact_env(vendor)
     require(set(waha) <= {"WHATSAPP_API_PORT", "WHATSAPP_DEFAULT_ENGINE", "WAHA_DASHBOARD_ENABLED",
                           "WHATSAPP_SWAGGER_ENABLED", "WAHA_PRINT_QR", "WAHA_API_KEY"}
@@ -307,6 +320,7 @@ def checked_template(template, expected, host):
     require(value(waha, "WHATSAPP_API_PORT") == "3108" and value(waha, "WAHA_DASHBOARD_ENABLED") == "False"
             and value(waha, "WHATSAPP_SWAGGER_ENABLED") == "False" and value(waha, "WAHA_PRINT_QR") == "False")
     secret(waha, "WAHA_API_KEY", "onboarding-runtime")
+    report_phase("template-mount")
     volumes = template.get("volumes")
     mounts = vendor.get("volumeMounts")
     require(isinstance(volumes, list) and len(volumes) == 1 and isinstance(volumes[0], dict)
@@ -319,6 +333,7 @@ def checked_template(template, expected, host):
     # Compare the actual active revision to the desired app template without
     # exposing values or comparing cosmetic provider defaults. Normalize only
     # masked secret references; plain configuration remains exactly equal.
+    report_phase("template-binding-projection")
     def env_binding(container):
         fields = exact_env(container)
         result = {}
@@ -336,18 +351,21 @@ def checked_template(template, expected, host):
                     tuple(part.get("command") or []), tuple(part.get("args") or [])) for name,part in by_name.items()})
 
 
-def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=True):
+def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=True, report_phase=lambda _: None):
+    report_phase("metadata-app-scope")
     require(type(stopped) is bool and type(require_ready) is bool)
     require(isinstance(app, dict) and isinstance(app.get("id"), str) and app["id"].lower() == expected.app_id.lower()
             and same_name(app.get("name"), expected.name) and westus2(app.get("location")))
     p = props(app)
     require(isinstance(p.get("environmentId"), str) and p["environmentId"].lower() == expected.environment_id.lower()
             and p.get("provisioningState") == "Succeeded" and p.get("workloadProfileName") == "Consumption")
+    report_phase("metadata-managed-identity")
     identity = app.get("identity", {})
     owners = identity.get("userAssignedIdentities")
     require(identity.get("type") == "UserAssigned" and isinstance(owners, dict) and len(owners) == 1
             and all(key.lower() == expected.identity_id.lower() for key in owners)
             and guid(next(iter(owners.values())).get("clientId")) == expected.managed_client)
+    report_phase("metadata-app-configuration")
     cfg, template = p.get("configuration"), p.get("template")
     require(isinstance(cfg, dict) and isinstance(template, dict) and cfg.get("activeRevisionsMode") == "Single"
             and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False))
@@ -357,13 +375,17 @@ def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=T
             and ingress["transport"].lower() in ("auto", "http", "http2")
             and ingress.get("additionalPortMappings") in (None, []) and isinstance(ingress.get("fqdn"), str)
             and expected.valid_host.fullmatch(ingress["fqdn"]))
+    report_phase("metadata-canonical-host")
     host = selected_host(ingress, expected)
+    report_phase("metadata-resource-secret-references")
     names = cfg.get("secrets")
     require(isinstance(names, list) and all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in names)
             and len({item["name"] for item in names}) == len(names)
             and {"onboarding-operator", "onboarding-runtime", "onboarding-entra-client"} <= {item["name"] for item in names})
-    configured = checked_template(template, expected, host)
-    native_policy(auth, expected, host)
+    configured = checked_template(template, expected, host,
+                                  report_phase=lambda phase: report_phase("desired-" + phase))
+    native_policy(auth, expected, host, report_phase=report_phase)
+    report_phase("metadata-revision-inventory")
     require(isinstance(revisions, list) and revisions)
     known = []
     for item in revisions:
@@ -380,7 +402,22 @@ def checked_metadata(app, auth, revisions, expected, *, stopped, require_ready=T
     # reported versioned template and matching latest revision identity.
     require(p.get("latestRevisionName") == active)
     active_row, = [item for item in revisions if item["name"] == active]
-    require(checked_template(props(active_row).get("template"), expected, host) == configured)
+    active_template=checked_template(props(active_row).get("template"), expected, host,
+                                     report_phase=lambda phase: report_phase("active-" + phase))
+    report_phase("metadata-active-desired-equality")
+    if active_template != configured:
+        # Fixed field categories only. Preserve the complete equality guard
+        # while locating provider normalization/drift without revealing either
+        # compared value, environment names, or even individual aliases.
+        if active_template[:2] != configured[:2]:
+            report_phase("metadata-active-desired-scale")
+        for name in ("operator", "onboarding-waha"):
+            for left,right,field in zip(active_template[2][name],configured[2][name],
+                    ("image","environment","resources","command","arguments"),strict=True):
+                if left != right:
+                    report_phase("metadata-active-desired-" + name + "-" + field)
+    require(active_template == configured)
+    report_phase("metadata-power-and-replicas")
     replicas = sum(item[2] for item in known)
     require(replicas <= 1 and not any(count for _, selected, count in known if not selected))
     if stopped:

@@ -155,6 +155,18 @@ class HostedPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=False)
         self.assertTrue(validate(app,auth,revisions,expected,stopped=False,require_ready=False)["hostedAccessVerified"])
 
+    def test_active_template_drift_diagnostic_uses_fixed_field_category_not_values(self):
+        expected=expect()
+        app,auth,revs=meta(expected)
+        app["properties"]["template"]["containers"][0]["resources"]={"cpu":1,"memory":"fixture-private-resource"}
+        revs[0]["properties"]["template"]["containers"][0]["resources"]={"cpu":2,"memory":"fictional-different-resource"}
+        phases=[]
+        with self.assertRaises(ValueError):
+            validate(app,auth,revs,expected,stopped=True,report_phase=phases.append)
+        self.assertEqual("metadata-active-desired-operator-resources",phases[-1])
+        self.assertNotIn("fixture-private-resource",repr(phases))
+        self.assertNotIn("fictional-different-resource",repr(phases))
+
     def test_running_replica_must_belong_to_the_exact_active_revision(self):
         expected=expect();app,auth,revisions=meta(expected,stopped=False)
         inactive=copy.deepcopy(revisions[0])

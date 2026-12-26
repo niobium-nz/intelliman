@@ -120,6 +120,18 @@ class ReplicaObservationUnconfirmed(RuntimeError):
     """Post-patch replica observation was incomplete; stopped readback only."""
 
 
+def best_effort_phase(sink):
+    # Diagnostics must never impede native reads, accepted-write observation
+    # or the one exact stop. This boundary surrounds only the diagnostic sink,
+    # never real native operations. BaseException (cancel/interrupt) propagates.
+    def emit(phase):
+        try:
+            sink(phase)
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return emit
+
+
 class Controller:
     def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None, legacy_bootstrap=False, reconciled_same_target=False, report_phase=lambda _: None):
         self.model, self.bootstrap, self.reader_catalog = model, bootstrap, reader_catalog
@@ -128,7 +140,7 @@ class Controller:
         self.expected_receipt = expected_receipt
         self.legacy_bootstrap = legacy_bootstrap
         self.reconciled_same_target = reconciled_same_target
-        self.report_phase = report_phase
+        self.report_phase = best_effort_phase(report_phase)
 
     def planned(self, observed):
         self.report_phase("receipt-tag-recheck")
@@ -274,7 +286,7 @@ class Controller:
 class Native:
     def __init__(self, model, report_phase=lambda _: None):
         self.model = model
-        self.report_phase = report_phase
+        self.report_phase = best_effort_phase(report_phase)
         self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
 
     def inspect(self):
@@ -311,6 +323,7 @@ def public_phase(phase):
 
 
 def main(report_phase=public_phase):
+    report_phase=best_effort_phase(report_phase)
     report_phase("workflow-context")
     stage, operation = os.environ["STAGE"], os.environ["OPERATION"]
     require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY and os.environ["GITHUB_REF"] == "refs/heads/main"

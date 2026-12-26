@@ -85,16 +85,21 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     current_native = False
     if auth is not None:
         try:
-            native_policy(auth, old_model)
+            native_policy(auth, old_model, report_phase=report_phase)
             current_native = True
         except (ValueError, KeyError, TypeError, AttributeError):
             current_native = False
     if current_ingress is not None:
         # An already exposed app must retain its verified native policy;
         # this upgrade cannot repair an unrelated or unexpectedly open ingress.
-        require(current_native and current_ingress.get("fqdn") == default_host and current_ingress.get("external") is True
+        # Keep a failed native-policy phase visible; only move to an ingress
+        # diagnostic once that existing policy was independently verified.
+        require(current_native)
+        report_phase("plan-existing-ingress-shape")
+        require(current_ingress.get("fqdn") == default_host and current_ingress.get("external") is True
                 and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
                 and current_ingress.get("additionalPortMappings") in (None, []))
+        report_phase("plan-current-canonical-host")
         host = selected_host(current_ingress, old_model)
         require(selected_host(current_ingress, model) == host)
     # A same-stage canonical origin is required by native cookie-backed writes.
@@ -102,6 +107,7 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     # one-time stopped migration; do not silently override unrelated redirects.
     current_exact = False
     if current_native:
+        report_phase("plan-current-native-redirect")
         redirects = auth["properties"].get("login", {}).get("allowedExternalRedirectUrls")
         require(redirects in (None, [], ["https://" + default_host], ["https://" + model.stable_host]))
         current_exact = redirects == ["https://" + host]
@@ -123,7 +129,8 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             # template or plan from a drifting live/previous revision.
             require(current_ingress is not None and current_exact and not needs_secret)
             report_phase("plan-current-active-template")
-            validate(app, auth, revisions, old_model, stopped=True)
+            validate(app, auth, revisions, old_model, stopped=True,
+                     report_phase=lambda phase: report_phase("current-" + phase))
     if schema_change:
         require(current_model is not None and not legacy_bootstrap and current_exact
                 and not needs_secret and current_ingress is not None)
@@ -237,5 +244,6 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     row["properties"]["template"] = deepcopy(after["properties"]["template"])
     after["properties"]["latestRevisionName"] = previous
     report_phase("plan-target-projected-validation")
-    validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True)
+    validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True,
+             report_phase=lambda phase:report_phase("projected-" + phase))
     return Plan(patch, desired, host, previous, needs_secret, not current_exact)

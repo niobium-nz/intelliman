@@ -394,8 +394,9 @@ def inspect_original(api,parent,archive=read_archive):
         found=checked_run(api.run(i),i,source,spec)
         observed={"stage":stage["stage"],"run":i,"status":found["status"]}
         if found["status"]=="completed":
-            observed["conclusion"]=found["conclusion"]
-            if found["conclusion"]=="success":
+            conclusion=found["conclusion"]
+            observed["conclusion"]=conclusion if conclusion in TERMINAL_FAILURES or conclusion=="success" else "unrecognized"
+            if conclusion=="success":
                 observed["job"]=checked_job(api.jobs(i),i,source,spec)
         if stage["status"]=="verified":require(observed.get("job")==stage["job"] and observed.get("conclusion")=="success")
         if stage["status"]=="terminal-failed":require(found["status"]=="completed" and observed.get("conclusion")==stage["conclusion"])
