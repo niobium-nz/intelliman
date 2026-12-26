@@ -25,7 +25,9 @@ public sealed class ReplayExecutionTests
         public Dictionary<string,TargetDeliveryState> OriginalRows=[];
         public Dictionary<Guid,ReplayExecutionState> Replays=[];
         public Dictionary<Guid,RecoveryActionAudit> Audits=[];
-        public RecoveryGate Gate=new("TEST","sender",0,false){StoreETag="gate-0"};
+        public RecoveryScope Owner {get;}
+        public RecoveryGate Gate;
+        public int OriginalLookups,ReplayReads,AuditReads;
         public List<(string Job,string Target,int Index,string Claim)> Sends=[];
         public int OriginalWrites,BindingReads,ReplayCreates;
         public bool CurrentRoute=true,Paused,ExpirePermitAtClaim,LoseAudit,LoseReplayCreate,LoseClaim,LoseAck,RefuseAck,RefuseReplayCreate;
@@ -33,8 +35,10 @@ public sealed class ReplayExecutionTests
         public TaskCompletionSource? TwoGrantBarrier;
         private int grantArrivals;
 
-        public Fixture(int operations=1,bool completed=true)
+        public Fixture(int operations=1,bool completed=true,RecoveryScope? owner=null)
         {
+            Owner=owner??Scope;
+            Gate=new(Owner.Environment,Owner.AccountAlias,0,false){StoreETag="gate-0"};
             var media=operations==1?Array.Empty<MediaReference>():Enumerable.Range(0,operations).Select(i=>new MediaReference(i.ToString("x64"),"image/jpeg")).ToArray();
             Command=DispatchPostCommand.Create("route","revision",new(new(SourceKind.WhatsApp,"source"),"opaque-original-post",Start,Start,"fixture",media),
                 [new("one","sender"),new("two","sender")]);
@@ -54,17 +58,17 @@ public sealed class ReplayExecutionTests
                 OriginalRows[target.TargetKey]=state with {StoreETag="original-"+target.GroupAlias};
             }
         }
-        public ReplayOriginalReader Originals()=>new(this,this,this,this,(_,plan)=>CurrentRoute&&plan.PlanSha256==Plan.PlanSha256,Clock);
+        public ReplayOriginalReader Originals()=>new(this,this,this,this,(_,plan)=>CurrentRoute&&plan.PlanSha256==Plan.PlanSha256,Clock,Owner);
         public ReplayAdmission Admission()=>new(Originals(),this,this,Clock);
         public ReplayExecutionCoordinator Coordinator()=>new(Originals(),this,this,this,this,this,Clock);
         public async Task<ReplayPreview> Admit(Guid id)
         {
-            var p=await Admission().PreviewAsync(Scope,Actor,id,"deliberate fixture replay","1-source",Command.JobId,Plan.Targets[0].TargetKey,default);
-            await Admission().AdmitAsync(Scope,Actor,id,"deliberate fixture replay","1-source",Command.JobId,Plan.Targets[0].TargetKey,p.EvidenceSha256,default);
+            var p=await Admission().PreviewAsync(Owner,Actor,id,"deliberate fixture replay","1-source",Command.JobId,Plan.Targets[0].TargetKey,default);
+            await Admission().AdmitAsync(Owner,Actor,id,"deliberate fixture replay","1-source",Command.JobId,Plan.Targets[0].TargetKey,p.EvidenceSha256,default);
             return p;
         }
         public Task<string?> FindPostAsync(RecoveryScope scope,string source,string job,CancellationToken token)
-            =>Task.FromResult<string?>(source==Publication.Intent.Source&&job==Command.JobId?Publication.Intent.Post:null);
+        {OriginalLookups++;return Task.FromResult<string?>(source==Publication.Intent.Source&&job==Command.JobId?Publication.Intent.Post:null);}
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             =>Task.FromResult<StoredPublicationIntent?>(source==Publication.Intent.Source&&post==Publication.Intent.Post?Publication:null);
         public Task<bool> TryCreateAsync(PublicationIntent intent,CancellationToken token)=>throw new AssertFailedException("Original immutable");
@@ -82,7 +86,7 @@ public sealed class ReplayExecutionTests
             OriginalRows[expected.Target.TargetKey]=next with {StoreETag=Guid.NewGuid().ToString("N")};return Task.FromResult(true);
         }
         public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope,CancellationToken token)=>Task.FromResult<RecoveryGate?>(Gate);
-        public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope,Guid id,CancellationToken token)=>Task.FromResult(Audits.GetValueOrDefault(id));
+        public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope,Guid id,CancellationToken token){AuditReads++;return Task.FromResult(Audits.GetValueOrDefault(id));}
         public Task<bool> TryApplyAsync(RecoveryGate expected,RecoveryGate next,RecoveryActionAudit audit,CancellationToken token)
         {
             if(Gate.StoreETag!=expected.StoreETag||Audits.ContainsKey(audit.Action.ActionId))return Task.FromResult(false);
@@ -91,7 +95,7 @@ public sealed class ReplayExecutionTests
             return Task.FromResult(true);
         }
         public Task<ReplayExecutionState?> ReadAsync(RecoveryScope scope,Guid id,CancellationToken token)
-        {lock(Replays)return Task.FromResult(Replays.GetValueOrDefault(id));}
+        {lock(Replays){ReplayReads++;return Task.FromResult(Replays.GetValueOrDefault(id));}}
         public Task<bool> TryCreateAsync(ReplayExecutionState state,CancellationToken token)
         {
             lock(Replays)
@@ -139,6 +143,30 @@ public sealed class ReplayExecutionTests
             return Task.FromResult(Submit?.Invoke(r)??new(DispatchSubmissionOutcome.ProviderAccepted,r.Target.BindingSha256,Receipt));
         }
         public Task<TargetHistoryEvidence> ReadAsync(TargetHistoryRequest request,CancellationToken token)=>Task.FromResult(new TargetHistoryEvidence(HistoryStrength.Absent,0,null));
+    }
+
+    [TestMethod]
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task KnownOwningCustodyLabelIsPartOfEvidenceAndForeignScopeCannotReadOrAdmit(string stage,string other)
+    {
+        var owner=Scope with {Environment=stage};
+        var foreign=owner with {Environment=other};
+        var f=new Fixture(owner:owner);Guid id=Guid.NewGuid();
+        var target=f.Plan.Targets[0].TargetKey;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().PreviewAsync(foreign,Actor,id,"fixture","1-source",f.Command.JobId,target,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().AdmitAsync(foreign,Actor,id,"fixture","1-source",f.Command.JobId,target,new string('a',64),default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Admission().ReadStatusAsync(foreign,Actor,id,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>f.Coordinator().RunAsync(foreign,Actor,id,default));
+        Assert.AreEqual(0,f.OriginalLookups);Assert.AreEqual(0,f.ReplayReads);Assert.AreEqual(0,f.AuditReads);Assert.IsEmpty(f.Sends);
+        var preview=await f.Admit(id);
+        var request=f.Replays[id].Request;Assert.AreEqual(stage,request.Environment);
+        Assert.AreEqual(preview.EvidenceSha256,request.EvidenceSha256);
+        var changed=request with {Environment=other};
+        Assert.ThrowsExactly<InvalidDataException>(()=>ReplayLedger.ValidateRequest(changed));
+        Assert.AreNotEqual(request.EvidenceSha256,ReplayLedger.Evidence(changed));
+        var status=await f.Admission().ReadStatusAsync(owner,Actor,id,default);
+        Assert.AreEqual(ReplayExecutionPhase.Ready,status!.State);Assert.IsEmpty(f.Sends);
     }
 
     [TestMethod]

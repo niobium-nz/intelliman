@@ -28,7 +28,7 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     {
         // Existing immutable custody readback is safe even after original
         // changes; never recreate or re-admit a conflicting replay ID.
-        OperatorRecovery.Authorize(scope,actor);
+        originals.RequireScope(scope,actor);
         var saved=await store.ReadAsync(scope,replayId,token);
         if(saved!=null)
         {
@@ -58,7 +58,7 @@ public sealed class ReplayAdmission(ReplayOriginalReader originals,IReplayAuditS
     }
     public async Task<ReplayStatus?> ReadStatusAsync(RecoveryScope scope,RecoveryActor actor,Guid replayId,CancellationToken token)
     {
-        OperatorRecovery.Authorize(scope,actor);
+        originals.RequireScope(scope,actor);
         var row=await store.ReadAsync(scope,replayId,token);
         if(row==null)
         {

@@ -52,7 +52,7 @@ public static class ReplayLedger
 
     public static void ValidateRequest(ReplayRequest r)
     {
-        if(r.ReplayId==Guid.Empty||r.Environment!="TEST"||r.Actor.TenantId==Guid.Empty||r.Actor.SubjectId==Guid.Empty
+        if(r.ReplayId==Guid.Empty||r.Environment is not ("TEST" or "PROD")||r.Actor.TenantId==Guid.Empty||r.Actor.SubjectId==Guid.Empty
             ||string.IsNullOrWhiteSpace(r.Reason)||r.Reason.Length>512||r.Reason.Any(char.IsControl)
             ||!Digest(r.OriginalPost)||!Digest(r.OriginalJobId)||!Digest(r.TargetKey)||!Tag(r.PublicationETag)
             ||!Digest(r.PlanSha256)||!Digest(r.TargetSnapshotSha256)||r.OriginalTargetVersion<0||!Tag(r.OriginalTargetETag)

@@ -18,13 +18,23 @@ public sealed record ReplayOriginal(StoredPublicationIntent Publication,Dispatch
 // Exact source/job lookup followed by existing authoritative point reads. The
 // configured route check has no provider I/O; execution re-resolves live binding.
 public sealed class ReplayOriginalReader(IReplayOriginalLocator locator,IPublicationIntentStore publications,
-    IPublicationPayloadStore payloads,ITargetDeliveryStore targets,Func<DispatchPostCommand,FrozenDispatchPlan,bool> ownsConfigured,TimeProvider clock)
+    IPublicationPayloadStore payloads,ITargetDeliveryStore targets,Func<DispatchPostCommand,FrozenDispatchPlan,bool> ownsConfigured,TimeProvider clock,
+    RecoveryScope owningScope)
 {
+    // Every initiating/status/execute caller uses the one registered scope.
+    // Ownership is not inferred from a query, receipt or environment label.
+    internal void RequireScope(RecoveryScope scope,RecoveryActor actor)
+    {
+        if(!ReferenceEquals(scope,owningScope)||owningScope.Role!=RecoveryRole.Sender)
+            throw new InvalidOperationException("Replay owning scope denied.");
+        OperatorRecovery.Authorize(owningScope,actor);
+    }
+
     public async Task<ReplayOriginal> ReadAsync(RecoveryScope scope,RecoveryActor actor,string sourceKey,string jobId,
         string targetKey,CancellationToken token,string? postKey=null)
     {
-        OperatorRecovery.Authorize(scope,actor);
-        if(scope.Environment!="TEST"||scope.Role!=RecoveryRole.Sender||!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
+        RequireScope(scope,actor);
+        if(!scope.SourceKeys.Contains(sourceKey,StringComparer.Ordinal)
             ||!ReplayLedger.Digest(jobId)||!ReplayLedger.Digest(targetKey))
             throw new InvalidOperationException("Replay original scope denied.");
         string post=postKey??await locator.FindPostAsync(scope,sourceKey,jobId,token)
