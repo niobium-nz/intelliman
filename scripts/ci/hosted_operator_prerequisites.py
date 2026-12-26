@@ -9,10 +9,12 @@ import json
 import os
 import re
 import sys
+from types import SimpleNamespace
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
-from hosted_operator_policy import APP_API, AUTH_API, guid, operator_ids, same_name, westus2
+from hosted_operator_policy import (APP_API, AUTH_API, PERMANENT_HOSTS, canonical_host, guid,
+                                    operator_ids, same_name, selected_host, westus2)
 
 TABLE_READER = "76199698-9eea-4c19-bc75-cec21354c6b6"
 TABLE_CONTRIBUTOR = "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3"
@@ -81,9 +83,90 @@ def host_state(scope, stage, app, environment, identity, revisions):
     # instead of declaring an otherwise readable stopped app unavailable.
     stopped = p["runningStatus"] == "Stopped" and replicas == 0 and p["template"]["scale"]["minReplicas"] == 0
     secrets = p["configuration"].get("secrets", [])
-    require(isinstance(secrets, list))
     return {"host": host, "stopped": stopped, "replicas": replicas, "activeRevisions": active, "ingressConfigured": p["configuration"].get("ingress") is not None,
-            "nativeSecretPresent": any(item.get("name") == "onboarding-entra-client" for item in secrets)}
+            "nativeSecretPresent": isinstance(secrets, list) and any(isinstance(item, dict)
+                and item.get("name") == "onboarding-entra-client" for item in secrets)}
+
+
+def scoped_auth_properties(auth, app_id):
+    if (isinstance(auth, dict) and isinstance(auth.get("id"), str)
+            and auth["id"].lower() == (app_id + "/authConfigs/current").lower()
+            and isinstance(auth.get("properties"), dict)):
+        return auth["properties"]
+    return None
+
+
+def install_admission_metadata(app, auth, observed, environment_id, stage, configured_stable_host):
+    """Classify only existing metadata against the actual installer predicates.
+
+    No values, secret names, provider payload, hostnames, or identifiers are
+    returned. This is diagnostic evidence, not installation authorization.
+    """
+    cfg=app["properties"]["configuration"]
+    entries=cfg.get("secrets")
+    shape=isinstance(entries,list) and all(isinstance(x,dict) and isinstance(x.get("name"),str) for x in entries)
+    names={x["name"] for x in entries} if shape else set()
+    unique=shape and len(names)==len(entries)
+    default_host=observed["host"]
+    old_alias = PERMANENT_HOSTS[stage]
+    # At the present legacy -> common migration boundary the installed and
+    # target selection must match. Reuse the actual TLS host selection routine,
+    # with only its three relevant verified metadata fields.
+    expected=SimpleNamespace(valid_host=re.compile(re.escape("intelliman-onboarding-"+stage.lower())+
+                            r"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io"),
+                            stable_host=old_alias, environment_id=environment_id)
+    configured = canonical_host(configured_stable_host) and not expected.valid_host.fullmatch(configured_stable_host)
+    current=cfg.get("ingress")
+    ingress_scope = (isinstance(current, dict) and current.get("fqdn") == default_host
+                     and current.get("external") is True and current.get("targetPort") == 8080
+                     and current.get("allowInsecure") is False
+                     and current.get("additionalPortMappings") in (None, []))
+    selected = "Absent" if current is None else "Unverified"
+    host = None
+    if ingress_scope:
+        try:
+            host=selected_host(current, expected)
+            if configured:
+                target=SimpleNamespace(valid_host=expected.valid_host,stable_host=configured_stable_host,
+                                       environment_id=environment_id)
+                same_selection=selected_host(current,target)==host
+            else:
+                same_selection=False
+            if host==default_host:
+                selected="Default"
+            elif host==old_alias:
+                selected="Stable"
+        except (ValueError, TypeError, AttributeError, KeyError):
+            host = None
+            same_selection = False
+    else:
+        same_selection=False
+    redirects = "Unverified"
+    auth_properties = scoped_auth_properties(auth, app["id"])
+    auth_scope = auth_properties is not None
+    if auth_scope:
+        login = auth_properties.get("login")
+        if isinstance(login,dict):
+            actual=login.get("allowedExternalRedirectUrls")
+            if actual in (None,[]):
+                redirects="Absent"
+            elif host is not None and actual==["https://"+host]:
+                redirects="ExactSelectedCanonical"
+            elif host is None:
+                redirects = "Unverified"
+            elif actual in (["https://"+default_host],["https://"+old_alias]):
+                redirects = "OtherSameEnvironmentOrigin"
+            else:
+                redirects="OtherOrMalformed"
+    return {"secretReferenceShapeVerified":shape,"secretReferenceNamesUnique":unique,
+            "operatorRuntimeReferencesPresent":shape and {"onboarding-operator","onboarding-runtime"}<=names,
+            "nativeClientReferencePresent":shape and "onboarding-entra-client" in names,
+            "configuredStableHostValid":configured,
+            "configuredStableHostMatchesLegacy":configured and configured_stable_host == old_alias,
+            "establishedIngressScopeAndShapeVerified": ingress_scope,
+            "nativeAuthResourceScopeVerified": auth_scope,
+            "legacyAndConfiguredSelectionMatch":same_selection,"selectedIngressHost":selected,
+            "nativeRedirectClassification":redirects}
 
 
 def scoped_role_assignments(table, principal, read=None):
@@ -172,10 +255,14 @@ def run(stage):
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise PrerequisiteFailure("UnexpectedOperatorMetadataShape") from error
     native = "UnknownOrAbsent"
+    auth = None
     try:
         auth = azure.read_resource(app_id + "/authConfigs/current", AUTH_API)
-        native = "Enabled" if auth.get("properties", {}).get("platform", {}).get("enabled") is True else "Disabled"
-    except (ValueError, RuntimeError, KeyError, TypeError):
+        auth_properties = scoped_auth_properties(auth, app_id)
+        platform = auth_properties.get("platform") if auth_properties is not None else None
+        if isinstance(platform, dict) and type(platform.get("enabled")) is bool:
+            native = "Enabled" if platform["enabled"] else "Disabled"
+    except (ValueError, RuntimeError, KeyError, TypeError, AttributeError):
         pass
     client = os.environ.get("ONBOARDING_ENTRA_CLIENT_ID") or None
     principals = os.environ.get("ONBOARDING_OPERATOR_OBJECT_IDS") or None
@@ -221,6 +308,8 @@ def run(stage):
     return {"environment": stage, "stopped": observed["stopped"], "replicas": observed["replicas"], "activeRevisions": observed["activeRevisions"],
             "existingIngressConfigured": observed["ingressConfigured"], "nativeSecretPresent": observed["nativeSecretPresent"],
             "nativeAuthentication": native, "registration": registration, "operatorPrincipalConfigured": principals is not None,
+            "installAdmissionMetadata": install_admission_metadata(app,auth,observed,env_id,stage,
+                os.environ.get("ONBOARDING_STABLE_HOSTNAME")),
             "configuredOperatorCount": len(principals) if principals else 0,
             "applicationClientConfigured": client is not None, "scopedCatalogReads": roles, "resourceWrites": 0}
 

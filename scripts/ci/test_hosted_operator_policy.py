@@ -56,9 +56,10 @@ def meta(expected, *, stopped=True):
                 "volumes": [{"name": "onboarding-auth", "storageType": "AzureFile",
                              "storageName": f"onboarding-sender-{expected.stage.lower()}"}],
                 "containers": [
-                    {"name": "operator", "image": IMAGE, "env": env},
+                    {"name": "operator", "image": IMAGE, "env": env, "resources":{"cpu":1.0,"memory":"2Gi"}},
                     {"name": "onboarding-waha", "image": VENDOR_IMAGE, "env": vendor,
                      "command": ["/usr/local/bin/node"], "args": ["--eval", BOOTSTRAP],
+                     "resources":{"cpu":0.5,"memory":"1Gi"},
                      "volumeMounts": [{"volumeName": "onboarding-auth", "mountPath": "/mnt/onboarding"}]}
                 ],
             },
@@ -154,6 +155,56 @@ class HostedPolicyTests(unittest.TestCase):
         app["properties"]["latestReadyRevisionName"]=expected.name+"--old"
         with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=False)
         self.assertTrue(validate(app,auth,revisions,expected,stopped=False,require_ready=False)["hostedAccessVerified"])
+
+    def test_active_template_drift_diagnostic_uses_fixed_field_category_not_values(self):
+        expected=expect()
+        app,auth,revs=meta(expected)
+        app["properties"]["template"]["containers"][0]["resources"]={"cpu":1,"memory":"2Gi"}
+        revs[0]["properties"]["template"]["containers"][0]["resources"]={"cpu":2,"memory":"3Gi"}
+        phases=[]
+        with self.assertRaises(ValueError):
+            validate(app,auth,revs,expected,stopped=True,report_phase=phases.append)
+        self.assertEqual("metadata-active-desired-operator-resources-memory",phases[-1])
+        self.assertIn("metadata-active-desired-operator-resources-cpu",phases)
+        self.assertNotIn("2Gi",repr(phases))
+        self.assertNotIn("3Gi",repr(phases))
+
+    def test_read_only_provider_ephemeral_omission_is_narrowly_equivalent_in_both_directions(self):
+        for stage in ("TEST","PROD"):
+            expected=expect(stage)
+            for desired,active in (("8Gi",None),(None,"8Gi"),("8Gi",""),("8Gi","8Gi")):
+                app,auth,revs=meta(expected)
+                for part in app["properties"]["template"]["containers"]:
+                    if desired is not None:part["resources"]["ephemeralStorage"]=desired
+                for part in revs[0]["properties"]["template"]["containers"]:
+                    if active is not None:part["resources"]["ephemeralStorage"]=active
+                phases=[]
+                result=validate(app,auth,revs,expected,stopped=True,report_phase=phases.append)
+                self.assertTrue(result["nativeAuthenticationVerified"])
+                self.assertEqual(0,result["replicas"])
+                if desired!=active:
+                    self.assertIn("metadata-active-desired-operator-provider-readonly-ephemeral-omission",phases)
+                    self.assertIn("metadata-active-desired-onboarding-waha-provider-readonly-ephemeral-omission",phases)
+
+    def test_resource_comparison_refuses_real_or_malformed_drift_and_unknown_fields(self):
+        expected=expect()
+        for wrong,label in (
+            ({"cpu":2,"memory":"2Gi","ephemeralStorage":None},"metadata-active-desired-operator-resources-cpu"),
+            ({"cpu":1,"memory":"2048Mi"},"metadata-active-desired-operator-resources-memory"),
+            ({"cpu":1,"memory":"2Gi","ephemeralStorage":"4Gi"},"metadata-active-desired-operator-resources-ephemeral-mismatch"),
+            ({"cpu":True,"memory":"2Gi"},"active-template-resource-binding"),
+            ({"cpu":1,"memory":"fictional-private-resource"},"active-template-resource-binding"),
+            ({"cpu":1,"memory":"2Gi","ephemeralStorage":"fictional-private-resource"},"active-template-resource-binding"),
+            ({"cpu":1,"memory":"2Gi","unknown":"fictional-private-resource"},"active-template-resource-binding"),
+            (None,"active-template-resource-binding")):
+            app,auth,revs=meta(expected)
+            app["properties"]["template"]["containers"][0]["resources"]["ephemeralStorage"]="8Gi"
+            revs[0]["properties"]["template"]["containers"][0]["resources"]=wrong
+            phases=[]
+            with self.subTest(wrong=wrong),self.assertRaises(ValueError):
+                validate(app,auth,revs,expected,stopped=True,report_phase=phases.append)
+            self.assertEqual(label,phases[-1])
+            self.assertNotIn("fictional-private-resource",repr(phases))
 
     def test_running_replica_must_belong_to_the_exact_active_revision(self):
         expected=expect();app,auth,revisions=meta(expected,stopped=False)

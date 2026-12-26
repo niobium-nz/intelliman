@@ -69,6 +69,16 @@ class InstalledReleaseTests(unittest.TestCase):
             self.assertEqual(list(responses), calls)
         self.assertIsNone(installed_release({"other": "keep"}, "TEST", lambda _: self.fail("unexpected lookup")))
 
+    def test_historical_origin_repair_runs_cannot_establish_installed_release_provenance(self):
+        # Historical successful auth-only repair/preview records remain
+        # readable in GitHub, but cannot substitute for an installed release.
+        for stage in ("TEST","PROD"):
+            for mode in ("preview-origin-repair","repair-origin / preview 876"):
+                tags,responses,_=fixture(stage)
+                responses["actions/runs/1234/attempts/1"]["display_title"]=f"Hosted operator installation ({stage.lower()} / {mode})"
+                with self.subTest(stage=stage,mode=mode),self.assertRaises(ValueError):
+                    installed_release(tags,stage,responses.__getitem__)
+
     def test_partial_tags_and_wrong_run_source_stage_preview_or_job_never_fall_back(self):
         for fault in ("partial", "preview", "stage", "sha", "failed", "job", "file"):
             tags, responses, _ = fixture()
@@ -99,6 +109,25 @@ class InstalledReleaseTests(unittest.TestCase):
             source=tags[KEYS[0]]
             responses.update(vendor_fixture(source,{MODULES[0][1]:b"/* different exact historical module */"}))
             with self.assertRaises(ValueError):installed_release(tags,stage,responses.__getitem__)
+
+    def test_public_provenance_phase_never_conveys_tag_values_or_raw_responses(self):
+        tags,responses,_=fixture()
+        responses.update(marker_responses("c"*40))
+        phases=[]
+        installed_release_record(tags,"TEST",responses.__getitem__,report_phase=phases.append)
+        self.assertEqual(["installed-provenance-tags","installed-provenance-run","installed-provenance-job",
+                          "installed-provenance-publication","installed-provenance-vendor","installed-image-schema"],phases)
+        for label,path in (("installed-provenance-run","actions/runs/1234/attempts/1"),
+                           ("installed-provenance-job","actions/runs/1234/attempts/1/jobs?per_page=100"),
+                           ("installed-image-schema",f"contents/{DIRECTORY}?ref="+"c"*40)):
+            bad=dict(responses)
+            bad[path]={"unexpected":"fictional-private-payload"}
+            phases=[]
+            with self.assertRaises(ValueError):
+                installed_release_record(tags,"TEST",bad.__getitem__,report_phase=phases.append)
+            self.assertEqual(label,phases[-1])
+            self.assertNotIn("fictional-private-payload",repr(phases))
+            self.assertNotIn(ACTUAL_VENDOR,repr(phases))
 
     def test_installed_release_schema_uses_image_source_not_latest_pin_or_app_metadata(self):
         for stage in ("TEST", "PROD"):

@@ -1,9 +1,13 @@
 from base64 import urlsafe_b64encode
+from contextlib import redirect_stdout
+import io
 import json
+import os
 import unittest
+from unittest.mock import patch
 
-from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, known_read, object_id, registration_status, read_step, scoped_role_assignments, PrerequisiteFailure
-from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, TENANT, expect, meta
+from hosted_operator_prerequisites import TABLE_READER, TABLE_CONTRIBUTOR, host_state, install_admission_metadata, known_read, object_id, registration_status, read_step, scoped_role_assignments, PrerequisiteFailure, run
+from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, SUB, TENANT, expect, meta
 
 
 class PrerequisiteTests(unittest.TestCase):
@@ -41,6 +45,117 @@ class PrerequisiteTests(unittest.TestCase):
             identity["id"] = "/unrelated"
             with self.assertRaises(ValueError):
                 host_state(model.scope, stage, app, environment, identity, rev)
+
+    def test_install_admission_metadata_reports_only_fixed_checks_in_both_environments(self):
+        for stage in ("TEST", "PROD"):
+            model = expect(stage)
+            app, auth, _ = meta(model)
+            cfg = app["properties"]["configuration"]
+            default = cfg["ingress"]["fqdn"]
+            observed = {"host": default}
+            alias = model.stable_host
+            cfg["secrets"][0]["value"] = "fictional-sensitive-not-public"
+            cfg["secrets"].append({"name": "unrelated-fictional-secret", "value": "fictional-value"})
+            def inspect(configured=alias):
+                report = install_admission_metadata(app, auth, observed, model.environment_id, stage, configured)
+                serialized = json.dumps(report)
+                for private in (default, alias, model.environment_id, "fictional-sensitive",
+                                "unrelated-fictional-secret", "fictional-value",
+                                "onboarding-operator", "onboarding-runtime", "onboarding-entra-client"):
+                    self.assertNotIn(private, serialized)
+                return report
+            report = inspect()
+            self.assertEqual({"secretReferenceShapeVerified": True, "secretReferenceNamesUnique": True,
+                "operatorRuntimeReferencesPresent": True, "nativeClientReferencePresent": True,
+                "configuredStableHostValid": True, "configuredStableHostMatchesLegacy": True,
+                "establishedIngressScopeAndShapeVerified": True, "nativeAuthResourceScopeVerified": True,
+                "legacyAndConfiguredSelectionMatch": True, "selectedIngressHost": "Default",
+                "nativeRedirectClassification": "ExactSelectedCanonical"}, report)
+            cfg["ingress"]["customDomains"] = [{"name": alias, "bindingType": "SniEnabled",
+                "certificateId": model.environment_id + "/managedCertificates/fixture"}]
+            self.assertEqual("Stable", inspect()["selectedIngressHost"])
+            self.assertEqual("OtherSameEnvironmentOrigin", inspect()["nativeRedirectClassification"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://" + alias]
+            self.assertEqual("ExactSelectedCanonical", inspect()["nativeRedirectClassification"])
+            # Independently verified managed domain, strict listener tuple and
+            # exact scoped auth resource are prerequisites to an exact label.
+            original_id = auth["id"]
+            auth["id"] = "/unrelated/authConfigs/current"
+            self.assertFalse(inspect()["nativeAuthResourceScopeVerified"])
+            self.assertEqual("Unverified", inspect()["nativeRedirectClassification"])
+            auth["id"] = original_id
+            for field, wrong in (("fqdn", model.name + ".other.westus2.azurecontainerapps.io"),
+                                 ("fqdn", None), ("external", False), ("targetPort", 8123),
+                                 ("allowInsecure", True), ("additionalPortMappings", [{"targetPort": 3108}])):
+                original = cfg["ingress"].get(field)
+                cfg["ingress"][field] = wrong
+                report = inspect()
+                self.assertFalse(report["establishedIngressScopeAndShapeVerified"])
+                self.assertFalse(report["legacyAndConfiguredSelectionMatch"])
+                self.assertEqual("Unverified", report["selectedIngressHost"])
+                self.assertEqual("Unverified", report["nativeRedirectClassification"])
+                cfg["ingress"][field] = original
+            self.assertFalse(inspect("different.invalid")["legacyAndConfiguredSelectionMatch"])
+            self.assertFalse(inspect("different.invalid")["configuredStableHostMatchesLegacy"])
+            self.assertFalse(inspect(default)["configuredStableHostValid"])
+            self.assertFalse(inspect(None)["configuredStableHostValid"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = []
+            self.assertEqual("Absent", inspect()["nativeRedirectClassification"])
+            auth["properties"]["login"]["allowedExternalRedirectUrls"] = ["https://unrelated-fictional.invalid"]
+            self.assertEqual("OtherOrMalformed", inspect()["nativeRedirectClassification"])
+            cfg["secrets"].append({"name": "onboarding-runtime"})
+            self.assertFalse(inspect()["secretReferenceNamesUnique"])
+            cfg["secrets"] = [{"name": "onboarding-entra-client"}]
+            self.assertFalse(inspect()["operatorRuntimeReferencesPresent"])
+            cfg["secrets"] = [{"name": "onboarding-runtime"}, {"name": "onboarding-operator"}]
+            self.assertFalse(inspect()["nativeClientReferencePresent"])
+            cfg["secrets"].append(None)
+            self.assertFalse(inspect()["secretReferenceShapeVerified"])
+            cfg["ingress"]["customDomains"][0]["certificateId"] = "/unrelated"
+            self.assertEqual("Unverified", inspect()["selectedIngressHost"])
+            self.assertFalse(inspect()["legacyAndConfiguredSelectionMatch"])
+            self.assertEqual("Unverified", install_admission_metadata(
+                app, None, observed, model.environment_id, stage, alias)["nativeRedirectClassification"])
+
+    def test_full_read_only_report_keeps_unavailable_or_malformed_auth_redacted(self):
+        for stage in ("TEST", "PROD"):
+            model = expect(stage)
+            app, auth, revs = meta(model)
+            environment = {"id": model.environment_id, "location": "westus2",
+                           "properties": {"defaultDomain": "fixture.westus2.azurecontainerapps.io"}}
+            identity = {"id": model.identity_id, "properties": {"clientId": MANAGED, "principalId": PRINCIPAL}}
+            context = {"EXPECTED_TENANT": TENANT, "EXPECTED_SUBSCRIPTION": SUB, "EXPECTED_CLIENT": CLIENT,
+                       "ONBOARDING_ENTRA_CLIENT_ID": CLIENT, "ONBOARDING_OPERATOR_OBJECT_IDS": PRINCIPAL,
+                       "ONBOARDING_STABLE_HOSTNAME": model.stable_host}
+            def cli(*args):
+                if args == ("account", "show"):
+                    return {"environmentName": "AzureCloud", "state": "Enabled", "tenantId": TENANT, "id": SUB,
+                            "user": {"type": "servicePrincipal", "name": CLIENT}}
+                raise RuntimeError("fictional-private-provider-data")
+            for malformed in (None, {"id": auth["id"], "properties": None},
+                              {"id": auth["id"], "properties": []},
+                              {"id": auth["id"], "properties": {"platform": []}},
+                              {"id": "/unrelated", "properties": auth["properties"]}):
+                def read(path, api):
+                    return {model.app_id: app, model.environment_id: environment,
+                            model.identity_id: identity, auth["id"]: malformed}[path]
+                with (patch.dict(os.environ, context, clear=True),
+                      patch("hosted_operator_prerequisites.require_scope", return_value=model.scope),
+                      patch("hosted_operator_prerequisites.azure.az", side_effect=cli),
+                      patch("hosted_operator_prerequisites.azure.read_resource", side_effect=read),
+                      patch("hosted_operator_prerequisites.azure.get_list", return_value=revs),
+                      redirect_stdout(io.StringIO()) as stdout):
+                    result = run(stage)
+                self.assertEqual("UnknownOrAbsent", result["nativeAuthentication"])
+                self.assertEqual("Unverified", result["installAdmissionMetadata"]["nativeRedirectClassification"])
+                self.assertEqual("DirectoryReadUnavailable", result["registration"])
+                self.assertEqual(0, result["resourceWrites"])
+                self.assertTrue(result["stopped"])
+                self.assertEqual(0, result["replicas"])
+                public = stdout.getvalue() + json.dumps(result)
+                for private in (TENANT, SUB, CLIENT, PRINCIPAL, MANAGED, model.stable_host,
+                                "fictional-private-provider-data", "fixture.westus2.azurecontainerapps.io"):
+                    self.assertNotIn(private, public)
 
     def test_unavailable_native_lookup_is_reported_by_fixed_safe_step_not_provider_payload(self):
         def unreadable():

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -107,6 +108,10 @@ def current_release_model(observed, target, *, prior=None, legacy_image=None, le
     return replace(target, server_image=legacy_image, vendor_bootstrap_sha256=legacy_vendor, schema=LEGACY)
 
 
+class NativeClientSecretMissing(PermissionError):
+    """Exact plan verified absence of the existing native client-secret reference."""
+
+
 class ReplicaObserved(RuntimeError):
     """Unexpected provider replica was independently returned to stopped; no receipt."""
 
@@ -115,21 +120,36 @@ class ReplicaObservationUnconfirmed(RuntimeError):
     """Post-patch replica observation was incomplete; stopped readback only."""
 
 
+def best_effort_phase(sink):
+    # Diagnostics must never impede native reads, accepted-write observation
+    # or the one exact stop. This boundary surrounds only the diagnostic sink,
+    # never real native operations. BaseException (cancel/interrupt) propagates.
+    def emit(phase):
+        try:
+            sink(phase)
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return emit
+
+
 class Controller:
-    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None, legacy_bootstrap=False, reconciled_same_target=False):
+    def __init__(self, model, bootstrap, reader_catalog, inspect, auth_put, patch, stop, tags, sleep=time.sleep, current_model=None, expected_receipt=None, legacy_bootstrap=False, reconciled_same_target=False, report_phase=lambda _: None):
         self.model, self.bootstrap, self.reader_catalog = model, bootstrap, reader_catalog
         self.inspect, self.auth_put, self.patch, self.stop, self.tags, self.sleep = inspect, auth_put, patch, stop, tags, sleep
         self.current_model = current_model
         self.expected_receipt = expected_receipt
         self.legacy_bootstrap = legacy_bootstrap
         self.reconciled_same_target = reconciled_same_target
+        self.report_phase = best_effort_phase(report_phase)
 
     def planned(self, observed):
+        self.report_phase("receipt-tag-recheck")
         if self.expected_receipt is not None:
             require({key: observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags} == self.expected_receipt)
         return plan(observed.app, observed.auth, observed.revisions, observed.environment, observed.tags,
                     self.model, self.bootstrap, reader_catalog=self.reader_catalog, current_model=self.current_model,
-                    legacy_bootstrap=self.legacy_bootstrap)
+                    legacy_bootstrap=self.legacy_bootstrap,
+                    report_phase=self.report_phase)
 
     def wait_auth(self, previous, host):
         for _ in range(24):
@@ -190,7 +210,9 @@ class Controller:
         raise RuntimeError("Stopped hosted operator state unconfirmed.")
 
     def run(self, operation, receipt):
+        self.report_phase("plan-request")
         require(operation in ("preview", "install") and set(receipt) == set(RECEIPT_TAGS))
+        self.report_phase("plan-native-inventory")
         before = self.inspect()
         first = self.planned(before)
         summary = {"environment": self.model.stage, **first.summary(), "activation": False}
@@ -198,27 +220,34 @@ class Controller:
             summary["reconciledReleaseRequiresNewImage"] = True
         if operation == "preview":
             return summary
+        self.report_phase("install-admission")
         require(not self.reconciled_same_target)
         # A missing one-time secret is a prerequisite; the ordinary release
         # job never lists or exports secrets and does not invent new identities.
         if first.needs_secret:
-            raise PermissionError("The existing ACA native client-secret reference is not prepared.")
+            raise NativeClientSecretMissing("The existing ACA native client-secret reference is not prepared.")
         if first.needs_native_policy:
+            self.report_phase("install-native-auth-write")
             self.auth_put(first.policy)  # one native PUT, independently read back
+            self.report_phase("install-native-auth-readback")
             current = self.wait_auth(first.previous_revision, first.host)
         else:
             current = self.inspect()
         second = self.planned(current)
         require(second.previous_revision == first.previous_revision and not second.needs_secret and not second.needs_native_policy)
         if second.patch:
+            self.report_phase("install-template-write")
             self.patch(second.patch)  # one native PATCH; uncertain result is never repeated
+            self.report_phase("install-template-readback")
             result, final, provider_running = self.wait_runtime(allow_stop=True)
         else:
             result = admitted(self.model, current, self.reader_catalog, stopped=True)
             final = current
             provider_running = False
         if any(final.tags.get(key) != wanted for key, wanted in receipt.items()):
+            self.report_phase("install-receipt-write")
             self.tags(receipt)  # selective app-scope tag merge, not tag replacement
+        self.report_phase("install-final-readback")
         verified = self.inspect()
         require(all(verified.tags.get(key) == wanted for key, wanted in receipt.items()))
         verified_result = admitted(self.model, verified, self.reader_catalog, stopped=True)
@@ -256,15 +285,23 @@ class Controller:
 
 
 class Native:
-    def __init__(self, model):
+    def __init__(self, model, report_phase=lambda _: None):
         self.model = model
+        self.report_phase = best_effort_phase(report_phase)
         self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
 
     def inspect(self):
+        self.report_phase("read-native-tags")
         tags = azure.read_resource(self.tag_path, TAG_API)["properties"].get("tags")
-        return Observed(azure.read_resource(self.model.app_id, APP_API), optional_auth(self.model.app_id),
-                        azure.get_list(self.model.app_id + "/revisions", APP_API),
-                        azure.read_resource(self.model.environment_id, APP_API), {} if tags is None else tags)
+        self.report_phase("read-native-app")
+        app = azure.read_resource(self.model.app_id, APP_API)
+        self.report_phase("read-native-auth")
+        auth = optional_auth(self.model.app_id)
+        self.report_phase("read-native-revisions")
+        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API)
+        self.report_phase("read-native-environment")
+        environment = azure.read_resource(self.model.environment_id, APP_API)
+        return Observed(app, auth, revisions, environment, {} if tags is None else tags)
 
     def auth_put(self, body):
         require(once("PUT", self.model.app_id + "/authConfigs/current", AUTH_API, body) in (200, 201, 202))
@@ -280,7 +317,15 @@ class Native:
         require(once("PATCH", self.tag_path, TAG_API, {"operation": "Merge", "properties": {"tags": receipt}}) == 200)
 
 
-def main():
+def public_phase(phase):
+    # Only fixed source-code literals are supplied. No exception text, ARM
+    # payload, provenance tag values, hostname, account, or credential data.
+    print(json.dumps({"installPhase": phase}, sort_keys=True), flush=True)
+
+
+def main(report_phase=public_phase):
+    report_phase=best_effort_phase(report_phase)
+    report_phase("workflow-context")
     stage, operation = os.environ["STAGE"], os.environ["OPERATION"]
     require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
@@ -289,17 +334,29 @@ def main():
             and re.fullmatch(r"[1-9][0-9]{0,17}", os.environ["GITHUB_RUN_ID"]))
     failed_run = os.environ.get("RECONCILE_FAILED_INSTALL_RUN", "")
     require(bool(re.fullmatch(r"[1-9][0-9]{0,17}",failed_run)) if operation == "reconcile-stopped" else not failed_run)
+    # Obsolete repair inputs cannot activate any ordinary operation or reach
+    # a subprocess in a stale caller. No current workflow supplies them.
+    retired = [os.environ.pop(name, "") for name in (
+        "REPAIR_PREVIEW_RUN", "REPAIR_PREVIEW_COMMITMENT", "ORIGIN_REPAIR_COMMITMENT_KEY")]
+    require(not any(retired))
+    del retired
+    report_phase("deployment-scope")
     scope = require_scope(stage)
     short = stage.lower()
+    report_phase("dispatcher-identity")
     mid = azure.read_resource(scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + short + "-identity",
                               "2024-11-30")["properties"]
+    report_phase("target-publication")
     release = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
     bootstrap = bundle("./catalog-operator-runtime.cjs")
     vendor_hash = hashlib.sha256(bootstrap.encode()).hexdigest()
     # Before any native mutation, prove this checked-out workflow's current
     # recipe will be independently readable from immutable source afterward.
+    report_phase("current-source-vendor-provenance")
     require(verified_vendor_sha256(os.environ["GITHUB_SHA"], gh) == vendor_hash)
+    report_phase("target-image-schema")
     target_release = resolve_release(release, vendor_hash)
+    report_phase("target-operator-model")
     model = Expected(scope, stage, target_release.image, guid(os.environ["EXPECTED_TENANT"]),
                      guid(os.environ["ONBOARDING_ENTRA_CLIENT_ID"]), operator_ids(os.environ["ONBOARDING_OPERATOR_OBJECT_IDS"]),
                      guid(mid["clientId"]), target_release.vendor, schema=target_release.schema,
@@ -311,6 +368,7 @@ def main():
     from hosted_operator_prerequisites import known_read, scoped_role_assignments
     table = scope + "Microsoft.Storage/storageAccounts/intellimanstd" + short + "/tableServices/default/tables/WhatsAppReaderOnboarding"
     reader_catalog = False
+    report_phase("reader-catalog-capability")
     try:
         azure.read_resource(table, "2024-01-01")
         assignments = scoped_role_assignments(table, mid["principalId"])
@@ -319,27 +377,35 @@ def main():
         # A Page-only operator can still be prepared. This readback does not
         # prove the missing role, and there is no implicit grant.
         pass
-    native = Native(model)
+    native = Native(model, report_phase=report_phase)
+    report_phase("initial-native-inventory")
     observed = native.inspect()
+    report_phase("receipt-tag-selection")
     tag_receipt = {key:observed.tags[key] for key in RECEIPT_TAGS if key in observed.tags}
     receipt = {RELEASE_TAG: os.environ["GITHUB_SHA"], RUN_TAG: os.environ["GITHUB_RUN_ID"] + "/1", VENDOR_TAG: vendor_hash}
     if operation == "reconcile-stopped":
+        report_phase("reconciliation-provenance")
         require(model.schema == COMMON)
         already = reconciliation_prior(observed.tags, stage, release, vendor_hash, int(failed_run))
         controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
-                                native.stop, native.tags, expected_receipt=tag_receipt)
+                                native.stop, native.tags, expected_receipt=tag_receipt, report_phase=report_phase)
+        report_phase("stopped-reconciliation")
         result = controller.reconcile(receipt,already_reconciled=already)
     else:
-        installed = installed_release_record(observed.tags, stage)
+        report_phase("installed-release-provenance")
+        installed = installed_release_record(observed.tags, stage, report_phase=report_phase)
+        report_phase("installed-release-model")
         current_model = current_release_model(observed, model, prior=installed,
             legacy_image=os.environ.get("ONBOARDING_HOSTED_IMAGE"), legacy_vendor=os.environ.get("ONBOARDING_VENDOR_BOOTSTRAP_SHA256"))
-        controller = Controller(model, bootstrap, reader_catalog, native.inspect, native.auth_put, native.patch,
+        controller = Controller(model, bootstrap, reader_catalog, native.inspect,
+                                native.auth_put, native.patch,
                                 native.stop, native.tags, current_model=current_model, expected_receipt=tag_receipt,
                                 legacy_bootstrap=(installed is None and model.schema == LEGACY
                                                   and observed.app["properties"]["configuration"].get("ingress") is None),
                                 reconciled_same_target=(installed is not None and installed.install_kind == "reconcile-stopped"
-                                                        and installed.image == model.server_image))
+                                                        and installed.image == model.server_image), report_phase=report_phase)
         result = controller.run(operation, receipt)
+    report_phase("result-receipt")
     public = json.dumps(result, sort_keys=True)
     print(public, flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
@@ -357,7 +423,7 @@ if __name__ == "__main__":
         print(json.dumps({"status":"provider-replica-observation-unconfirmed","verifiedStopped":True,"replicas":0,
                           "installReceiptWritten":False,"activation":False}),flush=True)
         sys.exit("STOP - bounded post-patch observation was incomplete; operator returned to stopped. No installation receipt; inspect before any further operation.")
-    except PermissionError:
+    except NativeClientSecretMissing:
         sys.exit("STOP - one-time native ACA client-secret reference is missing. Complete the exact app registration and secret setup; no hosted ingress was installed.")
-    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException):
+    except (KeyError, ValueError, RuntimeError, OSError, TypeError, AttributeError, http.client.HTTPException, subprocess.SubprocessError):
         sys.exit("STOP - exact stopped hosted install unconfirmed. Inspect the same app and native policy before retrying; no route or worker activation.")

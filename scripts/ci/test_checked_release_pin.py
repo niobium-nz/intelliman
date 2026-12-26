@@ -1,11 +1,13 @@
-from copy import deepcopy
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from checked_release_pin import FILES, apply, choose, digest, normalized
+from checked_release_pin import FILES, Native, choose, digest, main, normalized, proposal
 
-BASE, OLD, NEW, COMMIT, TREE, UPDATED = (c * 40 for c in "abcdef")
+BASE, OLD, NEW = (c * 40 for c in "abc")
 OLD_RECORD = {"source": OLD, "run": 9, "attempt": 1,
               "image": "docker.io/niobiumnz/intelliman@sha256:" + "1" * 64, "image_id": "sha256:" + "2" * 64}
 NEW_RECORD = {**OLD_RECORD, "source": NEW, "run": 10, "image": "docker.io/niobiumnz/intelliman@sha256:" + "3" * 64}
@@ -60,49 +62,74 @@ class Selection(unittest.TestCase):
             n.registry.assert_not_called()
 
 
-class Commit(unittest.TestCase):
-    def native(self, *, delta_extra=False, patch_error=False, race=False):
-        n=MagicMock()
-        n.current_head.side_effect=[BASE, NEW if race else BASE, COMMIT]
-        import base64
-        def api(path, *, method="GET", payload=None, raw=False):
-            if path==f"git/commits/{BASE}":return {"tree":{"sha":TREE}}
-            if path=="git/trees":
-                self.assertEqual({"base_tree":TREE,"tree":[{"path":FILES["optional"],"mode":"100644","type":"blob","content":normalized(NEW_RECORD).decode()}]},payload)
-                return {"sha":UPDATED}
-            if path=="git/commits":
-                self.assertEqual([BASE],payload["parents"]);return {"sha":COMMIT}
-            if path.startswith("compare/"):
-                files=[{"filename":FILES["optional"],"status":"modified"}]
-                if delta_extra:files.append({"filename":"other","status":"modified"})
-                return {"ahead_by":1,"behind_by":0,"files":files}
-            if path.startswith("contents/"):return {"content":base64.b64encode(normalized(NEW_RECORD)).decode()}
-            if path=="git/refs/heads/main":
-                self.assertEqual({"sha":COMMIT,"force":False},payload)
-                if patch_error:raise ValueError("uncertain")
-                return {"object":{"sha":COMMIT}}
-            if path=="dispatches":self.assertEqual({"event_type":"checked-release-pin","client_payload":{"sha":COMMIT}},payload);return None
-            self.fail(path)
-        n.api.side_effect=api
-        return n
+class ReviewProposal(unittest.TestCase):
+    def test_only_exact_base_profile_record_and_optional_origin_pair(self):
+        got=proposal(plan(),BASE,origin_run="10",origin_source=NEW)
+        self.assertEqual({"schema":1,"base":BASE,"profile":"optional","path":FILES["optional"],
+            "record":NEW_RECORD,"recordSha256":digest(NEW_RECORD),"changed":True,
+            "activation":False,"repositoryMutation":False},got)
+        self.assertFalse(proposal(plan(False),BASE)["changed"])
+        for value,head,run,source in (
+            (plan(),OLD,"",""),
+            (dict(plan(),path=FILES["ordinary"]),BASE,"",""),
+            (dict(plan(),recordSha256=digest(OLD_RECORD)),BASE,"",""),
+            (plan(),BASE,"9",NEW),(plan(),BASE,"10",OLD),(plan(),BASE,"10",""),
+            (plan(),BASE,"",NEW),(plan(),BASE,"10",NEW.upper())):
+            with self.subTest(head=head,run=run,source=source),self.assertRaises(ValueError):
+                proposal(value,head,origin_run=run,origin_source=source)
 
-    def test_exact_single_record_fast_forward_and_verification(self):
-        n=self.native(); result=apply(plan(),n,approved_record=digest(NEW_RECORD))
-        self.assertEqual({"status":"pinned-verification-dispatched","source":COMMIT,"activation":False},result)
-        self.assertEqual(1,sum(c.args[0]=="git/refs/heads/main" for c in n.api.call_args_list))
-        self.assertEqual(1,sum(c.args[0]=="dispatches" for c in n.api.call_args_list))
+    def test_native_api_has_no_write_operation(self):
+        with patch("checked_release_pin.exec_checked",return_value=b'{"ok":true}') as run:
+            self.assertEqual({"ok":True},Native().api("git/ref/heads/main"))
+            run.assert_called_once_with(["gh","api","--method","GET",
+                "/repos/niobium-nz/intelliman/git/ref/heads/main"])
+            with self.assertRaises(TypeError):
+                Native().api("git/refs/heads/main",method="PATCH")
+            self.assertEqual(1,run.call_count)
 
-    def test_noop_and_wrong_preview_do_not_write(self):
-        n=self.native();self.assertEqual("already-pinned",apply(plan(False),n,approved_record=digest(OLD_RECORD))["status"]);n.api.assert_not_called()
-        n=self.native();with_wrong=plan()
-        with self.assertRaises(ValueError):apply(with_wrong,n,approved_record=digest(OLD_RECORD))
-        n.api.assert_not_called()
+    def test_fresh_proposal_artifact_and_stale_or_unprotected_rejection(self):
+        for variant in ("ok","changed-main","unprotected","origin-mismatch"):
+            with self.subTest(variant=variant),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);summary=root/"summary"
+                env=dict(GITHUB_REPOSITORY="niobium-nz/intelliman",GITHUB_REF="refs/heads/main",
+                    GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",
+                    GITHUB_REF_PROTECTED="false" if variant=="unprotected" else "true",
+                    GITHUB_SHA=BASE,PROFILE="optional",RUNNER_TEMP=directory,
+                    GITHUB_STEP_SUMMARY=str(summary),BOUND_ORIGIN_RUN="11" if variant=="origin-mismatch" else "10",
+                    BOUND_ORIGIN_SOURCE=NEW)
+                native=MagicMock();native.current_head.side_effect=[BASE,NEW if variant=="changed-main" else BASE]
+                with patch.dict(os.environ,env,clear=True),patch("checked_release_pin.Native",return_value=native), \
+                     patch("checked_release_pin.exec_checked",return_value=(BASE+"\n").encode()), \
+                     patch("checked_release_pin.choose",return_value=plan()):
+                    if variant=="ok":
+                        main()
+                        path=root/"checked-release-proposal.json"
+                        self.assertEqual(proposal(plan(),BASE,origin_run="10",origin_source=NEW),json.loads(path.read_text()))
+                        self.assertTrue(summary.exists())
+                    else:
+                        with self.assertRaises(ValueError):main()
+                        self.assertFalse((root/"checked-release-proposal.json").exists())
+                native.api.assert_not_called()
 
-    def test_extra_diff_race_or_uncertain_write_never_dispatch_or_repeat(self):
-        for n, expected_patch in ((self.native(delta_extra=True),0),(self.native(race=True),0),(self.native(patch_error=True),1)):
-            with self.assertRaises(ValueError):apply(plan(),n,approved_record=digest(NEW_RECORD))
-            self.assertEqual(expected_patch,sum(c.args[0]=="git/refs/heads/main" for c in n.api.call_args_list))
-            self.assertFalse(any(c.args[0]=="dispatches" for c in n.api.call_args_list))
+    def test_workflows_no_longer_expose_a_direct_pin_or_temporary_release_exception(self):
+        root=Path(__file__).resolve().parents[2]/".github"/"workflows"
+        image=(root/"server-image.yml").read_text()
+        preview=(root/"pin-checked-server-release.yml").read_text()
+        for text in (image,preview):
+            self.assertNotIn("contents: write",text)
+            self.assertNotIn("actions: write",text)
+            self.assertNotIn("pin_after_publish",text)
+            self.assertNotIn("test_candidate_sha",text)
+        self.assertIn("github.ref_protected",image)
+        self.assertIn("checked-release-proposal.json",preview)
+        self.assertNotIn("PIN_OPERATION",preview)
+        self.assertFalse((root.parent.parent/"scripts"/"ci"/"checked_publication_pin_handoff.py").exists())
+        verify=(root/"verify.yml").read_text()
+        self.assertNotIn("repository_dispatch",verify)
+        self.assertNotIn("post-pin-inventory",verify)
+        self.assertNotIn("id-token: write",verify)
+        inventory=(root/"azure-test-feature.yml").read_text()
+        self.assertIn("github.event.workflow_run.event == 'push'",inventory)
 
 
 if __name__ == '__main__':

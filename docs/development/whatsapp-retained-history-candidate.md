@@ -103,12 +103,15 @@ actual durable claim, route/current destination mapping and ETag checks.
 The former standalone `target-history-claim-fixture.cjs` remains an
 unregistered historical fixture, not the actual bridge or an authority.
 
-Source-only activation contract for a later reviewed isolated TEST
+Source-only activation contract for a later reviewed owning hosted
 deployment: use one owner-selected `targetHistoryEnabled` projection to
 set both `Intelliman__Relay__HistoryRecovery__TargetEnabled=true`
 (Server) and `INTELLIMAN_TARGET_HISTORY_ENABLED=true` (named supervisor
-worker). Default both absent/false, set neither in PROD or the ordinary
-operator/standby/administration modes. This draft modifies no deployed
+worker). Default both absent/false in either hosted scope and set neither
+in ordinary operator/standby/administration modes. The source runtime has
+equivalent TEST/PROD admission; the existing generated projection is still
+TEST-only infrastructure pending the shared deployment model (#185).
+Do not infer PROD activation from the common runtime. This draft modifies no deployed
 configuration/template; no new secrets, account, group, or grant.
 It requires a reviewed combined optional history build and matching
 supervisor bundle; old guards return no history proof and C# refuses.
@@ -219,7 +222,7 @@ shared package PR #23 or publish any new package from this draft.
 
 ### Current source-only target history projection
 
-The single optional `--target-history` input in the gated TEST Dispatcher generator (including mixed and notice variants) now generates both C# and named-supervisor switches from the one consuming mode; no manual dual maintenance or Edge/provider/PROD change. See [the exact tested projection](target-history-test-projection.md). The earlier source-only no-template state above is superseded only for this explicit generated TEST option; actual matching published image and controlled acceptance are still required.
+The single optional `--target-history` input in the gated TEST Dispatcher generator (including mixed and notice variants) now generates both C# and named-supervisor switches from the one consuming mode; no manual dual maintenance or Edge/provider/PROD change. See [the exact tested projection](target-history-test-projection.md). The earlier source-only no-template state above is superseded only for this explicit generated TEST option; actual matching published image, common deployable model and controlled acceptance are still required. Paired source integration exercises default-off and explicit optional history registration in both hosted scopes, refusing non-consuming, non-durable, wrong role and Local profiles. The exact owner-bound retained-proof transport and immutable target claim/ETag checks are unchanged, and no phone or provider read occurs in the fictional tests.
 
 
 ## Current typed retained-history staging verification
