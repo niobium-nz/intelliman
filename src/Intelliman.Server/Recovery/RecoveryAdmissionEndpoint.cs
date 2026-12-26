@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
 using Intelliman.Core.Recovery;
 using Intelliman.Server.Direct;
 using Intelliman.Server.Onboarding;
@@ -17,17 +19,26 @@ internal sealed class RecoveryAdmissionEndpoint(string operatorKey, RecoveryScop
 {
     private readonly byte[] authorization = Encoding.ASCII.GetBytes("Bearer " + operatorKey);
 
-    internal static void Register(IServiceCollection services, IConfiguration root, string key)
+    internal static void Register(IServiceCollection services, IConfiguration root, string key, HostProfile profile, DispatchSubscription subscription)
     {
         if (!root.GetValue<bool>("Relay:RecoveryControl:Enabled"))
             return;
         var settings = root.GetSection("Relay:RecoveryControl");
-        if (!DurableDispatchRegistration.Enabled(root) || !string.Equals(root["Environment"], "TEST", StringComparison.OrdinalIgnoreCase)
+        string stage = profile.Environment.ToString().ToUpperInvariant();
+        if (profile.Environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)
+            || profile.Role != HostRole.Dispatcher || !string.Equals(root["Environment"], stage, StringComparison.OrdinalIgnoreCase)
+            || !RelaySettings.Enabled(root) || !DurableDispatchRegistration.Enabled(root)
+            || !root.GetValue<bool>("Relay:PublicationRecovery:Enabled") || !root.GetValue<bool>("Dispatch:Enabled")
+            || !root.GetValue<bool>("WhatsApp:Runtime:Enabled") || root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled")
+            || !subscription.MatchesVerifiedRecoveryOwner(root)
+            || services.Any(descriptor => descriptor.ServiceType == typeof(RecoveryScope)
+                || descriptor.ServiceType == typeof(IRecoveryGateControl)
+                || descriptor.ServiceType == typeof(IDispatchAdmissionGate))
             || !SessionOperator.IsSecret(key) || !Guid.TryParseExact(settings["OperatorTenantId"], "D", out Guid tenant)
             || !Guid.TryParseExact(settings["OperatorSubjectId"], "D", out Guid subject) || tenant == Guid.Empty || subject == Guid.Empty)
-            throw new InvalidOperationException("Recovery control requires the existing verified private TEST operator and durable dispatch.");
+            throw new InvalidOperationException("Recovery control requires the exact private owning hosted Dispatcher, verified publisher and actor.");
         var principal = new RecoveryActor(tenant, subject);
-        var grant = new RecoveryScope("TEST", RecoveryRole.Sender, SourceIdentity.RequireAlias(root["WhatsApp:AccountAlias"] ?? ""),
+        var grant = new RecoveryScope(stage, RecoveryRole.Sender, SourceIdentity.RequireAlias(root["WhatsApp:AccountAlias"] ?? ""),
             [principal], [.. Enum.GetValues<SourceKind>().SelectMany(kind => root.GetSection($"Routes:{kind}").GetChildren()
                 .Select(r => $"{(int)kind}-{SourceIdentity.RequireAlias(r["SourceId"] ?? "")}")).Distinct(StringComparer.Ordinal)]);
         if (grant.SourceKeys.IsEmpty)
@@ -87,6 +98,6 @@ internal sealed class RecoveryAdmissionEndpoint(string operatorKey, RecoveryScop
         });
     }
 
-    private bool Authorized(HttpContext http) => SessionOperator.PrivatePeer(http)
+    private bool Authorized(HttpContext http) => SessionOperator.PrivateLoopbackAuthority(http)
         && CryptographicOperations.FixedTimeEquals(authorization, Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString()));
 }

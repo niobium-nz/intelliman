@@ -9,7 +9,6 @@ using Intelliman.Core.Hosting;
 using Intelliman.Core.Recovery;
 using Intelliman.Server.Direct;
 using Niobium.Database.StorageTable;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Intelliman.Server.Recovery;
 
@@ -28,17 +27,18 @@ internal sealed class RecoveryReplayEndpoint(string key,RecoveryScope scope,Reco
         var root=builder.Configuration.GetSection("Intelliman");
         if(!root.GetValue<bool>("Relay:RecoveryControl:Enabled"))return false;
         string key=builder.Configuration["WHATSAPP_SENDER_OPERATOR_KEY"]??"";
-        if(!direct||profile.Environment!=DeploymentEnvironment.Test||profile.Role!=HostRole.Dispatcher
+        if(!direct||profile.Environment is not (DeploymentEnvironment.Test or DeploymentEnvironment.Prod)||profile.Role!=HostRole.Dispatcher
             ||!root.GetValue<bool>("Relay:DurableDispatch:Enabled")||!SessionOperator.IsSecret(key)
             ||builder.Services.Count(d=>d.ServiceType==typeof(RecoveryScope))!=1
-            ||!builder.Services.Any(d=>d.ServiceType==typeof(IDispatchAdmissionGate)))
-            throw new InvalidOperationException("Replay requires the owning gated TEST Dispatcher.");
+            ||builder.Services.Count(d=>d.ServiceType==typeof(IDispatchAdmissionGate))!=1
+            ||builder.Services.Any(d=>d.ServiceType==typeof(IReplayAdmissionGate)))
+            throw new InvalidOperationException("Replay requires the owning configured gated Dispatcher.");
         var services=builder.Services;
         services.AddRepository<ReplayExecutionRecord>(ReplayExecutionRecord.Table);
         services.AddTransient<IReplayExecutionStore,TableReplayExecutionStore>();
         services.AddTransient<IReplayOriginalLocator,TableReplayOriginalLocator>();
         services.AddTransient<IReplayAuditStore,ReplayAuditStore>();
-        services.TryAddScoped<IReplayAdmissionGate,TableReplayAdmissionGate>();
+        services.AddScoped<IReplayAdmissionGate,TableReplayAdmissionGate>();
         services.AddScoped<ReplayOriginalReader>(sp=>new(sp.GetRequiredService<IReplayOriginalLocator>(),
             sp.GetRequiredService<IPublicationIntentStore>(),sp.GetRequiredService<IPublicationPayloadStore>(),
             sp.GetRequiredService<ITargetDeliveryStore>(),(command,plan)=>
@@ -92,8 +92,7 @@ internal sealed class RecoveryReplayEndpoint(string key,RecoveryScope scope,Reco
     }
     private async Task<IResult> InvokeAsync(HttpContext http,Func<CancellationToken,Task<IResult>> run)
     {
-        if(!SessionOperator.PrivatePeer(http)||http.Request.Headers.ContainsKey("X-Forwarded-Host")
-            ||http.Request.Host.Host is not("localhost" or "127.0.0.1" or "[::1]"))return Results.NotFound();
+        if(!SessionOperator.PrivateLoopbackAuthority(http))return Results.NotFound();
         if(!CryptographicOperations.FixedTimeEquals(authorization,Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString())))
             return Results.Unauthorized();
         if(http.Request.Headers["X-Intelliman-Operation"].ToString()!="recovery"||!http.Request.HasJsonContentType()

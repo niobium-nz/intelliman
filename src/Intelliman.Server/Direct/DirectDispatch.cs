@@ -13,6 +13,8 @@ internal sealed class DispatchSubscription
     private readonly string publisher;
     private readonly string component;
     private readonly DaprPublisherSource? recoveryPublisher;
+    private readonly string? verifiedRecoveryApp;
+    private readonly string? verifiedRecoveryComponent;
     private readonly DaprPublisherSource? preprocessPublisher;
     public string RoutingRevision { get; }
 
@@ -35,6 +37,8 @@ internal sealed class DispatchSubscription
                 || publisher == appId || component == ownComponent)
                 throw new InvalidOperationException("Configure the exact independent owning recovery publisher.");
             recoveryPublisher = new(appId, ownComponent);
+            verifiedRecoveryApp = appId;
+            verifiedRecoveryComponent = ownComponent;
         }
         if(root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled"))
         {
@@ -46,6 +50,17 @@ internal sealed class DispatchSubscription
             preprocessPublisher=new(preprocess.AppId,preprocess.Component);
         }
     }
+
+    // This instance qualified the actual native recovery app in its constructor.
+    // Reuse that exact configured publisher/receiver contract when composing
+    // the private recovery operator; a different configuration cannot borrow it.
+    internal bool MatchesVerifiedRecoveryOwner(IConfiguration root)
+        => verifiedRecoveryApp is not null
+            && verifiedRecoveryApp == root["Dapr:RecoveryPublisherAppId"]
+            && verifiedRecoveryComponent == root["Dapr:PubSubName"]
+            && publisher == root["Dapr:PublisherAppId"]
+            && component == root["Dapr:PublisherComponent"]
+            && RoutingRevision == RelaySettings.RoutingRevision(root);
 
     public void Map(WebApplication app)
     {

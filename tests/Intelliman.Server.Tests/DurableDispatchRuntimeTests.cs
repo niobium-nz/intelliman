@@ -116,6 +116,50 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
+    [DataRow(DeploymentEnvironment.Test)]
+    [DataRow(DeploymentEnvironment.Prod)]
+    public void RecoveryControlUsesActualOwnedDurableDispatcherCompositionInBothHostedScopes(DeploymentEnvironment environment)
+    {
+        var profile=For(environment);
+        Guid tenant=Guid.NewGuid(),subject=Guid.NewGuid();
+        void Enable(WebApplicationBuilder builder)
+        {
+            builder.Configuration["Intelliman:Relay:RecoveryControl:Enabled"]="true";
+            builder.Configuration["Intelliman:Relay:RecoveryControl:OperatorTenantId"]=tenant.ToString("D");
+            builder.Configuration["Intelliman:Relay:RecoveryControl:OperatorSubjectId"]=subject.ToString("D");
+        }
+
+        var disabled=Builder(environment:environment);
+        Assert.IsTrue(disabled.AddDirect(profile,()=>disabled.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsFalse(disabled.Services.Any(x=>x.ServiceType==typeof(RecoveryScope)));
+        Assert.IsFalse(RecoveryReplayEndpoint.Register(disabled,profile,true));
+
+        var configured=Builder(environment:environment);Enable(configured);
+        Assert.IsTrue(configured.AddDirect(profile,()=>configured.Configuration["CONTAINER_APP_NAME"]));
+        var descriptor=configured.Services.Single(x=>x.ServiceType==typeof(RecoveryScope));
+        Assert.IsInstanceOfType<RecoveryScope>(descriptor.ImplementationInstance);
+        var scope=(RecoveryScope)descriptor.ImplementationInstance!;
+        Assert.AreEqual(environment.ToString().ToUpperInvariant(),scope.Environment);
+        Assert.AreEqual(RecoveryRole.Sender,scope.Role);Assert.AreEqual("sender",scope.AccountAlias);
+        Assert.AreEqual(new RecoveryActor(tenant,subject),scope.Operators.Single());
+        Assert.AreEqual("1-source",scope.SourceKeys.Single());
+        Assert.HasCount(1,configured.Services.Where(x=>x.ServiceType==typeof(IDispatchAdmissionGate)).ToArray());
+        Assert.IsTrue(RecoveryReplayEndpoint.Register(configured,profile,true));
+        var replayGate=configured.Services.Single(x=>x.ServiceType==typeof(IReplayAdmissionGate));
+        Assert.AreEqual(typeof(TableReplayAdmissionGate),replayGate.ImplementationType);
+
+        var wrongOwner=Builder(environment:environment);Enable(wrongOwner);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>wrongOwner.AddDirect(profile,()=>"fixture-foreign-native-app"));
+        Assert.IsFalse(wrongOwner.Services.Any(x=>x.ServiceType==typeof(RecoveryScope)));
+        var wrongScope=Builder(environment:environment);Enable(wrongScope);
+        wrongScope.Configuration["Intelliman:Environment"]=(environment==DeploymentEnvironment.Test
+            ? DeploymentEnvironment.Prod : DeploymentEnvironment.Test).ToString();
+        Assert.ThrowsExactly<InvalidOperationException>(()=>wrongScope.AddDirect(profile,()=>wrongScope.Configuration["CONTAINER_APP_NAME"]));
+        Assert.IsFalse(wrongScope.Services.Any(x=>x.ServiceType==typeof(RecoveryScope)));
+        // Actual registration only; no client resolved, listener started or provider invoked.
+    }
+
+    [TestMethod]
     public async Task ExplicitRepairUsesActualNamedReceiptClientForOnlyOneFrozenTarget()
     {
         var source = new SourceOutboxFixture();

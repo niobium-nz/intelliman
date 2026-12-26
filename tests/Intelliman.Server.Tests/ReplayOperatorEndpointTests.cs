@@ -169,12 +169,42 @@ public sealed class ReplayOperatorEndpointTests
     }
 
     [TestMethod]
-    public async Task ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim()
+    [DataRow(DeploymentEnvironment.Test,"TEST")]
+    [DataRow(DeploymentEnvironment.Prod,"PROD")]
+    public void ReplayRegistrationRefusesPreexistingOrDuplicateConditionalGate(DeploymentEnvironment environment,string stage)
     {
-        var f=new Fixture();using var wire=new Wire(f);
+        var owner=Scope with {Environment=stage};
+        foreach(int count in new[]{1,2})
+        {
+            var f=new Fixture(environment:stage);
+            var builder=WebApplication.CreateSlimBuilder();
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+                ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key
+            });
+            builder.Services.AddSingleton(owner);
+            builder.Services.AddSingleton<IDispatchAdmissionGate>(f);
+            for(int index=0;index<count;index++)builder.Services.AddSingleton<IReplayAdmissionGate>(f);
+            var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
+            Assert.ThrowsExactly<InvalidOperationException>(()=>RecoveryReplayEndpoint.Register(builder,profile,true));
+            Assert.HasCount(count,builder.Services.Where(x=>x.ServiceType==typeof(IReplayAdmissionGate)).ToArray());
+            Assert.IsFalse(builder.Services.Any(x=>x.ServiceType==typeof(RecoveryReplayEndpoint)
+                ||x.ServiceType==typeof(IReplayExecutionStore)));
+            Assert.AreEqual(0,f.Sends);Assert.IsEmpty(f.Audits);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test,"TEST")]
+    [DataRow(DeploymentEnvironment.Prod,"PROD")]
+    public async Task ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim(DeploymentEnvironment environment,string stage)
+    {
+        var owner=Scope with {Environment=stage};
+        var f=new Fixture(environment:stage);using var wire=new Wire(f,stage);
         var store=new TableReplayExecutionStore(new CloudTableRepository<ReplayExecutionRecord>(wire,
-            NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table},Scope);
-        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,Scope),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),Scope);
+            NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table},owner);
+        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,owner),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),owner);
         var admission=new ReplayAdmission(originals,f,store,new Clock());
         var execution=new ReplayExecutionCoordinator(originals,f,store,f,f,f,new Clock());
         var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
@@ -183,9 +213,16 @@ public sealed class ReplayOperatorEndpointTests
             ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
             ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key
         });
-        builder.Services.AddSingleton(Scope);builder.Services.AddSingleton<IDispatchAdmissionGate>(f);builder.Services.AddSingleton<IReplayAdmissionGate>(f);
-        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        builder.Services.AddSingleton(owner);builder.Services.AddSingleton<IDispatchAdmissionGate>(f);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
         Assert.IsTrue(RecoveryReplayEndpoint.Register(builder,profile,true));
+        // This isolated HTTP test explicitly replaces the just-verified real
+        // conditional gate with its fictional transport; production registration
+        // cannot silently accept any preexisting alternative.
+        var conditional=builder.Services.Single(x=>x.ServiceType==typeof(IReplayAdmissionGate));
+        Assert.AreEqual(typeof(TableReplayAdmissionGate),conditional.ImplementationType);
+        Assert.IsTrue(builder.Services.Remove(conditional));
+        builder.Services.AddSingleton<IReplayAdmissionGate>(f);
         builder.Services.AddSingleton(admission);builder.Services.AddSingleton(execution);
         await using var app=builder.Build();
         app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});
@@ -239,16 +276,19 @@ public sealed class ReplayOperatorEndpointTests
         Assert.AreEqual(ReplayExecutionPhase.Complete,result!.State);Assert.AreEqual(1,f.Sends);Assert.AreEqual(2,wire.Updates);
         var again=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=true})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(result,again);Assert.AreEqual(1,f.Sends);
-        var replay=await store.ReadAsync(Scope,id,default);
+        var replay=await store.ReadAsync(owner,id,default);
         Assert.AreEqual(f.Original.Target.TargetKey,replay!.TargetKey);Assert.AreEqual(1,replay.Receipts.Length);
         Assert.AreEqual(1,f.Original.Receipts.Length);Assert.AreEqual(2,wire.Updates);
     }
 
     [TestMethod]
-    public async Task MappedSameJobResumeKeepsPauseAndExactIdempotentAuditWithoutProvider()
+    [DataRow(DeploymentEnvironment.Test,"TEST")]
+    [DataRow(DeploymentEnvironment.Prod,"PROD")]
+    public async Task MappedSameJobResumeKeepsPauseAndExactIdempotentAuditWithoutProvider(DeploymentEnvironment environment,string stage)
     {
-        var f=new Fixture(pending:true);f.Gate=f.Gate with {Paused=true};using var wire=new Wire(f);
-        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,Scope),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),Scope);
+        var owner=Scope with {Environment=stage};
+        var f=new Fixture(pending:true,environment:stage);f.Gate=f.Gate with {Paused=true};using var wire=new Wire(f,stage);
+        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,owner),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),owner);
         var coordinator=new DurableDispatchCoordinator(f,f,f,f,f,f,new Clock(),f);
         var resume=new OperatorJobResume(originals,f,coordinator,new Clock());
         var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
@@ -257,8 +297,8 @@ public sealed class ReplayOperatorEndpointTests
             ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
             ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key
         });
-        builder.Services.AddSingleton(Scope);builder.Services.AddSingleton<IDispatchAdmissionGate>(f);
-        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        builder.Services.AddSingleton(owner);builder.Services.AddSingleton<IDispatchAdmissionGate>(f);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
         Assert.IsTrue(RecoveryReplayEndpoint.Register(builder,profile,true));builder.Services.AddSingleton(resume);
         await using var app=builder.Build();
         app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});

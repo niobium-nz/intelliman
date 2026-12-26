@@ -119,9 +119,7 @@ internal sealed class DashboardEndpoint(string key,RecoveryActor actor,Immutable
     private bool Authorized(HttpContext context)=>Private(context)&&CryptographicOperations.FixedTimeEquals(authorization,
         Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()));
 
-    private static bool Private(HttpContext context)=>SessionOperator.PrivatePeer(context)
-        && !context.Request.Headers.ContainsKey("X-Forwarded-Host")
-        && (context.Request.Host.Host is "localhost" or "127.0.0.1" or "[::1]");
+    private static bool Private(HttpContext context)=>SessionOperator.PrivateLoopbackAuthority(context);
     private static IResult Asset(HttpContext context,string content,string contentType)
     {
         if(!Private(context)) return Results.NotFound();

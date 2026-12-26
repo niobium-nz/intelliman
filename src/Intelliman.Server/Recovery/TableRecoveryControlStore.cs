@@ -264,7 +264,7 @@ internal sealed class TableReplayAdmissionGate(TableRecoveryControlStore store,R
         OperatorRecovery.Authorize(scope,request.Actor);
         DateTimeOffset now=clock.GetUtcNow();
         var intent=publication.Intent;
-        if(scope.Environment!="TEST"||scope.Role!=RecoveryRole.Sender||request.Environment!=scope.Environment
+        if(scope.Environment is not ("TEST" or "PROD")||scope.Role!=RecoveryRole.Sender||request.Environment!=scope.Environment
             ||request.AccountAlias!=scope.AccountAlias||!scope.SourceKeys.Contains(intent.Source,StringComparer.Ordinal)
             ||!routes.Admits(command)||replay.State!=ReplayExecutionPhase.Ready||!ReplayLedger.Tag(replay.StoreETag)
             ||request.OriginalJobId!=command.JobId||plan.JobId!=command.JobId||intent.JobId!=command.JobId

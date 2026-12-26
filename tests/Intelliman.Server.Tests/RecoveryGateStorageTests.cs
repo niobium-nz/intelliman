@@ -5,9 +5,12 @@ using System.Text;
 using System.Text.Json;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
+using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Core.Hosting;
 using Intelliman.Core.Recovery;
+using Intelliman.Server.Direct;
 using Intelliman.Server.Recovery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -82,11 +85,17 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
-    public async Task PrivateOperatorPauseResumeAuditsExactActionAndReadsBackLostResponse()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task PrivateOperatorPauseResumeAuditsExactActionAndReadsBackLostResponse(string stage)
     {
-        var store = new OperatorFixture();
+        var owner=Scope with {Environment=stage};
+        var store = new OperatorFixture(stage);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
+        // In this isolated mapped fixture only, admit the fictional host at the outer HTTP filter.
+        // The endpoint itself must refuse it before reading the recovery store.
+        builder.Configuration["AllowedHosts"] = "localhost;fictional-external.invalid";
         builder.Services.AddSingleton<IRecoveryGateControl>(store);
         await using var app = builder.Build();
         app.Use((context, continuation) =>
@@ -94,14 +103,34 @@ public sealed class RecoveryGateStorageTests
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
             return continuation(context);
         });
-        new RecoveryAdmissionEndpoint(new string('a', 64), Scope, Actor, new Clock()).Map(app);
+        new RecoveryAdmissionEndpoint(new string('a', 64), owner, Actor, new Clock()).Map(app);
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         const string path = "/operator/recovery/admission";
+        client.BaseAddress = new Uri("http://localhost");
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new string('a', 64));
-        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(path)).StatusCode);
         Guid actionId = Guid.NewGuid();
+        foreach(var (host,header) in new (string,string?)[]{
+            ("fictional-external.invalid",null),("localhost","X-Forwarded-Host"),
+            ("localhost","Forwarded"),("localhost","X-Forwarded-For")})
+        foreach(string method in new[]{"GET","POST"})
+        {
+            // Use a consistent fictional in-memory request authority.
+            using var rejected=new HttpRequestMessage(new HttpMethod(method),new Uri("http://"+host+(method=="GET"?path:path+"/pause")));
+            rejected.Headers.Host=host;
+            if(header is not null)rejected.Headers.TryAddWithoutValidation(header,"localhost");
+            if(method=="POST")
+            {
+                rejected.Headers.Add("X-Intelliman-Operation","pause");
+                rejected.Content=new StringContent(JsonSerializer.Serialize(new {actionId=actionId.ToString("D"),reason="fictional"}),
+                    Encoding.UTF8,"application/json");
+            }
+            using var denied=await client.SendAsync(rejected);
+            Assert.AreEqual(HttpStatusCode.NotFound,denied.StatusCode,host+"/"+header+"/"+method);
+        }
+        Assert.AreEqual(0,store.GateReads);Assert.AreEqual(0,store.AuditReads);Assert.AreEqual(0,store.Writes);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(path)).StatusCode);
         async Task<HttpStatusCode> Action(string operation, Guid id, string reason, bool forwarded = false)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, path + "/" + operation)
@@ -117,6 +146,7 @@ public sealed class RecoveryGateStorageTests
         Assert.AreEqual(HttpStatusCode.OK, await Action("pause", actionId, "fixture"));
         Assert.IsTrue(store.Gate.Paused);
         Assert.AreEqual(Actor, store.Audits[actionId].Action.Actor);
+        Assert.AreEqual(stage,store.Audits[actionId].Action.Environment);
         Assert.AreEqual(HttpStatusCode.OK, await Action("pause", actionId, "fixture"));
         Assert.AreEqual(HttpStatusCode.Conflict, await Action("pause", actionId, "different"));
         Assert.HasCount(1, store.Audits);
@@ -126,9 +156,12 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
-    public async Task PrivateGateEndpointNeverClaimsAnUnavailableOrUnconfirmedPause()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public async Task PrivateGateEndpointNeverClaimsAnUnavailableOrUnconfirmedPause(string stage)
     {
-        var store = new OperatorFixture();
+        var owner=Scope with {Environment=stage};
+        var store = new OperatorFixture(stage);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<IRecoveryGateControl>(store);
@@ -138,7 +171,7 @@ public sealed class RecoveryGateStorageTests
             context.Connection.RemoteIpAddress = IPAddress.Loopback;
             return continuation(context);
         });
-        new RecoveryAdmissionEndpoint(new string('a', 64), Scope, Actor, new Clock()).Map(app);
+        new RecoveryAdmissionEndpoint(new string('a', 64), owner, Actor, new Clock()).Map(app);
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         const string path = "/operator/recovery/admission";
@@ -178,12 +211,19 @@ public sealed class RecoveryGateStorageTests
     }
 
     [TestMethod]
-    public async Task ActualReplayPermitBatchesGateAndOneExactSeparateReplayClaim()
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task ActualReplayPermitBatchesGateAndOneExactSeparateReplayClaim(string stage,string other)
     {
-        using Wire wire=new();
-        var store=new TableRecoveryControlStore(wire,Scope);
-        var fixture=new ReplayFixture();
-        var adapter=new TableReplayAdmissionGate(store,Scope,fixture.Routes,fixture,fixture,fixture,fixture,fixture,new Clock());
+        var owner=Scope with {Environment=stage};
+        using Wire wire=new(owner);
+        var store=new TableRecoveryControlStore(wire,owner);
+        var fixture=new ReplayFixture(owner);
+        var adapter=new TableReplayAdmissionGate(store,owner,fixture.Routes,fixture,fixture,fixture,fixture,fixture,new Clock());
+        var foreign=new ReplayFixture(owner with {Environment=other});
+        Assert.IsNull(await adapter.TryGrantAsync(foreign.Command,foreign.Publication,foreign.Plan,foreign.Original,
+            foreign.Replay,"foreign-replay",default));
+        Assert.AreEqual(0,wire.ClientRequests);
         var admitted=await adapter.TryGrantAsync(fixture.Command,fixture.Publication,fixture.Plan,fixture.Original,
             fixture.Replay,"replay-claim",default);
         Assert.IsNotNull(admitted);
@@ -217,30 +257,90 @@ public sealed class RecoveryGateStorageTests
         Assert.AreEqual(2,wire.Batches);
     }
 
-    [TestMethod]
-    public async Task ExistingRegisteredRecoveryCompositionInjectsItsExactOwnerIntoTheTableAdapter()
+    private static Microsoft.Extensions.Configuration.ConfigurationManager RecoveryConfiguration(string stage)
     {
-        using Wire wire=new();
         var configuration=new Microsoft.Extensions.Configuration.ConfigurationManager();
-        configuration["Environment"]="TEST";
+        string suffix=stage.ToLowerInvariant();
+        configuration["Environment"]=stage;
+        configuration["RoutingRevision"]="fixture-recovery";
+        configuration["Relay:Enabled"]="true";
+        configuration["Relay:PublicationRecovery:Enabled"]="true";
         configuration["Relay:RecoveryControl:Enabled"]="true";
         configuration["Relay:DurableDispatch:Enabled"]="true";
+        configuration["Dispatch:Enabled"]="true";
+        configuration["WhatsApp:Runtime:Enabled"]="true";
         configuration["Relay:RecoveryControl:OperatorTenantId"]=Actor.TenantId.ToString("D");
         configuration["Relay:RecoveryControl:OperatorSubjectId"]=Actor.SubjectId.ToString("D");
         configuration["WhatsApp:AccountAlias"]="sender";
         configuration["Routes:WhatsApp:fixture:SourceId"]="source";
+        configuration["Dapr:RecoveryPublisherAppId"]="fixture-sender-"+suffix;
+        configuration["Dapr:PubSubName"]="fixture-sender-"+suffix+"-bus";
+        configuration["Dapr:PublisherAppId"]="fixture-edge-"+suffix;
+        configuration["Dapr:PublisherComponent"]="fixture-edge-"+suffix+"-bus";
+        return configuration;
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test,"TEST","PROD")]
+    [DataRow(DeploymentEnvironment.Prod,"PROD","TEST")]
+    public async Task ExistingRegisteredRecoveryCompositionInjectsItsExactOwnerIntoTheTableAdapter(
+        DeploymentEnvironment environment,string stage,string other)
+    {
+        using Wire wire=new(Scope with {Environment=stage});
+        var configuration=RecoveryConfiguration(stage);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
+        var subscription=new DispatchSubscription(configuration,configuration["Dapr:RecoveryPublisherAppId"]);
         var services=new ServiceCollection().AddSingleton<IAzureTableClientFactory>(wire);
-        RecoveryAdmissionEndpoint.Register(services,configuration,new string('a',64));
+        RecoveryAdmissionEndpoint.Register(services,configuration,new string('a',64),profile,subscription);
         using var provider=services.BuildServiceProvider();
         var owner=provider.GetRequiredService<RecoveryScope>();
         var store=provider.GetRequiredService<IRecoveryGateControl>();
         Assert.IsInstanceOfType<TableRecoveryControlStore>(store);
-        Assert.AreEqual("TEST",owner.Environment);Assert.AreEqual(Scope.AccountAlias,owner.AccountAlias);
+        Assert.AreEqual(stage,owner.Environment);Assert.AreEqual(Scope.AccountAlias,owner.AccountAlias);
         Assert.AreEqual(Actor,owner.Operators.Single());Assert.AreEqual("1-source",owner.SourceKeys.Single());
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadGateAsync(owner with {},default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadGateAsync(owner with {Environment=other},default));
         Assert.AreEqual(0,wire.ClientRequests);
         Assert.IsNotNull(await store.ReadGateAsync(owner,default));
         Assert.AreEqual(1,wire.ClientRequests);
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test,"TEST","PROD")]
+    [DataRow(DeploymentEnvironment.Prod,"PROD","TEST")]
+    public void RecoveryRegistrationRefusesForeignOrUnverifiedAuthorityBeforeStorage(
+        DeploymentEnvironment environment,string stage,string other)
+    {
+        using Wire wire=new(Scope with {Environment=stage});
+        var valid=RecoveryConfiguration(stage);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
+        var subscription=new DispatchSubscription(valid,valid["Dapr:RecoveryPublisherAppId"]);
+        foreach(var (key,value) in new[]{
+            ("Environment",other),("Relay:Enabled","false"),("Relay:PublicationRecovery:Enabled","false"),
+            ("Relay:DurableDispatch:Enabled","false"),("Dispatch:Enabled","false"),("WhatsApp:Runtime:Enabled","false"),
+            ("WhatsApp:LegacyCatalog:Enabled","true"),("Dapr:RecoveryPublisherAppId","fixture-foreign"),
+            ("Dapr:PubSubName","fixture-other-bus"),("Dapr:PublisherAppId","fixture-foreign-edge"),
+            ("Dapr:PublisherComponent","fixture-foreign-edge-bus"),("RoutingRevision","different-revision"),
+            ("Relay:RecoveryControl:OperatorTenantId",Guid.Empty.ToString("D"))})
+        {
+            var wrong=RecoveryConfiguration(stage);
+            wrong[key]=value;
+            var services=new ServiceCollection().AddSingleton<IAzureTableClientFactory>(wire);
+            Assert.ThrowsExactly<InvalidOperationException>(()=>RecoveryAdmissionEndpoint.Register(
+                services,wrong,new string('a',64),profile,subscription),key);
+            Assert.IsFalse(services.Any(x=>x.ServiceType==typeof(RecoveryScope)),key);
+        }
+        Assert.ThrowsExactly<InvalidOperationException>(()=>new DispatchSubscription(valid,"fictional-other-native-app"));
+        var duplicate=new ServiceCollection().AddSingleton<IAzureTableClientFactory>(wire)
+            .AddSingleton(Scope with {Environment=other});
+        Assert.ThrowsExactly<InvalidOperationException>(()=>RecoveryAdmissionEndpoint.Register(
+            duplicate,valid,new string('a',64),profile,subscription));
+        Assert.HasCount(1,duplicate.Where(x=>x.ServiceType==typeof(RecoveryScope)).ToArray());
+        var off=RecoveryConfiguration(stage);off["Relay:RecoveryControl:Enabled"]="false";
+        var disabled=new ServiceCollection().AddSingleton<IAzureTableClientFactory>(wire);
+        RecoveryAdmissionEndpoint.Register(disabled,off,new string('a',64),profile,subscription);
+        Assert.IsFalse(disabled.Any(x=>x.ServiceType==typeof(RecoveryScope)));
+        Assert.AreEqual(0,wire.ClientRequests);
     }
 
     [TestMethod]
@@ -396,7 +496,7 @@ public sealed class RecoveryGateStorageTests
         internal RecoveryActionAudit Audit {get;}
         internal bool AuditAvailable=true;
         private readonly byte[] payload;
-        internal ReplayFixture()
+        internal ReplayFixture(RecoveryScope owner)
         {
             var source=new SourceIdentity(SourceKind.WhatsApp,"source");
             Routes=new("rev",[new DirectRoute(source,"route",["group"])]);
@@ -408,15 +508,15 @@ public sealed class RecoveryGateStorageTests
             var initial=TargetDeliveryLedger.Initial(Plan.Targets[0]);
             var claimed=TargetDeliveryLedger.Admit(initial,Now,"original").State;
             Original=TargetDeliveryLedger.Acknowledge(claimed,claimed.Version,"original",Now,new string('e',64)) with {StoreETag="original-tag"};
-            var request=new ReplayRequest(Guid.NewGuid(),"TEST","sender",Actor,"fixture deliberate replay",
+            var request=new ReplayRequest(Guid.NewGuid(),owner.Environment,owner.AccountAlias,Actor,"fixture deliberate replay",
                 Publication.Intent.Source,Publication.Intent.Post,Command.JobId,Original.Target.TargetKey,Publication.ETag,
                 Plan.PlanSha256,Original.Target.SnapshotSha256,Original.Version,Original.StoreETag!,Original.Target.Operations.Length,"");
             request=request with {EvidenceSha256=ReplayLedger.Evidence(request)};
             Replay=ReplayLedger.Initial(request) with {StoreETag="replay-etag"};
-            var action=new RecoveryAction(request.ReplayId,"TEST","sender",Actor,RecoveryActionKind.RequestReplay,
+            var action=new RecoveryAction(request.ReplayId,owner.Environment,owner.AccountAlias,Actor,RecoveryActionKind.RequestReplay,
                 request.Reason,Command.JobId,request.TargetKey,request.EvidenceSha256);
-            var gate=new RecoveryGate("TEST","sender",0,false){StoreETag="gate-start"};
-            (_,Audit)=OperatorRecovery.Apply(Scope,Actor,gate,action,new("TEST",Publication.Intent,Plan,[Original],Now),Now);
+            var gate=new RecoveryGate(owner.Environment,owner.AccountAlias,0,false){StoreETag="gate-start"};
+            (_,Audit)=OperatorRecovery.Apply(owner,Actor,gate,action,new(owner.Environment,Publication.Intent,Plan,[Original],Now),Now);
         }
         public Task<StoredPublicationIntent?> ReadAsync(string source,string post,CancellationToken token)
             =>Task.FromResult<StoredPublicationIntent?>(source==Publication.Intent.Source&&post==Publication.Intent.Post?Publication:null);
@@ -437,18 +537,31 @@ public sealed class RecoveryGateStorageTests
         public Task<bool> TryApplyAsync(RecoveryGate old,RecoveryGate next,RecoveryActionAudit audit,CancellationToken token)=>throw new AssertFailedException("No write");
     }
 
-    private sealed class OperatorFixture : IRecoveryGateControl
+    private sealed class OperatorFixture(string stage) : IRecoveryGateControl
     {
-        internal RecoveryGate Gate = new("TEST", "sender", 0, false) { StoreETag = "tag-0" };
+        internal RecoveryGate Gate = new(stage, "sender", 0, false) { StoreETag = "tag-0" };
         internal Dictionary<Guid, RecoveryActionAudit> Audits = [];
         internal bool LoseReply, GateMissing, GateReadFailure, UnconfirmedWrite;
+        internal int GateReads, AuditReads, Writes;
         public Task<RecoveryGate?> ReadGateAsync(RecoveryScope scope, CancellationToken token)
-            => GateReadFailure ? Task.FromException<RecoveryGate?>(new IOException("fixture read unavailable"))
+        {
+            GateReads++;
+            Assert.AreEqual(stage,scope.Environment);
+            return GateReadFailure ? Task.FromException<RecoveryGate?>(new IOException("fixture read unavailable"))
                 : Task.FromResult<RecoveryGate?>(GateMissing ? null : Gate);
+        }
         public Task<RecoveryActionAudit?> ReadAuditAsync(RecoveryScope scope, Guid actionId, CancellationToken token)
-            => Task.FromResult(Audits.GetValueOrDefault(actionId));
+        {
+            AuditReads++;
+            Assert.AreEqual(stage,scope.Environment);
+            return Task.FromResult(Audits.GetValueOrDefault(actionId));
+        }
         public Task<bool> TryApplyAsync(RecoveryGate expected, RecoveryGate replacement, RecoveryActionAudit audit, CancellationToken token)
         {
+            Writes++;
+            Assert.AreEqual(stage,expected.Environment);
+            Assert.AreEqual(stage,replacement.Environment);
+            Assert.AreEqual(stage,audit.Action.Environment);
             if (UnconfirmedWrite || expected.StoreETag != Gate.StoreETag || !Audits.TryAdd(audit.Action.ActionId, audit))
                 return Task.FromResult(false);
             Gate = replacement with { StoreETag = "tag-" + replacement.Version };
