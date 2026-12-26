@@ -152,9 +152,9 @@ static HostProfile ReadProfile(IConfiguration configuration)
 }
 
 HostProfile profile = ReadProfile(builder.Configuration);
-if (historyRequested && !PageHistoryCommand.IsAdmissible(profile, builder.Configuration))
+if (historyRequested && !historyCommand!.IsAdmissible(profile, builder.Configuration))
 {
-    await Console.Out.WriteLineAsync("Page history recovery rejected: expected the opted-in TEST Edge Page runtime.");
+    await Console.Out.WriteLineAsync("Page history recovery rejected: expected the owning opted-in Edge Page runtime and matching hosted scope.");
     Environment.ExitCode = 2;
     return;
 }
