@@ -11,6 +11,7 @@ import sys
 import edge_handoff_store as edge
 from prepared_routing import draft_identity, fields, identity, reopen, require, sha, unique
 from prepared_route_plan import plan, sender_parameters, summary
+from stopped_routing_preparation import context, preview
 
 
 LIMIT = 16384
@@ -90,6 +91,22 @@ def verify(value):
                        "sourceCount": 2, "routeCount": 2, "readerCount": 1, "destinationCount": 1,
                        "runtimeStarted": False, "activated": False, "edgeProfiles": 2, "pageProfiles": 1,
                        "queueRoutes": 1, "requiresInstalledPreprocessor": True, "stoppedPlanPrepared": True})
+    # The actual protected combined preparation accepts Direct-only
+    # revisions. This real SDK-derived mixed route must stop before even
+    # the sender or Edge preview operation, not just before activation.
+    visits = []
+
+    def read_only_verify(operation):
+        visits.append(operation)
+        require(operation == "verify")
+        return report
+
+    try:
+        preview(context(STAGE, revision, "a" * 40, IMAGE, 1), read_only_verify)
+    except ValueError:
+        require(visits == ["verify"])
+    else:
+        raise ValueError("Mixed fixture route unexpectedly passed Direct-only admission.")
     bundle = edge.create(verified, IMAGE)
     profiles = edge.verify(bundle, stage=STAGE, revision=revision, image=IMAGE, expected_digest=edge.checksum(bundle))
     require(len(profiles) == 2 and all(json.loads(p["payload"])["initialPower"] == "Stopped" for p in profiles)

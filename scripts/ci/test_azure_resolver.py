@@ -201,38 +201,37 @@ class ResolverTests(unittest.TestCase):
         self.plan.assert_not_called()
         self.submit.assert_not_called()
 
-    def temporary(self):
-        self.main["protected"] = False
-        return dict(TEST_CANDIDATE_SHA=self.settings["GITHUB_SHA"], GITHUB_REF_PROTECTED="false",
-                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_ACTOR="niobium-nz",
-                    GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
-
-    def test_exact_owner_dispatch_can_detach_for_test_standby(self):
-        self.invoke(**self.temporary())
-        self.submit.assert_called_once()
-        repo = "repos/niobium-nz/intelliman/"
-        calls = [call.args[0][2] for call in self.cli.mock_calls]
-        self.assertEqual(calls.count(repo+"actions/runs/123"), 2)
-        self.assertEqual(calls.count(repo+"branches/main"), 2)
-
-    def test_exact_owner_dispatch_rejects_mismatched_context(self):
-        ok = self.temporary()
-        for key, value in dict(TEST_CANDIDATE_SHA="b"*40, GITHUB_ACTOR="someone-else",
-                               GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="2", GITHUB_RUN_ID="abc").items():
-            with self.subTest(key=key), self.assertRaises(RuntimeError):
-                self.invoke(**(ok | {key: value}))
-        with patch.dict(os.environ, ok | {"OPERATION": "enable-worker-mode"}), self.assertRaises(RuntimeError):
-            resolver.release_gate("private-token")
-        for mismatch in (dict(status="completed"), dict(event="push"), dict(run_attempt=2),
-                         dict(actor={"login": "someone-else"}), dict(head_sha="b"*40),
-                         dict(path=".github/workflows/azure-prod-standby.yml")):
-            with self.subTest(mismatch=mismatch), patch.dict(self.run, mismatch), self.assertRaises(RuntimeError):
-                self.invoke(**ok)
-        self.main["commit"]["sha"] = "b"*40
-        with self.assertRaises(RuntimeError):
-            self.invoke(**ok)
+    def test_old_owner_candidate_and_unprotected_context_never_reach_azure(self):
+        exact = dict(TEST_CANDIDATE_SHA=self.settings["GITHUB_SHA"], GITHUB_REF_PROTECTED="false",
+                     GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_ACTOR="niobium-nz",
+                     GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
+        for op in ("inspect-resolver", "detach-resolver"):
+            for overrides in (exact, exact | {"GITHUB_REF_PROTECTED": "true"},
+                              {"GITHUB_REF_PROTECTED": "false"}, {"GITHUB_REF": "refs/heads/feature/other"},
+                              {"GITHUB_REPOSITORY": "fiction/other"}, {"GITHUB_SHA": "bad"}):
+                with self.subTest(op=op, context=overrides), self.assertRaises(RuntimeError):
+                    self.invoke(OPERATION=op, **overrides)
+        self.scope.assert_not_called()
+        self.cli.assert_not_called()
         self.plan.assert_not_called()
         self.submit.assert_not_called()
+
+    def test_protected_context_must_still_match_current_actual_branch_before_write(self):
+        self.main["protected"] = False
+        with self.assertRaises(RuntimeError):
+            self.invoke()
+        self.plan.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_legacy_workflow_all_jobs_use_protected_main_only(self):
+        workflow=(Path(__file__).resolve().parents[2]/".github/workflows/azure-test-services.yml").read_text()
+        self.assertNotIn("test_candidate_sha",workflow)
+        self.assertNotIn("TEST_CANDIDATE_SHA",workflow)
+        for name in ("export", "release", "services", "candidate"):
+            job=workflow.split(f"\n  {name}:\n",1)[1].split("runs-on:",1)[0]
+            self.assertIn("github.ref == 'refs/heads/main'",job)
+            self.assertIn("github.ref_protected",job)
+            self.assertNotIn("github.repository_owner",job)
 
     def test_preflight_failure_or_changed_main(self):
         self.access.return_value = False
