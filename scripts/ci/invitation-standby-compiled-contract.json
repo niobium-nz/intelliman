@@ -1,0 +1,101 @@
+{
+  "InvitationStandbyProjection": {
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "metadata": {
+      "_generator": {
+        "name": "bicep",
+        "version": "0.49.2.45890"
+      }
+    },
+    "outputs": {
+      "worker": {
+        "type": "object",
+        "value": {
+          "auditTable": "InvitationAudits",
+          "environment": "[parameters('owningScope')]",
+          "invitationEnabled": false,
+          "ordinaryDispatchEnabled": false,
+          "ordinaryRelayEnabled": false,
+          "owningAppName": "[parameters('owningAppName')]",
+          "queue": "invitewhatsappgroupmembercommand",
+          "role": "Dispatcher",
+          "scale": {
+            "maxReplicas": 1,
+            "minReplicas": 0,
+            "rules": []
+          },
+          "supervisorInvitationEnabled": false,
+          "supervisorMode": "standby"
+        }
+      }
+    },
+    "parameters": {
+      "owningAppName": {
+        "maxLength": 32,
+        "minLength": 2,
+        "type": "string"
+      },
+      "owningScope": {
+        "allowedValues": [
+          "TEST",
+          "PROD"
+        ],
+        "type": "string"
+      }
+    },
+    "resources": []
+  },
+  "InvitationStandbyState": {
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "metadata": {
+      "_generator": {
+        "name": "bicep",
+        "version": "0.49.2.45890"
+      }
+    },
+    "parameters": {
+      "applicationStateStorageName": {
+        "maxLength": 24,
+        "minLength": 3,
+        "type": "string"
+      },
+      "messagingNamespaceName": {
+        "maxLength": 50,
+        "minLength": 6,
+        "type": "string"
+      },
+      "provision": {
+        "defaultValue": false,
+        "type": "bool"
+      }
+    },
+    "resources": [
+      {
+        "apiVersion": "2024-01-01",
+        "condition": "[parameters('provision')]",
+        "name": "[format('{0}/{1}', parameters('messagingNamespaceName'), 'invitewhatsappgroupmembercommand')]",
+        "properties": {
+          "deadLetteringOnMessageExpiration": false,
+          "defaultMessageTimeToLive": "PT15M",
+          "enablePartitioning": false,
+          "lockDuration": "PT1M",
+          "maxDeliveryCount": 3,
+          "maxSizeInMegabytes": 1024,
+          "requiresDuplicateDetection": false,
+          "requiresSession": false,
+          "status": "Disabled"
+        },
+        "type": "Microsoft.ServiceBus/namespaces/queues"
+      },
+      {
+        "apiVersion": "2024-01-01",
+        "condition": "[parameters('provision')]",
+        "name": "[format('{0}/{1}/{2}', parameters('applicationStateStorageName'), 'default', 'InvitationAudits')]",
+        "properties": {},
+        "type": "Microsoft.Storage/storageAccounts/tableServices/tables"
+      }
+    ]
+  }
+}

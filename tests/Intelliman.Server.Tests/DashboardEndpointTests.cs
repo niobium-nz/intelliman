@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -140,7 +141,7 @@ public sealed class DashboardEndpointTests
         public Task<bool> TryReplaceAsync(TargetDeliveryState old,TargetDeliveryState value,CancellationToken token)=>throw new AssertFailedException("Read only");
     }
 
-    private sealed class Wire(Fixture fixture) : HttpMessageHandler,IAzureTableClientFactory
+    private sealed class Wire(Fixture fixture,string environment="TEST") : HttpMessageHandler,IAzureTableClientFactory
     {
         internal bool PartialSource,ForeignPublication,PartialPublication,WrongInputJob,PartialInput;
         internal int Reads,SourcePages,PublicationPages,InputPages;
@@ -230,11 +231,11 @@ public sealed class DashboardEndpointTests
             }
             if(path.StartsWith("/"+TableSessionNoticeStore.Table,StringComparison.Ordinal))
             {
-                bool reader=path.Contains("TEST-reader-reader",StringComparison.Ordinal);
-                string expected=reader?"TEST-reader-reader":"TEST-sender-sender";
+                bool reader=path.Contains(environment+"-reader-reader",StringComparison.Ordinal);
+                string expected=environment+(reader?"-reader-reader":"-sender-sender");
                 Assert.IsTrue(path.Contains("PartitionKey='"+expected+"',RowKey='monitor'",StringComparison.Ordinal),path);
                 MonitorPartitions.Add(expected);
-                var monitor=new SessionMonitor("TEST",reader?RecoveryRole.Reader:RecoveryRole.Sender,reader?"reader":"sender",1,0,false,
+                var monitor=new SessionMonitor(environment,reader?RecoveryRole.Reader:RecoveryRole.Sender,reader?"reader":"sender",1,0,false,
                     reader?RecoveryObservedSession.AuthenticationNeeded:RecoveryObservedSession.Working,reader?Now.AddMinutes(-2):Now.AddSeconds(-10));
                 return Task.FromResult(Entity(new JsonObject{["PartitionKey"]=expected,["RowKey"]="monitor",["SchemaVersion"]=1,
                     ["StateJson"]=JsonSerializer.Serialize(monitor,JsonSerializerOptions.Web)}));
@@ -254,13 +255,41 @@ public sealed class DashboardEndpointTests
         }
     }
 
-    private static TableDashboardEvidenceReader Evidence(Fixture f,Wire wire,bool preprocess=false)
+    private static TableDashboardEvidenceReader Evidence(Fixture f,Wire wire,bool preprocess=false,RecoveryScope? owner=null)
         => new(wire,f,f,f,new CloudTableRepository<FacebookPollProgress>(wire,NullLogger<CloudTableRepository<FacebookPollProgress>>.Instance)
-        {TableName=FacebookPollProgress.Table},new DashboardRouteCatalog([..Routes],SenderGroups),
-        new StoredDashboardStatusReader(new TableSessionNoticeStore(wire)),new Clock(),
+        {TableName=FacebookPollProgress.Table},new DashboardRouteCatalog([..Routes],SenderGroups,ImmutableDictionary<SourceIdentity,string>.Empty.Add(Source,"reader")),
+        new StoredDashboardStatusReader(new TableSessionNoticeStore(wire)),new Clock(),owner??Sender,
         preprocess?new PreprocessRoutes(new EdgeRoutes("rev",Routes),[new(Routes[0],"profile","v1")]):null,
         preprocess?new TablePreprocessInputStore(new CloudTableRepository<PreprocessInputRecord>(wire,NullLogger<CloudTableRepository<PreprocessInputRecord>>.Instance)
         {TableName=PreprocessInputRecord.Table}):null,preprocess?f:null);
+
+    [TestMethod]
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task OwnedDashboardAdapterRejectsForeignScopeAndGrantBeforeAnyStorageRead(string stage,string foreign)
+    {
+        var owner=Sender with {Environment=stage};
+        var reader=Reader with {Environment=stage};
+        var f=new Fixture();using var wire=new Wire(f,stage);
+        var evidence=Evidence(f,wire,owner:owner);
+        var grant=new DashboardGrant(owner,reader,Source,"route");
+        var query=new DashboardQuery(stage,"1-source","route");
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant,query with {Environment=foreign},10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {Sender=owner with {Environment=foreign}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {Sender=owner with {AccountAlias="foreign"}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {Sender=owner with {}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {EdgeReader=reader with {Environment=foreign}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {EdgeReader=reader with {AccountAlias="foreign-reader"}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {EdgeReader=reader with {Operators=[new RecoveryActor(Guid.NewGuid(),Guid.NewGuid())]}},query,10,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>evidence.ReadAsync(grant with {RouteId="unknown"},query with {RouteId="unknown"},10,default));
+        Assert.AreEqual(0,wire.Reads);
+        Assert.AreEqual(0,f.PayloadReads);
+        var result=await new OperatorDashboard(evidence).ReadAsync(Actor,[grant],query,Now,default);
+        Assert.AreEqual(stage,result.Environment);
+        Assert.AreEqual(RecoveryObservedSession.Working,result.Sender);
+        CollectionAssert.AreEquivalent(new[]{stage+"-sender-sender",stage+"-reader-reader"},wire.MonitorPartitions);
+        Assert.IsTrue(wire.Reads>0);
+    }
 
     [TestMethod]
     public async Task ActualBoundedTableQueriesAndStoredMonitorsProjectDistinctOutcomes()
@@ -362,9 +391,71 @@ public sealed class DashboardEndpointTests
     }
 
     [TestMethod]
-    public async Task RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersReadOnlyShell()
+    [DataRow(DeploymentEnvironment.Test,"PROD")]
+    [DataRow(DeploymentEnvironment.Prod,"TEST")]
+    public async Task WrongOwningRecoveryScopeCannotConstructDashboard(DeploymentEnvironment environment,string foreign)
     {
-        var f=new Fixture();using var wire=new Wire(f);
+        var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key,
+            ["Intelliman:Routes:WhatsApp:route:SourceId"]="source",["Intelliman:Routes:WhatsApp:route:NextHop:Kind"]="Destination",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:AccountAlias"]="sender",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:GroupAlias"]="one"
+        });
+        builder.Services.AddSingleton(Sender with {Environment=foreign});
+        builder.Services.AddSingleton(SenderGroups);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
+        Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
+        await using var app=builder.Build();
+        Assert.ThrowsExactly<InvalidOperationException>(()=>app.Services.GetRequiredService<DashboardEndpoint>());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CatalogRejectsSameScopeWrongSenderOrUnmappedDestinationBeforeEndpointConstruction(bool wrongAccount)
+    {
+        var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key,
+            ["Intelliman:Routes:WhatsApp:route:SourceId"]="source",["Intelliman:Routes:WhatsApp:route:NextHop:Kind"]="Destination",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:AccountAlias"]="sender",
+            ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:0:GroupAlias"]=wrongAccount?"one":"not-configured"
+        });
+        builder.Services.AddSingleton(wrongAccount?Sender with {AccountAlias="foreign"}:Sender);
+        builder.Services.AddSingleton(SenderGroups);
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
+        await using var app=builder.Build();
+        Assert.ThrowsExactly<InvalidOperationException>(()=>app.Services.GetRequiredService<DashboardEndpoint>());
+    }
+
+    [TestMethod]
+    public void DuplicateRecoveryAuthorityIsRejectedAtRegistration()
+    {
+        var builder=WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Intelliman:Relay:RecoveryControl:Enabled"]="true",["Intelliman:Relay:DurableDispatch:Enabled"]="true",
+            ["WHATSAPP_SENDER_OPERATOR_KEY"]=Key
+        });
+        builder.Services.AddSingleton(Sender);
+        builder.Services.AddSingleton(Sender with {});
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        Assert.ThrowsExactly<InvalidOperationException>(()=>DashboardEndpoint.Register(builder,profile,true));
+    }
+
+    [TestMethod]
+    [DataRow("TEST","PROD",DeploymentEnvironment.Test)]
+    [DataRow("PROD","TEST",DeploymentEnvironment.Prod)]
+    public async Task RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersReadOnlyShell(string stage,string foreign,DeploymentEnvironment environment)
+    {
+        var owner=Sender with {Environment=stage};
+        var f=new Fixture();using var wire=new Wire(f,stage);
         var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
         {
@@ -377,11 +468,11 @@ public sealed class DashboardEndpointTests
             ["Intelliman:Routes:WhatsApp:route:NextHop:Destinations:1:AccountAlias"]="sender",
             ["Intelliman:Watchers:WhatsApp:Sources:source:AccountAlias"]="reader"
         });
-        builder.Services.AddSingleton(Sender);builder.Services.AddSingleton(SenderGroups);
+        builder.Services.AddSingleton(owner);builder.Services.AddSingleton(SenderGroups);
         builder.Services.AddSingleton<TimeProvider>(new Clock());
-        var profile=HostProfile.Create(new IntellimanOptions{Environment=DeploymentEnvironment.Test,Role=HostRole.Dispatcher});
+        var profile=HostProfile.Create(new IntellimanOptions{Environment=environment,Role=HostRole.Dispatcher});
         Assert.IsTrue(DashboardEndpoint.Register(builder,profile,true));
-        builder.Services.AddSingleton<IDashboardEvidenceReader>(Evidence(f,wire));
+        builder.Services.AddSingleton<IDashboardEvidenceReader>(Evidence(f,wire,owner:owner));
         await using var app=builder.Build();
         app.Use((context,next)=>{context.Connection.RemoteIpAddress=IPAddress.Loopback;return next(context);});
         app.Services.GetRequiredService<DashboardEndpoint>().Map(app);
@@ -392,15 +483,31 @@ public sealed class DashboardEndpointTests
         Assert.AreEqual(HttpStatusCode.NotFound,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Key);
         client.DefaultRequestHeaders.Add("X-Intelliman-Operation","dashboard");
-        Assert.AreEqual(HttpStatusCode.OK,(await client.GetAsync(DashboardEndpoint.Path+"/api/catalog")).StatusCode);
+        var catalogResponse=await client.GetAsync(DashboardEndpoint.Path+"/api/catalog");
+        Assert.AreEqual(HttpStatusCode.OK,catalogResponse.StatusCode);
+        using var catalog=JsonDocument.Parse(await catalogResponse.Content.ReadAsStringAsync());
+        var entry=catalog.RootElement.EnumerateArray().Single();
+        Assert.AreEqual(stage,entry.GetProperty("environment").GetString());
+        Assert.AreEqual("1-source",entry.GetProperty("sourceKey").GetString());
+        Assert.AreEqual("WhatsApp",entry.GetProperty("sourceKind").GetString());
+        Assert.AreEqual("route",entry.GetProperty("routeId").GetString());
         Assert.AreEqual(0,wire.Reads);
-        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery("PROD","1-source","route"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery(foreign,"1-source","route"))).StatusCode);
         Assert.AreEqual(0,wire.Reads);
-        var valid=await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery("TEST","1-source","route"));
+        var valid=await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/status",new DashboardQuery(stage,"1-source","route"));
         Assert.AreEqual(HttpStatusCode.OK,valid.StatusCode);
         string status=await valid.Content.ReadAsStringAsync();
         Assert.IsTrue(status.Contains("ActionRequired",StringComparison.Ordinal));
         Assert.IsFalse(status.Contains("private fixture body",StringComparison.Ordinal));
+        using var receipt=JsonDocument.Parse(status);
+        var view=receipt.RootElement;
+        Assert.AreEqual(stage,view.GetProperty("environment").GetString());
+        Assert.AreEqual("1-source",view.GetProperty("sourceKey").GetString());
+        Assert.AreEqual("WhatsApp",view.GetProperty("sourceKind").GetString());
+        Assert.AreEqual("route",view.GetProperty("routeId").GetString());
+        Assert.AreEqual(JsonValueKind.Object,view.GetProperty("source").ValueKind);
+        Assert.AreEqual(JsonValueKind.Array,view.GetProperty("jobs").ValueKind);
+        Assert.AreEqual("Working",view.GetProperty("sender").GetString());
         Assert.IsTrue(wire.Reads>0);
         Assert.AreEqual(HttpStatusCode.NotFound,(await client.PostAsJsonAsync(DashboardEndpoint.Path+"/api/replay",new {job="fixture"})).StatusCode);
     }

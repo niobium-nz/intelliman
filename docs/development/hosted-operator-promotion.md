@@ -21,37 +21,38 @@ checks the completed native CI run, both named image-check/hash jobs,
 receipt artifact origin, digest and decoded bytes before publication.
 A failed, rerun, stale, missing, expired or ambiguous receipt cannot
 authorize a publication. Publication remains a separate explicitly
-authorized dispatch, with its own checked archive/anonymous registry
-pull comparison. The new version-2 publication receipt links the
-qualifying CI metadata to that separately tested release; historical
-version-1 deployment pins remain supported. The pre-existing explicit
-owner-and-exact-SHA temporary direct-main candidate exception is
-retained for publication only, not for protected promotion.
+authorized protected-main dispatch, with its own checked archive and
+anonymous registry pull comparison. Version-2 publication receipts link
+the qualifying CI metadata to that separately tested release; historical
+version-1 deployment pins remain supported. The withdrawn temporary
+direct-main publication/auto-pin exception is no longer available.
 
-For the common explicitly authorized release-and-pin path, use the
-existing **Intelliman Server image** workflow once with `operation=publish`,
-the intended adapter profile, and **pin_after_publish=true**. It still
-checks the actual archive and reads the public digest anonymously.
-After successful publication it submits only the fixed protected pin
-workflow, once, with the exact originating run and current source.
-The originating job has Actions write (dispatch) only, not registry,
-Azure or repository contents write credentials. The pin child waits
-read-only for this exact parent run to finish successfully, verifies
-the originating handoff checkpoint's artifact digest/ownership and
-its exact returned child ID, reopens the successful publication
-receipt and rejects a newer, different or stale candidate. It changes
-only the existing profile's release-record path using the existing
-normal fast-forward and requests exact new-main verification. A lost
-dispatch response cannot authorize the child: parent failure or no
-exact checkpoint stops the child. Inspect the linked originating
-child, do not dispatch another. This option defaults off and requires
-protected main; ordinary check-only and publication-only paths remain
-available. No deploy or activation is added to an image publication.
+For a normal release, use **Intelliman Server image** with
+`operation=publish` and the intended adapter profile after approval.
+The existing **Prepare immutable Server release record** workflow runs
+automatically after a successful publication, independently verifies the
+native receipt and public digest, and retains the exact reviewed
+record input. If a fresh explicit proposal is needed, use
+**Prepare checked Server release pin**, with the exact source/run pair
+when applicable; it checks current main compatibility, the bounded
+eligible publication inventory, receipt custody and immutable registry
+identity, and retains a single JSON proposal containing base, path,
+profile, record and record digest. Both workflows are read-only.
 
-Promotion also independently qualifies the exact current pinned-source
-CI (including the first-attempt repository-dispatch verification after
-a pin) and records that qualification beside its immutable image and
-known child runs.
+The implementation agent submits only that exact validated release-record
+file through the repository's [normal PR and independent-review process](../pr-approval-handoff.md).
+There is no direct-main pin, automated approval, deployment, or extra
+operator command. Review reconciles exact immutable origin, current
+base and record digest, then required hosted checks and expected-head
+squash merge qualify the pin. Verify actual merged main checks. Do not
+choose a newer publication, retry a lost operation, or weaken branch
+protection. The fulfillment agent handles this handoff; the operator
+does not need to copy a record or run a local script.
+
+Promotion independently qualifies the exact current pinned-source CI
+and records qualification beside its immutable image and known child
+runs. Historical first-attempt repository-dispatch CI receipts remain
+readable; new reviewed pin merges receive ordinary main push CI.
 
 The single workflow offers:
 

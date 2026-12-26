@@ -22,7 +22,6 @@
     <EmbeddedResource Include="Onboarding/Assets/index.html" LogicalName="Intelliman.Onboarding.index.html" />
     <EmbeddedResource Include="Onboarding/Assets/onboarding.css" LogicalName="Intelliman.Onboarding.onboarding.css" />
     <EmbeddedResource Include="Onboarding/Assets/onboarding.js" LogicalName="Intelliman.Onboarding.onboarding.js" />
-    <ContainerLabel Include="nz.co.niobium.intelliman.page-trial" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.edge-identity-check" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.durable-source" Value="1" />

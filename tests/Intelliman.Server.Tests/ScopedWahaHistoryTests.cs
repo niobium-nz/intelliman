@@ -149,7 +149,9 @@ public sealed class ScopedWahaHistoryTests
     }
 
     [TestMethod]
-    public void DurableDispatcherHistoryRequiresExplicitOptInAndExistingRouteBinding()
+    [DataRow("TEST")]
+    [DataRow("PROD")]
+    public void DurableDispatcherHistoryRequiresExplicitOptInAndExistingRouteBinding(string stage)
     {
         // Same cross-language raw receipt vector as the actual Node guard fixture.
         Assert.AreEqual("f3724abf4cca21063db0227d4fddb26ff63944774d5893d7e39802fe49dbc08e",
@@ -157,7 +159,7 @@ public sealed class ScopedWahaHistoryTests
                 new[]{"NOWEB-v1","12345@g.us","fictional_receipt"}))));
         var builder=WebApplication.CreateSlimBuilder();
         var root=builder.Configuration.GetSection("Intelliman");
-        root["Environment"]="TEST";root["Relay:PublicationRecovery:Enabled"]="true";root["Dispatch:Enabled"]="true";
+        root["Environment"]=stage;root["Relay:PublicationRecovery:Enabled"]="true";root["Dispatch:Enabled"]="true";
         root["WhatsApp:AccountAlias"]="sender";root["Destinations:group:GroupId"]="100@g.us";
         var services=builder.Services;
         services.AddDurableDispatchRuntime(root,Fingerprint);

@@ -19,7 +19,7 @@ internal sealed class ScopedExistingLinkWire(IWahaExistingLinkInvitation provide
     private WahaExistingLinkRequest Resolve(InviteWhatsAppGroupMemberCommand command,InvitationAudit audit)
     {
         admission.RequireSameCommand(audit,policy.Environment,audit.Producer,command);
-        if(!policy.Enabled||policy.Environment!="TEST"||audit.Binding is not {Enabled:true,Mode:InviteMode.ExistingLink} binding
+        if(!policy.Enabled||policy.Environment is not ("TEST" or "PROD")||audit.Binding is not {Enabled:true,Mode:InviteMode.ExistingLink} binding
             ||audit.ConsentReference is not {Length:64} reference||!reference.All(char.IsAsciiHexDigitLower)
             ||audit.ExpiresAt<=clock.GetUtcNow()||binding.AccountAlias!=account||command.AccountAlias!=null&&command.AccountAlias!=account
             ||command.DestinationId!=binding.DestinationId||policy.Bindings.Count(b=>b==binding)!=1

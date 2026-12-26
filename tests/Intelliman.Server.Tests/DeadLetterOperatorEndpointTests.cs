@@ -149,6 +149,49 @@ public sealed class DeadLetterOperatorEndpointTests
         return await client.SendAsync(request);
     }
 
+    private static Dictionary<string,string?> PreprocessorSettings()
+    {
+        var settings=Settings();
+        settings[Section+"RecoveryPublisherApp"]="intelliman-sender-test";
+        settings[Section+"RecoveryPublisherComponent"]="intelliman-sender-test-bus";
+        settings[Section+"PreprocessorPublisherEnabled"]="true";
+        settings[Section+"PreprocessorPublisherApp"]="fixture-processor";
+        settings[Section+"PreprocessorPublisherComponent"]="fixture-processor-bus";
+        return settings;
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyDecoderUsesExactlyConfiguredIndependentPreprocessingPublisher()
+    {
+        var fixture=new Fixture();
+        await using var origin=new ScaffoldServerFactory("Production",PreprocessorSettings());
+        await using var app=WithFakes(origin,fixture);
+        using var client=app.CreateClient();
+        var decoder=app.Services.GetRequiredService<DaprDispatchDeadLetterDecoder>();
+        byte[] Envelope(string publisher,string component)=>JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            specversion="1.0",type="com.dapr.event.sent",id="fixture",source=publisher,pubsubname=component,
+            topic=Scope.QueueName,datacontenttype="application/json",data=fixture.Command
+        },JsonSerializerOptions.Web);
+        Assert.AreEqual(fixture.Command.JobId,decoder.DecodeJobId(Scope,Envelope("fixture-processor","fixture-processor-bus")));
+        Assert.IsNull(decoder.DecodeJobId(Scope,Envelope("fixture-processor","producer")));
+        Assert.IsNull(decoder.DecodeJobId(Scope,Envelope("edge","fixture-processor-bus")));
+        Assert.IsNull(decoder.DecodeJobId(Scope,Envelope("intelliman-preprocessor-test","intelliman-preprocessor-test-bus")));
+        Assert.AreEqual(0,fixture.Peeks+fixture.Creates);
+    }
+
+    [TestMethod]
+    [DataRow("PublisherApp","fixture-processor")]
+    [DataRow("PublisherComponent","fixture-processor-bus")]
+    [DataRow("PreprocessorPublisherComponent","unknown-bus")]
+    public async Task ReadOnlyDecoderRefusesCrossedPreprocessingAuthority(string setting,string value)
+    {
+        var settings=PreprocessorSettings();
+        settings[Section+setting]=value;
+        await using var origin=new ScaffoldServerFactory("Production",settings);
+        Assert.ThrowsExactly<InvalidOperationException>(()=>origin.CreateClient());
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]

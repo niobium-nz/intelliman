@@ -8,15 +8,31 @@ using Intelliman.Core.Invitations;
 
 namespace Intelliman.Server.Invitations;
 
-internal sealed class TableInvitationAuditStore(TableClient table) : IInvitationAuditStore
+// Preserve opaque conditional tokens exactly; never normalize an untrusted
+// receipt or let a wildcard reach a conditional mutation.
+internal static class InvitationStorageToken
+{
+    internal static bool IsExact(string? token)
+        => !string.IsNullOrWhiteSpace(token) && token != "*" && token == token.Trim();
+
+    internal static bool IsExact(ETag tag)
+        => tag != default && tag != ETag.All && IsExact(tag.ToString());
+}
+
+internal sealed class TableInvitationAuditStore(TableClient table,string owningScope) : IInvitationAuditStore
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web)
     {UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
     private static string Key(Guid id)=>id==Guid.Empty?throw new InvalidOperationException("Invalid invitation ID."):"audit-"+id.ToString("D");
-    private static string Env(string environment)=>environment is "TEST" or "PROD"?environment:throw new InvalidOperationException("Invalid invitation environment.");
-    private static string Tag(ETag tag)=>tag==default||tag==ETag.All?throw new InvalidOperationException("Missing conditional invitation token."):tag.ToString();
+    private string Env(string environment)=>environment==owningScope && environment is ("TEST" or "PROD")?environment:throw new InvalidOperationException("Invalid invitation environment.");
+    private static string Tag(ETag tag)
+    {
+        string token=tag.ToString();
+        return InvitationStorageToken.IsExact(tag)
+            ?token:throw new InvalidOperationException("Missing conditional invitation token.");
+    }
     private static string Content(InvitationAudit audit)=>JsonSerializer.Serialize(audit with {StoreETag=null},Json);
-    private static TableEntity Audit(InvitationAudit audit)=>new(Env(audit.Environment),Key(audit.CommandId))
+    private TableEntity Audit(InvitationAudit audit)=>new(Env(audit.Environment),Key(audit.CommandId))
     {["Schema"]=1,["AuditJson"]=Content(audit),["Version"]=audit.Version};
     private async Task<TableEntity?> Row(string env,string key,CancellationToken token)
     {
@@ -45,7 +61,7 @@ internal sealed class TableInvitationAuditStore(TableClient table) : IInvitation
             ||expected.RequestCommitment!=replacement.RequestCommitment||expected.RecipientCommitment!=replacement.RecipientCommitment
             ||expected.Binding!=replacement.Binding||expected.Producer!=replacement.Producer||expected.KeyVersion!=replacement.KeyVersion
             ||expected.ConsentReference!=replacement.ConsentReference||expected.CreatedAt!=replacement.CreatedAt||expected.ExpiresAt!=replacement.ExpiresAt
-            ||replacement.Version!=expected.Version+1||string.IsNullOrWhiteSpace(expected.StoreETag)||expected.StoreETag=="*")
+            ||replacement.Version!=expected.Version+1||!InvitationStorageToken.IsExact(expected.StoreETag))
             throw new InvalidOperationException("Invalid invitation transition.");
     }
     public async Task<bool> TryReplaceAsync(InvitationAudit expected,InvitationAudit replacement,CancellationToken token)
@@ -74,11 +90,15 @@ internal sealed class TableInvitationAuditStore(TableClient table) : IInvitation
         foreach(var (key,limit) in new[]{(producer,producerLimit),(group,groupLimit)})
         {
             var previous=await Row(env,key,token);
+            if(previous!=null&&(previous.PartitionKey!=env||previous.RowKey!=key
+                ||previous.GetDateTimeOffset("Hour") is not { } hour||hour.Offset!=TimeSpan.Zero||hour!=utcHour))
+                throw new InvalidOperationException("Invalid invitation counter identity.");
+            string? previousTag=previous==null?null:Tag(previous.ETag);
             int count=previous==null?0:previous.GetInt32("Count")??throw new InvalidOperationException("Invalid invitation counter.");
             if(count<0||count>20)throw new InvalidOperationException("Invalid invitation counter.");
             if(count>=limit)return InviteReserveStatus.RateLimited;
             var next=new TableEntity(env,key){["Count"]=count+1,["Hour"]=utcHour};
-            actions.Add(previous==null?new(TableTransactionActionType.Add,next):new(TableTransactionActionType.UpdateReplace,next,new ETag(Tag(previous.ETag))));
+            actions.Add(previous==null?new(TableTransactionActionType.Add,next):new(TableTransactionActionType.UpdateReplace,next,new ETag(previousTag!)));
         }
         try{await table.SubmitTransactionAsync(actions,token);return InviteReserveStatus.Reserved;}
         catch(RequestFailedException e)when(e.Status is 404 or 409 or 412){return InviteReserveStatus.Conflict;}

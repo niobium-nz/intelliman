@@ -41,10 +41,11 @@ public sealed class ReplayOperatorEndpointTests
         internal readonly TargetDeliveryState Original;
         internal readonly byte[] Payload;
         internal readonly Dictionary<Guid,RecoveryActionAudit> Audits=[];
-        internal RecoveryGate Gate=new("TEST","sender",0,false){StoreETag="gate"};
+        internal RecoveryGate Gate;
         internal int Sends;
-        public Fixture(bool pending=false)
+        public Fixture(bool pending=false,string environment="TEST")
         {
+            Gate=new(environment,"sender",0,false){StoreETag="gate"};
             Command=DispatchPostCommand.Create("route","revision",new(new(SourceKind.WhatsApp,"source"),"fictional-provider-post",Now,Now,"fixture content",[]),[new("one","sender")]);
             Payload=JsonSerializer.SerializeToUtf8Bytes(Command,JsonSerializerOptions.Web);
             var intent=PublicationIntentTransitions.Create(Command,Payload,Now);
@@ -84,15 +85,16 @@ public sealed class ReplayOperatorEndpointTests
         }
     }
 
-    private sealed class Wire(Fixture f):HttpMessageHandler,IAzureTableClientFactory
+    private sealed class Wire(Fixture f,string environment="TEST"):HttpMessageHandler,IAzureTableClientFactory
     {
-        internal JsonObject? Row;internal int Inserts,Updates,Queries;internal bool AmbiguousLookup;
+        internal JsonObject? Row;internal int Inserts,Updates,Queries,Requests;internal bool AmbiguousLookup;
         private string Tag=>$"W/\"datetime'2026-12-25T00%3A00%3A{Inserts+Updates:D2}.0000000Z'\"";
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,string? partition=null,CancellationToken cancellationToken=default)
             =>Task.FromResult(new TableServiceClient(new Uri("https://replay.fixture.invalid"),new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),
                 new TableClientOptions{Transport=new HttpClientTransport(new HttpClient(this,false)),Retry={MaxRetries=0}}));
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
+            Requests++;
             string path=Uri.UnescapeDataString(request.RequestUri!.AbsolutePath),query=Uri.UnescapeDataString(request.RequestUri.Query);
             Assert.AreEqual("replay.fixture.invalid",request.RequestUri.Host);
             if(path.StartsWith("/"+PublicationIntent.Table,StringComparison.Ordinal))
@@ -113,7 +115,7 @@ public sealed class ReplayOperatorEndpointTests
                 return Accepted();
             }
             if(Row==null)return Error(HttpStatusCode.NotFound,"ResourceNotFound");
-            Assert.IsTrue(path.Contains("PartitionKey='TEST-sender-sender'",StringComparison.Ordinal));
+            Assert.IsTrue(path.Contains("PartitionKey='"+environment+"-sender-sender'",StringComparison.Ordinal));
             Assert.IsTrue(path.Contains("RowKey='"+Row["RowKey"]!.GetValue<string>()+"'",StringComparison.Ordinal));
             if(request.Method==HttpMethod.Get)
             {
@@ -133,12 +135,46 @@ public sealed class ReplayOperatorEndpointTests
     }
 
     [TestMethod]
+    [DataRow("TEST","PROD")]
+    [DataRow("PROD","TEST")]
+    public async Task OwnedSdkCustodyUsesExactScopeAndRejectsForeignStateBeforeIo(string stage,string other)
+    {
+        var owner=Scope with {Environment=stage};var foreign=owner with {Environment=other};
+        var f=new Fixture(environment:stage);using var wire=new Wire(f,stage);
+        var store=new TableReplayExecutionStore(new CloudTableRepository<ReplayExecutionRecord>(wire,
+            NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table},owner);
+        var locator=new TableReplayOriginalLocator(wire,owner);
+        var originals=new ReplayOriginalReader(locator,f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),owner);
+        var admission=new ReplayAdmission(originals,f,store,new Clock());
+        Guid id=Guid.NewGuid();var target=f.Original.Target.TargetKey;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.ReadAsync(foreign,id,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>locator.FindPostAsync(foreign,"1-source",f.Command.JobId,default));
+        Assert.AreEqual(0,wire.Requests);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-foreign",f.Command.JobId,target,new string('a',64),default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-source","bad-job",target,new string('a',64),default));
+        Assert.AreEqual(0,wire.Requests);
+        var preview=await admission.PreviewAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,target,default);
+        _=await admission.AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,target,preview.EvidenceSha256,default);
+        var saved=await store.ReadAsync(owner,id,default);Assert.IsNotNull(saved);
+        Assert.AreEqual(stage,saved.Environment);Assert.AreEqual(stage+"-sender-sender",wire.Row!["PartitionKey"]!.GetValue<string>());
+        Assert.AreEqual(1,wire.Inserts);Assert.AreEqual(0,f.Sends);
+        var changed=saved.Request with {Environment=other,ReplayId=Guid.NewGuid(),EvidenceSha256=""};
+        changed=changed with {EvidenceSha256=ReplayLedger.Evidence(changed)};
+        int before=wire.Requests;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-foreign",f.Command.JobId,target,preview.EvidenceSha256,default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>admission.AdmitAsync(owner,Actor,id,"fixture","1-source",f.Command.JobId,"bad-target",preview.EvidenceSha256,default));
+        Assert.AreEqual(before,wire.Requests);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>store.TryCreateAsync(ReplayLedger.Initial(changed),default));
+        Assert.AreEqual(before,wire.Requests);Assert.AreEqual(0,f.Sends);
+    }
+
+    [TestMethod]
     public async Task ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim()
     {
         var f=new Fixture();using var wire=new Wire(f);
         var store=new TableReplayExecutionStore(new CloudTableRepository<ReplayExecutionRecord>(wire,
-            NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table});
-        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock());
+            NullLogger<CloudTableRepository<ReplayExecutionRecord>>.Instance){TableName=ReplayExecutionRecord.Table},Scope);
+        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,Scope),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),Scope);
         var admission=new ReplayAdmission(originals,f,store,new Clock());
         var execution=new ReplayExecutionCoordinator(originals,f,store,f,f,f,new Clock());
         var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();
@@ -181,6 +217,23 @@ public sealed class ReplayOperatorEndpointTests
         Assert.AreEqual(0,wire.Updates);Assert.AreEqual(0,f.Sends);
         var status=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(ReplayExecutionPhase.Ready,status!.State);
+        // A fictional missing Table row represents an audit-only interrupted
+        // admission. The actual mapped endpoint must serialize no original IDs.
+        var savedRow=wire.Row;wire.Row=null;int queriesBefore=wire.Queries;
+        using(var held=await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/status",new {replayId=id}))
+        {
+            Assert.AreEqual(HttpStatusCode.OK,held.StatusCode);
+            var raw=await held.Content.ReadAsStringAsync();
+            using var json=JsonDocument.Parse(raw);var data=json.RootElement;
+            Assert.AreEqual((int)ReplayExecutionPhase.AwaitingCustody,data.GetProperty("state").GetInt32());
+            Assert.AreEqual(id,data.GetProperty("replayId").GetGuid());
+            foreach(var field in new[]{"originalJobId","targetKey","acceptedOperations","totalOperations","claimExpiresAt"})
+                Assert.AreEqual(JsonValueKind.Null,data.GetProperty(field).ValueKind);
+            Assert.IsFalse(data.GetProperty("custodyRecorded").GetBoolean());
+            Assert.IsFalse(raw.Contains(jobId,StringComparison.Ordinal)||raw.Contains(targetKey,StringComparison.Ordinal));
+        }
+        Assert.AreEqual(queriesBefore,wire.Queries);Assert.AreEqual(0,f.Sends);Assert.AreEqual(0,wire.Updates);
+        wire.Row=savedRow;
         Assert.AreEqual(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=false})).StatusCode);
         var result=await (await client.PostAsJsonAsync(RecoveryReplayEndpoint.Path+"/execute",new {replayId=id,confirm=true})).Content.ReadFromJsonAsync<ReplayStatus>();
         Assert.AreEqual(ReplayExecutionPhase.Complete,result!.State);Assert.AreEqual(1,f.Sends);Assert.AreEqual(2,wire.Updates);
@@ -195,7 +248,7 @@ public sealed class ReplayOperatorEndpointTests
     public async Task MappedSameJobResumeKeepsPauseAndExactIdempotentAuditWithoutProvider()
     {
         var f=new Fixture(pending:true);f.Gate=f.Gate with {Paused=true};using var wire=new Wire(f);
-        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock());
+        var originals=new ReplayOriginalReader(new TableReplayOriginalLocator(wire,Scope),f,f,f,(_,plan)=>plan.PlanSha256==f.Plan.PlanSha256,new Clock(),Scope);
         var coordinator=new DurableDispatchCoordinator(f,f,f,f,f,f,new Clock(),f);
         var resume=new OperatorJobResume(originals,f,coordinator,new Clock());
         var builder=WebApplication.CreateBuilder();builder.WebHost.UseTestServer();

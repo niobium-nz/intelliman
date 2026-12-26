@@ -1,9 +1,13 @@
-// Output-only disabled projection. No host, queue activation, role or account
-// selection from this model; existing InvitationTestState owns inert resources.
-// The dedicated runtime requires a real independent consent reader and explicit
-// authorized catalog account/group/link/producer bindings first.
+// #185 output-only shared disabled invitation role model. Scope is durable
+// identity; no runtime selection, app, queue activation, resources or grants.
+@allowed(['TEST', 'PROD'])
+param owningScope string
+@minLength(2)
+@maxLength(32)
+param owningAppName string
 output worker object = {
-  environment: 'TEST'
+  environment: owningScope
+  owningAppName: owningAppName
   role: 'Dispatcher'
   invitationEnabled: false
   ordinaryRelayEnabled: false

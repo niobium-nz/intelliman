@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Intelliman.Contracts.Direct;
+using Intelliman.Contracts.Configuration;
+using Intelliman.Server.Direct;
 using Intelliman.Core.Direct;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +15,18 @@ namespace Intelliman.Server.Tests;
 
 public sealed partial class ReaderCaptureTests
 {
+    [TestMethod]
+    public void WhatsAppHistoryCommandOnlyParsesExplicitHostedScopeAndBoundedWindow()
+    {
+        string[] Args(string scope,string through="2025-01-02T00:00:00Z") =>
+            [WhatsAppHistoryCommand.Command,scope,"group","2025-01-01T00:00:00Z",through,"1","25","60"];
+        Assert.AreEqual(DeploymentEnvironment.Test,WhatsAppHistoryCommand.Parse(Args("TEST"))!.Scope);
+        Assert.AreEqual(DeploymentEnvironment.Prod,WhatsAppHistoryCommand.Parse(Args("PROD"))!.Scope);
+        foreach(string scope in new[]{"LOCAL","prod","0","unknown"})
+            Assert.IsNull(WhatsAppHistoryCommand.Parse(Args(scope)));
+        Assert.IsNull(WhatsAppHistoryCommand.Parse(Args("PROD","2025-01-03T00:00:00Z")));
+    }
+
     private sealed class RetainedFixture(DateTimeOffset at):IWahaRetainedReaderHistory
     {
         internal int Calls;
@@ -41,9 +55,15 @@ public sealed partial class ReaderCaptureTests
         {Attempt=evidence with{ETag="attempt"};return Task.FromResult(true);}
     }
     [TestMethod]
-    public async Task ExplicitRetainedRecoveryUsesSameLiveDurableSourceIdentityAndKeepsPhotosUnresolved()
+    [DataRow(DeploymentEnvironment.Test,DeploymentEnvironment.Prod)]
+    [DataRow(DeploymentEnvironment.Prod,DeploymentEnvironment.Test)]
+    public async Task ExplicitRetainedRecoveryUsesSameLiveDurableSourceIdentityAndKeepsPhotosUnresolved(DeploymentEnvironment stage,DeploymentEnvironment foreign)
     {
         var settings=Settings();
+        string account=$"example{stage.ToString().ToLowerInvariant()}";
+        settings["Intelliman:Environment"]=stage.ToString();
+        settings["Intelliman:Storage:Media"]=$"https://{account}.blob.core.windows.net";
+        settings["Intelliman:Storage:ApplicationState"]=$"https://{account}.table.core.windows.net";
         var durable=new SourceOutboxFixture();
         var start=durable.Clock.Now.AddHours(-1);
         var at=start.AddMinutes(1);
@@ -52,7 +72,7 @@ public sealed partial class ReaderCaptureTests
         settings[Watch+"Runtime:AccountFingerprint"]=new string('a',64);
         settings[Watch+"Sources:group:HistoryRecovery:Enabled"]="true";
         settings[Watch+"Sources:group:WatchStartUtc"]=start.ToString("O");
-        using var live=new LocalReader();using var tables=new DirectHostTests.TableTransport();
+        using var live=new LocalReader();using var tables=new DirectHostTests.TableTransport(account);
         var sink=new Sink();var retained=new RetainedFixture(at);var coverage=new CoverageFixture();
         await using var root=new ScaffoldServerFactory("Staging",settings);
         await using var app=Start(root,live,tables,new MemoryFiles(),sink).WithWebHostBuilder(b=>b.ConfigureServices(services=>
@@ -65,11 +85,13 @@ public sealed partial class ReaderCaptureTests
         using var evt=Event(timestamp:(int)at.ToUnixTimeSeconds());
         Assert.AreEqual(HttpStatusCode.NoContent,(await client.SendAsync(evt)).StatusCode);
         Assert.HasCount(1,sink.Messages);
-        var command=new Intelliman.Server.Direct.WhatsAppHistoryCommand("group",start,durable.Clock.Now,1,25,60);
+        var command=new WhatsAppHistoryCommand(stage,"group",start,durable.Clock.Now,1,25,60);
         string lease=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
         using var output=new StringWriter();
         try
         {
+            Assert.AreEqual(2,await (command with{Scope=foreign}).RunAsync(app.Services,output,lease,default));
+            Assert.AreEqual(0,retained.Calls);Assert.IsNull(coverage.Watermark);
             using (var held=File.Open(lease,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
                 Assert.AreEqual(2,await command.RunAsync(app.Services,output,lease,default));
             Assert.AreEqual(0,retained.Calls);
@@ -114,15 +136,22 @@ public sealed partial class ReaderCaptureTests
         }
     }
     [TestMethod]
-    public async Task PrivateReaderCommandProvesWorkingSavedAccountBeforeAnyRetainedGroupRead()
+    [DataRow(DeploymentEnvironment.Test,DeploymentEnvironment.Prod)]
+    [DataRow(DeploymentEnvironment.Prod,DeploymentEnvironment.Test)]
+    public async Task PrivateReaderCommandProvesWorkingSavedAccountBeforeAnyRetainedGroupRead(DeploymentEnvironment stage,DeploymentEnvironment foreign)
     {
-        var settings=Settings();var durable=new SourceOutboxFixture();var start=durable.Clock.Now.AddHours(-1);
+        var settings=Settings();
+        string account=$"example{stage.ToString().ToLowerInvariant()}";
+        settings["Intelliman:Environment"]=stage.ToString();
+        settings["Intelliman:Storage:Media"]=$"https://{account}.blob.core.windows.net";
+        settings["Intelliman:Storage:ApplicationState"]=$"https://{account}.table.core.windows.net";
+        var durable=new SourceOutboxFixture();var start=durable.Clock.Now.AddHours(-1);
         settings["Intelliman:Relay:PublicationOutbox:Enabled"]="true";
         settings["Intelliman:Relay:HistoryRecovery:WhatsAppEnabled"]="true";
         settings[Watch+"Runtime:AccountFingerprint"]=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("222@c.us")));
         settings[Watch+"Sources:group:HistoryRecovery:Enabled"]="true";
         settings[Watch+"Sources:group:WatchStartUtc"]=start.ToString("O");
-        using var live=new LocalReader();using var tables=new DirectHostTests.TableTransport();using var wire=new RawRetainedWire(start.AddMinutes(1));
+        using var live=new LocalReader();using var tables=new DirectHostTests.TableTransport(account);using var wire=new RawRetainedWire(start.AddMinutes(1));
         var coverage=new CoverageFixture();var sink=new Sink();
         await using var root=new ScaffoldServerFactory("Staging",settings);
         await using var app=Start(root,live,tables,new MemoryFiles(),sink).WithWebHostBuilder(b=>b.ConfigureServices(services=>{
@@ -130,10 +159,12 @@ public sealed partial class ReaderCaptureTests
             services.AddHttpClient(typeof(IWahaRetainedReaderHistory).FullName!).AddHttpMessageHandler(()=>wire);
         }));
         using var client=app.CreateClient();Assert.HasCount(0,wire.Calls);
-        var command=new Intelliman.Server.Direct.WhatsAppHistoryCommand("group",start,durable.Clock.Now,1,25,60);
+        var command=new WhatsAppHistoryCommand(stage,"group",start,durable.Clock.Now,1,25,60);
         string lease=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));using var output=new StringWriter();
         try
         {
+            Assert.AreEqual(2,await (command with{Scope=foreign}).RunAsync(app.Services,output,lease,default));
+            Assert.IsNull(coverage.Watermark);Assert.HasCount(0,wire.Calls);
             Assert.AreEqual(2,await (command with{SourceAlias="other"}).RunAsync(app.Services,output,lease,default));
             Assert.HasCount(0,wire.Calls);
             Assert.AreEqual(4,await command.RunAsync(app.Services,output,lease,default));
