@@ -109,6 +109,7 @@ class DocumentationTests(unittest.TestCase):
 
     def test_before_design(self):
         cases = {
+            "Inspect TEST worker topology": ["health"],
             "Recover a partial dispatch": ["ledger"],
             "What if a Facebook only Edge has no WAHA session?": ["accounts"],
             "Allow local SQLite for message history": ["accounts"],

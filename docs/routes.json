@@ -315,9 +315,9 @@
     "id": "health",
     "title": "Inspect operational health and compare inventory",
     "guide": "development/operations-health-comparison.md",
-    "terms": ["operations health", "operational metadata", "health inventory", "queue count", "queue presence", "VerifiedAbsent", "standby check", "history comparison", "#177"],
-    "paths": ["scripts/ci/*operations_health*", ".github/workflows/operations-health.yml", "docs/development/operational-metadata-health.md", "docs/development/operational-queue-presence.md"],
-    "tests": ["scripts/ci/test_operations_health.py", "scripts/ci/test_operations_health_delta.py", "scripts/ci/test_operations_health_history.py"]
+    "terms": ["operations health", "operational metadata", "health inventory", "queue count", "queue presence", "VerifiedAbsent", "standby check", "worker topology", "verify_role_topology", "history comparison", "#177"],
+    "paths": ["scripts/ci/*operations_health*", "scripts/ci/*worker_topology_inventory.py", ".github/workflows/operations-health.yml", "docs/development/operational-metadata-health.md", "docs/development/operational-queue-presence.md"],
+    "tests": ["scripts/ci/test_operations_health.py", "scripts/ci/test_operations_health_delta.py", "scripts/ci/test_operations_health_history.py", "scripts/ci/test_worker_topology_inventory.py"]
   },
   {
     "id": "retention",
