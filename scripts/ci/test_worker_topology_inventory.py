@@ -613,9 +613,38 @@ class WorkerTopologyTests(unittest.TestCase):
                         for model in (f.app_body(role)["properties"], f.revision(role)):
                             model["template"]["containers"][0]["env"].append(env(field, "True"))
                         result = f.result()
-                        compatible = active and role == top.SENDER and field in top.DISPATCH_OPTIONS
+                        compatible = (active and role == top.SENDER and field in top.DISPATCH_OPTIONS
+                                      and field != "Intelliman__Relay__DurableDispatch__RepairExecution__Enabled")
                         self.assertEqual(compatible, result["configuredProductShapeObserved"])
                         self.assertFalse(result["stoppedProductPreparationObserved"])
+
+    def test_repair_requires_recovery_control_in_both_dispatcher_views(self):
+        for control in (None, "False", "True"):
+            for revision_control in (None, "false", "true"):
+                with self.subTest(desired=control, revision=revision_control):
+                    f = Fixture(active=True)
+                    for model, value in ((f.app_body(top.SENDER)["properties"], control),
+                                         (f.revision(top.SENDER), revision_control)):
+                        entries = model["template"]["containers"][0]["env"]
+                        entries.append(env("Intelliman__Relay__DurableDispatch__RepairExecution__Enabled", "true"))
+                        if value is not None:
+                            entries.append(env("Intelliman__Relay__RecoveryControl__Enabled", value))
+                    self.assertEqual(control == "True" and revision_control == "true",
+                                     f.result()["configuredProductShapeObserved"])
+
+    def test_both_workers_require_direct_host_pipeline_and_own_native_name(self):
+        for role in (top.PRE, top.SENDER):
+            for active in (False, True):
+                for mode, name, valid in (("Direct", role.app, True), ("Preprocess", role.app, False),
+                                           ("", role.app, False), ("Direct", "another-app", False)):
+                    with self.subTest(role=role.label, active=active, pipeline=mode, app=name):
+                        f = Fixture(active=active)
+                        for model in (f.app_body(role)["properties"], f.revision(role)):
+                            entries = model["template"]["containers"][0]["env"]
+                            entries.extend([env("Intelliman__PipelineMode", mode), env("CONTAINER_APP_NAME", name)])
+                        result = f.result()
+                        self.assertEqual(valid and active, result["configuredProductShapeObserved"])
+                        self.assertEqual(valid and not active, result["stoppedProductPreparationObserved"])
 
     def test_projected_switches_reject_one_sided_changes_and_allow_explicit_off(self):
         for role in (top.PRE, top.SENDER):

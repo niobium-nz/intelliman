@@ -113,6 +113,8 @@ ENV_FIELDS = SENDER_FLAGS + COMPETING_FLAGS + DISPATCH_OPTIONS + (
     "Intelliman__Dapr__RecoveryPublisherAppId",
     "Intelliman__Direct__Enabled",
     "Intelliman__Environment",
+    "Intelliman__PipelineMode",
+    "CONTAINER_APP_NAME",
     "Intelliman__Role",
     "Intelliman__TransportProbeRunId",
     "AZURE_CLIENT_ID",
@@ -565,11 +567,21 @@ def queue_grants(reader, queue, subscription, observed_identity, *role_ids):
 def matches_role(template, role):
     """Match the mixed-route worker switches, including the dispatcher's recovery prerequisites."""
     env = template["env"]
+    # ReadProfile defaults to Direct for both cloud roles. Queue routing
+    # does not select an alternative host pipeline. The native name normally
+    # comes from ACA, never an override selecting another publisher.
+    if env.get("Intelliman__PipelineMode", "Direct") != "Direct" or env.get("CONTAINER_APP_NAME", role.app) != role.app:
+        return False
     if any(env.get(flag, "false") != "false" for flag in COMPETING_FLAGS):
         return False
     if role != SENDER or env.get("Intelliman__Dispatch__Enabled") != "true":
         if any(env.get(flag, "false") != "false" for flag in DISPATCH_OPTIONS):
             return False
+    # ConfiguredDeadLetterCustody.ReadExecution requires recovery control
+    # even on the otherwise eligible consuming Dispatcher.
+    if (env.get("Intelliman__Relay__DurableDispatch__RepairExecution__Enabled") == "true"
+            and env.get("Intelliman__Relay__RecoveryControl__Enabled") != "true"):
+        return False
     edge = (
         env.get("Intelliman__Dapr__PublisherAppId") == "intelliman-edge-test"
         and env.get("Intelliman__Dapr__PublisherComponent") == "intelliman-edge-queues"
