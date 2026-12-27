@@ -131,9 +131,9 @@
     "id": "retry",
     "title": "Bound target retries and reconcile uncertain sends",
     "guide": "development/target-retry-policy.md",
-    "terms": ["retry", "backoff", "uncertain submission", "target history", "TargetRetryPolicy", "exhausted target", "receipt reconciliation", "IM-116"],
-    "paths": ["*TargetRetry*", "*TargetHistory*", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/direct/*target-history*", "scripts/ci/*target_retry*", ".github/workflows/verify-historical-target-retry-fixture.yml", "docs/development/target-history-test-projection.md"],
-    "tests": ["tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs", "tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/ci/test_target_retry_test_models.py"]
+    "terms": ["retry", "backoff", "uncertain submission", "target history", "TargetRetryPolicy", "MaximumAttemptsPerOperation", "InitialRetryBackoffSeconds", "MaximumRetryBackoffSeconds", "exhausted target", "receipt reconciliation", "IM-116"],
+    "paths": ["*TargetRetry*", "*DurableDispatchRuntime.cs", "*TargetHistory*", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/direct/*target-history*", "scripts/ci/*target_retry*", ".github/workflows/verify-historical-target-retry-fixture.yml", "docs/development/target-history-test-projection.md"],
+    "tests": ["tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs", "tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs", "tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/ci/test_target_retry_test_models.py"]
   },
   {
     "id": "recovery",

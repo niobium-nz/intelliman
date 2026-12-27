@@ -1,13 +1,16 @@
 """Keep design rules, links, automatic reminders and project facts synchronized."""
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -164,6 +167,33 @@ class DocumentationTests(unittest.TestCase):
             self.assertNotIn("sensitive-example", output["additionalContext"])
         self.assertEqual(context.hook(self.routes, dict(event, tool_name="Bash")), {})
         self.assertIn("Also matched", context.render(self.routes, 1800))
+
+    def test_hook_runs_only_the_verified_snapshot(self):
+        # Simulate an editor saving a new version as the launcher finishes reading.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.py"
+            original = b'print("first", __name__, __file__)'
+            path.write_bytes(original)
+            digest = hashlib.sha256(original).hexdigest()
+            args = ["-c", str(path), digest, "--hook", "test"]
+            read = Path.read_bytes
+
+            def save_after_read(file):
+                snapshot = read(file)
+                file.write_bytes(b'print("second")')
+                return snapshot
+
+            with (patch.object(Path, "read_bytes", save_after_read),
+                  patch.object(sys, "argv", args.copy()), patch("builtins.print") as output):
+                exec(generated.HOOK_LAUNCHER, {})
+                output.assert_called_once_with("first", "__main__", str(path))
+                self.assertEqual(sys.argv, [str(path), "--hook", "test"])
+
+            # The next invocation sees the edit and must stop before executing it.
+            with patch.object(sys, "argv", args), patch("builtins.print") as output:
+                with self.assertRaisesRegex(SystemExit, "Helper changed"):
+                    exec(generated.HOOK_LAUNCHER, {})
+                output.assert_not_called()
 
     def test_changed_guidance_requires_review(self):
         routes = [dict(r) for r in self.routes]

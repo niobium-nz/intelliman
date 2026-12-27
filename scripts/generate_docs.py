@@ -1,6 +1,8 @@
 """Generate task navigation, project declarations and local Codex hooks."""
+import hashlib
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from xml.etree import ElementTree
@@ -23,13 +25,23 @@ def task_index(routes):
     return before + "<!-- tasks -->\n" + "\n".join(rows) + "\n<!-- /tasks -->" + after
 
 
+# The approved hook contains this launcher. Keep stdin available for the event.
+HOOK_LAUNCHER = """import hashlib, pathlib, sys
+path, expected = sys.argv[1:3]
+source = pathlib.Path(path).read_bytes()
+if hashlib.sha256(source).hexdigest() != expected:
+    sys.exit("Helper changed. Review and regenerate hooks before trusting them.")
+sys.argv[:3] = [path]
+exec(compile(source, path, "exec"), {"__name__": "__main__", "__file__": path})
+"""
+
+
 def hook_config(routes):
     # Trust must be renewed when either the executable or injected text changes.
-    blob = subprocess.check_output(["git", "hash-object", "--no-filters", "scripts/doc_context.py"],
-                                   cwd=ROOT, text=True).strip()
-    command = ('root=$(git rev-parse --show-toplevel) && runner="$root/scripts/doc_context.py" && '
-               f'test "$(git hash-object --no-filters "$runner")" = {blob} && '
-               f'python3 -I -S -B "$runner" --hook {fingerprint(routes)}')
+    digest = hashlib.sha256((ROOT / "scripts/doc_context.py").read_bytes()).hexdigest()
+    command = ('root=$(git rev-parse --show-toplevel) && '
+               f'python3 -I -S -B -c {shlex.quote(HOOK_LAUNCHER)} '
+               f'"$root/scripts/doc_context.py" {digest} --hook {fingerprint(routes)}')
     handlers = [{"type": "command", "command": command, "timeout": 5}]
     config = {"description": "Local project design reminders. Review scripts/doc_context.py and the routed rules.",
               "hooks": {"UserPromptSubmit": [{"hooks": handlers}],

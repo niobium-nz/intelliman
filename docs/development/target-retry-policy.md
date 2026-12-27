@@ -3,12 +3,12 @@
 <a id="rule-retry"></a>
 
 <!-- rule:retry -->
-Persist each target's attempt limit and bounded exponential delay. The ordinary defaults are three attempts, 30 seconds initially and 300 seconds maximum. Retry a proven pre-submit failure only when due. Treat missing or conflicting provider evidence as unresolved. Require matching account and target proof for history reconciliation. Preserve exhaustion and uncertainty across restarts, redelivery and sweeps.
+Both TEST and PROD can bind the durable Dispatcher policy. The TEST deployment flags apply only to the TEST projection. Persist each target's attempt limit and bounded exponential delay. The ordinary defaults are three attempts, 30 seconds initially and 300 seconds maximum. Retry a proven pre-submit failure only when due. Treat missing or conflicting provider evidence as unresolved. Require matching account and target proof for history reconciliation. Preserve exhaustion and uncertainty across restarts, redelivery and sweeps.
 <!-- /rule -->
 
-**Implementation**  [TargetRetryPolicy.cs](../../src/Intelliman.Core/Direct/TargetRetryPolicy.cs), [TargetDeliveryLedger.cs](../../src/Intelliman.Core/Direct/TargetDeliveryLedger.cs), [ScopedWahaTargetHistory.cs](../../src/Intelliman.Server/Direct/ScopedWahaTargetHistory.cs)
+**Implementation**  [DurableDispatchRuntime.cs](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs), [TargetRetryPolicy.cs](../../src/Intelliman.Core/Direct/TargetRetryPolicy.cs), [TargetDeliveryLedger.cs](../../src/Intelliman.Core/Direct/TargetDeliveryLedger.cs), [ScopedWahaTargetHistory.cs](../../src/Intelliman.Server/Direct/ScopedWahaTargetHistory.cs)
 
-**Checks**  [TargetDeliveryLedgerTests.cs](../../tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs), [DurableDispatchCoordinatorTests.cs](../../tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs), [ScopedWahaHistoryTests.cs](../../tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs), [test_target_retry_test_models.py](../../scripts/ci/test_target_retry_test_models.py)
+**Checks**  [DurableDispatchRuntimeTests.cs](../../tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs), [TargetDeliveryLedgerTests.cs](../../tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs), [DurableDispatchCoordinatorTests.cs](../../tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs), [ScopedWahaHistoryTests.cs](../../tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs), [test_target_retry_test_models.py](../../scripts/ci/test_target_retry_test_models.py)
 
 The prior #20 ordinary coordinator had a persisted attempt count, a hardcoded
 limit of three, and a fixed one-minute claim / five-minute uncertainty window.
@@ -19,13 +19,13 @@ This is separate from the publication outbox's already configurable policy.
 
 ## Configuration and immutable custody
 
-Only the already opt-in isolated TEST durable Dispatcher registration reads:
+The opt-in [durable Dispatcher](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs) reads the following settings in either TEST or PROD. It requires publication recovery, enabled dispatch and a verified named sender with legacy catalog mode disabled.
 
 - `Intelliman:Relay:DurableDispatch:MaximumAttemptsPerOperation` (1–10, default 3).
 - `Intelliman:Relay:DurableDispatch:InitialRetryBackoffSeconds` (1–300, default 30).
 - `Intelliman:Relay:DurableDispatch:MaximumRetryBackoffSeconds` (initial–300, default 300).
 
-Invalid settings fail registration; no existing live settings are changed.
+Invalid settings fail registration. Runtime support does not authorize a PROD change. Follow the separately approved production release process.
 The supported private TEST deployment projection accepts these optional flags on
 `reliability_test_models.py parameters` (with `--mode worker`), or the analogous
 `preprocessor_test_models.py`, `gated_dispatch_test_models.py` and

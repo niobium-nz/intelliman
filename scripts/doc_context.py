@@ -7,9 +7,9 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The hook supplies the original absolute path. Avoid resolving the helper again.
+ROOT = Path(__file__).absolute().parents[1]
 BLOCK = re.compile(r"^<!-- rule:([a-z0-9-]+) -->\n(.+?)\n<!-- /rule -->$", re.M | re.S)
-
 
 
 def catalog():

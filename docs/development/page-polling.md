@@ -48,7 +48,7 @@ The following illustrative fragment extends the Direct Facebook-only example und
 }
 ```
 
-The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watcher-wide default (1800 seconds if omitted). An individual Page can override it with `Sources.<alias>.IntervalSeconds`, as shown above. Both accept whole seconds from 1 to 86400. Existing explicit polling intervals are preserved. Changes take effect when the Edge host restarts. Each enabled Page polls independently, with one active poll per Page and its own delay after completion. A single-post trial still exits after one attempt. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. A destination next hop does not use the Preprocessor. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
+The polling switch defaults to off. Set `Polling.IntervalSeconds` for the watcher-wide default (1800 seconds if omitted). An individual Page can override it with `Sources.<alias>.IntervalSeconds`, as shown above. Both accept whole seconds from 1 to 86400. Existing explicit polling intervals are preserved. Changes take effect when the Edge host restarts. Each enabled Page polls independently, with one active poll per Page and its own delay after completion. The watcher polls continuously. Startup rejects the [retired one-post trial](#select-one-public-post-for-a-test-trial) settings, including any `TrialPostId` or an enabled, malformed or nested `TrialEnabled`. Explicit false remains compatible. Never start continuous polling under a single-sample approval. The Dapr publisher uses the local HTTP sidecar and the contract-derived `dispatchpostcommand` queue. A destination next hop does not use the Preprocessor. Never use an earlier PoC destination file or private operator permit to populate deployment settings.
 
 ## Poll behavior
 
@@ -88,14 +88,16 @@ The [runner](../../scripts/ci/check_page_album.sh) first uses a network-disabled
 
 The [test](../../tests/Intelliman.Server.Tests/PagePollingTests.cs) feeds one complete publication to the poller with its publication time as the inclusive start. The application writes each photo through Niobium.File.Blob. An independent read-only client verifies every referenced Blob. A simulated queue and the real Dispatcher callback check the original text, ordered image digests and caption on the first image only. The receipt counts photo positions and simulated requests separately from distinct verified Blob names. Different photo URLs can yield identical bytes, which share one Blob while preserving every position. The caption flag indicates whether the source had text. Do not retain content, URLs, provider responses or private inputs. This test uses an emulated Blob service and in-memory Table state. The [Azure TEST storage check](edge-pod.md#verify-page-progress-and-an-album-in-test-storage) covers the cloud storage permissions separately. Neither check proves end-to-end delivery.
 
-## Select one public post for a TEST trial
+<a id="select-one-public-post-for-a-test-trial"></a>
+
+## Retired one-post TEST trial
 
 The older one-post live rehearsal used an explicitly bounded TEST-only
 `pages-trial` profile, a verified Page/post/time and independent sender
 reservation. Its accepted evidence and [historical pinned instructions](https://github.com/niobium-nz/intelliman/blob/b57acb6b8a52b6abdb5253619b60592f58c74e86/docs/development/page-polling.md#select-one-public-post-for-a-test-trial) remain in Git history. The historical sender trial control-plane input remains separately protected and is outside this Edge/product retirement; do not invoke it for a new trial or assume its compatibility. The supported current Edge refuses the old profile. Do not rerun an uncertain historical delivery. Any legacy sender-lane retirement must separately preserve exact stopped recovery.
 
 The current product provides the same continuous watcher and configuration
-schema in QA and PROD. `TrialPostId`, enabled, malformed or nested legacy
+schema in TEST and PROD. `TrialPostId`, enabled, malformed or nested legacy
 `TrialEnabled` settings, and `pages-trial` staging are refused across both
 scopes; explicit legacy false remains accepted. A new image no longer
 advertises the historical live one-post capability. The old explicitly
@@ -106,7 +108,7 @@ deduplication and no-checkpoint-advance evidence without a separate deployed
 TEST product mode.
 
 Do not use a continuous watcher when only one sample is authorized. Any
-new live QA acceptance must explicitly authorize the normal product source,
+new live TEST acceptance must explicitly authorize the normal product source,
 actual destination, watch start, observation interval and stop/readback;
 never turn an old bounded trial into a continuous relay implicitly. The
 current owner route editor contains only normal Page-level settings.
