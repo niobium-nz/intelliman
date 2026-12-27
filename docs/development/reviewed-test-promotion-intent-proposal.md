@@ -29,10 +29,12 @@ automatic installation on each main push. Reuse the existing coordinator
 and unchanged child workflows, OIDC environment controls and no-send
 verification path rather than wire a new cloud/deployment identity.
 
-This is separate from the draft public image publication intent proposal
-[#244](https://github.com/niobium-nz/intelliman/pull/244). Publication is
-covered by its existing standing approval, not deployment. The owner
-subsequently granted [standing isolated TEST operations approval](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt).
+This is separate from the retained historical public image publication
+intent proposal [#244](https://github.com/niobium-nz/intelliman/pull/244).
+Publication is covered by its existing standing approval, not deployment.
+That draft was retired without merging after the existing native manual
+publication succeeded; its reviewed source branch remains retained. The
+owner subsequently granted [standing isolated TEST operations approval](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt).
 Necessary isolated TEST upgrades, restarts/stops, configuration and
 synthetic operations do not require repetitive owner approval, including
 the exact scoped stopped TEST promotion below. Qualify the exact new
@@ -277,7 +279,10 @@ prove all remaining boundaries below.
   eligibility endpoints. Confirm the repository permissions
   actually support them, exact origin event fields and retention
   semantics, with no secrets, Docker Hub mutation, cloud login or
-  dispatch. A missing permission or inaccessible historical ledger
+  dispatch. The fixed historical sample subsequently passed the exact
+  scoped native qualification, as recorded in the linked smoke plan.
+  This does not qualify a new operation or request. A missing permission
+  or inaccessible historical ledger
   is a blocker, not fallback to extracting credentials, granting a
   new broad token, trusting a PR label or bypassing protected gates.
 - Implement exact native historical merged-PR/review/CI admission

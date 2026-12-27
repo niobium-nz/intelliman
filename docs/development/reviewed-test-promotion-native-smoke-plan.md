@@ -202,7 +202,6 @@ prove an executing TEST operation or grant, even if every check passes.
 No receipt release, provider action, actual TEST trigger or further
 native retry is authorized by this proposal.
 
-
 ## Actual diagnostic result and narrow version correction
 
 [#249](https://github.com/niobium-nz/intelliman/pull/249) merged at
@@ -266,3 +265,34 @@ native result and stop if any further capability fails; no broader
 permissions or blind retry. A result would establish only the specified
 historical metadata feasibility, not grant operation authority or
 prove current installed TEST state.
+
+## Actual qualified historical metadata result (28 December 2026 NZDT)
+
+The independently reviewed [#250](https://github.com/niobium-nz/intelliman/pull/250)
+merged normally at `f272a054b5807afaafc93510043e8ce53cb91b1d`, exact
+tree `a447434dd18208999daa408ce950fb7a1132d077`, after native source
+checks and genuine independent formal approval
+[6521142771](https://github.com/niobium-nz/intelliman/pull/250#pullrequestreview-6521142771).
+The separately authorized original first-attempt native read-only
+[qualification 52105843660](https://github.com/niobium-nz/intelliman/actions/runs/52105843660)
+completed successfully. The token-free exact parent/ref/tree/path admission
+passed; the job reported Contents, Actions and PullRequests read only.
+The admitted historical #245 metadata, review, eligibility, original CI,
+bounded receipt ZIP and completion reread passed. The safe result was:
+
+```json
+{"classification":"historical-public-native-metadata-smoke-only","dispatchAuthorized":false,"fixtureShapeVerified":false,"historicalCiRun":52078149034,"historicalMetadataVerified":true,"historicalPr":245,"installedStateVerified":false,"nativeTransportVerified":true,"operationAuthorityVerified":false,"schema":1}
+```
+
+This is actual native feasibility evidence, not only a fictional fixture.
+It is not a grant of operation authority, a populated intent, a dispatch,
+or installed-state proof. The two original STOP runs remain unchanged.
+The separate first-attempt main
+[ordinary/optional verification 52105843971](https://github.com/niobium-nz/intelliman/actions/runs/52105843971)
+also completed successfully. Do not reuse this fixed historical one-shot
+workflow as a general tool or rerun it on a different sample. A future
+execution lane still requires a reviewed, exact historical proof for the
+new operation, standing grant/delegation and revocation evidence, exact
+qualified immutable record, current stopped/no-lease admission, shared
+replay/ambiguity custody, separately authorized activation and unchanged
+preview-first native operation gates.

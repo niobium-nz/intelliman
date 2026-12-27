@@ -8,6 +8,12 @@ The owner accepted the architecture and smaller production MVP, with one clarifi
 
 The [scaffold verification](development/verification.md) covers the local host, package integration and tests. The [TEST closeout](06_Decisions_and_Conversation_Context.md#13-test-closeout-on-18-december-2026-utc) records the PoC deliveries. The [subsequent IM-106 client check](development/apphost.md#verify-the-published-waha-client-with-sender-a) and [Direct storage verification](development/direct-storage.md#verified-test-image) cover the published MVP components.
 
+## Current implementation and document map
+
+- [Current engineering status](development/current-engineering-status.md): dated exact-source checkpoint, accepted/open trackers, image and native metadata evidence, and remaining operational gates.
+- [Complete development document index](development/README.md): governing guidance, active runbooks and an inventory of evidence/handoff documents.
+- [Current review process](pr-approval-handoff.md) and [owner decisions](06_Decisions_and_Conversation_Context.md): current source and operational authority. Historical planning documents are not current deployment or approval instructions.
+
 ## Core PoC
 
 The [eight bounded checks](evidence/core-poc.md) include [queue delivery from zero](evidence/core-poc.md#f05-live-queue-delivery), sender ownership and the CheckpointNZ source trial. The [IM-104 Go](evidence/core-poc.md#release-owner-decision) covers development and the required Niobium packages. Production, new live messages and membership changes need separate decisions.
@@ -17,7 +23,7 @@ The [eight bounded checks](evidence/core-poc.md) include [queue delivery from ze
 - [QA/PROD configuration and runtime parity audit (26 December 2026)](development/environment-parity-audit.md): exact findings, unresolved implementation gaps and acceptance standard.
 - [Reviewed TEST promotion intent proposal](development/reviewed-test-promotion-intent-proposal.md): non-operative connector-access design and offline source-shape rehearsal.
 
-## Implemented scaffold
+## Original scaffold and implementation entry points
 
 - [Build and run](development/build-and-run.md): project boundaries, role profiles, local endpoints and tests.
 - [Private WhatsApp onboarding](development/whatsapp-onboarding.md): account links and separately verified receiving-group aliases, without activating a route.

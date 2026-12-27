@@ -1,6 +1,8 @@
 # intelliman: Detailed Implementation Design
 
-Version 0.4 | 14 December 2026, New Zealand | Accepted implementation design; live provider features and hosting PoC remain unimplemented
+Version 0.4 | 14 December 2026, New Zealand | Historical accepted implementation design
+
+Read the [current engineering status](development/current-engineering-status.md) and [development document index](development/README.md) for subsequent implementation and current verification boundaries; this document retains the originally approved design.
 
 ## 1. Solution and deployment boundaries
 
@@ -245,7 +247,7 @@ M5 adds richer operational views, capacity measurement, lifecycle/retention/rest
 
 ## 9. Verification boundaries and implementation status
 
-The [IM-101 scaffold](development/build-and-run.md) now implements the four project boundaries, role-scoped configuration, Niobium service defaults, local health/diagnostic endpoints and an Aspire resource-model export. Its [test evidence](development/verification.md) is separate from the live MVP verification below. Dapr, providers, storage operations and deployment remain later work.
+The [IM-101 scaffold](development/build-and-run.md) now implements the four project boundaries, role-scoped configuration, Niobium service defaults, local health/diagnostic endpoints and an Aspire resource-model export. Its [test evidence](development/verification.md) is separate from the live MVP verification below. Dapr, providers, storage operations and deployment were outside the original scaffold scope. The later [PoC decision record](evidence/core-poc.md), implementation evidence and current issue status distinguish those now implemented from the remaining deployed acceptance.
 
 MVP verification proves configured source text/images, complete multi-image normalization, independent sender authentication, Basic/Dapr activation, same-image role selection and isolated TEST/PROD deployment. Tests cover actual implemented logic under Niobium's documented quality process. Performance, fault-injection matrices, recovery guarantees and retry behaviour beyond the selected platform configuration belong to later issues.
 
