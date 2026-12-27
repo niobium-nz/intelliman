@@ -60,12 +60,16 @@ def _admission(request, plan, observation, now):
             and health["memoryFreeBytes"] < 2**53)
     prefix = "intelliman-edge-" + request["environment"].lower() + "-"
     if plan["kind"] == "pages":
-        names = [prefix + plan["providerReference"]]
+        expected = {prefix + plan["providerReference"]}
         volume = None
     else:
-        names = [prefix + suffix for suffix in ("reader-hook", "reader-key", "reader-key-hash", "reader-operator")]
+        expected = {prefix + suffix for suffix in ("reader-key", "reader-key-hash", "reader-hook", "reader-operator")}
         volume = prefix + "reader-auth"
-    require(observed["secretNames"] == names and observed["readerVolume"] == volume
+    # Native enumeration order is immaterial. The length check forbids duplicates.
+    names = observed["secretNames"]
+    require(isinstance(names, list) and len(names) == len(expected)
+            and all(isinstance(name, str) for name in names) and set(names) == expected
+            and observed["readerVolume"] == volume
             and observed["readerBinding"] == plan["readerBinding"])
 
 

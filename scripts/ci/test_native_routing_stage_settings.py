@@ -2,6 +2,7 @@
 from datetime import timedelta
 import fcntl
 import importlib.util
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -36,7 +37,8 @@ def inputs(stage="TEST", kind="pages", backend="ScrapeCreatorsPublic", run="456"
     if kind == "pages":
         names = [prefix + edge.PAGE_CREDENTIALS[backend][0]]
     else:
-        names = [prefix + item for item in ("reader-hook", "reader-key", "reader-key-hash", "reader-operator")]
+        # The existing stage_edge.stage checks these watcher names in this order.
+        names = [prefix + item for item in ("reader-key", "reader-key-hash", "reader-hook", "reader-operator")]
     observation = {
         "requestId": request["requestId"], "observedUtc": utc_stamp(NOW),
         "health": dict(health(stage), observedOwnPods=0, graphFreeBytes=13_000_000_000),
@@ -101,6 +103,24 @@ class NativeSettingsTests(unittest.TestCase):
                     self.assertEqual(before.st_ctime_ns, path.stat().st_ctime_ns)
                     self.assertEqual(raw, path.read_bytes())
                     self.assertFalse((root / terminal).exists())
+
+    def test_reader_secret_inventory_accepts_any_order_but_only_the_exact_unique_names(self):
+        for stage in ("TEST", "PROD"):
+            payload, bundle, _, observed = inputs(stage, "reader")
+            evidence = json.loads(observed)
+            names = evidence["secretNames"]
+            for order in permutations(names):
+                with self.subTest(stage=stage, order=order):
+                    root = self.slot()
+                    metadata = compact(dict(evidence, secretNames=list(order)))
+                    self.assertEqual(MATCH, materialize(root, payload, bundle, stage, metadata, lambda: NOW))
+            for invalid in (None, names[0], dict.fromkeys(names), names[:-1], names + ["extra"],
+                            names + names[:1], names[:-1] + names[:1], names[:-1] + [False], names[:-1] + [[]]):
+                with self.subTest(stage=stage, invalid=invalid):
+                    root = self.slot()
+                    metadata = compact(dict(evidence, secretNames=invalid))
+                    self.refuse(materialize, root, payload, bundle, stage, metadata, lambda: NOW)
+                    self.assertEqual([], list(root.iterdir()))
 
     def test_incomplete_stale_foreign_or_active_observation_never_starts_intent(self):
         for kind in ("pages", "reader"):
