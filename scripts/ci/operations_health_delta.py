@@ -134,6 +134,55 @@ def validated_report(report):
     return report
 
 
+def resolution_observed(code, report):
+    """A prior finding disappearing is not proof the corresponding condition cleared."""
+    group, name, condition = code.split(".")
+    if group == "queue":
+        queue = report["queues"][name]
+        counts = queue["countDetails"]
+        if condition == "missing-for-installed-preprocessor":
+            return (queue.get("presence") == "Present" or
+                    (queue.get("presence") == "VerifiedAbsent" and
+                     report["apps"]["preprocessor"].get("state") == "not-installed"))
+        if queue.get("presence") == "VerifiedAbsent":
+            # Exact absence resolves missing metadata, not the fate of previously observed messages.
+            return condition == "metadata-unconfirmed"
+        if queue.get("presence") == "Unknown":
+            return False
+        if condition == "dead-letter":
+            return counts["deadLetterMessageCount"] == 0 and counts["transferDeadLetterMessageCount"] == 0
+        if condition == "not-active":
+            return queue["status"] == "Active"
+        if condition == "standby-not-empty":
+            return queue["messageCount"] == 0 and all(value == 0 for value in counts.values())
+        if condition == "metadata-unconfirmed":
+            return (queue["status"] is not None and integer(queue["messageCount"])
+                    and all(integer(value) for value in counts.values()))
+    elif name == "inventory":
+        if condition == "standby-additional-apps-unverified":
+            return report["otherAppCount"] == 0
+        if condition == "metadata-unconfirmed":
+            return integer(report["otherAppCount"]) and all(
+                row.get("state") != "unknown" for row in report["apps"].values())
+    elif group == "app":
+        app = report["apps"][name]
+        if "state" in app:
+            return False  # A missing app or unreadable inventory does not prove a repaired app.
+        if condition == "missing":
+            return True   # The exact owning role is now present; health remains a separate question.
+        if condition == "provisioning-failed":
+            return app["provisioning"] == "Succeeded"
+        if condition in ("stopped-with-replicas", "standby-unconfirmed"):
+            return app["power"] == "Stopped" and app["replicas"] == 0
+        if condition == "replicas-over-limit":
+            return (integer(app["replicas"]) and integer(app["maximumReplicas"])
+                    and app["replicas"] <= app["maximumReplicas"])
+        if condition == "metadata-unconfirmed":
+            return (app["power"] is not None and app["provisioning"] is not None and all(
+                integer(app[field]) for field in ("activeRevisions", "replicas", "maximumReplicas")))
+    return False
+
+
 def compare(current, predecessor=None, previous_run=None):
     current = validated_report(current)
     before = validated_report(predecessor) if predecessor is not None else None
@@ -156,15 +205,18 @@ def compare(current, predecessor=None, previous_run=None):
             new = current["apps"][role].get("observedPublicImageDigests")
             if old and new and set(old) != set(new):
                 changed_images.append(role)
+    disappeared = previous_codes - current_codes
+    resolved = {code for code in disappeared if resolution_observed(code, current)}
     return {
-        "schema": 1,
+        "schema": 2,
         "environment": current["environment"],
         "expectedStandby": current["expectedStandby"],
         "comparison": "verified" if before is not None else "no-verified-comparable-predecessor",
         "previousRun": previous_run if before is not None else None,
         "newFindings": sorted(current_codes - previous_codes),
         "persistentFindings": sorted(current_codes & previous_codes),
-        "resolvedFindings": sorted(previous_codes - current_codes),
+        "resolvedFindings": sorted(resolved),
+        "unconfirmedPriorFindings": sorted(disappeared - resolved),
         "increasingDeadLetters": increases,
         "observedImageChanges": changed_images,
         "newAttention": bool(current_codes - previous_codes or increases),
