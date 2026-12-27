@@ -57,9 +57,21 @@ The separate source PR adds the narrowly scoped
 [native transport](../../scripts/ci/native_intent_metadata_smoke.py) and
 [workflow](../../.github/workflows/native-intent-metadata-smoke.yml). The
 workflow is protected main **push-only**, restricted to changes to its
-own workflow file; feature/PR CI runs offline fixtures only. That ordinary reviewed
-source merge would run the fixed metadata check once on its original
-first attempt. Normal unrelated main pushes cannot run it. No
+own workflow file; feature/PR CI runs offline fixtures only. GitHub's
+[path-filter diff behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)
+can schedule a run without a matching path on very large/unknown diffs;
+the filter is not admission. The guarded source checks the original
+unforced push before/after/ref, the exact reviewed activation base
+`ba1cac866923aea576b1095b9f6ceb246f62d727`, the immutable single
+squash parent and exact seven-file delta including addition (not
+replacement) of this workflow. It verifies ordinary protected main
+first attempt, the initial two-commit checkout and exact local head
+before handing the token to the smoke step, then repeats the source
+check in the smoke step. If the base moves, review a new exact scope
+instead of relaxing the guard. That ordinary reviewed source merge
+would admit the fixed metadata check once on its original first
+attempt. Unrelated pushes, old workflow edits and path-filter fallback
+runs never enter the native metadata lane. No
 `workflow_dispatch`, `workflow_run` promotion trigger, issue command,
 action input, manual rerun as first attempt, schedule or actual TEST
 operation is proposed. The workflow must verify the exact repository,
@@ -83,23 +95,35 @@ not proof this repository's native token can actually read all required
 responses. Check that in the real read-only smoke.
 
 Use the fixed GET paths and single fixed GraphQL **query** in the local
-contract. Independently verify authenticated HTTP status, bounded
-complete bodies and unambiguous native page/Link metadata; no raw
-API responses, comments, token, URL with secret, or artifact bytes
+contract. Use the standard HTTPS client with verified TLS rather than a
+CLI that follows redirects, buffers errors or sends telemetry. Metadata
+requests use only the exact `api.github.com` origin, never follow a
+redirect, and bound actual response reads before JSON parsing. Verify
+authenticated HTTP status and unambiguous single-page/Link metadata; no
+raw API responses, comments, token, URL with secret, or artifact bytes
 may appear in logs, retained files, workflow outputs or summaries.
 The GraphQL operation is read-only, despite the HTTP transport method.
 No general GraphQL caller or mutation, untrusted endpoint arguments,
 arbitrary file download or redirects with authorization. The small
-known receipt may use GitHub's documented artifact download redirect
-only with the token confined to the GitHub API origin. Reject unknown,
-incomplete or contradictory responses, including permission failures.
-Verify exact expected historical PR identity, immutable parent/tree/
-compare/same repository, review ledger and eligibility, complete thread
-inventory, original native CI/job/receipt binding and hash. Reopen
-authoritative metadata at completion; any changed finding or proof
-must hold. Return only bounded redacted capability/result flags and the
-fixed historical sample run ID. Leave the existing release pin and
-all runtime resources untouched.
+known receipt may use the documented
+[artifact download redirect](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact):
+first exact API GET expecting 302 with just one Location, then one
+HTTPS GET without Authorization to the documented
+[artifact communication origins](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#communication-requirements-for-github-hosted-runners)
+(`results-receiver.actions.githubusercontent.com` or a strict storage
+account label under `blob.core.windows.net`). Only standard HTTPS,
+no userinfo, fragment, arbitrary origin or second redirect. Verify
+the exact bounded size and archive/receipt digest; an unexpected
+storage origin or redirect is a blocker, not authority to loosen it.
+Reject unknown, incomplete or contradictory responses, including
+permission failures. Verify exact expected historical PR identity,
+immutable parent/tree/compare/same repository, review ledger and
+eligibility, complete thread inventory, original native CI/job/receipt
+binding and hash. Reopen authoritative metadata at completion; even
+a changed otherwise-valid body of the same review ID must hold.
+Return only bounded redacted capability/result flags and the fixed
+historical sample run ID. Leave the existing release pin and all
+runtime resources untouched.
 
 No actual native job or token usage is authorized merely by offline
 rehearsal or by opening the source PR. The guarded runner is the only
@@ -111,7 +135,11 @@ this one read-only check. If the exact native token cannot read any
 required endpoint or historical evidence is unavailable/expired, report
 the precise redacted capability blocker and stop. Do not obtain another
 credential or broaden permissions to make a green result. Even if all
-reads succeed, a machine-verifiable action-specific authorization
-receipt, durable shared replay/ambiguous-attempt custody, and current
-stopped/leaseless initial proof without parent cloud access remain
-separate prerequisites before any executing TEST lane.
+reads succeed, the [current standing isolated TEST grant](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt)
+must be independently authenticated with its exact authority/version/
+delegation/revocation and bound to the one immutable reviewed intent.
+No repeat owner decision is required for in-scope TEST work. Durable
+shared replay/ambiguous-attempt custody, and current stopped/leaseless
+initial proof without parent cloud access remain separate prerequisites
+before any executing TEST lane; the native metadata smoke is not that
+operation, and source review alone cannot grant operation authority.

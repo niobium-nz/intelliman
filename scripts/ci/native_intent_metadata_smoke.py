@@ -1,17 +1,19 @@
 """One protected-main, first-attempt historical GitHub metadata smoke.
 
-The job token is confined to the fixed GitHub repository and a read-only
-GraphQL query. This entry point has no dispatch or cloud/provider caller.
-A positive result is historical metadata access, never operation authority.
+The job token is confined to the exact GitHub API HTTPS origin and a fixed
+read-only GraphQL query. No client follows redirects automatically. The
+one known public CI receipt can follow one validated token-free storage
+redirect. This never grants operation authority.
 """
+import http.client
 import json
 import os
 import re
 import selectors
 import subprocess
 import sys
-import tempfile
 import time
+from urllib.parse import urlsplit
 
 from intent_native_metadata_smoke import (
     CI_RUN, GET_PATHS, HISTORICAL_RECEIPT, PR, REPO, REPO_ID,
@@ -21,9 +23,20 @@ from prepared_routing import unique
 
 WORKFLOW = ".github/workflows/native-intent-metadata-smoke.yml"
 WORKFLOW_REF = REPO + "/" + WORKFLOW + "@refs/heads/main"
+ACTIVATION_BASE = "ba1cac866923aea576b1095b9f6ceb246f62d727"
+# One exact seven-path source PR, not a retained/edited permanent switch.
+ACTIVATION_PATHS = frozenset({
+    WORKFLOW, "docs/development/reviewed-test-promotion-intent-proposal.md",
+    "docs/development/reviewed-test-promotion-native-smoke-plan.md",
+    "scripts/ci/intent_native_metadata_smoke.py", "scripts/ci/native_intent_metadata_smoke.py",
+    "scripts/ci/test_intent_native_metadata_smoke.py", "scripts/ci/test_native_intent_metadata_smoke.py",
+})
 MAX_JSON = 1024 * 1024
 MAX_HEADER = 64 * 1024
+MAX_LOCATION = 8192
+API_HOST = "api.github.com"
 API_VERSION = "2026-03-10"
+USER_AGENT = "Intelliman-historical-metadata-smoke"
 SHA = re.compile(r"[0-9a-f]{40}")
 RUN = re.compile(r"[1-9][0-9]{0,17}")
 STAGES = frozenset({"native-source", "native-current-main", "native-self-run", "historical-evidence",
@@ -40,7 +53,8 @@ class Stop(ValueError):
 
 
 def source_context(env, local_head):
-    # All checks are before reading or using the step token.
+    # All checks are before reading or using the step token. Explicit
+    # before/after checks are necessary even with a native paths filter.
     source = env.get("GITHUB_SHA")
     run = env.get("GITHUB_RUN_ID")
     require(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_KIND") == "github-hosted"
@@ -51,7 +65,10 @@ def source_context(env, local_head):
             and env.get("GITHUB_WORKFLOW_REF") == WORKFLOW_REF
             and isinstance(source, str) and SHA.fullmatch(source)
             and env.get("GITHUB_WORKFLOW_SHA") == source and local_head == source
-            and isinstance(run, str) and RUN.fullmatch(run))
+            and isinstance(run, str) and RUN.fullmatch(run)
+            and env.get("PUSH_BEFORE") == ACTIVATION_BASE and env.get("PUSH_AFTER") == source
+            and env.get("PUSH_REF") == "refs/heads/main"
+            and all(env.get(key) == "false" for key in ("PUSH_CREATED", "PUSH_DELETED", "PUSH_FORCED")))
     return source, int(run)
 
 
@@ -81,84 +98,156 @@ def bounded_command(args, env, limit, timeout=30):
                 proc.wait()
 
 
-def read_local_head():
+def git_read(*args, limit):
     env = {"PATH": os.defpath, "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_GRAFT_FILE": os.devnull,
            "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
            "GIT_OPTIONAL_LOCKS": "0"}
-    rc, data = bounded_command(["git", "--no-replace-objects", "rev-parse", "HEAD"], env, 41, timeout=10)
-    require(rc == 0 and re.fullmatch(rb"[0-9a-f]{40}\n", data))
+    rc, data = bounded_command(["git", "--no-replace-objects", *args], env, limit, timeout=10)
+    require(rc == 0)
+    return data
+
+
+def read_local_head():
+    data = git_read("rev-parse", "HEAD", limit=41)
+    require(re.fullmatch(rb"[0-9a-f]{40}\n", data))
     return data[:-1].decode("ascii")
 
 
-def json_response(raw, rc, stage):
-    """Require one successful single-page included-header JSON response.
+def confirm_activation_delta(source, read=git_read):
+    # Check the immutable original squash parent and exact expected tree
+    # delta, not the server path filter or candidate-supplied commit list.
+    require(SHA.fullmatch(source) and SHA.fullmatch(ACTIVATION_BASE))
+    for ref in (source, ACTIVATION_BASE):
+        require(read("cat-file", "-t", ref, limit=16) == b"commit\n")
+    raw = read("cat-file", "-p", source, limit=64*1024)
+    header = raw.split(b"\n\n", 1)[0].splitlines()
+    require(header and re.fullmatch(rb"tree [a-f0-9]{40}", header[0]))
+    parents = [line[7:] for line in header[1:] if line.startswith(b"parent ")]
+    require(parents == [ACTIVATION_BASE.encode("ascii")])
+    paths = read("diff-tree", "-r", "--no-commit-id", "--name-only", "-z",
+                 "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
+                 ACTIVATION_BASE, source, limit=8192)
+    expected = [path.encode("ascii") for path in ACTIVATION_PATHS]
+    require(paths.endswith(b"\0") and sorted(paths[:-1].split(b"\0")) == sorted(expected))
+    require(read("ls-tree", "-z", ACTIVATION_BASE, "--", WORKFLOW, limit=256) == b"")
+    row = read("ls-tree", "-z", source, "--", WORKFLOW, limit=256)
+    require(re.fullmatch(rb"100644 blob [a-f0-9]{40}\t" + re.escape(WORKFLOW.encode("ascii")) + rb"\0", row))
 
-    All list responses in this fixed historical sample must fit one page.
-    An unexpected Link header, partial GraphQL page, or failure is held.
-    """
-    require(isinstance(raw, bytes) and len(raw) <= MAX_JSON + MAX_HEADER)
-    split = re.search(rb"\r\n\r\n|\n\n", raw)
-    if split is None or split.start() > MAX_HEADER:
-        raise Stop(stage)
-    header = raw[:split.start()]
-    body = raw[split.end():]
-    lines = header.splitlines()
-    match = re.fullmatch(rb"HTTP/(?:1\.1|2(?:\.0)?|3(?:\.0)?) ([1-5][0-9]{2})(?: [\x20-\x7e]*)?", lines[0])
-    if match is None:
-        raise Stop(stage)
-    status = int(match[1])
-    if rc != 0 or status != 200:
-        raise Stop(stage, status)
+
+def response_headers(response):
+    rows = response.getheaders()
+    require(isinstance(rows, list) and len(rows) <= 100)
     headers = {}
-    for line in lines[1:]:
-        key, sep, value = line.partition(b":")
-        require(sep == b":" and re.fullmatch(rb"[A-Za-z0-9!#$%&'*+.^_`|~-]+", key))
+    size = 0
+    for key, value in rows:
+        require(isinstance(key, str) and isinstance(value, str)
+                and re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", key)
+                and "\r" not in value and "\n" not in value)
+        size += len(key) + len(value)
+        require(size <= MAX_HEADER)
         headers.setdefault(key.lower(), []).append(value.strip())
-    content = headers.get(b"content-type", [])
-    require(len(content) == 1 and content[0].split(b";", 1)[0].strip().lower()
-            in (b"application/json", b"application/graphql-response+json"))
-    require(b"link" not in headers and 0 < len(body) <= MAX_JSON)
-    return json.loads(body, object_pairs_hook=unique)
+    return headers
+
+
+def bounded_body(response, headers, limit):
+    encoding = headers.get("content-encoding", [])
+    require(encoding in ([], ["identity"]))
+    length = headers.get("content-length", [])
+    transfer = headers.get("transfer-encoding", [])
+    require(transfer in ([], ["chunked"]) and not (length and transfer))
+    if length:
+        require(len(length) == 1 and re.fullmatch(r"[0-9]{1,18}", length[0])
+                and 0 < int(length[0]) <= limit)
+    raw = response.read(limit + 1)
+    require(isinstance(raw, bytes) and 0 < len(raw) <= limit and (not length or len(raw) == int(length[0])))
+    return raw
+
+
+def storage_destination(location):
+    # GitHub documents the one artifact redirect and the artifact-storage
+    # domains. The exact signed URL is never logged, and no credential
+    # accompanies its single GET. Unknown hosts/ports/redirects refuse.
+    require(isinstance(location, str) and 0 < len(location) <= MAX_LOCATION
+            and all(0x21 <= ord(c) <= 0x7e for c in location)
+            and "\\" not in location and "#" not in location)
+    url = urlsplit(location)
+    host = url.hostname
+    require(url.scheme == "https" and isinstance(host, str)
+            and (host == "results-receiver.actions.githubusercontent.com"
+                 or re.fullmatch(r"[a-z0-9]{3,24}\.blob\.core\.windows\.net", host))
+            and url.netloc in (host, host + ":443") and url.port in (None, 443)
+            and url.username is None and url.password is None
+            and url.path.startswith("/") and not url.path.startswith("//") and bool(url.query)
+            and not url.fragment)
+    return host, url.path + "?" + url.query
 
 
 class ReadOnlyNative:
-    """Only fixed same-repo metadata GETs and one fixed GraphQL query."""
-    def __init__(self, target_run, token, config_directory, execute=bounded_command):
+    """Fixed API origin and paths, no automatic redirects or telemetry."""
+    def __init__(self, target_run, token, connect=http.client.HTTPSConnection):
         require(type(target_run) is int and RUN.fullmatch(str(target_run))
-                and isinstance(token, str) and bool(token))
+                and isinstance(token, str) and bool(token)
+                and "\r" not in token and "\n" not in token)
         self.target_run = target_run
-        self.execute = execute
-        # Do not inherit another account, host, config or auth source.
-        self.env = {"PATH": os.defpath, "LC_ALL": "C", "HOME": config_directory,
-                    "GH_CONFIG_DIR": config_directory, "GH_TOKEN": token,
-                    "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1",
-                    "GH_NO_UPDATE_NOTIFIER": "1", "GH_PAGER": "cat", "PAGER": "cat"}
+        self.token = token
+        self.connect = connect
+
+    def request(self, stage, host, method, path, headers, *, body=None, expect=200, limit=MAX_JSON, redirect=False):
+        conn = self.connect(host, timeout=20)
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            with conn.getresponse() as response:
+                if response.status != expect:
+                    raise Stop(stage, response.status)
+                metadata = response_headers(response)
+                if redirect:
+                    require(expect == 302 and len(metadata.get("location", [])) == 1)
+                    # Do not read any redirect body.
+                    return storage_destination(metadata["location"][0])
+                require("location" not in metadata and "link" not in metadata)
+                if stage != "metadata-receipt":
+                    content = metadata.get("content-type", [])
+                    require(len(content) == 1 and content[0].split(";", 1)[0].strip().lower()
+                            in ("application/json", "application/vnd.github+json", "application/graphql-response+json"))
+                return bounded_body(response, metadata, limit)
+        finally:
+            conn.close()
 
     def call(self, stage, path, *, raw=False, graphql=False):
         permitted = {
             **{"metadata-" + key: "/repos/" + REPO + "/" + value for key, value in GET_PATHS.items()},
             "native-current-main": "/repos/" + REPO + "/branches/main",
             "native-self-run": "/repos/" + REPO + f"/actions/runs/{self.target_run}/attempts/1",
-            "metadata-threads": "graphql",
+            "metadata-threads": "/graphql",
         }
         require(stage in permitted and permitted[stage] == path and raw == (stage == "metadata-receipt")
                 and graphql == (stage == "metadata-threads"))
-        prefix = ["gh", "api", "--hostname", "github.com", "-H", "X-GitHub-Api-Version: " + API_VERSION]
-        if graphql:
-            args = prefix + ["--method", "POST", "--include", "graphql", "-f", "query=" + THREAD_QUERY]
-        else:
-            args = prefix + ["--method", "GET"] + ([] if raw else ["--include"]) + [path]
+        common = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+        api_headers = {**common, "Authorization": "Bearer " + self.token,
+                       "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION}
         try:
-            rc, data = self.execute(args, self.env, HISTORICAL_RECEIPT.size if raw else MAX_JSON + MAX_HEADER)
             if raw:
-                require(rc == 0 and len(data) == HISTORICAL_RECEIPT.size)
+                host, storage_path = self.request(stage, API_HOST, "GET", path, api_headers,
+                                                  expect=302, redirect=True)
+                # Never convey the GitHub token, API headers or private
+                # metadata beyond the API origin; no second redirect.
+                data = self.request(stage, host, "GET", storage_path,
+                                    {**common, "Accept": "application/octet-stream"},
+                                    limit=HISTORICAL_RECEIPT.size)
+                require(len(data) == HISTORICAL_RECEIPT.size)
                 return data
-            return json_response(data, rc, stage)
+            if graphql:
+                body = json.dumps({"query": THREAD_QUERY}, separators=(",", ":")).encode("utf-8")
+                data = self.request(stage, API_HOST, "POST", path,
+                                    {**api_headers, "Content-Type": "application/json"}, body=body)
+            else:
+                data = self.request(stage, API_HOST, "GET", path, api_headers)
+            return json.loads(data, object_pairs_hook=unique)
         except Stop:
             raise
         except (Unconfirmed, ValueError, TypeError, KeyError, AttributeError, OSError,
-                RuntimeError, IndexError, RecursionError, subprocess.SubprocessError):
+                RuntimeError, IndexError, RecursionError, http.client.HTTPException):
             raise Stop(stage) from None
 
     def get(self, key):
@@ -166,7 +255,7 @@ class ReadOnlyNative:
         return self.call("metadata-" + key, "/repos/" + REPO + "/" + GET_PATHS[key], raw=key == "receipt")
 
     def threads(self):
-        return self.call("metadata-threads", "graphql", graphql=True)
+        return self.call("metadata-threads", "/graphql", graphql=True)
 
     def current_main(self):
         return self.call("native-current-main", "/repos/" + REPO + "/branches/main")
@@ -195,8 +284,8 @@ def confirm_native_context(native, source, run):
 def collect(native, stage, original_receipt=None):
     result = {key: native.get(key) for key in GET_PATHS if key != "receipt"}
     result["threads"] = native.threads()
-    # Check PR/review and exact artifact ownership/size/digest before
-    # fetching even the one explicitly allowed public receipt archive.
+    # Verify review and exact artifact ownership/size/digest before fetching
+    # even the one explicitly allowed public archive.
     try:
         check_reviews(result, check_pr(result))
         check_ci_metadata(result, HISTORICAL_RECEIPT)
@@ -211,27 +300,32 @@ def collect(native, stage, original_receipt=None):
     return result
 
 
-def smoke(env, local_head, *, execute=bounded_command):
+def local_admission(env, local_head, read=git_read):
     try:
         source, run = source_context(env, local_head)
-        token = env.get("GH_TOKEN")
-        temp = env.get("RUNNER_TEMP")
-        require(isinstance(token, str) and bool(token) and isinstance(temp, str)
-                and os.path.isabs(temp) and os.path.isdir(temp))
-    except (Unconfirmed, ValueError, TypeError):
+        confirm_activation_delta(source, read)
+        return source, run
+    except (Unconfirmed, ValueError, TypeError, OSError, subprocess.SubprocessError):
         raise Stop("native-source") from None
-    with tempfile.TemporaryDirectory(prefix="intelli-metadata-smoke-", dir=temp) as config:
-        native = ReadOnlyNative(run, token, config, execute)
-        confirm_native_context(native, source, run)
-        initial = collect(native, "historical-evidence")
-        # Reopen all dynamic metadata, including decision, threads and reviewer
-        # eligibility. Keep only the original already verified bounded ZIP bytes.
-        collect(native, "completion-evidence", initial["receipt"])
-        confirm_native_context(native, source, run)
-    # An explicitly injected transport is a local test seam. Only the
-    # guarded CLI's default actual native transport can report a positive
-    # access finding, and even that result is not operation authority.
-    actual = execute is bounded_command
+
+
+def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read):
+    source, run = local_admission(env, local_head, read)
+    token = env.get("SMOKE_READ_TOKEN")
+    if not isinstance(token, str) or not token or "\r" in token or "\n" in token:
+        raise Stop("native-source")
+    native = ReadOnlyNative(run, token, connect)
+    confirm_native_context(native, source, run)
+    initial = collect(native, "historical-evidence")
+    # Reopen all dynamic metadata. Keep just the previously authenticated
+    # exact bounded archive bytes in memory for independent revalidation.
+    final = collect(native, "completion-evidence", initial["receipt"])
+    # Even different otherwise-valid text/model on the same review ID
+    # changes its material proof. Do not silently accept the new decision.
+    if final["reviews"] != initial["reviews"] or final["pr"]["merged_at"] != initial["pr"]["merged_at"]:
+        raise Stop("completion-evidence")
+    confirm_native_context(native, source, run)
+    actual = connect is http.client.HTTPSConnection and read is git_read
     return {"schema": 1, "classification": ("historical-public-native-metadata-smoke-only" if actual
                                           else "historical-native-metadata-transport-fixture-only"),
             "historicalPr": PR, "historicalCiRun": CI_RUN,
@@ -243,8 +337,15 @@ def smoke(env, local_head, *, execute=bounded_command):
 
 def main():
     try:
-        require(len(sys.argv) == 1)
-        result = smoke(os.environ, read_local_head())
+        args = sys.argv[1:]
+        head = read_local_head()
+        if args == ["--check-push-source"]:
+            # The separate workflow step supplies no token to this path.
+            local_admission(os.environ, head)
+            print("Exact one-time local source admission verified; no native token or dispatch used.")
+            return
+        require(not args)
+        result = smoke(os.environ, head)
     except Stop as err:
         status = f" HTTP {err.status}" if err.status is not None else ""
         sys.exit(f"STOP: historical metadata smoke unconfirmed ({err.stage}{status}); no dispatch authorized.")

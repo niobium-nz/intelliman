@@ -1,8 +1,9 @@
-"""Guarded entrypoint and transport fixtures; no real token/network/native run."""
+"""Actual local Git/subprocess and fictional HTTPS; no live token/network."""
 import copy
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,25 +11,65 @@ from unittest.mock import patch
 
 import intent_native_metadata_smoke as source
 import native_intent_metadata_smoke as smoke
-from test_intent_native_metadata_smoke import fixture
-
+from test_intent_native_metadata_smoke import fixture, review_body
 
 SOURCE = "9"*40
 RUN = 9901
+STORAGE = "fixtureacct.blob.core.windows.net"
+LOCATION = f"https://{STORAGE}/public/receipt?sig=fictional"
+TOKEN = "fictional-no-live-token"
 
 
-def environment(temp):
+def environment():
     return {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "github-hosted",
             "GITHUB_REPOSITORY": source.REPO, "GITHUB_REPOSITORY_ID": str(source.REPO_ID),
             "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
             "GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_WORKFLOW_REF": smoke.WORKFLOW_REF, "GITHUB_WORKFLOW_SHA": SOURCE,
-            "GITHUB_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN), "GH_TOKEN": "fictional-no-live-token",
-            "RUNNER_TEMP": temp, "GITHUB_TOKEN": "fictional-unused", "AZURE_CLIENT_SECRET": "fictional-unused"}
+            "GITHUB_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN), "SMOKE_READ_TOKEN": TOKEN,
+            "PUSH_BEFORE": smoke.ACTIVATION_BASE, "PUSH_AFTER": SOURCE, "PUSH_REF": "refs/heads/main",
+            "PUSH_CREATED": "false", "PUSH_DELETED": "false", "PUSH_FORCED": "false"}
 
 
-def response(value, *, status=200, br=b"\r\n", extra=b""):
-    return b"HTTP/2.0 " + str(status).encode() + b" fixture" + br + b"Content-Type: application/json" + br + extra + br + json.dumps(value).encode()
+def fictional_git(*args, limit):
+    if args[:2] == ("cat-file", "-t"):
+        assert args[2] in (SOURCE, smoke.ACTIVATION_BASE)
+        return b"commit\n"
+    if args[:2] == ("cat-file", "-p"):
+        assert args[2] == SOURCE
+        return ("tree " + "1"*40 + "\nparent " + smoke.ACTIVATION_BASE + "\n\nfixture").encode()
+    if args[0] == "diff-tree":
+        assert args[-2:] == (smoke.ACTIVATION_BASE, SOURCE)
+        assert "--ignore-submodules=none" in args
+        return b"\0".join(path.encode() for path in sorted(smoke.ACTIVATION_PATHS)) + b"\0"
+    if args[0] == "ls-tree":
+        assert args[-2:] == ("--", smoke.WORKFLOW)
+        return b"" if args[2] == smoke.ACTIVATION_BASE else (
+            b"100644 blob " + b"2"*40 + b"\t" + smoke.WORKFLOW.encode() + b"\0")
+    raise AssertionError(args)
+
+
+class Response:
+    def __init__(self, status=200, headers=None, *, value=None, raw=None):
+        self.status = status
+        self.raw = json.dumps(value).encode() if raw is None else raw
+        self.headers = headers if headers is not None else [
+            ("Content-Type", "application/json"), ("Content-Length", str(len(self.raw)))]
+        self.reads = []
+        self.closed = False
+
+    def getheaders(self):
+        return self.headers
+
+    def read(self, limit):
+        self.reads.append(limit)
+        return self.raw[:limit]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.closed = True
 
 
 class Fake:
@@ -36,82 +77,110 @@ class Fake:
         self.evidence, self.expected = fixture()
         self.calls = []
         self.counts = {}
-        self.config = None
+        self.responses = []
+        self.closed = []
         self.failure = None
         self.late = None
+        self.redirect = None
+        self.location = LOCATION
+        self.second_redirect = False
+        self.bad_header = None
 
-    def __call__(self, args, env, limit):
-        assert env["GH_TOKEN"] == "fictional-no-live-token"
-        assert env["GH_HOST"] == "github.com"
-        assert "GITHUB_TOKEN" not in env and "AZURE_CLIENT_SECRET" not in env
-        assert env["GH_CONFIG_DIR"] == env["HOME"] and Path(env["HOME"]).is_dir()
-        self.config = env["HOME"]
-        assert args[:7] == ["gh", "api", "--hostname", "github.com", "-H",
-                            "X-GitHub-Api-Version: " + smoke.API_VERSION, "--method"]
-        self.calls.append(args)
-        if args[7] == "POST":
-            assert args[8:] == ["--include", "graphql", "-f", "query=" + source.THREAD_QUERY]
-            key = "threads"
-        else:
-            assert args[7] == "GET"
-            path = args[-1]
-            if path == f"/repos/{source.REPO}/branches/main":
-                key = "branch"
-            elif path == f"/repos/{source.REPO}/actions/runs/{RUN}/attempts/1":
-                key = "self"
-            else:
-                exact = [k for k,v in source.GET_PATHS.items() if path == "/repos/" + source.REPO + "/" + v]
-                assert len(exact) == 1
-                key = exact[0]
-            assert args[8:] == ([path] if key == "receipt" else ["--include", path])
-        self.counts[key] = self.counts.get(key, 0) + 1
-        if key == self.failure:
-            return 1, response({"message": "fictional hidden denial"}, status=403)
-        if key == "branch":
-            data = {"name": "main", "protected": True, "commit": {"sha": SOURCE}}
-        elif key == "self":
-            repo = {"id": source.REPO_ID, "full_name": source.REPO}
-            data = {"id": RUN, "repository": repo, "head_repository": dict(repo), "head_sha": SOURCE,
-                    "head_branch": "main", "event": "push", "path": smoke.WORKFLOW,
-                    "run_attempt": 1, "status": "in_progress"}
-        else:
-            data = copy.deepcopy(self.evidence[key])
-        if self.late and self.late[0] == key and self.counts[key] == 2:
-            self.late[1](data)
-        if key == "receipt":
-            assert limit == self.expected.size
-            return 0, data
-        assert limit == smoke.MAX_JSON + smoke.MAX_HEADER
-        return 0, response(data)
+    def __call__(self, host, timeout):
+        assert timeout == 20
+        fake = self
+
+        class Connection:
+            def request(self, method, path, body=None, headers=None):
+                assert headers is not None and headers["Accept-Encoding"] == "identity"
+                fake.calls.append((host, method, path, dict(headers)))
+                if host == STORAGE:
+                    assert method == "GET" and path == "/public/receipt?sig=fictional"
+                    assert body is None and "Authorization" not in headers and "X-GitHub-Api-Version" not in headers
+                    key = "storage"
+                else:
+                    assert host == smoke.API_HOST and headers["Authorization"] == "Bearer " + TOKEN
+                    assert headers["X-GitHub-Api-Version"] == smoke.API_VERSION
+                    if method == "POST":
+                        assert path == "/graphql" and json.loads(body) == {"query": source.THREAD_QUERY}
+                        key = "threads"
+                    else:
+                        assert method == "GET" and body is None
+                        if path == f"/repos/{source.REPO}/branches/main":
+                            key = "branch"
+                        elif path == f"/repos/{source.REPO}/actions/runs/{RUN}/attempts/1":
+                            key = "self"
+                        else:
+                            exact = [k for k,v in source.GET_PATHS.items() if path == "/repos/" + source.REPO + "/" + v]
+                            assert len(exact) == 1
+                            key = exact[0]
+                fake.counts[key] = fake.counts.get(key, 0) + 1
+                if key == fake.failure:
+                    outcome = Response(403, value={"message": "fictional hidden denial"})
+                elif key == fake.redirect:
+                    outcome = Response(302, [("Location", LOCATION)], value={"fictional": "redirect"})
+                elif key == "receipt":
+                    outcome = Response(302, [("Location", fake.location)], value={"fictional": "redirect"})
+                elif key == "storage":
+                    if fake.second_redirect:
+                        outcome = Response(302, [("Location", LOCATION)], value={"fictional": "redirect"})
+                    else:
+                        raw = fake.evidence["receipt"]
+                        outcome = Response(headers=[("Content-Type", "application/octet-stream"),
+                                                    ("Content-Length", str(len(raw)))], raw=raw)
+                else:
+                    if key == "branch":
+                        data = {"name": "main", "protected": True, "commit": {"sha": SOURCE}}
+                    elif key == "self":
+                        repo = {"id": source.REPO_ID, "full_name": source.REPO}
+                        data = {"id": RUN, "repository": repo, "head_repository": dict(repo), "head_sha": SOURCE,
+                                "head_branch": "main", "event": "push", "path": smoke.WORKFLOW,
+                                "run_attempt": 1, "status": "in_progress"}
+                    else:
+                        data = copy.deepcopy(fake.evidence[key])
+                    if fake.late and fake.late[0] == key and fake.counts[key] == 2:
+                        fake.late[1](data)
+                    outcome = Response(value=data)
+                    if fake.bad_header and fake.bad_header[0] == key:
+                        outcome.headers.extend(fake.bad_header[1])
+                self.outcome = outcome
+                fake.responses.append((key, outcome))
+
+            def getresponse(self):
+                return self.outcome
+
+            def close(self):
+                fake.closed.append(host)
+
+        return Connection()
 
 
 class NativeSmokeFixture(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.env = environment(self.temp.name)
+        self.env = environment()
 
-    def execute(self, fake, env=None):
+    def execute(self, fake, env=None, local_git=fictional_git):
         with patch.object(smoke, "HISTORICAL_RECEIPT", fake.expected):
-            return smoke.smoke(self.env if env is None else env, SOURCE, execute=fake)
+            return smoke.smoke(self.env if env is None else env, SOURCE, connect=fake, read=local_git)
 
     def test_exact_native_guarded_fixed_reads_fictional_transport_only(self):
         fake = Fake()
         got = self.execute(fake)
         self.assertEqual("historical-native-metadata-transport-fixture-only", got["classification"])
         self.assertTrue(got["fixtureShapeVerified"])
-        self.assertFalse(got["nativeTransportVerified"])
-        self.assertFalse(got["historicalMetadataVerified"])
-        # This is a synthetic transport fixture, never actual native or
-        # operational evidence; the wrapper's real CLI is not invoked.
-        for flag in ("operationAuthorityVerified", "installedStateVerified", "dispatchAuthorized"):
+        for flag in ("nativeTransportVerified", "historicalMetadataVerified", "operationAuthorityVerified",
+                     "installedStateVerified", "dispatchAuthorized"):
             self.assertFalse(got[flag])
-        self.assertEqual(set(fake.counts), set(source.GET_PATHS) | {"threads", "branch", "self"})
+        self.assertEqual(set(fake.counts), set(source.GET_PATHS) | {"threads", "branch", "self", "storage"})
         self.assertEqual(fake.counts["receipt"], 1)
-        for key in set(fake.counts) - {"receipt"}:
+        self.assertEqual(fake.counts["storage"], 1)
+        for key in set(fake.counts) - {"receipt", "storage"}:
             self.assertEqual(2, fake.counts[key], key)
-        self.assertFalse(Path(fake.config).exists())
-        self.assertEqual(set(Path(self.temp.name).iterdir()), set())
+        for key, response in fake.responses:
+            self.assertTrue(response.closed)
+            self.assertEqual(response.reads, [] if key == "receipt" else [
+                fake.expected.size + 1 if key == "storage" else smoke.MAX_JSON + 1])
+        self.assertEqual(len(fake.closed), len(fake.calls))
 
     def test_wrong_source_or_event_refuses_before_any_native_reads(self):
         for field, bad in (
@@ -120,7 +189,9 @@ class NativeSmokeFixture(unittest.TestCase):
             ("GITHUB_WORKFLOW_REF", "wrong"), ("GITHUB_WORKFLOW_SHA", "8"*40),
             ("GITHUB_REPOSITORY", "fork/repo"), ("GITHUB_REPOSITORY_ID", "1"),
             ("RUNNER_KIND", "self-hosted"), ("GITHUB_REF", "refs/heads/feature/x"),
-            ("GITHUB_RUN_ID", "../other"), ("GH_TOKEN", ""), ("RUNNER_TEMP", "relative"),
+            ("GITHUB_RUN_ID", "../other"), ("SMOKE_READ_TOKEN", ""), ("PUSH_BEFORE", "8"*40),
+            ("PUSH_AFTER", "8"*40), ("PUSH_REF", "refs/heads/feature/x"),
+            ("PUSH_CREATED", "true"), ("PUSH_DELETED", "true"), ("PUSH_FORCED", "true"),
         ):
             with self.subTest(field=field):
                 fake = Fake()
@@ -130,6 +201,13 @@ class NativeSmokeFixture(unittest.TestCase):
                 self.assertEqual([], fake.calls)
         with self.assertRaises(source.Unconfirmed):
             smoke.source_context(self.env, "8"*40)
+        fake = Fake()
+        def unrelated(*args, limit):
+            return b"docs/unrelated.md\0" if args[0] == "diff-tree" else fictional_git(*args, limit=limit)
+        with self.assertRaises(smoke.Stop) as err:
+            self.execute(fake, local_git=unrelated)
+        self.assertEqual("native-source", err.exception.stage)
+        self.assertFalse(fake.calls)
 
     def test_refused_permission_https_status_without_receipt_or_retry(self):
         fake = Fake()
@@ -139,6 +217,41 @@ class NativeSmokeFixture(unittest.TestCase):
         self.assertEqual(("metadata-permission", 403), (err.exception.stage, err.exception.status))
         self.assertEqual(1, fake.counts["permission"])
         self.assertNotIn("receipt", fake.counts)
+        self.assertEqual([], fake.responses[-1][1].reads)
+
+    def test_metadata_redirect_refused_at_original_api_origin(self):
+        for key in ("pr", "threads", "permission", "branch"):
+            fake = Fake()
+            fake.redirect = key
+            with self.assertRaises(smoke.Stop) as err:
+                self.execute(fake)
+            self.assertEqual(302, err.exception.status)
+            self.assertFalse(any(host != smoke.API_HOST for host, *_ in fake.calls))
+            self.assertNotIn("receipt", fake.counts)
+            self.assertEqual([], fake.responses[-1][1].reads)
+
+    def test_artifact_redirect_storage_hop_strips_token_and_refuses_unknown_origins(self):
+        for url in ("http://" + STORAGE + "/x?sig=y", "https://evil.example/x?sig=y",
+                    "https://fixtureacct.blob.core.windows.net.evil.example/x?sig=y",
+                    "https://user@" + STORAGE + "/x?sig=y", "https://" + STORAGE + ":444/x?sig=y",
+                    "https://" + STORAGE + "/x?sig=y#frag", "https://" + STORAGE + "/unsigned",
+                    "https://" + STORAGE + "//foreign/x?sig=y", "https://" + STORAGE + "/x?q=\n",
+                    "https://api.github.com/x?sig=y"):
+            with self.subTest(url=url):
+                fake = Fake()
+                fake.location = url
+                with self.assertRaises(smoke.Stop) as err:
+                    self.execute(fake)
+                self.assertEqual("metadata-receipt", err.exception.stage)
+                self.assertNotIn("storage", fake.counts)
+        fake = Fake()
+        fake.second_redirect = True
+        with self.assertRaises(smoke.Stop) as err:
+            self.execute(fake)
+        self.assertEqual(("metadata-receipt", 302), (err.exception.stage, err.exception.status))
+        self.assertEqual(1, fake.counts["storage"])
+        self.assertNotIn("Authorization", fake.calls[-1][3])
+        self.assertEqual([], fake.responses[-1][1].reads)
 
     def test_bad_eligibility_or_artifact_metadata_refuses_before_download(self):
         for change in (lambda f: f.evidence["permission"].update(permission="read"),
@@ -150,9 +263,10 @@ class NativeSmokeFixture(unittest.TestCase):
             self.assertEqual("historical-evidence", err.exception.stage)
             self.assertNotIn("receipt", fake.counts)
 
-    def test_late_objection_revoked_permission_or_moving_main_holds(self):
+    def test_late_objection_changed_review_body_revoked_permission_or_moving_main_holds(self):
         for key, change, stage in (
             ("reviews", lambda x: x[0].update(state="DISMISSED"), "completion-evidence"),
+            ("reviews", lambda x: x[0].update(body=review_body(model="changed-valid-fixture")), "completion-evidence"),
             ("permission", lambda x: x.update(permission="read"), "completion-evidence"),
             ("threads", lambda x: x.update(errors=[{"message": "fictional"}]), "completion-evidence"),
             ("branch", lambda x: x["commit"].update(sha="8"*40), "native-current-main"),
@@ -165,18 +279,26 @@ class NativeSmokeFixture(unittest.TestCase):
             self.assertEqual(stage, err.exception.stage)
             self.assertEqual(1, fake.counts["receipt"])
 
-    def test_included_http_json_headers_and_complete_page(self):
-        for br in (b"\n", b"\r\n"):
-            self.assertEqual({"ok": True}, smoke.json_response(response({"ok": True}, br=br), 0, "metadata-pr"))
-        for value in (
-            b"not a response", response({}, extra=b"Link: <https://example.invalid>; rel=next\r\n"),
-            b"HTTP/2 200 OK\nContent-Type: application/json\n\n{\"a\":1,\"a\":2}",
-            b"HTTP/2 200 OK\nContent-Type: text/html\n\n{}",
-            b"HTTP/2 302 Found\nContent-Type: application/json\n\n{}",
-            b"HTTP/2 200 OK\nContent-Type: application/json\nContent-Type: application/json\n\n{}",
-        ):
-            with self.subTest(value=value[:30]), self.assertRaises((source.Unconfirmed, smoke.Stop, ValueError)):
-                smoke.json_response(value, 0, "metadata-pr")
+    def test_unexpected_headers_body_and_paginated_metadata_fail_closed(self):
+        for header in (("Link", "<https://example.invalid>; rel=next"), ("Location", LOCATION),
+                       ("Content-Type", "application/json"), ("Content-Encoding", "gzip"),
+                       ("Content-Length", "999999999")):
+            fake = Fake()
+            fake.bad_header = "pr", [header]
+            with self.assertRaises(smoke.Stop):
+                self.execute(fake)
+            self.assertEqual([], fake.responses[-1][1].reads)
+            self.assertNotIn("receipt", fake.counts)
+        raw = b"x" * 20
+        r = Response(headers=[], raw=raw)
+        with self.assertRaises(source.Unconfirmed):
+            smoke.bounded_body(r, {}, 10)
+        self.assertEqual([11], r.reads)
+        for headers in ({"content-length": ["21"]},
+                        {"content-length": ["20"], "transfer-encoding": ["chunked"]},
+                        {"content-encoding": ["gzip"]}):
+            with self.assertRaises(source.Unconfirmed):
+                smoke.bounded_body(Response(headers=[], raw=raw), headers, 20)
 
     def test_raw_bounded_command_without_token_or_network(self):
         env = {"PATH": os.defpath}
@@ -188,18 +310,96 @@ class NativeSmokeFixture(unittest.TestCase):
         self.assertEqual((1, b""), smoke.bounded_command(
             [sys.executable, "-c", "import sys; sys.stderr.write('fictional secret'); sys.exit(1)"], env, 10))
 
-    def test_workflow_does_not_run_feature_or_allow_write(self):
+    def test_workflow_has_exact_own_delta_and_separate_token_free_guard(self):
         path = Path(__file__).resolve().parents[2] / smoke.WORKFLOW
         text = path.read_text()
         self.assertIn("branches: [main]", text)
         self.assertIn("- '" + smoke.WORKFLOW + "'", text)
         for expected in ("contents: read", "actions: read", "pull-requests: read", "github.ref_protected",
-                         "github.run_attempt == 1", "persist-credentials: false", "GH_TOKEN: "):
+                         "github.run_attempt == 1", "persist-credentials: false", "fetch-depth: 2",
+                         "PUSH_BEFORE:", "PUSH_AFTER:", "PUSH_FORCED:", "--check-push-source"):
             self.assertIn(expected, text)
+        self.assertEqual(1, text.count("SMOKE_READ_TOKEN:"))
+        self.assertLess(text.index("--check-push-source"), text.index("SMOKE_READ_TOKEN:"))
         for forbidden in ("workflow_dispatch", "workflow_run", "pull_request:", "schedule:", "secrets.",
-                          "id-token:", ": write", "azure/login", "environment:", "upload-artifact",
-                          "intelliman-hosted-operator-promotion"):
+                          "id-token:", ": write", "azure/login", "environment:", "upload-artifact", "GH_TOKEN:"):
             self.assertNotIn(forbidden, text)
+
+
+class ActualGitDelta(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.env = {"PATH": os.defpath, "HOME": t.name, "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "",
+                    "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+                    "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}
+        self.git("init", "-q")
+        self.write("initial.md")
+        self.base = self.commit("fixture initial base")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True,
+                              capture_output=True, timeout=10).stdout.decode().strip()
+
+    def write(self, path):
+        dest = self.root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("fictional")
+
+    def commit(self, label):
+        self.git("add", ".")
+        self.git("-c", "commit.gpgsign=false", "commit", "-qm", label)
+        return self.git("rev-parse", "HEAD")
+
+    def exact_delta(self):
+        for path in smoke.ACTIVATION_PATHS:
+            self.write(path)
+        return self.commit("fictional one-time smoke addition")
+
+    def guard(self, head):
+        old = os.getcwd()
+        try:
+            os.chdir(self.root)
+            with patch.object(smoke, "ACTIVATION_BASE", self.base):
+                smoke.confirm_activation_delta(head)
+        finally:
+            os.chdir(old)
+
+    def test_exact_one_time_immutable_squash_positive(self):
+        self.guard(self.exact_delta())
+
+    def test_filter_fallback_unrelated_or_mixed_push_refuses(self):
+        self.write("docs/unrelated.md")
+        unrelated = self.commit("unrelated path")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(unrelated)
+        self.git("reset", "--hard", self.base)
+        self.write("docs/unrelated.md")
+        for path in smoke.ACTIVATION_PATHS:
+            self.write(path)
+        mixed = self.commit("mixed push")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(mixed)
+
+    def test_wrong_existing_workflow_or_wrong_parent_or_mode_refuses(self):
+        exact = self.exact_delta()
+        self.write("another.md")
+        later = self.commit("later unrelated push retaining workflow")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(later)
+        tree = self.git("rev-parse", exact + "^{tree}")
+        merge = self.git("commit-tree", tree, "-p", self.base, "-p", exact, "-m", "merge commit")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(merge)
+        self.git("reset", "--hard", self.base)
+        for path in smoke.ACTIVATION_PATHS:
+            self.write(path)
+        (self.root / smoke.WORKFLOW).chmod(0o755)
+        wrong_mode = self.commit("executable workflow path")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(wrong_mode)
 
 
 if __name__ == "__main__":

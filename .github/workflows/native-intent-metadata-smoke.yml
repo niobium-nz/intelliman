@@ -20,13 +20,25 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+    env:
+      PUSH_BEFORE: ${{ github.event.before }}
+      PUSH_AFTER: ${{ github.event.after }}
+      PUSH_REF: ${{ github.event.ref }}
+      PUSH_CREATED: ${{ github.event.created }}
+      PUSH_DELETED: ${{ github.event.deleted }}
+      PUSH_FORCED: ${{ github.event.forced }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
+      - name: Verify one-time local push custody without a native token
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: python3 -B -E -s scripts/ci/native_intent_metadata_smoke.py --check-push-source
       - name: Verify bounded historical metadata through the native read token
         env:
-          GH_TOKEN: ${{ github.token }}
+          SMOKE_READ_TOKEN: ${{ github.token }}
           RUNNER_KIND: ${{ runner.environment }}
         run: python3 -B -E -s scripts/ci/native_intent_metadata_smoke.py
