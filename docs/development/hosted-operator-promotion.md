@@ -20,15 +20,17 @@ receipt. The first-attempt exact-main publication workflow independently
 checks the completed native CI run, both named image-check/hash jobs,
 receipt artifact origin, digest and decoded bytes before publication.
 A failed, rerun, stale, missing, expired or ambiguous receipt cannot
-authorize a publication. Publication remains a separate explicitly
-authorized protected-main dispatch, with its own checked archive and
-anonymous registry pull comparison. Version-2 publication receipts link
+authorize a publication. Publication remains a separate protected-main
+dispatch under the standing owner approval, with its own checked archive
+and anonymous registry pull comparison. Version-2 publication receipts link
 the qualifying CI metadata to that separately tested release; historical
 version-1 deployment pins remain supported. The withdrawn temporary
 direct-main publication/auto-pin exception is no longer available.
 
 For a normal release, use **Intelliman Server image** with
-`operation=publish` and the intended adapter profile after approval.
+`operation=publish` and the intended adapter profile after exact
+source/CI qualification under that standing approval (no additional owner
+confirmation).
 The existing **Prepare immutable Server release record** workflow runs
 automatically after a successful publication, independently verifies the
 native receipt and public digest, and retains the exact reviewed
