@@ -151,6 +151,16 @@ class MetadataFixture(unittest.TestCase):
             elif case == "nodes": threads["nodes"] = [{"id": "fictional", "isResolved": False}]
             self.refused(value, expected)
 
+    def test_graphql_errors_requires_absent_or_actual_empty_list(self):
+        value, expected = fixture()
+        value["threads"]["errors"] = []
+        self.assertTrue(s.rehearse(value, expected)["readOnlyFixtureShape"])
+        for bad in (None, False, 0, "", {}, [None]):
+            with self.subTest(bad=bad):
+                value, expected = fixture()
+                value["threads"]["errors"] = bad
+                self.refused(value, expected)
+
     def test_wrong_native_ci_or_receipt_custody_refuse(self):
         for operator in (
             lambda x: x["ci"].update(run_attempt=2),

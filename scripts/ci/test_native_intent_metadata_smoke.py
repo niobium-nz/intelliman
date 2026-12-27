@@ -279,6 +279,22 @@ class NativeSmokeFixture(unittest.TestCase):
             self.assertEqual(stage, err.exception.stage)
             self.assertEqual(1, fake.counts["receipt"])
 
+    def test_malformed_graphql_false_like_errors_hold_before_archive(self):
+        for bad in (None, False, 0, "", {}, [None]):
+            with self.subTest(bad=bad):
+                fake = Fake()
+                fake.evidence["threads"]["errors"] = bad
+                with self.assertRaises(smoke.Stop) as err:
+                    self.execute(fake)
+                self.assertEqual("historical-evidence", err.exception.stage)
+                self.assertNotIn("receipt", fake.counts)
+        fake = Fake()
+        fake.late = "threads", lambda x: x.update(errors=None)
+        with self.assertRaises(smoke.Stop) as err:
+            self.execute(fake)
+        self.assertEqual("completion-evidence", err.exception.stage)
+        self.assertEqual(1, fake.counts["receipt"])
+
     def test_unexpected_headers_body_and_paginated_metadata_fail_closed(self):
         for header in (("Link", "<https://example.invalid>; rel=next"), ("Location", LOCATION),
                        ("Content-Type", "application/json"), ("Content-Encoding", "gzip"),

@@ -161,7 +161,11 @@ def check_reviews(evidence, merged_at):
     permission = evidence["permission"]
     require(permission.get("permission") == "write" and actor(permission.get("user"), REVIEWER, REVIEWER_ID))
     response = evidence["threads"]
-    require(isinstance(response, dict) and not response.get("errors"))
+    require(isinstance(response, dict))
+    # GraphQL errors must be absent or an actual empty list. Null,
+    # false-like primitives and objects are not a verified error-free reply.
+    errors = response.get("errors", [])
+    require(isinstance(errors, list) and not errors)
     repo = response["data"]["repository"]
     require(repo.get("nameWithOwner") == REPO and exact_id(repo.get("databaseId"), REPO_ID))
     pr = repo["pullRequest"]

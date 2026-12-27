@@ -79,8 +79,11 @@ first-attempt GitHub-hosted runner, protected main event/ref, immutable
 checkout SHA and current main before and after the smoke.
 
 Set workflow permissions empty and grant only job-local
-`contents: read`, `actions: read`, `pull-requests: read` to the
-native GitHub token supplied only to the smoke step; no
+`contents: read`, `actions: read`, `pull-requests: read`. The
+pinned checkout action necessarily uses its transient native read token
+for source retrieval without persistence; the explicit
+`SMOKE_READ_TOKEN` is supplied only to the admitted smoke step, not
+the preceding credential-free local admission. No
 `actions: write`, `contents: write`, OIDC, Azure, secrets, environment
 deployment, registry, provider, private payload or repository setting
 changes. Checkout the exact reviewed protected source with no persisted
