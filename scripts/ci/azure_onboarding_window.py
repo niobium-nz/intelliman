@@ -96,10 +96,9 @@ def once(method, path, version, body=None):
         connection.close()
 
 
-def scoped_revision_inventory(app, revisions, model):
-    # Shutdown admission does not depend on the ingress/auth policy continuing
-    # to be healthy, but still proves the exact app, dedicated environment, identity
-    # and active revision before it may stop an owned window.
+def scoped_app(app, model):
+    # The same scope/identity predicate protects complete and partial native
+    # observations. It is not sufficient on its own to authorize power.
     p = app.get("properties", {})
     own = app.get("identity", {})
     assigned = own.get("userAssignedIdentities", {})
@@ -109,18 +108,36 @@ def scoped_revision_inventory(app, revisions, model):
             and own.get("type") == "UserAssigned" and isinstance(assigned, dict) and len(assigned) == 1
             and all(key.lower() == model.identity_id.lower() for key in assigned)
             and guid(next(iter(assigned.values())).get("clientId")) == model.managed_client)
-    require(p.get("runningStatus") in ("Stopped", "Running", "Progressing") and isinstance(revisions, list) and revisions)
+    return p
+
+
+def scoped_revision_identity(row, model):
+    name, details = row.get("name"), row.get("properties", {})
+    require(isinstance(name, str) and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name)
+            and row.get("id", "").lower() == (model.app_id + "/revisions/" + name).lower()
+            and isinstance(details, dict))
+    return name, details
+
+
+def scoped_revision_row(row, model):
+    name, details = scoped_revision_identity(row, model)
+    require(type(details.get("active")) is bool and type(details.get("replicas")) is int and details["replicas"] >= 0)
+    return name, details["active"], details["replicas"]
+
+def scoped_revision_inventory(app, revisions, model):
+    # Shutdown admission does not depend on the ingress/auth policy continuing
+    # to be healthy, but still proves the exact app, dedicated environment, identity
+    # and active revision before it may stop an owned window.
+    properties = scoped_app(app, model)
+    require(properties.get("runningStatus") in ("Stopped", "Running", "Progressing")
+            and isinstance(revisions, list) and revisions)
     names, inventory = set(), []
     for row in revisions:
-        name, details = row.get("name"), row.get("properties", {})
-        require(isinstance(name, str) and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name)
-                and name not in names and row.get("id", "").lower() == (model.app_id + "/revisions/" + name).lower()
-                and type(details.get("active")) is bool and type(details.get("replicas")) is int
-                and details["replicas"] >= 0)
-        names.add(name)
-        inventory.append((name, details["active"], details["replicas"]))
+        item = scoped_revision_row(row, model)
+        require(item[0] not in names)
+        names.add(item[0])
+        inventory.append(item)
     return inventory
-
 
 def power(app, revisions, model):
     # Inventory is observations, not action admission. In particular, a

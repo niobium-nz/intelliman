@@ -8,11 +8,14 @@ then remains responsible for bounded runtime access.
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
+import ipaddress
+import json
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, onboarding_namespace, require, secret, selected_host, validate, value, westus2
+from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, onboarding_namespace, require, secret, selected_host, typed_environment_domain, typed_resource_coordinate, validate, value, westus2
 from onboarding_release_schema import COMMON, LEGACY
+from hosted_operator_writable_model import merge_template_patch
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17"
 CLIENT_SECRET = "onboarding-entra-client"
@@ -35,6 +38,121 @@ def policy(model, host):
     }}
 
 
+# Exact 2025-07-01 Microsoft.App/containerApps Ingress contract. FQDN is
+# provider-issued (not a request property); exposedPort is TCP-only. An
+# established HTTP ingress is not a license to reconstruct a default policy.
+INGRESS_FIELDS = frozenset((
+    "additionalPortMappings", "allowInsecure", "clientCertificateMode", "corsPolicy",
+    "customDomains", "exposedPort", "external", "fqdn", "ipSecurityRestrictions",
+    "stickySessions", "targetPort", "traffic", "transport"))
+BASE_INGRESS = {"external": True, "allowInsecure": False, "targetPort": 8080,
+                "transport": "auto", "additionalPortMappings": []}
+
+
+def bounded_text(v):
+    return isinstance(v, str) and 0 < len(v) <= 4096 and not any(ord(c) < 32 or ord(c) == 127 for c in v)
+
+
+def bounded_array(v):
+    return isinstance(v, list) and len(v) <= 256
+
+
+def shape(v, allowed, required=()):
+    require(isinstance(v, dict) and set(required) <= set(v) <= set(allowed))
+
+
+def checked_ingress(ingress):
+    """Validate known ingress values for private semantic custody only.
+
+    This accepts only the single latest-revision HTTP listener. The established
+    template-only PATCH never writes any of these sampled ingress values.
+    Refuse any unknown field or incompatible routing before native writes.
+    """
+    shape(ingress, INGRESS_FIELDS, ("fqdn", "external", "allowInsecure", "targetPort", "transport"))
+    require(bounded_text(ingress["fqdn"]) and ingress["external"] is True
+            and ingress["allowInsecure"] is False and type(ingress["targetPort"]) is int
+            and ingress["targetPort"] == 8080 and ingress["transport"] in ("auto", "http", "http2")
+            and ingress.get("additionalPortMappings") in (None, []))
+    exposed = ingress.get("exposedPort")
+    require(exposed is None or (type(exposed) is int and exposed == 0))
+    require(ingress.get("clientCertificateMode") in (None, "ignore", "accept", "require"))
+
+    domains = ingress.get("customDomains")
+    if domains is not None:
+        require(bounded_array(domains))
+        for row in domains:
+            shape(row, ("name", "bindingType", "certificateId"), ("name", "bindingType"))
+            require(bounded_text(row["name"]) and row["bindingType"] in ("Disabled", "SniEnabled")
+                    and (row.get("certificateId") is None or bounded_text(row["certificateId"])))
+        require(len({row["name"].casefold() for row in domains}) == len(domains))
+
+    rules = ingress.get("ipSecurityRestrictions")
+    if rules is not None:
+        require(bounded_array(rules))
+        for row in rules:
+            shape(row, ("action", "description", "ipAddressRange", "name"),
+                  ("action", "ipAddressRange", "name"))
+            require(row["action"] in ("Allow", "Deny") and bounded_text(row["name"])
+                    and bounded_text(row["ipAddressRange"])
+                    and "/" in row["ipAddressRange"]
+                    and (row.get("description") is None or row.get("description") == ""
+                         or bounded_text(row["description"])))
+            # Azure specifies CIDR. Validate without changing the received text.
+            ipaddress.ip_network(row["ipAddressRange"], strict=False)
+        require(len({row["name"].casefold() for row in rules}) == len(rules)
+                and len({row["action"] for row in rules}) <= 1)
+
+    cors = ingress.get("corsPolicy")
+    if cors is not None:
+        arrays = ("allowedHeaders", "allowedMethods", "allowedOrigins", "exposeHeaders")
+        shape(cors, (*arrays, "allowCredentials", "maxAge"))
+        for key in arrays:
+            values = cors.get(key)
+            require(values is None or bounded_array(values) and all(bounded_text(v) for v in values))
+        credentials, age = cors.get("allowCredentials"), cors.get("maxAge")
+        require(credentials is None or type(credentials) is bool)
+        require(age is None or type(age) is int and 0 <= age <= 2147483647)
+
+    sticky = ingress.get("stickySessions")
+    if sticky is not None:
+        shape(sticky, ("affinity",), ("affinity",))
+        require(sticky["affinity"] in ("none", "sticky"))
+
+    traffic = ingress.get("traffic")
+    if traffic not in (None, []):
+        require(isinstance(traffic, list) and len(traffic) == 1)
+        row = traffic[0]
+        shape(row, ("latestRevision", "weight", "label", "revisionName"), ("latestRevision", "weight"))
+        # An explicit revision or named traffic label is not a stopped
+        # single-revision image upgrade. Do not retarget or remove either.
+        require(row["latestRevision"] is True and type(row["weight"]) is int and row["weight"] == 100
+                and row.get("label") is None and row.get("revisionName") is None)
+
+    # Exclude provider-issued FQDN from this subordinate property view and
+    # inactive TCP-only exposedPort. FQDN is bound separately in the identity.
+    # Nullable unset optionals are not configured values. This view is only
+    # compared, not sent back to Azure for an established ingress.
+    return deepcopy({k: v for k, v in ingress.items() if k not in ("fqdn", "exposedPort") and v is not None})
+
+
+def ingress_identity(ingress):
+    if ingress is None:
+        return None
+    body = checked_ingress(ingress)
+    # Documented no-extra-port/no-rule/no-domain, default no sticky affinity
+    # and single latest revision may have equivalent empty/explicit shapes.
+    # Other fields, including mTLS and CORS, retain exact observed values.
+    for key in ("additionalPortMappings", "customDomains", "ipSecurityRestrictions"):
+        body.setdefault(key, [])
+    body.setdefault("stickySessions", {"affinity": "none"})
+    if body.get("traffic") in (None, []):
+        body["traffic"] = [{"latestRevision": True, "weight": 100}]
+    else:
+        body["traffic"] = [{k: v for k, v in body["traffic"][0].items() if v is not None}]
+    return hashlib.sha256(json.dumps({"fqdn": ingress["fqdn"], **body}, sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class Plan:
     patch: dict
@@ -43,6 +161,8 @@ class Plan:
     previous_revision: str
     needs_secret: bool
     needs_native_policy: bool
+    current_ingress_identity: str | None
+    target_ingress_identity: str
 
     def summary(self):
         # No raw account, group, hostname, principal, credential, secret bearer,
@@ -71,17 +191,24 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require(cfg["activeRevisionsMode"] == "Single" and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False)
             and template["scale"]["minReplicas"] == 0 and template["scale"]["maxReplicas"] == 1
             and template["scale"].get("rules") in ([], None))
-    require(managed_environment.get("id", "").lower() == model.environment_id.lower()
+    require(isinstance(managed_environment, dict))
+    environment_id = managed_environment.get("id")
+    require(typed_resource_coordinate(environment_id, "microsoft.app", "managedenvironments")
+            and environment_id.lower() == model.environment_id.lower()
             and westus2(managed_environment.get("location")))
     report_phase("plan-managed-domain")
-    domain = managed_environment.get("properties", {}).get("defaultDomain")
-    require(isinstance(domain, str))
+    properties = managed_environment.get("properties")
+    require(isinstance(properties, dict))
+    domain = properties.get("defaultDomain")
+    require(typed_environment_domain(domain))
     default_host = model.name + "." + domain
     require(model.valid_host.fullmatch(default_host))
     host = default_host
 
     report_phase("plan-current-native-ingress")
     current_ingress = cfg.get("ingress")
+    ingress = deepcopy(BASE_INGRESS)
+    current_ingress_identity = None
     current_native = False
     if auth is not None:
         try:
@@ -96,12 +223,13 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         # diagnostic once that existing policy was independently verified.
         require(current_native)
         report_phase("plan-existing-ingress-shape")
-        require(current_ingress.get("fqdn") == default_host and current_ingress.get("external") is True
-                and current_ingress.get("targetPort") == 8080 and current_ingress.get("allowInsecure") is False
-                and current_ingress.get("additionalPortMappings") in (None, []))
+        require(isinstance(current_ingress, dict) and current_ingress.get("fqdn") == default_host)
+        current_ingress_identity = ingress_identity(current_ingress)
         report_phase("plan-current-canonical-host")
         host = selected_host(current_ingress, old_model)
         require(selected_host(current_ingress, model) == host)
+    target_ingress_identity = (current_ingress_identity if current_ingress is not None
+                               else ingress_identity({**ingress, "fqdn": default_host}))
     # A same-stage canonical origin is required by native cookie-backed writes.
     # An established exposed model must already have its exact verified origin;
     # never silently override absent or unrelated redirects during an upgrade.
@@ -207,7 +335,8 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             validate(app, auth, revisions, model, stopped=True)
             if value(old_env, prefix + "RoutingDrafts__Enabled") == "true" and value(
                     old_env, prefix + "RoutingDrafts__ReaderCatalogEnabled") == values[prefix + "RoutingDrafts__ReaderCatalogEnabled"]:
-                return Plan({}, policy(model, host), host, previous, False, False)
+                return Plan({}, policy(model, host), host, previous, False, False,
+                            current_ingress_identity, target_ingress_identity)
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
     report_phase("plan-target-template-projection")
@@ -226,22 +355,22 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
             {"type": "Startup", "tcpSocket": {"port": 3108}, "periodSeconds": 2, "timeoutSeconds": 1, "failureThreshold": 30},
             {"type": "Readiness", "tcpSocket": {"port": 3108}, "periodSeconds": 3, "timeoutSeconds": 1, "failureThreshold": 3}],
         "volumeMounts": deepcopy(mounts), "resources": {"cpu": 0.5, "memory": "1Gi"}}
-    ingress = {"external": True, "allowInsecure": False, "targetPort": 8080, "transport": "auto",
-               "additionalPortMappings": []}
-    if current_ingress is not None and current_ingress.get("customDomains"):
-        # Ingress is a non-versioned property. Carry the existing binding
-        # through each app-template installation instead of losing TLS.
-        ingress["customDomains"] = deepcopy(current_ingress["customDomains"])
-    patch = {"properties": {"configuration": {"ingress": ingress},
-        "template": {"containers": [operator_new, vendor_new],
-                     "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
+    patch = {"properties": {"template": {"containers": [operator_new, vendor_new],
+        "scale": {"minReplicas": 0, "maxReplicas": 1, "rules": []}, "terminationGracePeriodSeconds": 60}}}
+    # The pinned 2025-07-01 update contract is JSON Merge Patch. Do not
+    # resubmit non-versioned configuration for an established app: a stale
+    # explicit ingress snapshot could otherwise overwrite a concurrently
+    # tightened access policy. Only initial absent ingress needs creation.
+    if current_ingress is None:
+        patch["properties"]["configuration"] = {"ingress": ingress}
     desired = policy(model, host)
     # Independently pass the same native window admission checks on the planned
     # model, not a second set of relaxed checks. The actual installer must pass
     # them again on real ARM readback before allowing the window to open.
     after = deepcopy(app)
-    after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": default_host}
-    after["properties"]["template"].update(patch["properties"]["template"])
+    if current_ingress is None:
+        after["properties"]["configuration"]["ingress"] = {**ingress, "fqdn": default_host}
+    after["properties"]["template"] = merge_template_patch(after["properties"]["template"], patch["properties"]["template"])
     after["properties"]["configuration"]["secrets"] = [{"name": name} for name in sorted(present | {CLIENT_SECRET})]
     # This is explicitly the projected target, not active-revision evidence.
     # The native installer must independently verify the real revision result.
@@ -252,4 +381,5 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     report_phase("plan-target-projected-validation")
     validate(after, {"id": model.app_id + "/authConfigs/current", **desired}, projected, model, stopped=True,
              report_phase=lambda phase:report_phase("projected-" + phase))
-    return Plan(patch, desired, host, previous, needs_secret, not current_exact)
+    return Plan(patch, desired, host, previous, needs_secret, not current_exact,
+                current_ingress_identity, target_ingress_identity)

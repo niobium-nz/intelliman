@@ -2,7 +2,7 @@ import copy
 from dataclasses import replace
 import unittest
 
-from hosted_operator_install_plan import SDK_IMAGE, plan
+from hosted_operator_install_plan import SDK_IMAGE, ingress_identity, plan
 from hosted_operator_policy import PERMANENT_HOSTS, operator_ids, exact_env, validate
 from onboarding_release_schema import COMMON, LEGACY, PREFIX
 from test_hosted_operator_policy import BOOTSTRAP, CLIENT, IMAGE, PRINCIPAL, expect, meta
@@ -28,6 +28,7 @@ def legacy(stage="TEST"):
         vendor["args"] = ["synthetic legacy bootstrap"]
     env = {"id": model.environment_id, "location": "westus2",
            "properties": {"defaultDomain": "fixture.westus2.azurecontainerapps.io"}}
+    rev[0]["properties"]["template"] = copy.deepcopy(p["template"])
     return model, app, None, rev, env
 
 
@@ -52,7 +53,8 @@ def stable_upgrade(stage):
                                   "certificateId": model.environment_id + "/managedCertificates/fixture"}]
     selected = plan(app, auth, revs, env, {}, model, BOOTSTRAP, reader_catalog=True)
     p = app["properties"]
-    p["configuration"]["ingress"] = {**selected.patch["properties"]["configuration"]["ingress"], "fqdn": default}
+    if "configuration" in selected.patch["properties"] or p["configuration"]["ingress"]["fqdn"] != default:
+        raise AssertionError("established fixture must retain its ingress")
     p["template"].update(selected.patch["properties"]["template"])
     auth = {"id": model.app_id + "/authConfigs/current", **selected.policy}
     revs[0]["properties"]["template"] = copy.deepcopy(p["template"])
@@ -92,6 +94,20 @@ class InstallPlanTests(unittest.TestCase):
             self.assertNotIn("Intelliman__Relay__Enabled", values)
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
+
+    def test_initial_preview_refuses_malformed_scope_coordinates_before_any_projection(self):
+        for stage in ("TEST","PROD"):
+            for fault in ("app-name-control","app-region-confusable","env-id-confusable","env-id-control",
+                          "env-region-control","env-domain-invalid"):
+                model,app,auth,revisions,environment=legacy(stage)
+                if fault=="app-name-control":app["name"]=model.name+"\n"
+                elif fault=="app-region-confusable":app["location"]="Weſt US 2"
+                elif fault=="env-id-confusable":environment["id"]=model.environment_id.replace("/subscriptions/","/ſubscriptions/")
+                elif fault=="env-id-control":environment["id"]=model.environment_id+"\n"
+                elif fault=="env-region-control":environment["location"]="West US 2\n"
+                elif fault=="env-domain-invalid":environment["properties"]["defaultDomain"]="-fixture.westus2.azurecontainerapps.io"
+                with self.subTest(stage=stage,fault=fault),self.assertRaises(ValueError):
+                    plan(app,auth,revisions,environment,{},model,BOOTSTRAP,reader_catalog=True)
 
     def test_stopped_existing_common_migration_accepts_documented_read_only_provider_omission(self):
         for stage in ("TEST","PROD"):
@@ -156,6 +172,86 @@ class InstallPlanTests(unittest.TestCase):
                     plan(app,auth,revs,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=old)
                 self.assertEqual(original,(app,auth,revs,env))
 
+    def test_established_ingress_preserves_exact_documented_access_controls_without_exposing_values(self):
+        for stage in ("TEST", "PROD"):
+            for transport in ("http", "http2"):
+                old, app, auth, revisions, env = upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                ingress = app["properties"]["configuration"]["ingress"]
+                ingress.update({
+                    "transport": transport, "exposedPort": 0, "clientCertificateMode": "require",
+                    "ipSecurityRestrictions": [
+                        {"action": "Allow", "name": "fictional-rule", "ipAddressRange": "192.0.2.0/24",
+                         "description": "fictional restriction"}],
+                    "corsPolicy": {"allowCredentials": True, "allowedOrigins": ["https://fixture.invalid"],
+                                   "allowedHeaders": ["x-fixture"], "allowedMethods": ["GET"],
+                                   "exposeHeaders": ["X-Fixture"], "maxAge": 60},
+                    "stickySessions": {"affinity": "sticky"},
+                    "traffic": [{"latestRevision": True, "weight": 100, "label": None, "revisionName": None}],
+                })
+                original = copy.deepcopy(app)
+                with self.subTest(stage=stage, transport=transport):
+                    result = plan(app, auth, revisions, env, {}, target, BOOTSTRAP, reader_catalog=True,
+                                  current_model=old)
+                    self.assertEqual(original, app)
+                    self.assertEqual({"template"}, set(result.patch["properties"]))
+                    self.assertEqual(result.current_ingress_identity, result.target_ingress_identity)
+                    self.assertNotIn("192.0.2.0", repr(result.summary()))
+                    self.assertNotIn("fixture.invalid", repr(result.summary()))
+                    self.assertEqual(original, app)
+
+    def test_unknown_or_ambiguous_established_ingress_refuses_before_write_plan(self):
+        variants = {
+            "unknown": {"newProviderRestriction": False},
+            "tcp": {"transport": "tcp"},
+            "extra-port": {"additionalPortMappings": [{"targetPort": 9000}]},
+            "explicit-tcp-port": {"exposedPort": 443},
+            "typed-tcp-port": {"exposedPort": False},
+            "malformed-mtls": {"clientCertificateMode": "disabled"},
+            "unknown-rule-field": {"ipSecurityRestrictions": [
+                {"action": "Allow", "name": "fixture", "ipAddressRange": "192.0.2.0/24", "unknown": False}]},
+            "mixed-rules": {"ipSecurityRestrictions": [
+                {"action": "Allow", "name": "a", "ipAddressRange": "192.0.2.0/24"},
+                {"action": "Deny", "name": "b", "ipAddressRange": "198.51.100.0/24"}]},
+            "unknown-cors": {"corsPolicy": {"unknown": True}},
+            "malformed-cors": {"corsPolicy": {"allowCredentials": 1}},
+            "unknown-sticky": {"stickySessions": {"affinity": "none", "unknown": False}},
+            "named-traffic": {"traffic": [{"latestRevision": True, "weight": 100, "label": "fixture"}]},
+            "fixed-revision": {"traffic": [{"latestRevision": True, "weight": 100, "revisionName": "old"}]},
+            "split-traffic": {"traffic": [{"latestRevision": True, "weight": 50}]},
+            "typed-weight": {"traffic": [{"latestRevision": True, "weight": 100.0}]},
+            "unknown-domain-field": {"customDomains": [{"name": "fixture.invalid", "bindingType": "Disabled",
+                                                        "newProviderBinding": True}]},
+        }
+        for stage in ("TEST", "PROD"):
+            for label, overrides in variants.items():
+                old, app, auth, revisions, env = upgrade(stage)
+                target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
+                                 server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
+                app["properties"]["configuration"]["ingress"].update(overrides)
+                original = copy.deepcopy((app,auth,revisions,env))
+                phases = []
+                with self.subTest(stage=stage, fault=label), self.assertRaises(ValueError):
+                    plan(app, auth, revisions, env, {}, target, BOOTSTRAP, reader_catalog=True,
+                         current_model=old, report_phase=phases.append)
+                self.assertEqual("plan-existing-ingress-shape", phases[-1])
+                self.assertEqual(original, (app,auth,revisions,env))
+
+    def test_ingress_custody_does_not_equate_security_controls_or_transport(self):
+        _, app, _, _, _ = upgrade()
+        ingress = app["properties"]["configuration"]["ingress"]
+        before = ingress_identity(ingress)
+        known_defaults = {**ingress, "exposedPort": 0, "customDomains": [], "ipSecurityRestrictions": None,
+                          "stickySessions": {"affinity": "none"},
+                          "traffic": [{"latestRevision": True, "weight": 100, "label": None}]}
+        self.assertEqual(before, ingress_identity(known_defaults))
+        for change in ({"clientCertificateMode": "require"}, {"transport": "http2"},
+                       {"corsPolicy": {"allowCredentials": False}}, {"stickySessions": {"affinity": "sticky"}},
+                       {"ipSecurityRestrictions": [{"action": "Deny", "name": "fixture",
+                                                    "ipAddressRange": "192.0.2.0/24"}]}):
+            self.assertNotEqual(before, ingress_identity({**ingress, **change}))
+
     def test_both_operator_ids_derive_from_same_protected_configuration(self):
         model, app, auth, rev, env = legacy()
         ids = operator_ids(PRINCIPAL + ",12345678-1234-1234-1234-123456789abc")
@@ -190,12 +286,13 @@ class InstallPlanTests(unittest.TestCase):
             self.assertEqual(alias, result.host)
             self.assertTrue(result.needs_native_policy)
             self.assertEqual(["https://" + alias], result.policy["properties"]["login"]["allowedExternalRedirectUrls"])
-            self.assertEqual([binding], result.patch["properties"]["configuration"]["ingress"]["customDomains"])
+            self.assertNotIn("configuration", result.patch["properties"])
+            self.assertEqual([binding], ingress["customDomains"])
             values = {row["name"]: row.get("value") for row in result.patch["properties"]["template"]["containers"][0]["env"]}
             self.assertEqual("localhost;127.0.0.1;[::1];" + alias, values["AllowedHosts"])
             self.assertEqual(alias, values["Intelliman__WhatsAppOnboarding__" + stage.title() + "__HostedAccess__Host"])
             p = app["properties"]
-            p["configuration"]["ingress"] = {**result.patch["properties"]["configuration"]["ingress"], "fqdn": default}
+            self.assertEqual(default, p["configuration"]["ingress"]["fqdn"])
             p["template"].update(result.patch["properties"]["template"])
             repaired = {"id": model.app_id + "/authConfigs/current", **result.policy}
             rev[0]["properties"]["template"] = copy.deepcopy(app["properties"]["template"])
@@ -292,7 +389,8 @@ class InstallPlanTests(unittest.TestCase):
                 self.assertNotIn("value",new[PREFIX+key])
             after=copy.deepcopy(app);props=after["properties"]
             props["template"].update(template)
-            props["configuration"]["ingress"]={**result.patch["properties"]["configuration"]["ingress"],"fqdn":app["properties"]["configuration"]["ingress"]["fqdn"]}
+            self.assertEqual(app["properties"]["configuration"]["ingress"], props["configuration"]["ingress"])
+            self.assertNotIn("configuration", result.patch["properties"])
             rev[0]["properties"]["template"] = copy.deepcopy(props["template"])
             self.assertTrue(validate(after,auth,rev,target,stopped=True)["nativeAuthenticationVerified"])
             self.assertEqual({},plan(after,auth,rev,env,{},target,BOOTSTRAP,reader_catalog=True,current_model=target).patch)
