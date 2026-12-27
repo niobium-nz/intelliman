@@ -1,13 +1,21 @@
 # Read-only native metadata smoke and diagnostic (IM-111 / #175)
 
+<a id="rule-metadata"></a>
+
+<!-- rule:metadata -->
+Keep the fixed historical metadata check read-only. Verify the exact original PR comparison, review, source and CI receipt. Keep connector intent and preview proposals non-operative. Distinguish native metadata availability from a returned workflow run ID, operation authorization and installed evidence. A new executing trigger requires explicit activation authority and independent review.
+<!-- /rule -->
+
+**Implementation**  [native_intent_metadata_smoke.py](../../scripts/ci/native_intent_metadata_smoke.py), [reviewed_test_preview_custody.py](../../scripts/ci/reviewed_test_preview_custody.py), [native-intent-metadata-qualification.yml](../../.github/workflows/native-intent-metadata-qualification.yml)
+
+**Checks**  [test_native_intent_metadata_smoke.py](../../scripts/ci/test_native_intent_metadata_smoke.py), [test_reviewed_test_preview_custody.py](../../scripts/ci/test_reviewed_test_preview_custody.py), [test_stopped_test_promotion_intent.py](../../scripts/ci/test_stopped_test_promotion_intent.py)
+
 The original source contains an offline proof and one main-only read-only
 Actions workflow. Its independently reviewed main merge was a separately
 authorized smoke activation, not a TEST intent trigger. The separate
 diagnostic proposal below does not retry that run or grant operation authority. It follows the independently reviewed
 [stopped TEST connector-intent proposal](reviewed-test-promotion-intent-proposal.md).
-The actual TEST operation is still unsubmitted. A successful metadata
-smoke would establish one necessary access capability, not a permission
-to dispatch or proof of current stopped/installed TEST.
+This record tracks the original smoke, diagnostics and [successful historical qualification](#actual-qualified-historical-metadata-result-28-december-2026-nzdt). The [subsequent TEST preview, stopped installation and independent readback](current-engineering-status.md) used the existing native workflow. The intent proposal remains inactive.
 
 ## Fixed public historical sample
 

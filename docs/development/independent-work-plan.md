@@ -1,5 +1,7 @@
 # Independently actionable backlog while PROD account configuration is pending
 
+> **Planning snapshot.** For subsequent work and remaining acceptance, see the [engineering checkpoint](current-engineering-status.md) and [live tracker](https://github.com/niobium-nz/intelliman/issues).
+
 The owner authorized completion of all independently actionable open issues before selecting the first real PROD accounts, sources, destinations and routes. This changes the order of development, not the evidence required to close an issue or the scope of actual external operations.
 
 ### Verified independent progress, 24 December 2026 UTC

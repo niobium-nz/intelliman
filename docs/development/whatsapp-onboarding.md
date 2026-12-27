@@ -1,17 +1,20 @@
 # Private WhatsApp onboarding (#171)
 
-The operator page is separate from Edge capture and the Dispatcher. It opens at
-`/operator/whatsapp/onboarding` on an owning **loopback-only** Intelliman Server.
-It is off by default and cannot start with capture, dispatch, a live route, or
-the earlier operator/transport probes. Use a port-forward or local terminal to
-reach it. Do not expose it as public Container Apps ingress.
+<a id="rule-onboarding"></a>
+
+<!-- rule:onboarding -->
+Use a dedicated onboarding host with capture, dispatch and probes off. Bind one Intelliman:WhatsAppOnboarding namespace to its own environment and Reader or Sender catalog. Use the authenticated hosted window for normal browser access. Keep the loopback operator key private. Recheck pending links before rescanning and verify group rights before saving aliases. Linking or saving a group gives no authority to activate a route or send.
+<!-- /rule -->
+
+**Implementation**  [OnboardingEndpoint.cs](../../src/Intelliman.Server/Onboarding/OnboardingEndpoint.cs), [WhatsAppOnboarding.cs](../../src/Intelliman.Server/Onboarding/WhatsAppOnboarding.cs), [AzureOnboardingStore.cs](../../src/Intelliman.Server/Onboarding/AzureOnboardingStore.cs)
+
+**Checks**  [WhatsAppOnboardingTests.cs](../../tests/Intelliman.Server.Tests/WhatsAppOnboardingTests.cs), [OnboardingEndpointTests.cs](../../tests/Intelliman.Server.Tests/OnboardingEndpointTests.cs), [WahaOnboardingRuntimeTests.cs](../../tests/Intelliman.Server.Tests/WahaOnboardingRuntimeTests.cs), [AzureOnboardingStoreTests.cs](../../tests/Intelliman.Server.Tests/AzureOnboardingStoreTests.cs), [onboarding-browser.mjs](../../scripts/ci/onboarding-browser.mjs)
+
+The dedicated operator serves `/operator/whatsapp/onboarding`. Use the [hosted owner quickstart](prod-owner-quickstart.md) and [verified access window](hosted-operator-access.md) for the ordinary browser path. The local operator and console bridge use authenticated loopback. Keep that listener private. Neither access method enables a relay.
 
 ## Account and group setup
 
-1. Open the private page on loopback and enter that environment/role's separate
-   operator key. The browser keeps the key in memory until it is locked or
-   closed. The scope label shows the fixed environment and whether this is the
-   Reader or Sender catalog; a browser request cannot change either.
+1. Check the environment and Reader or Sender label. Sign in with the authorized platform account for a hosted window. On a private loopback console only, use the separate operator key for that role. Do not transfer a key into the hosted sign-in flow.
 2. Add an account alias and select **Link account**. On the intended WhatsApp
    phone, open **Linked devices → Link a device** and scan the private code. Wait
    for **Linked**. Only this candidate is checked. An interrupted attempt can be
@@ -30,13 +33,7 @@ reach it. Do not expose it as public Container Apps ingress.
    changes, the old alias stays listed but cannot be selected as verified.
    **Show route reference** rechecks one binding and returns only the
    `AccountAlias` and `GroupAlias` for the Destination next-hop array.
-   After Check groups, select the verified aliases and choose **Export selected
-   sender bindings**. The private JSON contains its environment, selected account alias,
-   saved provider slot, identity fingerprint and selected receiving map. It is
-   an explicit private deployment input, not a live route. Keep the file out
-   of source and logs, and use only in the matching environment. The
-   current Dispatcher is still one sender per route; don't combine accounts in
-   one fanout or run competing consumers in an attempt to do it.
+   For hosted configuration [save a routing draft](routing-draft-validation.md) and pass the opaque prepared revision to the operator. In a legacy deployment with **Export selected sender bindings**, the JSON contains private slot, fingerprint and receiving map data. Keep that file inside its original environment and out of chat, logs and source control.
 4. **Pause this account** stops the selected runtime without logging out, while
    keeping both its link and saved aliases. **Check groups** can later reconnect
    that same saved link. Lock the console when done. No action on this screen publishes or starts
@@ -56,23 +53,21 @@ Use a single active operator process per environment/role. Existing routes and
 legacy session lifecycles are unchanged.
 
 - `Intelliman:WhatsAppOnboarding:Enabled=true` is an explicit operator-only mode.
-- Supply the selected `Intelliman:WhatsAppOnboarding:Test` or `:Prod` section
-  with `TableEndpoint`, `ClientId`, and independent secret values
+- Supply `Intelliman:WhatsAppOnboarding` directly. The current host rejects nested `Test` and `Prod` sections. Configure `TableEndpoint`, `ClientId`, and independent secret values
   `OperatorKey` and `RuntimeKey`. The sender uses its user-assigned managed
   identity. The reader uses its workload identity and also requires
   `TenantId` and the existing absolute `TokenFile` mount path.
 - The provider must be the [dedicated pinned NOWEB runtime](onboarding-waha-adapter.md).
   Never use existing Reader/Dispatcher auth mounts or copy sessions. Linking the
-  same underlying account in both roles is supported by separate devices and
-  storage, not by sharing one login.
+  same underlying account in both roles, where authorized, requires independent devices, sessions and storage.
 - The [actual TEST acceptance](https://github.com/niobium-nz/intelliman/issues/171#issuecomment-8011832161)
   established a saved link, cold restart, group-alias save/readback and route
-  reference. The optional individual pause still requires live verification
-  ([#173](https://github.com/niobium-nz/intelliman/issues/173)). The PROD model
-  below is separate, and replacing the reviewed private sender allowlist at
-  activation is not yet delivered. Existing plain aliases and v1 messages
+  reference. Check the separate record for individual pause verification
+  ([#173](https://github.com/niobium-nz/intelliman/issues/173)). The [stopped sender](prepared-sender-standby.md) and [PROD model](prod-self-service.md) require their own deployment and readback. Existing plain aliases and v1 messages
   stay unchanged. Scoped references are v2 messages, so an old binary rejects
   them rather than silently sending to another account.
+
+> **Historical deployment procedures.** The TEST and PROD models below record earlier stages. Check [schema migration](onboarding-parity-migration.md), [stopped installation](hosted-operator-promotion.md) and [actual readback](current-engineering-status.md). The current browser workflow uses native sign-in with a verified hostname.
 
 ## Private TEST Sender bring-up without image publication
 

@@ -1,5 +1,7 @@
 # Dedicated WAHA onboarding runtime
 
+> **Supporting reference.** [Link WhatsApp accounts and save verified group aliases](whatsapp-onboarding.md).
+
 This adapter is for the #171 private operator control plane. It must **never**
 be pointed at an existing Edge reader, Dispatcher sender, or their stored
 session files. Use a separately provisioned WAHA Core NOWEB 2026.11.1 instance

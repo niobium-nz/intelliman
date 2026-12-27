@@ -1,5 +1,7 @@
 # Operational automation review (#174–#178)
 
+> **Planning snapshot.** For subsequent work and remaining acceptance, see the [engineering checkpoint](current-engineering-status.md) and [live tracker](https://github.com/niobium-nz/intelliman/issues).
+
 25 December 2026 UTC. Review of the existing implemented workflows and owner/technical runbooks on main `e683451d6fa1a075194e946f4ff3980ed9b77de3`. The owner requested less manual script execution, no development-environment dependency for operations, automatic internal-signal workflows where justified, and parameterized manual workflows otherwise. The prior deployment/acceptance scopes remain explicit: automate mechanics and evidence, not account/recipient decisions, external sends, or publication authorization.
 
 | Priority | Finding / tracked issue | Delivery boundary |

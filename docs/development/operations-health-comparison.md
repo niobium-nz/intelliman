@@ -1,5 +1,15 @@
 # Operational metadata change reporting
 
+<a id="rule-health"></a>
+
+<!-- rule:health -->
+Use the read-only metadata workflow for scheduled TEST and protected on-demand observations. Check the environment, standby expectation and comparable historical receipt before reporting changes. Distinguish an absent optional queue, unavailable counters and verified zero. Keep output to redacted counts, release identifiers and findings. Never inspect private messages, wake runtimes, repair drift or add alerts as part of inventory.
+<!-- /rule -->
+
+**Implementation**  [operations-health.yml](../../.github/workflows/operations-health.yml), [operations_health.py](../../scripts/ci/operations_health.py), [operations_health_history.py](../../scripts/ci/operations_health_history.py)
+
+**Checks**  [test_operations_health.py](../../scripts/ci/test_operations_health.py), [test_operations_health_delta.py](../../scripts/ci/test_operations_health_delta.py), [test_operations_health_history.py](../../scripts/ci/test_operations_health_history.py)
+
 The [Inspect Intelliman operational metadata](../../.github/workflows/operations-health.yml)
 GitHub workflow is the normal read-only entry point. Use the existing daily
 TEST observation or choose TEST/PROD and optionally the explicit stopped-standby

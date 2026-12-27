@@ -1,5 +1,15 @@
 # Optional invitation consent point-reader (#172, #184)
 
+<a id="rule-invitations"></a>
+
+<!-- rule:invitations -->
+Require the optional invitation build and a separate hosted worker with verified native ownership. Bind producer, account, group, recipient and existing link to the current policy. Recheck independent consent and eligibility before submission. Preserve quota and audit claims atomically. Treat lost submission evidence as uncertain. Keep direct adds, link rotation, arbitrary messages and automatic approval outside this path. Real invitations need explicit authorization.
+<!-- /rule -->
+
+**Implementation**  [InvitationWorkerRegistration.cs](../../src/Intelliman.Server/Invitations/InvitationWorkerRegistration.cs), [ScopedExistingLinkWire.cs](../../src/Intelliman.Server/Invitations/ScopedExistingLinkWire.cs), [InvitationExecution.cs](../../src/Intelliman.Core/Invitations/InvitationExecution.cs)
+
+**Checks**  [InvitationAdmissionTests.cs](../../tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs), [InvitationConsentReaderTests.cs](../../tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs), [InvitationExecutionTests.cs](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.cs), [InvitationAuditStorageTests.cs](../../tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs), [test_invitation_standby_models.py](../../scripts/ci/test_invitation_standby_models.py)
+
 This is an optional transport for the existing
 `IInvitationConsentReader`. It is **not a consent issuer** and does not
 enable invitations. Use it only if the independently verified existing

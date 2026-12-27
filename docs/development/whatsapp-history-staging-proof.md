@@ -1,5 +1,7 @@
 # Typed WhatsApp retained-history staging preflight (#21)
 
+> **Historical record.** [Reconcile bounded Page and WhatsApp history](source-history-reconciliation.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Baseline: [96a874c4](https://github.com/niobium-nz/intelliman/commit/96a874c400b8fa73bfa48b38a3edc82a1ec9564b)
 (tree 115fdbd66bc400127e0bf7037bd12ed825badf94).
 The existing normal TEST Edge staging checked global

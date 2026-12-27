@@ -2,6 +2,8 @@
 
 Configurable intelligence capture, optional transformation and message dispatch for public Facebook Pages and ordinary WhatsApp groups.
 
+For a change, use the [task index](docs/README.md), [agent instructions](AGENTS.md) and [project declarations](docs/development/project-inventory.md). The [three documentation mechanisms](docs/development/agent-guidance.md) explain how to find and check applicable decisions.
+
 ## Status
 
 Start with the dated [current engineering status](docs/development/current-engineering-status.md) and [development document index](docs/development/README.md), then check the linked live issues and exact workflow evidence. The architecture and MVP roadmap below preserve the original accepted scope, not a claim that implementation or deployment is still at the scaffold stage.
@@ -41,7 +43,7 @@ Follow the [PR approval handoff](docs/pr-approval-handoff.md) for exact branch/P
 | --- | --- | --- |
 | Edge | Always-on Podman | Configurable WhatsApp and public Facebook Page watchers; optional local WAHA reader account and local authentication storage |
 | Dispatcher | Azure Container App, minimum zero replicas | Its own WAHA sender account and authentication; receives Basic queue commands through Dapr and sends to configured groups |
-| Preprocessor | Separate Azure Container App, later release | Optional OpenAI transformation and publication to the dispatch queue; no WAHA account |
+| Preprocessor | Separate Azure Container App when enabled | Optional OpenAI transformation and publication to the dispatch queue; no WAHA account |
 
 One versioned C# image supports the roles through configuration. The provider WAHA image is separate. A Facebook-only Edge requires no WAHA or WhatsApp credentials. Dispatcher does not depend on Edge for sending or authentication.
 
@@ -64,7 +66,7 @@ Service Bus uses Basic queues only. Dapr handles messaging, explicit queue scale
 
 The documentation distinguishes approved product decisions, externally documented platform behavior and untested implementation candidates. The PoC established bounded Azure WAHA credential persistence and runtime ownership; the Facebook watcher implements one backend selected through real Page-authored text/image tests. This does not establish the latest installed release or the full production pilot.
 
-The [original issue index](docs/backlog/ISSUE_INDEX.md) records the planning keys and dependencies. Its issue numbers have changed. Use the planning key to find each current GitHub issue.
+The [issue index](docs/backlog/ISSUE_INDEX.md) maps original planning keys to issues in this repository. Check the live issue for acceptance, follow-up work and changed dependencies.
 
 See the [operational automation review](docs/development/operational-automation-review.md) for workflow-based platform operations and open maintainability work.
 

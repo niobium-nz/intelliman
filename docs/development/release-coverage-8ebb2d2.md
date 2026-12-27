@@ -1,5 +1,7 @@
 # Exact combined source-draft authored coverage receipt
 
+> **Historical record.** [Build the solution and check role startup](build-and-run.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Source commit `8ebb2d22b2b6440baece3669dac267427ef6a693` · tree `883c570e9fffb2bd13db575804896d623e6e6c43`.
 
 The independently rerun standard authored coverage gate passed, using .NET SDK 10.0.405, Aspire 17.0.1+81f56a6 and Coverlet 10.1.1.1+a84a5a9; original `scripts/ci/verify.sh` and `coverage_gate.py` byte hashes matched the remote source. No threshold or application behavior was changed. Core/Server used exact staged Niobium 91c778f1e0bcf6 and Niobium.AI 1127d058a2ec2ae source references with regenerated **local-only** audited locks; AppHost used its unchanged committed lock and no irrelevant source overrides. All three Release builds reported 0 warnings, 0 errors.

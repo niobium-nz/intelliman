@@ -1,9 +1,19 @@
 # Owner-operated PROD pilot configuration (#17, #18)
 
+<a id="rule-prod"></a>
+
+<!-- rule:prod -->
+Verify current PROD authority, isolated resources, credentials and stopped ownership before any pilot work. Use the reviewed release, protected environment and bounded preview. Keep owner selection of account, sources, aliases and routes separate from platform setup. Require explicit scope for native installation, activation or real delivery. Never carry TEST credentials, bindings, grants or evidence into PROD acceptance.
+<!-- /rule -->
+
+**Implementation**  [prod_package.py](../../scripts/ci/prod_package.py), [prod_preview.py](../../scripts/ci/prod_preview.py), [azure-prod.yml](../../.github/workflows/azure-prod.yml), [prod-catalog.yml](../../.github/workflows/prod-catalog.yml)
+
+**Checks**  [test_prod_package.py](../../scripts/ci/test_prod_package.py), [test_prod_preview.py](../../scripts/ci/test_prod_preview.py), [test_prod_owner.py](../../scripts/ci/test_prod_owner.py), [test_prod_standby.py](../../scripts/ci/test_prod_standby.py)
+
 This is the **deployment operator's platform runbook**, not the owner's
 installation checklist. The owner makes just the account/source/destination/route
 choices using the [short owner quickstart](prod-owner-quickstart.md).
-Intelli owns provisioning, identity setup, the local Edge host and the
+The deployment operator owns provisioning, identity setup, the local Edge host and the
 deployment handoff. Do not use the old standby-only package to start a session
 or copy TEST bindings into PROD. PROD stays in the Consumption profile and the
 private operator stays at zero when not being used. No account, source,
@@ -18,8 +28,7 @@ generated revision are private and remain on the authorized operator host.
 
 The self-service publication is recorded separately in `scripts/ci/catalog-release.json`.
 The existing `direct-release.json` remains the immutable legacy standby/TEST
-record, not the new PROD release. A missing catalog record means this self-service
-release has not yet been published; do not substitute the older image. From a
+record, not the new PROD release. If the catalog record is absent, check the [publication receipt](workflow-release-receipts.md) and separately reviewed pin. Never substitute the older image. From a
 checkout with that verified catalog record, confirm the exact successful publication
 and the unchanged Server sources, then use the same digest for operator, selected
 worker and PROD Edge:

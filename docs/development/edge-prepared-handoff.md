@@ -1,5 +1,15 @@
 # Native Edge prepared handoff (#176 / #174)
 
+<a id="rule-edge-handoff"></a>
+
+<!-- rule:edge-handoff -->
+Bind the private handoff to its exact environment, release, revision, profile and intended recipient. Reopen the private record and verify independent recipient custody before any authorized native operation. Preserve the original request, journal, identity and health evidence. Reconcile uncertain outcomes without replaying a handoff. A package, workflow receipt or local model cannot establish installed state. Native installation and activation require separate authority.
+<!-- /rule -->
+
+**Implementation**  [edge_handoff.py](../../scripts/ci/edge_handoff.py), [edge_handoff_store.py](../../scripts/ci/edge_handoff_store.py), [native_routing_stage_journal.py](../../scripts/ci/native_routing_stage_journal.py)
+
+**Checks**  [test_edge_handoff.py](../../scripts/ci/test_edge_handoff.py), [test_edge_handoff_reconciliation.py](../../scripts/ci/test_edge_handoff_reconciliation.py), [test_native_routing_stage_journal.py](../../scripts/ci/test_native_routing_stage_journal.py), [test_native_health_transition_guard.py](../../scripts/ci/test_native_health_transition_guard.py)
+
 The stopped routing planner already verifies the selected revision and both
 private account catalogs. The next deployment phase derives one private
 envelope for the Page poller and one for each selected reader account from

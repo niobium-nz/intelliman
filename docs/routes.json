@@ -1,0 +1,362 @@
+[
+  {
+    "id": "design",
+    "title": "Choose roles and queue boundaries",
+    "guide": "01_Architecture.md",
+    "terms": ["architecture", "queue name", "dispatchpostcommand", "preprocesspostcommand", "role split", "Basic queues", "Dapr", "Service Bus", "cron activation", "R26", "R28", "RelayPost"],
+    "paths": ["src/Intelliman.AppHost/*", "src/Intelliman.Contracts/Configuration/*", "docs/02_Implementation_Design.md", "docs/diagrams/*"],
+    "tests": ["tests/Intelliman.AppHost.Tests/AppHostModelTests.cs", "tests/Intelliman.Core.Tests/HostProfileTests.cs"]
+  },
+  {
+    "id": "accounts",
+    "title": "Separate reader and sender accounts",
+    "guide": "06_Decisions_and_Conversation_Context.md",
+    "terms": ["reader and sender", "reader account", "sender account", "WAHA session", "Edge authentication", "QR code", "local storage", "local SQLite", "Edge SQLite", "authentication persistence", "R26", "R27", "R29", "Facebook only"],
+    "paths": ["*HostProfile*", "*Waha*", "*SenderSignIn*", "*SessionMaintenance*", "docs/examples/*"],
+    "tests": ["tests/Intelliman.Core.Tests/HostProfileTests.cs", "tests/Intelliman.Server.Tests/SenderSignInTests.cs"]
+  },
+  {
+    "id": "ownership",
+    "title": "Choose framework or application ownership",
+    "guide": "04_Niobium_Reuse_and_Evidence.md",
+    "terms": ["Niobium", "shared framework", "domain", "Table key", "model ownership", "contract ownership", "adapter", "R21"],
+    "paths": ["src/Intelliman.Contracts/*", "src/Intelliman.Core/*", "Directory.Build.*"],
+    "tests": ["tests/Intelliman.Core.Tests/DirectTests.cs"]
+  },
+  {
+    "id": "planning",
+    "title": "Check requirements and release acceptance",
+    "guide": "backlog/README.md",
+    "terms": ["planning key", "acceptance", "backlog", "release scope", "original plan", "MVP", "PoC", "pilot", "issue mapping", "IM-111", "IM-112", "requirements", "IM-E11"],
+    "paths": ["docs/backlog/*", "docs/03_Delivery_Plan.md", "docs/05_Feature_Development_Plan.md"],
+    "tests": ["scripts/ci/test_design_records.py"]
+  },
+  {
+    "id": "review",
+    "title": "Review a change and verify completion",
+    "guide": "pr-approval-handoff.md",
+    "terms": ["review a PR", "PR review", "pull request", "reviewer", "approval", "merge", "feature branch", "independent review", "code review", "security review", "review handoff"],
+    "paths": ["scripts/ci/check_reviews.py", ".github/rulesets/main.json", ".codex/agents/pr_approver.toml", ".github/workflows/verify.yml"],
+    "tests": ["scripts/ci/test_check_reviews.py"]
+  },
+  {
+    "id": "build",
+    "title": "Build the solution and check role startup",
+    "guide": "development/build-and-run.md",
+    "terms": ["build", "restore", "local run", "launch profile", "HostProfile", "scaffold", "health endpoint", "liveness", "readiness", "coverage", "Verify Intelliman", "telemetry", "service defaults", "IM-101"],
+    "paths": ["global.json", "Intelliman.slnx", "src/Intelliman.Server/Program.cs", "src/Intelliman.Server/appsettings.json", "src/Intelliman.Server/Properties/*", "src/Intelliman.Contracts/Configuration/*", "src/Intelliman.Core/Hosting/*", "tests/Intelliman.Server.Tests/Scaffold*", "tests/Intelliman.Core.Tests/HostProfile*", "scripts/ci/*coverage_gate.py", "scripts/ci/verify.sh", "scripts/ci/test-telemetry.cjs", ".github/workflows/verify.yml", ".config/dotnet-tools.json", "docs/development/verification.md", "docs/development/im-101-scope.md", "docs/development/combined-independent-runtime-handoff.md", "docs/development/combined-retry-package-gate-903af6.md", "docs/development/release-coverage-8ebb2d2.md"],
+    "tests": ["tests/Intelliman.Core.Tests/HostProfileTests.cs", "tests/Intelliman.Server.Tests/ScaffoldServerTests.cs", "scripts/ci/test_coverage_gate.py", "scripts/ci/test-telemetry.cjs"]
+  },
+  {
+    "id": "dependencies",
+    "title": "Update package versions and build profiles",
+    "guide": "development/dependency-baseline.md",
+    "terms": ["package lock", "NuGet", "NiobiumAI", "NiobiumWahaHistory", "NiobiumWahaInvitation", "optional adapter", "published package", "locked mode", "signed package", "framework upgrade", "IM-119"],
+    "paths": ["Directory.Build.*", "NuGet.Config", "src/*.csproj", "tests/*.csproj", "src/*packages*lock.json", "tests/*packages*lock.json", ".github/workflows/verify.yml", "docs/development/framework-signed-adoption.md", "docs/development/official-first-wave-integration.md", "docs/development/official-optional-adapter-integration.md", "docs/development/ai-preview1-public-release-receipt.md", "docs/development/waha-124-public-release-receipt.md", "docs/development/official-first-wave-release.md", "docs/development/official-first-wave-hosted-ci.md"],
+    "tests": ["scripts/ci/verify.sh", "tests/Intelliman.Server.Tests/HistoryModeIsolationTests.cs", "tests/Intelliman.Server.Tests/InvitationExecutionTests.cs", "tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs"]
+  },
+  {
+    "id": "apphost",
+    "title": "Compose local roles and inspect Azure exports",
+    "guide": "development/apphost.md",
+    "terms": ["AppHost", "Aspire", "Azure model", "AzureModelExporter", "Bicep", "export-azure-model", "include-preprocessor", "resource composition", "scale rule"],
+    "paths": ["src/Intelliman.AppHost/*.cs", "src/Intelliman.AppHost/aspire.config.json", "tests/Intelliman.AppHost.Tests/*.cs", "src/Intelliman.AppHost/Test*", "src/Intelliman.AppHost/DirectState.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "scripts/ci/azure_activation.py", "scripts/ci/test_azure_activation.py", "scripts/ci/*azure_broker.py", "scripts/ci/*azure_files.py", "scripts/ci/*azure_state.py", "scripts/ci/*azure_sender.py", "scripts/ci/*azure_test.py", "scripts/ci/*azure_resolver.py", "scripts/ci/prepare_storage_job.sh", "scripts/ci/check_storage_job.sh", ".github/workflows/azure-test-activation.yml", ".github/workflows/azure-test-services.yml", "docs/development/common-hosting-foundation.md"],
+    "tests": ["tests/Intelliman.AppHost.Tests/AppHostOptionsTests.cs", "tests/Intelliman.AppHost.Tests/AppHostModelTests.cs", "tests/Intelliman.AppHost.Tests/AppHostEntryPointTests.cs"]
+  },
+  {
+    "id": "routing",
+    "title": "Validate route aliases, next hops and revisions",
+    "guide": "development/routing-configuration.md",
+    "terms": ["route", "routing", "RoutingRevision", "ConfigurationVersion", "NextHop", "destination alias", "destination reference", "DestinationReference", "RelaySettings", "DirectRouting", "ROUTING_REFERENCES"],
+    "paths": ["src/Intelliman.Server/Direct/RelaySettings.cs", "src/Intelliman.Core/Direct/DirectRouting.cs", "src/Intelliman.Server/Preprocessing/PreprocessRouteSettings.cs", "tests/Intelliman.Server.Tests/RelaySettingsTests.cs", "tests/Intelliman.Server.Tests/ScopedRoutingTests.cs", "tests/Intelliman.Server.Tests/PreprocessDisabledRouteTests.cs", "scripts/ci/*routing_references.py", "scripts/ci/check_worker_parameters.py", "docs/development/routing-draft-validation.md"],
+    "tests": ["tests/Intelliman.Server.Tests/RelaySettingsTests.cs", "tests/Intelliman.Server.Tests/ScopedRoutingTests.cs", "tests/Intelliman.Server.Tests/PreprocessDisabledRouteTests.cs", "scripts/ci/test_routing_references.py"]
+  },
+  {
+    "id": "storage",
+    "title": "Change Direct state, identity or media handling",
+    "guide": "development/direct-storage.md",
+    "terms": ["storage", "Blob", "Table Storage", "Azure Table", "RelayPost", "SourceObservation", "SourceTracking", "SourceIdentity", "DirectComposition", "MediaReference", "image storage", "IM-107"],
+    "paths": ["src/Intelliman.Contracts/Direct/RelayPost.cs", "src/Intelliman.Contracts/Direct/Source*", "src/Intelliman.Contracts/Direct/MediaReference.cs", "src/Intelliman.Core/Direct/MediaStorage.cs", "src/Intelliman.Core/Direct/SourceTracking.cs", "src/Intelliman.Server/Direct/DirectComposition.cs", "tests/Intelliman.Core.Tests/DirectTests.cs", "tests/Intelliman.Server.Tests/DirectHostTests.cs", "tests/Intelliman.Server.Tests/MemoryFiles.cs", "tests/Intelliman.Server.Tests/SyntheticBlobFiles.cs", "tests/Intelliman.Server.Tests/AzuriteLab.cs", "src/Intelliman.AppHost/DirectState.bicep", "scripts/ci/check_mac_storage.py", "scripts/direct/local/storage*", "scripts/direct/edge/storage/*"],
+    "tests": ["tests/Intelliman.Core.Tests/DirectTests.cs", "tests/Intelliman.Server.Tests/DirectHostTests.cs", "tests/Intelliman.Server.Tests/DurableSourceTests.cs", "scripts/ci/test_edge_storage.py"]
+  },
+  {
+    "id": "page",
+    "title": "Poll public Facebook Pages through one backend",
+    "guide": "development/page-polling.md",
+    "terms": ["Facebook", "Page polling", "Page watcher", "ScrapeCreators", "ScrapeCreatorsPublic", "LurkAPI", "LurkApiPublic", "PagePoller", "WatchStartUtc", "TrialPostId", "Meta PPCA", "Page preflight", "IM-109"],
+    "paths": ["*Facebook*", "*PagePoll*", "src/Intelliman.Core/Direct/PagePoller.cs", "tests/Intelliman.Server.Tests/PageDurable*", "scripts/direct/edge/*page*", "scripts/direct/page-trial*", "scripts/ci/*page*", "scripts/ci/check_page_album.sh", "scripts/direct/local/album*", ".github/workflows/page-reader-test.yml", ".github/workflows/facebook-poc.yml", "scripts/poc/*facebook*", "docs/development/lurkapi-compatibility.md", "docs/development/meta-ppca-evaluation.md", "docs/development/page-durable-capture-outage-proof.md"],
+    "tests": ["tests/Intelliman.Server.Tests/PagePollingTests.cs", "tests/Intelliman.Server.Tests/PageDurableCaptureFailureTests.cs", "scripts/ci/test_edge_page_preflight.py"]
+  },
+  {
+    "id": "reader",
+    "title": "Capture authorized WhatsApp group posts on Edge",
+    "guide": "development/reader-capture.md",
+    "terms": ["reader", "Reader B", "WhatsApp capture", "reader session", "reader authentication", "NOWEB", "webhook", "ReaderFlow", "reader volume", "reader trial", "IM-108"],
+    "paths": ["src/Intelliman.Core/Direct/ReaderFlow.cs", "*WhatsAppWatcher*", "src/Intelliman.Server/Direct/Reader*", "tests/Intelliman.Server.Tests/Reader*", "tests/Intelliman.Server.Tests/WhatsAppCaptureTests.cs", "scripts/direct/edge/*reader*", "scripts/ci/*prepare_reader*", "scripts/direct/local/Reader*", "scripts/poc/*whatsapp*", "scripts/poc/*noweb*"],
+    "tests": ["tests/Intelliman.Server.Tests/ReaderCaptureTests.cs", "tests/Intelliman.Server.Tests/ReaderSessionCommandTests.cs", "scripts/direct/edge/test-reader-trial-gate.cjs", "scripts/ci/test_prepare_reader.py"]
+  },
+  {
+    "id": "dispatch",
+    "title": "Consume dispatch jobs and verify sender outcomes",
+    "guide": "development/direct-dispatch.md",
+    "terms": ["dispatch", "Dispatcher", "dispatchpostcommand", "DispatchFlow", "Dapr callback", "sender session", "Sender A", "subscription", "sender guard", "sender status", "IM-110"],
+    "paths": ["src/Intelliman.Contracts/Direct/DispatchPostCommand.cs", "src/Intelliman.Core/Direct/DispatchFlow.cs", "src/Intelliman.Server/Direct/DirectDispatch.cs", "src/Intelliman.Server/Direct/Sender*", "src/Intelliman.Server/Direct/SessionOperator.cs", "tests/Intelliman.Server.Tests/DirectDispatchTests.cs", "tests/Intelliman.Server.Tests/Sender*", "tests/Intelliman.Server.Tests/WahaPrivacyTests.cs", "tests/Intelliman.Server.Tests/DaprAdapterTests.cs", "scripts/direct/guard.cjs", "scripts/direct/test-guard.cjs", "scripts/direct/catalog-worker*", "scripts/direct/test-catalog-worker*", "scripts/direct/local/*relay*", "scripts/direct/local/Direct*", "scripts/direct/local/*guest*", "scripts/direct/local/prepare.sh", "scripts/direct/local/probe.cjs", "scripts/ci/check_relay*", "scripts/ci/test_relay*", "scripts/direct/*catalog-pause*", "scripts/direct/catalog-operator-runtime.cjs", "scripts/direct/local/mac.sh"],
+    "tests": ["tests/Intelliman.Server.Tests/DirectDispatchTests.cs", "tests/Intelliman.Server.Tests/DaprAdapterTests.cs", "tests/Intelliman.Server.Tests/SenderStatusCommandTests.cs", "scripts/direct/test-guard.cjs"]
+  },
+  {
+    "id": "publication",
+    "title": "Persist a source publication before queue handoff",
+    "guide": "development/publication-outbox.md",
+    "terms": ["outbox", "publication intent", "PublicationOutbox", "SourcePublication", "durable source", "PublicationIntents", "payload hash", "publisher outage", "IM-113"],
+    "paths": ["src/Intelliman.Contracts/Direct/PublicationIntent.cs", "src/Intelliman.Core/Direct/PublicationOutbox.cs", "src/Intelliman.Core/Direct/SourcePublication.cs", "src/Intelliman.Server/Direct/PublicationStorage.cs", "tests/Intelliman.Server.Tests/PublicationStorageTests.cs", "tests/Intelliman.Core.Tests/PublicationOutboxTests.cs", "tests/Intelliman.Server.Tests/DurableSourceTests.cs", "tests/Intelliman.Server.Tests/PageDurableCaptureFailureTests.cs", "src/Intelliman.AppHost/PublicationRecoveryTestState.bicep", "docs/development/publication-storage-adapters.md", "docs/development/edge-durable-staging.md"],
+    "tests": ["tests/Intelliman.Core.Tests/PublicationOutboxTests.cs", "tests/Intelliman.Server.Tests/PublicationStorageTests.cs", "tests/Intelliman.Server.Tests/DurableSourceTests.cs"]
+  },
+  {
+    "id": "source-history",
+    "title": "Reconcile bounded Page and WhatsApp history",
+    "guide": "development/source-history-reconciliation.md",
+    "terms": ["source history", "retained messages", "retained history", "recover-page-history", "recover-whatsapp-history", "HistoryReconciliation", "history coverage", "source outage", "IM-115"],
+    "paths": ["*SourceHistory*", "*HistoryCoverage*", "*PageHistory*", "*WhatsAppHistory*", "*HistoryReconciliation*", "tests/Intelliman.Server.Tests/ReaderHistory*", "tests/Intelliman.Server.Tests/HistoryMode*", "src/Intelliman.AppHost/HistoryRecoveryTestState.bicep", "docs/development/whatsapp-retained-history-candidate.md", "docs/development/whatsapp-history-staging-proof.md"],
+    "tests": ["tests/Intelliman.Core.Tests/HistoryReconciliationTests.cs", "tests/Intelliman.Core.Tests/WhatsAppHistoryRecoveryTests.cs", "tests/Intelliman.Server.Tests/PageHistoryCommandTests.cs", "tests/Intelliman.Server.Tests/ReaderHistoryCompositionTests.cs"]
+  },
+  {
+    "id": "ledger",
+    "title": "Guard durable delivery per target and operation",
+    "guide": "development/durable-dispatch-coordinator.md",
+    "terms": ["durable dispatch", "target delivery", "delivery ledger", "TargetDeliveries", "DurableDispatchCoordinator", "target manifest", "frozen binding", "receipt sender", "partial send", "IM-114", "partial dispatch", "partial fanout"],
+    "paths": ["*DurableDispatch*", "*TargetDelivery*", "scripts/direct/catalog-claim.cjs", "scripts/direct/test*catalog-claim*", "scripts/direct/*stopped-claim*", "docs/development/target-delivery-ledger.md"],
+    "tests": ["tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs", "tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs", "tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs", "tests/Intelliman.Server.Tests/TargetDeliveryStorageTests.cs"]
+  },
+  {
+    "id": "retry",
+    "title": "Bound target retries and reconcile uncertain sends",
+    "guide": "development/target-retry-policy.md",
+    "terms": ["retry", "backoff", "uncertain submission", "target history", "TargetRetryPolicy", "MaximumAttemptsPerOperation", "InitialRetryBackoffSeconds", "MaximumRetryBackoffSeconds", "exhausted target", "receipt reconciliation", "IM-116"],
+    "paths": ["*TargetRetry*", "*DurableDispatchRuntime.cs", "*TargetHistory*", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/direct/*target-history*", "scripts/ci/*target_retry*", ".github/workflows/verify-historical-target-retry-fixture.yml", "docs/development/target-history-test-projection.md"],
+    "tests": ["tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs", "tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs", "tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs", "tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs", "scripts/ci/test_target_retry_test_models.py"]
+  },
+  {
+    "id": "recovery",
+    "title": "Schedule cloud recovery and materialize missing targets",
+    "guide": "development/publication-recovery-runtime.md",
+    "terms": ["publication recovery", "recovery scheduling", "recovery scan", "due scan", "cloud recovery", "PublicationRecovery", "target recovery", "acknowledged publication", "cron", "Dapr recovery", "IM-117", "recovery", "recovery"],
+    "paths": ["*PublicationRecovery*", "*AcknowledgedPublication*", "*TargetRecovery*", "*PublicationScan*", "scripts/ci/*reliability_test_models.py", "docs/development/publication-recovery-scheduling.md", "docs/development/acknowledged-publication-recovery.md", "docs/development/target-recovery-scheduling.md", "docs/development/im117-cron-2000-actual-receipt.md", "docs/development/m2-runtime-handoff.md", "docs/development/m2-handoff.md", "docs/development/reliability-test-state-preparation.md"],
+    "tests": ["tests/Intelliman.Server.Tests/PublicationRecoveryCompositionTests.cs", "tests/Intelliman.Core.Tests/PublicationRecoveryLoopTests.cs", "tests/Intelliman.Core.Tests/AcknowledgedPublicationRecoveryTests.cs", "tests/Intelliman.Core.Tests/TargetRecoveryTests.cs"]
+  },
+  {
+    "id": "dlq",
+    "title": "Inspect the Basic dead-letter queue and admit repairs",
+    "guide": "development/basic-dead-letter-repair.md",
+    "terms": ["dead letter", "dead-letter", "DLQ", "repair intent", "ResumeExhausted", "DeadLetterOperator", "broker repair", "IM-116"],
+    "paths": ["*DeadLetter*", "*BasicRepair*", "scripts/ci/*dead-letter*", "docs/development/dead-letter-inspection.md", "docs/development/basic-repair-fixture-proof.md"],
+    "tests": ["tests/Intelliman.Core.Tests/DeadLetterInspectionTests.cs", "tests/Intelliman.Core.Tests/DurableDeadLetterRecoveryTests.cs", "tests/Intelliman.Server.Tests/DeadLetterOperatorEndpointTests.cs", "tests/Intelliman.Server.Tests/BasicRepairFixtureTests.cs", "scripts/ci/test-dead-letter-browser.cjs"]
+  },
+  {
+    "id": "replay",
+    "title": "Pause recovery, resume a job or authorize replay",
+    "guide": "development/operator-replay-runtime.md",
+    "terms": ["replay", "resume job", "same-job resume", "pause recovery", "recovery gate", "recovery control", "operator recovery", "ReplayExecution", "RecoveryScope", "IM-118"],
+    "paths": ["*Replay*", "*OperatorRecovery*", "*OperatorJobResume*", "*RecoveryControl*", "*RecoveryGate*", "*RecoveryAdmission*", "*DispatchAdmission*", "scripts/ci/*gated_dispatch*", "docs/development/recovery-control-owned-custody.md", "docs/development/replay-owned-custody.md", "docs/development/recovery-gate-bootstrap.md", "docs/development/operator-recovery-foundation.md", "docs/development/operator-runtime-handoff.md"],
+    "tests": ["tests/Intelliman.Core.Tests/OperatorRecoveryTests.cs", "tests/Intelliman.Core.Tests/ReplayExecutionTests.cs", "tests/Intelliman.Server.Tests/ReplayOperatorEndpointTests.cs", "tests/Intelliman.Server.Tests/RecoveryGateStorageTests.cs"]
+  },
+  {
+    "id": "notices",
+    "title": "Verify session incidents and email delivery",
+    "guide": "development/session-notice-test-projection.md",
+    "terms": ["session notice", "session notification", "email", "Resend", "incident", "maintenance reminder", "session expiry", "SessionNotice", "IM-118"],
+    "paths": ["*SessionNotice*", "*SessionNotifications*", "*SessionMaintenance*", "scripts/ci/*notice*", "scripts/direct/notice-*", ".github/workflows/notice-*", "docs/development/reader-notice-account-evidence.md", "docs/development/admin-session-notice-coverage-handoff.md"],
+    "tests": ["tests/Intelliman.Core.Tests/SessionNotificationsTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeHostedTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeEmailTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeStorageTests.cs"]
+  },
+  {
+    "id": "dashboard",
+    "title": "Read scoped status and use private recovery controls",
+    "guide": "development/private-dashboard-runtime.md",
+    "terms": ["dashboard", "operator status", "DashboardEndpoint", "status console", "paused job", "dashboard recovery", "IM-125"],
+    "paths": ["*Dashboard*", "scripts/ci/*dashboard*", "scripts/direct/dashboard*", "docs/development/dashboard-owned-scope.md", "docs/development/test-dashboard-console.md", "docs/development/dashboard-status-resume-actual-proof.md", "docs/development/dashboard-azure-fixture-actual-proof.md", "docs/development/operator-dashboard-foundation.md", "docs/development/dashboard-status-resume-runner.md", "docs/development/dashboard-status-resume-extension.md"],
+    "tests": ["tests/Intelliman.Core.Tests/OperatorDashboardTests.cs", "tests/Intelliman.Server.Tests/DashboardEndpointTests.cs", "tests/Intelliman.Server.Tests/DashboardConsoleBridgeTests.cs", "scripts/ci/test-dashboard-recovery.cjs"]
+  },
+  {
+    "id": "preprocess",
+    "title": "Route posts through the optional Preprocessor",
+    "guide": "development/preprocessor-worker.md",
+    "terms": ["preprocess", "Preprocessor", "preprocessing", "preprocesspostcommand", "AI", "OpenAI", "rewrite", "VersionedRewrite", "PreprocessSource", "PreprocessorDispatch", "IM-120", "IM-121"],
+    "paths": ["*Preprocess*", "*VersionedRewrite*", "scripts/ci/*preprocessor*", "scripts/direct/preprocess-*", "scripts/direct/edge/*preprocess*", ".github/workflows/verify-preprocessor-fixture.yml", "docs/development/versioned-rewrite.md", "docs/development/preprocess-runtime-recovery.md"],
+    "tests": ["tests/Intelliman.Core.Tests/VersionedRewriteTests.cs", "tests/Intelliman.Core.Tests/PreprocessRuntimeCustodyTests.cs", "tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs", "tests/Intelliman.Server.Tests/PreprocessDisabledRouteTests.cs", "scripts/ci/test_preprocessor_test_models.py"]
+  },
+  {
+    "id": "groups",
+    "title": "Authorize group membership reads and changes",
+    "guide": "development/group-administration-operator.md",
+    "terms": ["group administration", "group admin", "GroupAdmin", "member removal", "pending join", "approve member", "membership", "IM-122", "IM-123", "IM-124"],
+    "paths": ["*GroupAdmin*", "scripts/ci/*group*admin*", "scripts/direct/*group-admin*", "docs/development/group-administration-policy.md", "docs/development/group-admin-durable-composition-proof.md", "docs/development/group-administration-recovery-handoff.md"],
+    "tests": ["tests/Intelliman.Core.Tests/GroupAdministrationTests.cs", "tests/Intelliman.Server.Tests/GroupAdminRuntimeTests.cs", "tests/Intelliman.Server.Tests/GroupAdminDurableCompositionTests.cs", "scripts/direct/test-group-admin-catalog.cjs", "scripts/ci/test_group_administration_model.py"]
+  },
+  {
+    "id": "invitations",
+    "title": "Validate consent and deliver an existing invitation link",
+    "guide": "development/invitation-consent-table-projection.md",
+    "terms": ["invitation", "invite", "consent", "InviteWhatsAppGroupMemberCommand", "existing link", "InvitationAudits", "#172"],
+    "paths": ["*Invitation*", "*InviteWhatsApp*", "scripts/ci/*invitation*", "scripts/direct/*invitation*", "docs/development/common-invitation-standby-model.md", "docs/development/private-invitation-admission.md", "docs/development/private-invitation-runtime-handoff.md", "docs/development/invitation-uncertain-custody-proof.md"],
+    "tests": ["tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs", "tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs", "tests/Intelliman.Server.Tests/InvitationExecutionTests.cs", "tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs", "scripts/ci/test_invitation_standby_models.py"]
+  },
+  {
+    "id": "onboarding",
+    "title": "Link WhatsApp accounts and save verified group aliases",
+    "guide": "development/whatsapp-onboarding.md",
+    "terms": ["onboarding", "link account", "QR", "pairing", "WhatsAppOnboarding", "catalog", "receiving group", "account alias", "#171"],
+    "paths": ["src/Intelliman.Server/Onboarding/*Onboarding*", "src/Intelliman.Server/Onboarding/Assets/*", "tests/Intelliman.Server.Tests/*Onboarding*", "src/Intelliman.AppHost/OnboardingCatalog*", "src/Intelliman.AppHost/OnboardingHost*", "src/Intelliman.AppHost/onboarding-*", "scripts/ci/*onboarding*", "scripts/ci/*catalog_smoke*", "scripts/ci/*common_onboarding*", "scripts/direct/onboarding*", ".github/workflows/onboarding-waha.yml", ".github/workflows/test-catalog-smoke.yml", "scripts/direct/test_onboarding_test_proxy.py", "docs/development/onboarding-parity-migration.md", "docs/development/onboarding-waha-adapter.md", "docs/development/hosted-onboarding-integration.md", "docs/development/prod-owner-quickstart.md", "docs/development/issue-173-pause-trace.md"],
+    "tests": ["tests/Intelliman.Server.Tests/WhatsAppOnboardingTests.cs", "tests/Intelliman.Server.Tests/OnboardingEndpointTests.cs", "tests/Intelliman.Server.Tests/WahaOnboardingRuntimeTests.cs", "tests/Intelliman.Server.Tests/AzureOnboardingStoreTests.cs", "scripts/ci/onboarding-browser.mjs"]
+  },
+  {
+    "id": "access",
+    "title": "Open and close a protected operator window",
+    "guide": "development/hosted-operator-access.md",
+    "terms": ["operator window", "hosted access", "hosted sign-in", "hosted onboarding", "operator access", "operator lease", "onboarding-operator-window", "certificate", "TLS", "early close"],
+    "paths": ["src/Intelliman.Server/Onboarding/HostedOperatorAccess.cs", "tests/Intelliman.Server.Tests/Hosted*Access*", "tests/Intelliman.Server.Tests/HostedOnboarding*", "src/Intelliman.AppHost/OnboardingAuth.bicep", "scripts/ci/*certificate*", "scripts/ci/*onboarding_window*", "scripts/ci/*completed_window*", "scripts/ci/*cancelled_window*", "scripts/ci/*hosted_linked*", ".github/workflows/*certificate*", ".github/workflows/onboarding-operator-window.yml", "docs/development/onboarding-operator-window.md"],
+    "tests": ["tests/Intelliman.Server.Tests/HostedOperatorAccessTests.cs", "tests/Intelliman.Server.Tests/HostedOnboardingIntegrationTests.cs", "scripts/ci/test_onboarding_window.py", "scripts/ci/test_close_completed_window.py"]
+  },
+  {
+    "id": "legacy",
+    "title": "Read an existing account from its original owner",
+    "guide": "development/legacy-owner-inventory.md",
+    "terms": ["legacy account", "LegacyCatalog", "legacy sender", "existing account", "legacy catalog", "catalog-only", "selection transfer"],
+    "paths": ["*Legacy*", "scripts/ci/*legacy*", "scripts/direct/legacy*", "scripts/direct/*selection*", "scripts/poc/*selection*", "tests/Intelliman.Server.Tests/Selection*", "src/Intelliman.Server/Poc/DestinationTransfer.cs", "docs/development/legacy-onboarding-ui.md", "docs/development/onboarding-legacy-handoff.md", "docs/development/selection-transfer.md"],
+    "tests": ["tests/Intelliman.Server.Tests/LegacySenderCatalogScopeTests.cs", "tests/Intelliman.Server.Tests/LegacySenderCatalogInventoryTests.cs", "tests/Intelliman.Server.Tests/LegacyGroupManagerTests.cs", "scripts/ci/verify_legacy_catalog_guard.sh"]
+  },
+  {
+    "id": "draft",
+    "title": "Validate and prepare a private routing draft",
+    "guide": "development/routing-draft-validation.md",
+    "terms": ["routing draft", "routing revision", "RoutingDraft", "RoutingRevisionService", "prepared revision", "prepare selected saved draft", "#174"],
+    "paths": ["src/Intelliman.Server/Onboarding/Routing*", "tests/Intelliman.Server.Tests/Routing*", "tests/Intelliman.Server.Tests/HostedRouting*", "scripts/ci/*prepared_route*", "scripts/ci/*prepared_routing*", "scripts/ci/*stopped_routing*", "scripts/ci/*routing_storage*", ".github/workflows/*routing*"],
+    "tests": ["tests/Intelliman.Server.Tests/RoutingDraftValidatorTests.cs", "tests/Intelliman.Server.Tests/RoutingDraftServiceTests.cs", "tests/Intelliman.Server.Tests/RoutingRevisionServiceTests.cs", "scripts/ci/test_prepared_routing.py"]
+  },
+  {
+    "id": "standby",
+    "title": "Prepare a stopped sender from a private revision",
+    "guide": "development/prepared-sender-standby.md",
+    "terms": ["stopped sender", "prepared sender", "sender standby", "standby candidate", "prepared-sender-standby", "standby projection"],
+    "paths": ["*prepared-sender*", "scripts/ci/*prepared_sender*", "scripts/ci/*standby_candidate*", "scripts/ci/*direct_standby*", "scripts/ci/*catalog_worker*", "scripts/ci/bundle_catalog_runtime.py", "src/Intelliman.AppHost/CatalogWorkerProd.bicep"],
+    "tests": ["scripts/ci/test_prepared_sender_standby.py", "scripts/ci/test_prepared_route_plan.py", "scripts/ci/test_standby_candidate.py"]
+  },
+  {
+    "id": "edge",
+    "title": "Stage an isolated stopped Edge pod",
+    "guide": "development/edge-pod.md",
+    "terms": ["Podman", "stage_edge", "staging", "Edge pod", "Edge identity", "workload identity", "federation", "issuer", "Edge deployment", "reader mount", "stopped pod"],
+    "paths": ["src/Intelliman.AppHost/Edge*", "src/Intelliman.AppHost/ProdIssuer*", "src/Intelliman.Server/Direct/Edge*", "tests/Intelliman.Server.Tests/Edge*", "scripts/ci/*edge_identity*", "scripts/ci/*edge_identities*", "scripts/ci/*edge_issuer*", "scripts/ci/*issuer*", "scripts/ci/*edge_assertion*", "scripts/ci/*edge_signin*", "scripts/ci/*federation*", "scripts/ci/*edge_projection*", "scripts/ci/*edge_staging*", "scripts/ci/*edge_storage*", "scripts/direct/edge/*issuer*", "scripts/direct/edge/*identity*", "scripts/direct/edge/stage_edge.py", "scripts/direct/edge/*storage*", "scripts/direct/edge/*queues*", ".github/workflows/edge-staging.yml", "docs/development/edge-durable-staging.md"],
+    "tests": ["scripts/ci/test_edge_staging.py", "scripts/ci/test_edge_projection.py", "scripts/ci/test_common_edge_issuer.py", "tests/Intelliman.Server.Tests/EdgeIdentityCommandTests.cs"]
+  },
+  {
+    "id": "edge-handoff",
+    "title": "Verify a private Edge handoff and native health",
+    "guide": "development/edge-prepared-handoff.md",
+    "terms": ["Edge handoff", "Edge installation", "native Edge", "native health", "guardian", "private handoff", "native routing stage", "Edge recipient", "#176", "#215", "#220"],
+    "paths": ["*EdgeRoutingHandoff*", "scripts/ci/*edge_handoff*", "scripts/ci/*native_edge*", "scripts/ci/*native_health*", "scripts/ci/*native_routing*", "scripts/ci/*edge_control*", "scripts/direct/edge/*native*", "scripts/direct/edge/*control*", "scripts/direct/edge/systemd/*", ".github/workflows/*edge-handoff*", ".github/workflows/*native-health*", ".github/workflows/native-edge-health.yml"],
+    "tests": ["scripts/ci/test_edge_handoff.py", "scripts/ci/test_edge_handoff_reconciliation.py", "scripts/ci/test_native_routing_stage_journal.py", "scripts/ci/test_native_health_transition_guard.py"]
+  },
+  {
+    "id": "worker",
+    "title": "Export and check the Direct worker model",
+    "guide": "development/direct-worker.md",
+    "terms": ["Direct worker", "private worker", "worker model", "DirectWorker", "worker parameters", "direct access", "sender supervisor", "TEST worker"],
+    "paths": ["src/Intelliman.AppHost/DirectWorker.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "scripts/ci/*azure_direct*", "scripts/ci/*direct_mode*", "scripts/ci/*direct_model*", "scripts/ci/*direct_preview*", "scripts/ci/*azure_worker*", "scripts/ci/*access_model*", "scripts/ci/*access_plan*", ".github/workflows/azure-test-direct.yml", "docs/development/test-reliability-sender-projection.md", "docs/development/gated-test-dispatch-projection.md"],
+    "tests": ["scripts/ci/test_direct_model.py", "scripts/ci/test_azure_direct.py", "scripts/ci/test_azure_direct_access.py", "scripts/ci/test_gated_dispatch_test_models.py"]
+  },
+  {
+    "id": "deploy",
+    "title": "Check deployment inputs and environment access",
+    "guide": "development/deployment-inputs.md",
+    "terms": ["deployment", "Azure TEST", "Azure access", "queue grant", "Data Owner", "role assignment", "OIDC", "westus2", "IM-111", "TEST environment"],
+    "paths": ["scripts/ci/*azure_test_source_admission*", "scripts/ci/*azure_feature*", "scripts/ci/*ci_inventory_receipt*", ".github/workflows/azure-test-feature.yml", ".github/workflows/azure-test-oidc.yml"],
+    "tests": ["scripts/ci/test_azure_feature.py", "scripts/ci/test_ci_inventory_receipt.py", "scripts/ci/test_azure_test_source_admission.py"]
+  },
+  {
+    "id": "prod",
+    "title": "Prepare a stopped PROD pilot under separate authority",
+    "guide": "development/prod-self-service.md",
+    "terms": ["PROD pilot", "production pilot", "production deployment", "prod-catalog", "prod standby", "PROD operator", "IM-112"],
+    "paths": ["src/Intelliman.AppHost/ProdHosting.bicep", "scripts/ci/*prod_*", "scripts/ci/*catalog_test_models*", "scripts/ci/compile_prod.sh", "scripts/direct/prod_owner.py", ".github/workflows/prod-catalog.yml", ".github/workflows/azure-prod.yml"],
+    "tests": ["scripts/ci/test_prod_package.py", "scripts/ci/test_prod_preview.py", "scripts/ci/test_prod_owner.py", "scripts/ci/test_prod_standby.py"]
+  },
+  {
+    "id": "promotion",
+    "title": "Promote and verify a stopped hosted operator",
+    "guide": "development/hosted-operator-promotion.md",
+    "terms": ["promotion", "hosted operator install", "stopped installation", "stopped readback", "promote-stopped-hosted-operator", "install-hosted-operator", "preview-test", "#175", "#210"],
+    "paths": ["scripts/ci/*hosted_operator*", "scripts/ci/*hosted_release*", ".github/workflows/*hosted-operator*", "docs/development/reviewed-test-preview-reconciliation.md", "docs/development/reviewed-test-promotion-intent-proposal.md"],
+    "tests": ["scripts/ci/test_hosted_operator_install.py", "scripts/ci/test_hosted_operator_promotion.py", "scripts/ci/test_hosted_operator_policy.py", "scripts/ci/test_hosted_release.py"]
+  },
+  {
+    "id": "metadata",
+    "title": "Qualify read-only native workflow metadata",
+    "guide": "development/reviewed-test-promotion-native-smoke-plan.md",
+    "terms": ["metadata smoke", "native intent", "reviewed intent", "connector intent", "historical metadata", "native metadata", "metadata qualification", "preview reconciliation", "read-only metadata"],
+    "paths": ["scripts/ci/*intent_native_metadata*", "scripts/ci/*native_intent*", "scripts/ci/*reviewed_test_preview*", "scripts/ci/*stopped_test*", ".github/workflows/native-intent*"],
+    "tests": ["scripts/ci/test_native_intent_metadata_smoke.py", "scripts/ci/test_reviewed_test_preview_custody.py", "scripts/ci/test_stopped_test_promotion_intent.py"]
+  },
+  {
+    "id": "release",
+    "title": "Publish a checked image and prepare its immutable pin",
+    "guide": "development/workflow-release-receipts.md",
+    "terms": ["release", "Docker Hub", "image publish", "image publication", "public image", "Server image", "release record", "release pin", "catalog-release", "direct-release", "immutable digest", "release receipt"],
+    "paths": ["scripts/ci/*release*", "scripts/ci/*checked_image*", "scripts/ci/*image.sh", "scripts/ci/*azure_publish*", ".github/workflows/*server-release*", ".github/workflows/server-image.yml", "docs/development/first-wave-ordinary-release-readiness.md"],
+    "tests": ["scripts/ci/test_ci_checked_image_receipt.py", "scripts/ci/test_release_receipt.py", "scripts/ci/test_checked_release_pin.py", "scripts/ci/test_release_freshness.py"]
+  },
+  {
+    "id": "fixtures",
+    "title": "Run or inspect a bounded synthetic TEST fixture",
+    "guide": "development/native-test-fixture-workflow.md",
+    "terms": ["fixture", "synthetic test", "isolated TEST", "fixture cleanup", "edge-handoff-storage", "native-test-fixture", "#178"],
+    "paths": ["scripts/ci/*edge_fixture*", "scripts/ci/verify_*fixture*", ".github/workflows/*fixture*", "docs/development/reusable-fixture-proof.md"],
+    "tests": ["scripts/ci/test_edge_fixture.py", "scripts/ci/test_notice_fixture_lifecycle.py", "scripts/ci/test_notice_reusable.py"]
+  },
+  {
+    "id": "health",
+    "title": "Inspect operational health and compare inventory",
+    "guide": "development/operations-health-comparison.md",
+    "terms": ["operations health", "operational metadata", "health inventory", "queue count", "queue presence", "VerifiedAbsent", "standby check", "history comparison", "#177"],
+    "paths": ["scripts/ci/*operations_health*", ".github/workflows/operations-health.yml", "docs/development/operational-metadata-health.md", "docs/development/operational-queue-presence.md"],
+    "tests": ["scripts/ci/test_operations_health.py", "scripts/ci/test_operations_health_delta.py", "scripts/ci/test_operations_health_history.py"]
+  },
+  {
+    "id": "retention",
+    "title": "Assess retention readiness without deleting evidence",
+    "guide": "development/retention-inventory-review.md",
+    "terms": ["retention", "retention readiness", "lifecycle policy", "deletion", "cleanup policy", "orphan media", "IM-126"],
+    "paths": ["scripts/ci/*retention*", ".github/workflows/inspect-retention-readiness.yml"],
+    "tests": ["scripts/ci/test_retention_inventory.py", "scripts/ci/test_retention_readiness.py", "scripts/ci/test_retention_reference_metadata.py"]
+  },
+  {
+    "id": "capacity",
+    "title": "Measure capacity and interpret cost metadata",
+    "guide": "development/lifecycle-capacity.md",
+    "terms": ["capacity", "cost metadata", "billing", "cost readiness", "lifecycle", "latency", "performance", "IM-126"],
+    "paths": ["scripts/ci/*cost_metadata*", "scripts/ci/*lifecycle_receipt*", ".github/workflows/inspect-cost-metadata.yml"],
+    "tests": ["scripts/ci/test_cost_metadata.py", "scripts/ci/test_lifecycle_receipt.py"]
+  },
+  {
+    "id": "parity",
+    "title": "Compare TEST and PROD under the common model",
+    "guide": "development/environment-parity-audit.md",
+    "terms": ["parity", "QA", "TEST and PROD", "common hosting", "HostingFoundation", "shared model", "configuration migration", "#182", "#183", "#184", "#185"],
+    "paths": ["src/Intelliman.AppHost/HostingFoundation.bicep", "scripts/ci/*hosting-foundation*", "scripts/ci/*common_hosting*", "scripts/ci/*common_onboarding*", "scripts/ci/*common_edge*", "docs/development/common-hosting-foundation.md", "docs/development/relay-parity-migration.md"],
+    "tests": ["scripts/ci/test_common_hosting_foundation.py", "scripts/ci/test_common_onboarding_catalog.py", "scripts/ci/test_common_edge_issuer.py"]
+  },
+  {
+    "id": "poc",
+    "title": "Locate bounded feasibility probes and original results",
+    "guide": "development/im-101-scope.md",
+    "terms": ["PoC", "feasibility", "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08", "transport probe", "sender trial", "IM-102", "IM-103", "IM-104"],
+    "paths": ["src/Intelliman.Contracts/Poc/*", "src/Intelliman.Core/Poc/*", "src/Intelliman.Server/Poc/*", "tests/Intelliman.Server.Tests/*ProbeTests.cs", "tests/Intelliman.Server.Tests/PeerAddress.cs", "scripts/poc/*", "tests/Intelliman.Server.Tests/DeliveryFixture.cs", "tests/Intelliman.Server.Tests/DestinationFixture.cs"],
+    "tests": ["tests/Intelliman.Server.Tests/TransportProbeTests.cs", "tests/Intelliman.Server.Tests/OperatorProbeTests.cs", "scripts/poc/test-sender-trial.cjs"]
+  },
+  {
+    "id": "documentation",
+    "title": "Update guidance and automatic reminders",
+    "guide": "development/agent-guidance.md",
+    "terms": ["documentation", "AGENTS.md", "routing rules", "doc index", "agent guidance", "context hook", "documentation routes"],
+    "paths": ["AGENTS.md", ".codex/hooks.json", "scripts/doc_context.py", "scripts/generate_docs.py", "docs/routes.json", "docs/README.md", "docs/development/project-inventory.md", "*/AGENTS.md"],
+    "tests": ["scripts/ci/test_documentation.py"]
+  }
+]

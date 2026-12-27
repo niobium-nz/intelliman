@@ -1,5 +1,7 @@
 # IM-113 publication storage adapter evidence
 
+> **Historical record.** [Persist a source publication before queue handoff](publication-outbox.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This is an offline extension of [publication-outbox.md](publication-outbox.md).
 No deployment, storage account, live provider or user data was involved. No
 shared framework release was added or requested. The live adapter remains

@@ -1,5 +1,7 @@
 # IM-119 / #25: verified public reusable AI package preview
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 **Verified published:** only `Niobium.AI` and `Niobium.AI.OpenAI`, both `1.0.0-preview.1`. Owner Niobium, NuGet.org repository signatures verified independently. Explicit owner authorization was limited to these two packages, not Ecommerce or application activation.
 
 ## Exact approved source and release custody

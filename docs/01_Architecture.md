@@ -66,6 +66,12 @@ Deferral retains the future requirement. It does not make the MVP recoverable me
 
 ## 3. Deployment and provider ownership
 
+<a id="rule-design"></a>
+
+<!-- rule:design -->
+R26 and R28 give Edge, Preprocessor and Dispatcher distinct responsibilities in one configurable Server image. Keep cloud roles separately deployable. Use Service Bus Basic queues through Dapr. Direct dispatch uses dispatchpostcommand. Optional preprocessing uses preprocesspostcommand. Preserve independent activation. A cron window can wake a role. The hosted due-work scan performs recovery.
+<!-- /rule -->
+
 ### Diagram A: Independent deployment roles
 
 ```mermaid
@@ -140,11 +146,11 @@ Basic's operation billing does not make the whole solution cost-free while idle.
 
 Both watchers emit `RelayPost`: provider, configured source ID, opaque provider post ID, created/observed times, original text/caption, optional permalink and a media array. Source account identity is metadata, never a dependency on the destination account. A route selects Direct or Preprocess and destinations.
 
-For WhatsApp, a post is one message with text or image/caption. MVP consumes live notifications; history backfill is deferred. For Facebook, a Page post can contain multiple images. Preserve supported attachments/subattachments instead of silently keeping one preview image. Comments, reactions, video conversion, impersonation and edit/delete mirroring remain outside scope. [Meta attachments](https://developers.facebook.com/docs/graph-api/reference/story-attachment/)
+For WhatsApp, a post is one message with text or image/caption. The original MVP consumes live notifications. Check the [current history work](development/README.md) for separately scoped recovery. For Facebook, a Page post can contain multiple images. Preserve supported attachments/subattachments instead of silently keeping one preview image. Comments, reactions, video conversion, impersonation and edit/delete mirroring remain outside scope. [Meta attachments](https://developers.facebook.com/docs/graph-api/reference/story-attachment/)
 
 The confirmed source is a configurable set of public Pages that the operator does not administer, reading only posts authored by each Page. [CheckpointNZ](https://www.facebook.com/CheckpointNZ/) is the supplied example, not a hardcoded source. Visitor posts, tagged posts, comments and Facebook Groups are outside this adapter's scope.
 
-The PoC selects one Facebook reader backend for the MVP. Prefer evaluating a public-data service first for the requested absence of a Facebook login; keep the official Meta path as the alternative when its approval is available. Both normalize to RelayPost through the same small Niobium reader boundary. Implementing both is not an MVP requirement.
+The PoC selected `ScrapeCreatorsPublic` for the MVP. The alternatives below document the original selection criteria. Prefer evaluating a public-data service first for the requested absence of a Facebook login; keep the official Meta path as the alternative when its approval is available. Both normalize to RelayPost through the same small Niobium reader boundary. Implementing both is not an MVP requirement.
 
 | Candidate | Authentication and evidence | Constraint |
 | --- | --- | --- |

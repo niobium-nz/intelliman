@@ -77,7 +77,7 @@ Use finite enums for source kind, destination kind and meaningful outcomes, with
 | Routes and account aliases | Deployment configuration; versioned with the released configuration |
 | Edge reader credentials/configuration | WAHA vendor files on a persistent local Podman volume; optional minimal local SQLite authentication helper only if needed |
 | Azure sender credentials/configuration | Owning WAHA runtime's PoC-approved persistent storage; never copied from the Edge reader |
-| Delivery ledger, outbox and transformation result | Deferred; absent from the Direct MVP |
+| Delivery ledger, outbox and transformation result | Beyond the original Direct MVP. See [durable delivery](development/durable-dispatch-coordinator.md), [publication recovery](development/publication-recovery-runtime.md) and [preprocessing](development/preprocessor-worker.md) for implemented paths. |
 
 Blob references are stable logical container/object identifiers, not long-lived public URLs. Grant the receiving identity read access and stream or encode the media using the selected WAHA operation. If the provider operation needs a signed URL, create a short-lived URL at that boundary and do not publish an expiring URL as the durable queue payload. Keep binary bytes out of Service Bus; Basic's message limit is 256 KB. [Service Bus billing/features](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-pricing-billing)
 

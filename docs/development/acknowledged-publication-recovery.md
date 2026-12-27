@@ -1,5 +1,7 @@
 # Acknowledged publication materialization recovery (#23)
 
+> **Supporting reference.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md).
+
 A native delivery can exhaust retries before the original worker creates its
 immutable target manifest or all target rows. The target due query cannot
 discover a missing row. This separate cloud-owned discovery sweep covers the

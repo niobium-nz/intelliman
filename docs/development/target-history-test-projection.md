@@ -1,5 +1,7 @@
 # TEST target history: one generated runtime setting (#20)
 
+> **Supporting reference.** [Bound target retries and reconcile uncertain sends](target-retry-policy.md).
+
 The retained target history draft already had a typed C# proof client and
 dedicated private Node supervisor GET, but the source deployment model did
 not project the paired opt-in. This meant a later operator could have had

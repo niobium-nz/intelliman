@@ -1,5 +1,19 @@
 # Basic Service Bus DLQ inspection and repair intent (IM-116 / #22)
 
+<a id="rule-dlq"></a>
+
+<!-- rule:dlq -->
+Peek the owning Basic dead-letter subqueue with bounded reads. Validate broker evidence, application ownership, actor, target and current durable version. Separate inspection, confirmed admission and execution on the owning gated worker. Reuse the stable repair ID for status after an uncertain response. Keep the original row intact. Do not settle, purge, forward or blindly redrive it.
+<!-- /rule -->
+
+**Implementation**  [DeadLetterOperatorEndpoint.cs](../../src/Intelliman.Server/Recovery/DeadLetterOperatorEndpoint.cs), [DeadLetterRepairExecutionEndpoint.cs](../../src/Intelliman.Server/Recovery/DeadLetterRepairExecutionEndpoint.cs), [DeadLetterRepairAdmission.cs](../../src/Intelliman.Core/Recovery/DeadLetterRepairAdmission.cs)
+
+**Checks**  [DeadLetterInspectionTests.cs](../../tests/Intelliman.Core.Tests/DeadLetterInspectionTests.cs), [DurableDeadLetterRecoveryTests.cs](../../tests/Intelliman.Core.Tests/DurableDeadLetterRecoveryTests.cs), [DeadLetterOperatorEndpointTests.cs](../../tests/Intelliman.Server.Tests/DeadLetterOperatorEndpointTests.cs), [BasicRepairFixtureTests.cs](../../tests/Intelliman.Server.Tests/BasicRepairFixtureTests.cs), [test-dead-letter-browser.cjs](../../scripts/ci/test-dead-letter-browser.cjs)
+
+The [inspection host](#dedicated-callable-hosted-operator-profile) and [repair execution path](#explicit-one-use-execution-on-the-normal-configured-gated-dispatcher) are separate. The [fixture receipt](basic-repair-fixture-proof.md) records the storage proof. The initial design and integration gaps below predate both runtime paths.
+
+## Initial inspection design
+
 This source-only candidate separates the native Service Bus operation from
 business rules. The framework package Niobium.Messaging.ServiceBus previously
 exposed only main-queue peek and receipt/settlement; its receiver cache is

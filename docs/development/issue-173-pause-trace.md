@@ -1,5 +1,7 @@
 # #173: TEST-only named pause phase measurement (WIP, no live release)
 
+> **Historical record.** [Link WhatsApp accounts and save verified group aliases](whatsapp-onboarding.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 The exact saved-account handoff passed in [51486551944](https://github.com/niobium-nz/intelliman/actions/runs/51486551944):
 the catalog account was Linked, the explicit Pause returned Stopped, then the exact published
 selected sender reached Working without a QR; all apps ended stopped. This is sufficient

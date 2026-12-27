@@ -1,137 +1,95 @@
-# Development documents and evidence index
+# Engineering guides and evidence
 
-This map enumerates the tracked development notes and dated evidence. Read the governing [AGENTS](../../AGENTS.md), [accepted design and documentation index](../README.md), [owner decisions](../06_Decisions_and_Conversation_Context.md), [PR review process](../pr-approval-handoff.md), [original issue mapping](../backlog/ISSUE_INDEX.md) and [current engineering status](current-engineering-status.md) before changing a feature. A document may describe an earlier proposal, version, receipt or fixture; read the linked current issue and verify exact native source/run/installed-state evidence. Historical scope is not current approval.
+Start with the [task index](../README.md), [agent workflow](agent-guidance.md) and [project instructions](../../AGENTS.md). Check the [dated release and acceptance record](current-engineering-status.md), [owner decisions](../06_Decisions_and_Conversation_Context.md), [issue mapping](../backlog/ISSUE_INDEX.md) and [review process](../pr-approval-handoff.md) for the selected work.
+
+Each task links to the rule, implementation and relevant checks in one guide. Use the adjacent notes for specific design details and evidence. Recorded versions, environments and approvals apply to their original work. Confirm [current issues](https://github.com/niobium-nz/intelliman/issues), native runs and installed state before an operation.
 
 ## Start here by work area
 
-| Area | Current reading |
+- [Build and composition](#build-and-compose-the-application)
+- [Capture and routing](#capture-route-and-deliver-posts)
+- [Delivery and recovery](#recover-interrupted-work)
+- [Account and group operations](#operate-accounts-and-groups)
+- [Infrastructure and releases](#prepare-infrastructure-and-releases)
+- [Operational verification](#verify-operations)
+- [Evidence and historical checkpoints](#structured-evidence)
+
+<a id="complete-tracked-markdown-note-inventory"></a>
+
+## Build and compose the application
+
+| Task and current rule | Supporting notes and dated evidence |
 | --- | --- |
-| Source, build and review | [Build](build-and-run.md), [verification](verification.md), [dependency baseline](dependency-baseline.md), [current status](current-engineering-status.md), [PR process](../pr-approval-handoff.md) |
-| Shared deployment and parity | [AppHost](apphost.md), [environment parity](environment-parity-audit.md), [common hosting](common-hosting-foundation.md), [deployment inputs](deployment-inputs.md) |
-| Image publication and stopped operator | [Release receipts](workflow-release-receipts.md), [hosted promotion](hosted-operator-promotion.md), [reviewed TEST intent](reviewed-test-promotion-intent-proposal.md), [separate read-only preview proposal](reviewed-test-preview-reconciliation.md), [native qualification](reviewed-test-promotion-native-smoke-plan.md) |
-| Edge custody and operator onboarding | [Edge deployment](edge-pod.md), [prepared handoff](edge-prepared-handoff.md), [WhatsApp onboarding](whatsapp-onboarding.md), [hosted access](hosted-operator-access.md), [owner quickstart](prod-owner-quickstart.md) |
-| Feature progress and acceptance | [Independent plan](independent-work-plan.md), [historical acceptance map](independent-work-acceptance-map.md), [operational automation](operational-automation-review.md), [live issues](https://github.com/niobium-nz/intelliman/issues) |
+| [Build the solution and check role startup](build-and-run.md) | [Project declarations](project-inventory.md), [Original scaffold verification](verification.md), [Combined source handoff](combined-independent-runtime-handoff.md), [Retry package checks](combined-retry-package-gate-903af6.md), [Draft coverage receipt](release-coverage-8ebb2d2.md) |
+| [Update package versions and build profiles](dependency-baseline.md) | [Signed framework adoption](framework-signed-adoption.md), [First package integration](official-first-wave-integration.md), [Optional adapter integration](official-optional-adapter-integration.md), [AI preview release](ai-preview1-public-release-receipt.md), [WAHA release](waha-124-public-release-receipt.md), [Initial adapter release](official-first-wave-release.md), [First hosted verification](official-first-wave-hosted-ci.md) |
+| [Compose local roles and inspect Azure exports](apphost.md) | [Azure inputs](deployment-inputs.md) |
+| [Compare TEST and PROD under the common model](environment-parity-audit.md) | [Common hosting model](common-hosting-foundation.md), [Relay migration](relay-parity-migration.md) |
+| [Locate bounded feasibility probes and original results](im-101-scope.md) | [F01 through F08](../evidence/core-poc.md) |
 
-## Complete tracked Markdown note inventory
+## Capture, route and deliver posts
 
-The names below remain intact so existing links and historical evidence can be located. Check the dates, actual scope, explicit limits and subsequent evidence; a title is not a current acceptance statement.
-- [acknowledged-publication-recovery](acknowledged-publication-recovery.md) — Acknowledged publication materialization recovery (#23)
-- [admin-session-notice-coverage-handoff](admin-session-notice-coverage-handoff.md) — Group administration / session-notice test evidence
-- [ai-preview1-public-release-receipt](ai-preview1-public-release-receipt.md) — IM-119 / #25: verified public reusable AI package preview
-- [apphost](apphost.md) — AppHost scaffold and offline Azure model
-- [basic-dead-letter-repair](basic-dead-letter-repair.md) — Basic Service Bus DLQ inspection and repair intent (IM-116 / #22)
-- [basic-repair-fixture-proof](basic-repair-fixture-proof.md) — IM-116 / #22 isolated application/storage repair receipt
-- [build-and-run](build-and-run.md) — Build and run the intelliman scaffold
-- [combined-independent-runtime-handoff](combined-independent-runtime-handoff.md) — Scoped independent work, combined source custody
-- [combined-retry-package-gate-903af6](combined-retry-package-gate-903af6.md) — Combined retry and final route regression package-only verification
-- [common-hosting-foundation](common-hosting-foundation.md) — Common unbound private hosting foundation
-- [common-invitation-standby-model](common-invitation-standby-model.md) — Common invitation standby model (#185, source only)
-- [current-engineering-status](current-engineering-status.md) — Current engineering status (28 December 2026 NZDT)
-- [dashboard-azure-fixture-actual-proof](dashboard-azure-fixture-actual-proof.md) — Corrected disposable dashboard TEST fixture: actual Azure acceptance
-- [dashboard-owned-scope](dashboard-owned-scope.md) — Dashboard owned-scope projection
-- [dashboard-status-resume-actual-proof](dashboard-status-resume-actual-proof.md) — Detailed dashboard status and paused same-job resume: actual isolated TEST acceptance
-- [dashboard-status-resume-extension](dashboard-status-resume-extension.md) — Focused dashboard status and same-job resume evidence extension (source only)
-- [dashboard-status-resume-runner](dashboard-status-resume-runner.md) — Detailed status and same-job resume native runner: exact frozen input
-- [dead-letter-inspection](dead-letter-inspection.md) — Basic queue failure handling (#22 / IM-116)
-- [dependency-baseline](dependency-baseline.md) — Scaffold dependency baseline
-- [deployment-inputs](deployment-inputs.md) — intelliman deployment inputs
-- [direct-dispatch](direct-dispatch.md) — Direct Dispatcher
-- [direct-storage](direct-storage.md) — Direct routing and storage
-- [direct-worker](direct-worker.md) — Direct worker model and release checks
-- [durable-dispatch-coordinator](durable-dispatch-coordinator.md) — Durable dispatch coordinator (IM-114 / #20)
-- [edge-durable-staging](edge-durable-staging.md) — Canonical durable source staging (TEST, IM-113/115/120)
-- [edge-pod](edge-pod.md) — Stage the Direct Edge pod
-- [edge-prepared-handoff](edge-prepared-handoff.md) — Native Edge prepared handoff (#176 / #174)
-- [environment-parity-audit](environment-parity-audit.md) — QA / PROD environment parity audit (26 December 2026)
-- [first-wave-ordinary-release-readiness](first-wave-ordinary-release-readiness.md) — First-wave ordinary release readiness (source-only)
-- [framework-signed-adoption](framework-signed-adoption.md) — Signed shared-framework adoption (#180)
-- [gated-test-dispatch-projection](gated-test-dispatch-projection.md) — Optional TEST Dispatcher recovery controls (#24 / #31)
-- [group-admin-durable-composition-proof](group-admin-durable-composition-proof.md) — Group administration durable composition fixture (IM-122 / IM-123)
-- [group-administration-operator](group-administration-operator.md) — IM-122/123: private group administration
-- [group-administration-policy](group-administration-policy.md) — Scoped group administration (#29, IM-123): offline model
-- [group-administration-recovery-handoff](group-administration-recovery-handoff.md) — 29 exact recovered source custody
-- [hosted-onboarding-integration](hosted-onboarding-integration.md) — Hosted onboarding integration acceptance
-- [hosted-operator-access](hosted-operator-access.md) — Hosted onboarding access contract
-- [hosted-operator-promotion](hosted-operator-promotion.md) — One-operation checked stopped hosted operator promotion (#175)
-- [im-101-scope](im-101-scope.md) — IM-101 scaffold scope and verification
-- [im117-cron-2000-actual-receipt](im117-cron-2000-actual-receipt.md) — IM-117 actual isolated UTC cron + queue recovery receipt
-- [independent-work-acceptance-map](independent-work-acceptance-map.md) — Independent acceptance map, 25 December 2026 UTC (05:21 hosted and release checkpoint)
-- [independent-work-plan](independent-work-plan.md) — Independently actionable backlog while PROD account configuration is pending
-- [invitation-consent-table-projection](invitation-consent-table-projection.md) — Optional invitation consent point-reader (#172, #184)
-- [invitation-uncertain-custody-proof](invitation-uncertain-custody-proof.md) — Invitation lost-claim and terminal dedupe proof (#172)
-- [issue-173-pause-trace](issue-173-pause-trace.md) — 173: TEST-only named pause phase measurement (WIP, no live release)
-- [legacy-onboarding-ui](legacy-onboarding-ui.md) — Existing-account management in the private onboarding UI (#171)
-- [legacy-owner-inventory](legacy-owner-inventory.md) — Legacy owner inventory checkpoint (#171)
-- [lifecycle-capacity](lifecycle-capacity.md) — Intelliman lifecycle and capacity (IM-126)
-- [lurkapi-compatibility](lurkapi-compatibility.md) — Evaluate LurkAPI for public Page capture
-- [m2-handoff](m2-handoff.md) — Independent reliability and later-stage implementation handoff
-- [m2-runtime-handoff](m2-runtime-handoff.md) — Reliability runtime integration — source-only staging
-- [meta-ppca-evaluation](meta-ppca-evaluation.md) — Evaluate Meta Page Public Content Access without delivery
-- [native-test-fixture-workflow](native-test-fixture-workflow.md) — Reusable isolated native TEST fixture (#178)
-- [official-first-wave-hosted-ci](official-first-wave-hosted-ci.md) — Official first-wave hosted main CI acceptance
-- [official-first-wave-integration](official-first-wave-integration.md) — Ordinary first-wave public-package Intelliman integration
-- [official-first-wave-release](official-first-wave-release.md) — Public first-wave adapter release
-- [official-optional-adapter-integration](official-optional-adapter-integration.md) — Verified signed optional adapter integration and public image release
-- [onboarding-legacy-handoff](onboarding-legacy-handoff.md) — Existing WhatsApp joins in the onboarding console (#171)
-- [onboarding-operator-window](onboarding-operator-window.md) — Operator access window
-- [onboarding-parity-migration](onboarding-parity-migration.md) — Shared onboarding configuration migration (#183, work in progress)
-- [onboarding-waha-adapter](onboarding-waha-adapter.md) — Dedicated WAHA onboarding runtime
-- [operational-automation-review](operational-automation-review.md) — Operational automation review (#174–#178)
-- [operational-metadata-health](operational-metadata-health.md) — Automated operational metadata inventory (#177)
-- [operational-queue-presence](operational-queue-presence.md) — Operational queue-presence reporting
-- [operations-health-comparison](operations-health-comparison.md) — Operational metadata change reporting
-- [operator-dashboard-foundation](operator-dashboard-foundation.md) — Operator dashboard read contract (IM-125 / #31)
-- [operator-recovery-foundation](operator-recovery-foundation.md) — Operator recovery and session notification foundation (#24)
-- [operator-replay-runtime](operator-replay-runtime.md) — Audited deliberate replay and same-job resume (#24)
-- [operator-runtime-handoff](operator-runtime-handoff.md) — Private reliability operator, notification and dashboard runtime
-- [page-durable-capture-outage-proof](page-durable-capture-outage-proof.md) — Page durable capture outage proof (IM-113 / #19)
-- [page-polling](page-polling.md) — Public Page polling
-- [prepared-sender-standby](prepared-sender-standby.md) — Prepared sender standby (#174)
-- [preprocess-runtime-recovery](preprocess-runtime-recovery.md) — IM-120 recovered working custody
-- [preprocessor-worker](preprocessor-worker.md) — Optional preprocessing runtime (IM-120)
-- [private-dashboard-runtime](private-dashboard-runtime.md) — Private status dashboard runtime (IM-125 / #31)
-- [private-invitation-admission](private-invitation-admission.md) — Private invitation admission (#172), offline only
-- [private-invitation-runtime-handoff](private-invitation-runtime-handoff.md) — 172 synthetic runtime checkpoint
-- [prod-owner-quickstart](prod-owner-quickstart.md) — PROD: onboard an account and define your relay
-- [prod-self-service](prod-self-service.md) — Owner-operated PROD pilot configuration (#17, #18)
-- [publication-outbox](publication-outbox.md) — IM-113 / #19: durable Direct publication foundation
-- [publication-recovery-runtime](publication-recovery-runtime.md) — Opt-in Dispatcher publication recovery (#23)
-- [publication-recovery-scheduling](publication-recovery-scheduling.md) — Cloud publication recovery loop (#23) — isolated candidate
-- [publication-storage-adapters](publication-storage-adapters.md) — IM-113 publication storage adapter evidence
-- [reader-capture](reader-capture.md) — Optional WhatsApp reader
-- [reader-notice-account-evidence](reader-notice-account-evidence.md) — Verified Reader metadata for incident notices (#24)
-- [recovery-control-owned-custody](recovery-control-owned-custody.md) — Recovery control owning custody
-- [recovery-gate-bootstrap](recovery-gate-bootstrap.md) — Historical TEST recovery admission gate initialization
-- [relay-parity-migration](relay-parity-migration.md) — Shared relay and publication recovery admission (#182, first slice)
-- [release-coverage-8ebb2d2](release-coverage-8ebb2d2.md) — Exact combined source-draft authored coverage receipt
-- [reliability-test-state-preparation](reliability-test-state-preparation.md) — Isolated TEST reliability state preparation, 24 December 2026 UTC
-- [replay-owned-custody](replay-owned-custody.md) — Replay owned-custody compatibility
-- [retention-inventory-review](retention-inventory-review.md) — Retention inventory review (IM-126 / #32)
-- [reusable-fixture-proof](reusable-fixture-proof.md) — Reusable isolated fixture proof (#178)
-- [reviewed-test-preview-reconciliation](reviewed-test-preview-reconciliation.md) — Proposal: reviewed no-login stopped TEST preview and reconciliation (IM-111 / #175)
-- [reviewed-test-promotion-intent-proposal](reviewed-test-promotion-intent-proposal.md) — Proposal: connector-reviewed stopped TEST promotion intent (IM-111 / #175)
-- [reviewed-test-promotion-native-smoke-plan](reviewed-test-promotion-native-smoke-plan.md) — Read-only native metadata smoke and diagnostic (IM-111 / #175)
-- [routing-configuration](routing-configuration.md) — Configure relay routes
-- [routing-draft-validation](routing-draft-validation.md) — Operator logical routing draft validation (#174)
-- [selection-transfer](selection-transfer.md) — Transfer the original TEST destination
-- [session-notice-test-projection](session-notice-test-projection.md) — Optional TEST session notices (#24)
-- [source-history-reconciliation](source-history-reconciliation.md) — IM-115 / #21: bounded source history reconciliation foundation
-- [target-delivery-ledger](target-delivery-ledger.md) — Target delivery ledger: offline first slice (#20, IM-114)
-- [target-history-test-projection](target-history-test-projection.md) — TEST target history: one generated runtime setting (#20)
-- [target-recovery-scheduling](target-recovery-scheduling.md) — Durable target recovery (#23) — isolated candidate
-- [target-retry-policy](target-retry-policy.md) — Durable ordinary target retry policy (#22 / IM-116)
-- [test-dashboard-console](test-dashboard-console.md) — Private recovery dashboard console (#31, #183)
-- [test-reliability-sender-projection](test-reliability-sender-projection.md) — TEST-only existing sender reliability deployment projection (#23)
-- [verification](verification.md) — IM-101 scaffold verification
-- [versioned-rewrite](versioned-rewrite.md) — Versioned rewrite core (#26 / IM-120, offline foundation)
-- [waha-124-public-release-receipt](waha-124-public-release-receipt.md) — WAHA optional retained-history, Reader evidence and invitation adapter package release
-- [whatsapp-history-staging-proof](whatsapp-history-staging-proof.md) — Typed WhatsApp retained-history staging preflight (#21)
-- [whatsapp-onboarding](whatsapp-onboarding.md) — Private WhatsApp onboarding (#171)
-- [whatsapp-retained-history-candidate](whatsapp-retained-history-candidate.md) — IM-115 / #21: explicit retained NOWEB text recovery candidate
-- [workflow-release-receipts](workflow-release-receipts.md) — Checked Server release receipts and automatic record preparation (#175)
+| Task and current rule | Supporting notes and dated evidence |
+| --- | --- |
+| [Validate route aliases, next hops and revisions](routing-configuration.md) | [Draft validation](routing-draft-validation.md) |
+| [Change Direct state, identity or media handling](direct-storage.md) | [Outbox](publication-outbox.md) |
+| [Poll public Facebook Pages through one backend](page-polling.md) | [LurkAPI evaluation](lurkapi-compatibility.md), [Meta access evaluation](meta-ppca-evaluation.md), [Durable outage test](page-durable-capture-outage-proof.md) |
+| [Capture authorized WhatsApp group posts on Edge](reader-capture.md) | [Reader history](source-history-reconciliation.md) |
+| [Consume dispatch jobs and verify sender outcomes](direct-dispatch.md) | [Durable coordinator](durable-dispatch-coordinator.md) |
+| [Route posts through the optional Preprocessor](preprocessor-worker.md) | [Rewrite model](versioned-rewrite.md), [Recovered runtime](preprocess-runtime-recovery.md) |
+
+## Recover interrupted work
+
+| Task and current rule | Supporting notes and dated evidence |
+| --- | --- |
+| [Persist a source publication before queue handoff](publication-outbox.md) | [Table and Blob adapters](publication-storage-adapters.md) |
+| [Reconcile bounded Page and WhatsApp history](source-history-reconciliation.md) | [Retained text recovery](whatsapp-retained-history-candidate.md), [Staging preflight](whatsapp-history-staging-proof.md) |
+| [Guard durable delivery per target and operation](durable-dispatch-coordinator.md) | [Original ledger design](target-delivery-ledger.md) |
+| [Bound target retries and reconcile uncertain sends](target-retry-policy.md) | [TEST history controls](target-history-test-projection.md) |
+| [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md) | [Publication sweep](publication-recovery-scheduling.md), [Missing target detection](acknowledged-publication-recovery.md), [Target sweep](target-recovery-scheduling.md), [UTC cron receipt](im117-cron-2000-actual-receipt.md), [Initial runtime wiring](m2-runtime-handoff.md), [Reliability handoff](m2-handoff.md), [TEST state preparation](reliability-test-state-preparation.md) |
+| [Inspect the Basic dead-letter queue and admit repairs](basic-dead-letter-repair.md) | [Initial inspection policy](dead-letter-inspection.md), [Repair storage proof](basic-repair-fixture-proof.md) |
+| [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md) | [Recovery scope](recovery-control-owned-custody.md), [Replay scope](replay-owned-custody.md), [Historical TEST initialization](recovery-gate-bootstrap.md), [Initial recovery model](operator-recovery-foundation.md), [Operator handoff](operator-runtime-handoff.md) |
+| [Verify session incidents and email delivery](session-notice-test-projection.md) | [Verified reader identity](reader-notice-account-evidence.md), [Notice coverage](admin-session-notice-coverage-handoff.md) |
+| [Read scoped status and use private recovery controls](private-dashboard-runtime.md) | [Owned status reads](dashboard-owned-scope.md), [Console bridge](test-dashboard-console.md), [Same-job resume proof](dashboard-status-resume-actual-proof.md), [Azure fixture proof](dashboard-azure-fixture-actual-proof.md), [Original read contract](operator-dashboard-foundation.md), [Frozen runner](dashboard-status-resume-runner.md), [Status extension](dashboard-status-resume-extension.md) |
+
+## Operate accounts and groups
+
+| Task and current rule | Supporting notes and dated evidence |
+| --- | --- |
+| [Link WhatsApp accounts and save verified group aliases](whatsapp-onboarding.md) | [Schema migration](onboarding-parity-migration.md), [Dedicated WAHA runtime](onboarding-waha-adapter.md), [Hosted integration](hosted-onboarding-integration.md), [Owner quickstart](prod-owner-quickstart.md), [Pause measurements](issue-173-pause-trace.md) |
+| [Open and close a protected operator window](hosted-operator-access.md) | [Window and early close](onboarding-operator-window.md) |
+| [Read an existing account from its original owner](legacy-owner-inventory.md) | [Existing-account UI](legacy-onboarding-ui.md), [Original catalog handoff](onboarding-legacy-handoff.md), [Original destination transfer](selection-transfer.md) |
+| [Validate and prepare a private routing draft](routing-draft-validation.md) | [Owner quickstart](prod-owner-quickstart.md) |
+| [Authorize group membership reads and changes](group-administration-operator.md) | [Initial policy](group-administration-policy.md), [Audit composition](group-admin-durable-composition-proof.md), [Recovered source](group-administration-recovery-handoff.md) |
+| [Validate consent and deliver an existing invitation link](invitation-consent-table-projection.md) | [Disabled standby model](common-invitation-standby-model.md), [Admission model](private-invitation-admission.md), [Initial runtime](private-invitation-runtime-handoff.md), [Lost claim proof](invitation-uncertain-custody-proof.md) |
+
+## Prepare infrastructure and releases
+
+| Task and current rule | Supporting notes and dated evidence |
+| --- | --- |
+| [Check deployment inputs and environment access](deployment-inputs.md) | [TEST authority](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt) |
+| [Publish a checked image and prepare its immutable pin](workflow-release-receipts.md) | [First release readiness](first-wave-ordinary-release-readiness.md) |
+| [Export and check the Direct worker model](direct-worker.md) | [Reliability model](test-reliability-sender-projection.md), [Recovery control model](gated-test-dispatch-projection.md) |
+| [Prepare a stopped sender from a private revision](prepared-sender-standby.md) | [Draft preparation](routing-draft-validation.md) |
+| [Stage an isolated stopped Edge pod](edge-pod.md) | [Durable source staging](edge-durable-staging.md) |
+| [Verify a private Edge handoff and native health](edge-prepared-handoff.md) | [Stopped pod](edge-pod.md) |
+| [Promote and verify a stopped hosted operator](hosted-operator-promotion.md) | [Release receipts](workflow-release-receipts.md) |
+| [Qualify read-only native workflow metadata](reviewed-test-promotion-native-smoke-plan.md) | [Read-only preview proposal](reviewed-test-preview-reconciliation.md), [Connector intent proposal](reviewed-test-promotion-intent-proposal.md) |
+| [Prepare a stopped PROD pilot under separate authority](prod-self-service.md) | [Unbound standby record](../evidence/prod-unbound-standby-2026-12-23.md) |
+
+## Verify operations
+
+| Task and current rule | Supporting notes and dated evidence |
+| --- | --- |
+| [Run or inspect a bounded synthetic TEST fixture](native-test-fixture-workflow.md) | [Reusable fixture evidence](reusable-fixture-proof.md) |
+| [Inspect operational health and compare inventory](operations-health-comparison.md) | [Inventory collector](operational-metadata-health.md), [Queue presence](operational-queue-presence.md) |
+| [Assess retention readiness without deleting evidence](retention-inventory-review.md) | [Lifecycle policy](lifecycle-capacity.md) |
+| [Measure capacity and interpret cost metadata](lifecycle-capacity.md) | [Operational inventory](operations-health-comparison.md) |
 
 ## Structured evidence
 
-- [IM-117 actual cron receipt (JSON)](evidence/im117-cron-2000-actual.json)
+- [Original scope and later independent work](independent-work-plan.md), [historical acceptance map](independent-work-acceptance-map.md) and [automation review](operational-automation-review.md).
+- [IM-117 cron observation](evidence/im117-cron-2000-actual.json) and [scope of the run](im117-cron-2000-actual-receipt.md).
+- [Public Page discovery](../evidence/facebook-public-read.md), [pinned Page observation](../evidence/pinned-page-read-2026-12-23.md) and [TEST Edge federation evidence](../evidence/test-edge-federation-handoff-2026-12-22.md).
+- [Notice fixture](../../scripts/direct/notice-hosted-fixture/README.md), [withdrawn foundation](../../scripts/direct/notice-fixture-foundation/README.md), [withdrawn overlay](../../scripts/direct/notice-hosted-reusable/README.md) and [preprocessing receipt](../../scripts/direct/preprocess-fixture/management/actual-test-receipt.md).
 
-Configuration examples, diagram sources and original issue templates are indexed separately in the [documentation root](../README.md), [examples](../examples/README.md), [diagrams](../diagrams/README.md) and [backlog](../backlog/README.md). Existing native workflow definitions live under [GitHub Actions](../../.github/workflows); inspect the exact workflow on trusted source before treating a trigger as applicable.
+See [configuration examples](../examples/README.md), [diagrams](../diagrams/README.md), [backlog](../backlog/README.md) and [workflow definitions](../../.github/workflows) for related material.

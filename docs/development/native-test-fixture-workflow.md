@@ -1,5 +1,15 @@
 # Reusable isolated native TEST fixture (#178)
 
+<a id="rule-fixtures"></a>
+
+<!-- rule:fixtures -->
+Use only the selected protected TEST scenario and fictional inputs. Check the original source, workflow, attempt and owned resource before creating or reconciling state. Reopen exact results and verify conditional cleanup and final absence independently. Preserve foreign or uncertain state. Keep historical verifier runs, withdrawn notice designs, isolated fixtures and deployed application acceptance distinct.
+<!-- /rule -->
+
+**Implementation**  [native-test-fixture.yml](../../.github/workflows/native-test-fixture.yml), [edge_fixture.py](../../scripts/ci/edge_fixture.py), [azure_edge_fixture.py](../../scripts/ci/azure_edge_fixture.py)
+
+**Checks**  [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
+
 **Run or inspect isolated native TEST fixture** is a purpose-named hosted
 workflow. Its first scenario, `edge-handoff-storage`, uses the existing
 dedicated private handoff Blob container and exact protected TEST identity,

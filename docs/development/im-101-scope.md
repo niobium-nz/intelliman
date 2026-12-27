@@ -1,5 +1,17 @@
 # IM-101 scaffold scope and verification
 
+<a id="rule-poc"></a>
+
+<!-- rule:poc -->
+Use the original feasibility records to establish exactly which probe, release, workload and observation passed. Keep probe configuration isolated from product roles. Preserve the scope of each one-use decision and private receipt. Do not replay a historical send, start a stopped account or infer new provider access, authorization or production acceptance from an earlier trial.
+<!-- /rule -->
+
+**Implementation**  [TransportProbe.cs](../../src/Intelliman.Server/Poc/TransportProbe.cs), [TransportFixtureFactory.cs](../../src/Intelliman.Core/Poc/TransportFixtureFactory.cs)
+
+**Checks**  [TransportProbeTests.cs](../../tests/Intelliman.Server.Tests/TransportProbeTests.cs), [OperatorProbeTests.cs](../../tests/Intelliman.Server.Tests/OperatorProbeTests.cs), [test-sender-trial.cjs](../../scripts/poc/test-sender-trial.cjs)
+
+See the [bounded F01 through F08 results](../evidence/core-poc.md), [original decision](../evidence/core-poc.md#release-owner-decision) and [subsequent engineering checkpoint](current-engineering-status.md). The scope below is the original IM-101 checklist. Use [current build instructions](build-and-run.md) for the developed application.
+
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Feasibility reference: F01 | Design baseline: v0.4
 
 IM-101 establishes a locally buildable application skeleton and a concrete inventory of confirmed, pending and owner-deferred deployment inputs. It does not perform the live hosting/provider PoC or install the Azure delivery workflow. The [input inventory](deployment-inputs.md) keeps unanswered environment/account questions visible without substituting fictional values.

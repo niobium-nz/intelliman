@@ -1,5 +1,7 @@
 # IM-115 / #21: explicit retained NOWEB text recovery candidate
 
+> **Historical record.** [Reconcile bounded Page and WhatsApp history](source-history-reconciliation.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This source-only draft is based on Intelliman combined
 [2c7eb53](https://github.com/niobium-nz/intelliman/commit/2c7eb53ee91cbc7da0b5b1db509aa35311932658)
 and independently staged shared Niobium source

@@ -1,5 +1,7 @@
 # Existing-account management in the private onboarding UI (#171)
 
+> **Supporting reference.** [Read an existing account from its original owner](legacy-owner-inventory.md).
+
 On the private TEST Sender page, **Linked in the existing runtime** shows
 the historical account alias and its existing group aliases even when that
 runtime is stopped. The page does not claim those are currently verified.

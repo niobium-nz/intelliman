@@ -1,8 +1,16 @@
 # Durable dispatch coordinator (IM-114 / #20)
 
-This is provider-neutral orchestration with conditional storage ports and
-synthetic tests. It is not yet the registered Dispatcher. Nothing in this
-change opens a real provider connection or changes the existing dispatch path.
+<a id="rule-ledger"></a>
+
+<!-- rule:ledger -->
+Require cloud publication recovery for durable dispatch. Match the exact persisted publication, job bytes and current route. Freeze the verified account, destination bindings and ordered operations before claiming a target. Check claim, deadline, media and sender identity before each provider call. Preserve earlier successful operations on partial failure. Record ambiguous submissions as uncertain and reconcile before any further send.
+<!-- /rule -->
+
+**Implementation**  [DurableDispatchCoordinator.cs](../../src/Intelliman.Core/Direct/DurableDispatchCoordinator.cs), [TargetDeliveryLedger.cs](../../src/Intelliman.Core/Direct/TargetDeliveryLedger.cs), [DurableDispatchRuntime.cs](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs)
+
+**Checks**  [DurableDispatchCoordinatorTests.cs](../../tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs), [TargetDeliveryLedgerTests.cs](../../tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs), [DurableDispatchRuntimeTests.cs](../../tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs), [TargetDeliveryStorageTests.cs](../../tests/Intelliman.Server.Tests/TargetDeliveryStorageTests.cs)
+
+[DirectComposition](../../src/Intelliman.Server/Direct/DirectComposition.cs) requires publication recovery when durable dispatch is selected. The sender registers the coordinator only for the enabled durable path. Check the selected account proof and publication custody before following this flow.
 
 1. Point-read the existing #19 publication by source/post. Verify its
    authoritative ETag, publication identity/state, exact durable payload bytes,
@@ -41,7 +49,11 @@ change opens a real provider connection or changes the existing dispatch path.
    reconciliation deadline). A lost reservation response consumes the attempt
    conservatively. Only exact independently verified known provider identity
    may reconcile the operation. Weak evidence, absent history or content/time
-   matches cannot suppress delivery. Current WAHA history remains unavailable.
+   matches cannot suppress delivery. WAHA target history is unavailable by default.
+   Enabling it requires a verified optional build, the TargetEnabled setting
+   and a guarded client bound to the sender and groups. See the
+   [runtime registration](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs)
+   and [history tests](../../tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs).
 8. Ordinary relay favors eventual delivery over duplicate-free certainty.
    Resume a Ready operation only at/after its persisted retry due time after
    a proven pre-submit failure, or an unresolved operation only after its
@@ -54,11 +66,16 @@ change opens a real provider connection or changes the existing dispatch path.
    [target retry policy](target-retry-policy.md). The coordinator returns ActionRequired for exhausted Ready
    attempts or an exhausted ambiguous attempt after its deadline. This outcome
    is deterministically derived from persisted counters/deadline, not a new
-   persisted target-state enum. #24/#31 do not yet project the exhaustion flag;
-   it is not a completed target. Invitation #172 is different and never
+   persisted target-state enum. [Operator recovery](../../src/Intelliman.Core/Recovery/OperatorRecovery.cs)
+   and the [dashboard](../../src/Intelliman.Core/Dashboard/OperatorDashboard.cs)
+   derive ActionRequired for exhausted Ready targets, or exhausted Claimed or
+   Uncertain targets at or past the reconciliation deadline, provided no
+   accepted receipt is pending. Exhaustion does not complete the target. Invitation #172 is different and never
    automatically resubmits an uncertain result.
 
 ## Integration and proof gaps
+
+> **Original implementation checkpoint.** The registration and adapter gaps below describe the initial slice. Use the [current Server wiring](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs), [retry policy](target-retry-policy.md) and [release checkpoint](current-engineering-status.md) for subsequent work.
 
 - Bind the publication intent, payload, and target delivery stores to the
   owning environment's existing actual Niobium Table/Blob adapters; no broad

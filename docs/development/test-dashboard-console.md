@@ -1,5 +1,7 @@
 # Private recovery dashboard console (#31, #183)
 
+> **Supporting reference.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md).
+
 The existing dashboard and recovery actions operate only on the owning,
 already-active durable recovery Dispatcher, when explicitly configured. The historical local TEST wrapper remains TEST-only; the common source profile does not authorize a new PROD transport or operation. This source-only console
 does not deploy, start, wake, reconfigure, or scale a worker. It does not create

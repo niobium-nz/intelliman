@@ -1,5 +1,7 @@
 # #172 synthetic runtime checkpoint
 
+> **Historical record.** [Validate consent and deliver an existing invitation link](invitation-consent-table-projection.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 > Historical offline evidence and former TEST-only source projection below
 > are retained as originally tested. #184 supersedes the environment-only
 > runtime gate with the common explicit hosted invitation role described in

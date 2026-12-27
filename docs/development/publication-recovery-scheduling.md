@@ -1,5 +1,7 @@
 # Cloud publication recovery loop (#23) — isolated candidate
 
+> **Supporting reference.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md).
+
 A Dispatcher that is awake executes a scoped sweep immediately on startup,
 then waits 30 seconds after each completed/bounded sweep before trying again.
 Each sweep requests no more than two pages of 25 rows with a cooperative

@@ -1,5 +1,7 @@
 # Detailed dashboard status and paused same-job resume: actual isolated TEST acceptance
 
+> **Historical record.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 24 December 2026 UTC. The earlier actual #31 status/pause receipt `fd7b4e314cd0b62f2d8e250fa059ac08017de066` remains valid. This run adds precise status outcome projection and mapped same-job resume against real Azure storage. No actual account, recipient, group, session change, provider, original data, public ingress, existing worker or PROD activity.
 
 - Exact app source `82928a2a3a71c6b560dc000def56a84ad035dc77`, tree `fe42cd14c1507a7e061dcc09f67562387a1dcdbd`; runner `2bcb99c1fd3b05854fd0bc8fb5af9ded3cbadd6e`, tree `e4c50bf3d24d700c15c2549fc6027f3ed5c7c9b7`; unchanged framework `97a5384e5ebee254d0b79418cc7a8bad0aa54234`. Exact test blobs and pinned package/lock/downloader/start/build hashes in [runner receipt](dashboard-status-resume-runner.md).

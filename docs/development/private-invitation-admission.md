@@ -1,5 +1,7 @@
 # Private invitation admission (#172), offline only
 
+> **Historical record.** [Validate consent and deliver an existing invitation link](invitation-consent-table-projection.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This is an isolated contract, conditional audit and policy model. The invitation
 feature is disabled by default. The versioned command defines the dedicated
 queue name but no Dapr subscription, role grant, provider, storage or host wiring

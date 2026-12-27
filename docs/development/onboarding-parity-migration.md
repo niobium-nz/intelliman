@@ -1,5 +1,7 @@
 # Shared onboarding configuration migration (#183, work in progress)
 
+> **Historical record.** [Link WhatsApp accounts and save verified group aliases](whatsapp-onboarding.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This source slice removes the `Test`/`Prod` nested keys from the new runtime; both use one `Intelliman:WhatsAppOnboarding` section. It does not change the existing installed stopped operator or the active catalog release pin. Do not publish or install this partial candidate. The checked release and autonomous normal QA acceptance remain separate from source approval. The fresh-host shared model is separately tracked in #185 and is not qualified by this existing-host migration.
 
 ## New runtime contract

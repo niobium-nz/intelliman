@@ -1,5 +1,7 @@
 # Dashboard owned-scope projection
 
+> **Supporting reference.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md).
+
 The private dashboard receives the already mapped, single owning recovery
 scope from its host composition. The configured hosted profile must match
 that durable scope. The registered scope, server-side route and source-level

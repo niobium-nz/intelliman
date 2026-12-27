@@ -1,4 +1,22 @@
-# Scaffold dependency baseline
+# Dependencies and build profiles
+
+<a id="rule-dependencies"></a>
+
+<!-- rule:dependencies -->
+Read the current project references and lock files before updating shared Niobium packages. Verify published versions with locked restore and Release tests. Keep ordinary Direct independent of the AI package. Run the optional profile with NiobiumAI, NiobiumWahaHistory and NiobiumWahaInvitation enabled together. Preserve separate Server and Server.Tests AI locks and the normal locks for the other projects. Distinguish source experiments, restored packages, image publication and deployment evidence.
+<!-- /rule -->
+
+**Implementation**  [Directory.Build.props](../../Directory.Build.props), [Intelliman.Server.csproj](../../src/Intelliman.Server/Intelliman.Server.csproj), [verify.yml](../../.github/workflows/verify.yml)
+
+**Checks**  [verify.sh](../../scripts/ci/verify.sh), [HistoryModeIsolationTests.cs](../../tests/Intelliman.Server.Tests/HistoryModeIsolationTests.cs), [InvitationExecutionTests.cs](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.cs), [PreprocessorRuntimeTests.cs](../../tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs)
+
+## Current declarations
+
+Read the [generated project inventory](project-inventory.md) and the matching locks. The ordinary Server references Niobium Platform, Messaging, Dapr and Resend 5.0.139, StorageTable, Blob and ServiceBus 5.0.142, and Facebook and WAHA 5.0.144. Group administration uses the default WAHA package. Optional AI selects Niobium.AI.OpenAI 1.0.0-preview.1. The history and invitation adapters each have a compile switch. Runtime enablement and deployed capability remain separate checks.
+
+See [both verification profiles](build-and-run.md#tests-and-coverage) and the [optional adapter evidence](official-optional-adapter-integration.md). The following versions, gaps and test results describe their original revisions.
+
+## Historical scaffold baseline
 
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). Versions below were retrieved from published package metadata and restored in the scaffold. The committed project files and package lock files are the full dependency graph; source inspection alone is not package integration evidence.
 
@@ -14,6 +32,8 @@ Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). Vers
 | `coverlet.console` | `10.1.1` | Verification-only tool, installed separately; no application dependency. File-based instrumentation avoids a coverage controller's blocked IPC transport. |
 
 ## Reuse implemented now
+
+This subsection describes the IM-101 scaffold at the version in the preceding table.
 
 Server references the published `Niobium.Platform` package directly. Its transitive `Niobium.Abstractions` and `Niobium.Helper` packages are resolved by the package graph; there are no substitute framework project references or redundant direct pins.
 

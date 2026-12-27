@@ -1,5 +1,7 @@
 # Verified signed optional adapter integration and public image release
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 25 December 2026 UTC. Owner explicitly approved the one WAHA successor and the two AI libraries, separately from the first-wave publication. The two releases are now public and independently verified: [WAHA 5.0.124 receipt](waha-124-public-release-receipt.md), [AI two-library preview receipt](ai-preview1-public-release-receipt.md). The source base before integration is hosted-green ordinary main `3db4ce845946decd38dc04a63eb9e1cd41801ebf` plus the verified docs-only native handoff `ebabd40b32c0f8ca1f12389f7cd7764f89c5952d`. No Ecommerce main push, live package/provider operation, application image publication, TEST/PROD rollout, account, route, recipient, membership or invitation action.
 
 ## Exact official signed consuming packages

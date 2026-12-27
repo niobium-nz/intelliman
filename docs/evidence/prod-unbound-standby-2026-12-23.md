@@ -1,5 +1,7 @@
 # IM-111: First stopped PROD standby without recipients
 
+> **Dated evidence.** Use the [current engineering guide](../development/prod-self-service.md) and [acceptance record](../development/current-engineering-status.md) for subsequent work. Any live action needs its own applicable authority.
+
 This work is scoped to [#17](https://github.com/niobium-nz/intelliman/issues/17). The owner selected the existing Azure subscription, a separate `rg-intelliman-prod` group in West US 2, and a protected GitHub PROD environment for stopped infrastructure only. No account linkage, worker activation or messages were approved by that choice.
 
 The dedicated Azure group and its deployment identity have been verified. The deployer's only scoped role is on that group; the isolated GitHub PROD environment accepts only `main`, prevents self-review and disables administrator bypass. Its deployment trust is distinct from TEST and from all runtime identities. No application resources had been deployed when this checkpoint was written. The [first protected foundation preview](https://github.com/niobium-nz/intelliman/actions/runs/51217241556) was queued using the already accepted image. Its GitHub approval runs a provider what-if, not installation.
