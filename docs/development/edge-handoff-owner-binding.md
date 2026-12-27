@@ -19,7 +19,8 @@ The current PROD application configuration is unchanged.
 
 The digest binds one fresh, exact native bound-preview run ID and first
 attempt, its immutable reviewed source and model hashes, its verified UTC
-creation time, and its selected owning environment. It also binds the exact
+creation time, immutable public repository ID/name, and its exact selected
+owning environment name and native environment ID. It also binds the exact
 canonical owning application storage/Edge identity paths and the private
 tenant/subscription, deployment application client and service-principal
 object, existing Edge managed identity client and principal, and the native
@@ -57,17 +58,30 @@ the exact approved digest be set privately for that run. The separately
 verified before/after native secret metadata must establish absent-before
 setup, a single new creation (created == updated), creation no earlier
 than the verified preview run and strictly before its protected job starts,
-and unchanged metadata in distinct private observations before job start,
+and matching metadata in distinct private observations before job start,
 after job completion and immediately before installation approval (the last
-observation within two minutes). The API exposes metadata, not
+observation within two minutes). The absence observation must itself bind
+the same native repository ID/name, selected environment name/ID, and
+exact secret name, precede the creation timestamp, and follow the verified
+preview queue time. Native timestamps have limited precision: matching
+creation/update values are an observation, not proof of a single creation,
+secret-value immutability, or uninterrupted custody between observations.
+A same-second or otherwise unobservable replacement cannot be excluded
+from these metadata values alone. The API exposes metadata, not
 the secret value
 ([environment secrets REST](https://docs.github.com/en/rest/actions/secrets#get-an-environment-secret)).
 An already eligible native owner/reviewer can perform the exact private
 metadata comparison; the current workflow's standard Actions read token
 must not be given extra environment-secret privileges for this purpose.
-The pure contract does not authenticate a supplied metadata object.
-Only genuine independently reopened private metadata qualifies, and only
-the exact protected workflow can consume the private expected digest.
+The pure contract does not authenticate supplied native observations.
+Only genuine independently reopened private metadata qualifies. Additionally
+the eligible independent reviewer must preserve the exact separately
+approved current recipient identity in authorized private custody, recheck
+that same current identity at each native decision, and hold on exposure,
+possible override, mismatch, changed privilege or uncertain provenance.
+Only the exact protected workflow can consume the private expected digest;
+observational metadata equality and this digest are not a replacement for
+that independent current authority and owner-approved recipient check.
 A missing/different/recreated/updated secret, unverifiable native approval
 or job start, stale preview, or uncertain origin is a hold, not permission
 to create a replacement binding. A new run requires a new exact scoped

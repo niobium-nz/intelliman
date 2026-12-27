@@ -12,6 +12,8 @@ import json
 import re
 from uuid import UUID
 
+REPOSITORY_ID = "1495945697"  # public immutable repository identifier
+REPOSITORY = "niobium-nz/intelliman"
 SECRET_NAME = "EDGE_HANDOFF_OWNER_BINDING"
 DOMAIN = b"intelliman.edge-handoff.owner-binding.v1\x00"
 MAX_LIFETIME = timedelta(minutes=60)
@@ -76,6 +78,9 @@ class PreviewBinding:
     preview_run: str
     run_attempt: int
     preview_created_utc: str
+    repository: str
+    repository_id: str
+    environment_id: str
 
     def __post_init__(self):
         require(self.environment in ("TEST", "PROD") and type(self.environment) is str)
@@ -84,6 +89,9 @@ class PreviewBinding:
         run_number(self.preview_run)
         require(type(self.run_attempt) is int and self.run_attempt == 1)
         utc_second(self.preview_created_utc)
+        require(type(self.repository) is str and self.repository == REPOSITORY)
+        require(type(self.repository_id) is str and self.repository_id == REPOSITORY_ID)
+        run_number(self.environment_id)
 
     def fresh(self, now):
         queued = utc_second(self.preview_created_utc)
@@ -140,7 +148,8 @@ def private_fingerprint(binding, identity):
     model = {"environment": binding.environment, "source": binding.source,
              "model": binding.model, "previewRun": binding.preview_run,
              "runAttempt": binding.run_attempt, "previewCreatedUtc": binding.preview_created_utc,
-             "owner": owner}
+             "repository": binding.repository, "repositoryId": binding.repository_id,
+             "environmentId": binding.environment_id, "owner": owner}
     raw = json.dumps(model, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     return hashlib.sha256(DOMAIN + raw).hexdigest()
 
@@ -164,10 +173,36 @@ def reconcile_identity(binding, identity, expected):
     require(hmac.compare_digest(private_fingerprint(binding, identity), expected))
 
 
+def same_protected_scope(binding, observation):
+    # Inputs are independently reopened native repository/environment records,
+    # not caller attestations. Equality does not authenticate a record.
+    require(type(observation.repository) is str and observation.repository == binding.repository
+            and type(observation.repository_id) is str and observation.repository_id == binding.repository_id
+            and type(observation.environment) is str and observation.environment == binding.environment
+            and type(observation.environment_id) is str and observation.environment_id == binding.environment_id)
+
+
+@dataclass(frozen=True, repr=False)
+class SecretAbsence:
+    repository: str
+    repository_id: str
+    environment: str
+    environment_id: str
+    name: str
+    observed_utc: str
+
+    def __repr__(self):
+        return "<private Edge binding absence observation>"
+
+
 @dataclass(frozen=True, repr=False)
 class SecretMetadata:
     # This is private accepted native metadata, not a secret value or an
     # authenticator. The ordinary job token does not independently read it.
+    repository: str
+    repository_id: str
+    environment: str
+    environment_id: str
     name: str
     created_utc: str
     updated_utc: str
@@ -184,16 +219,27 @@ class SecretMetadata:
         return "<private Edge binding metadata>"
 
 
-def verify_private_metadata_continuity(binding, initial, after_preview, before_install, *, job_started_utc, job_completed_utc, now):
-    # Genuine native absence-before-creation and current reviewer eligibility
-    # are separately observed, never inferred from a supplied object.
+def verify_private_metadata_continuity(binding, absent, initial, after_preview, before_install, *,
+                                       job_started_utc, job_completed_utc, now):
+    """Compare scoped observations; not proof of secret immutability or uninterrupted custody.
+
+    A genuinely eligible independent reviewer must obtain the approved identity
+    separately, verify native exact environment, permission, and the identity
+    at each protected decision, and hold on any known or uncertain change.
+    The supplied objects cannot authenticate their provenance or rule out
+    replacement between observations (including within timestamp precision).
+    """
     require(type(binding) is PreviewBinding)
     binding.fresh(now)
+    require(type(absent) is SecretAbsence and type(absent.name) is str and absent.name == SECRET_NAME)
     require(all(type(item) is SecretMetadata for item in (initial, after_preview, before_install)))
+    for observation in (absent, initial, after_preview, before_install):
+        same_protected_scope(binding, observation)
     created = initial.stamp()
     require(after_preview.stamp() == before_install.stamp() == created)
     first, after, latest = (utc_second(item.observed_utc) for item in (initial, after_preview, before_install))
     started, completed = utc_second(job_started_utc), utc_second(job_completed_utc)
     current = utc_clock(now)
-    require(utc_second(binding.preview_created_utc) <= created <= first < started <= completed <= after < latest <= current)
+    absence = utc_second(absent.observed_utc)
+    require(utc_second(binding.preview_created_utc) <= absence < created <= first < started <= completed <= after < latest <= current)
     require(current - latest <= timedelta(minutes=2))
