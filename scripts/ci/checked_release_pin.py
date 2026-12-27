@@ -13,6 +13,7 @@ import subprocess
 import sys
 import zipfile
 
+from release_freshness import Result, compare
 from release_receipt import IMAGE, MAX_ARCHIVE, REPOSITORY, WORKFLOW, prepare_archive, selected_publication
 from standby_candidate import publication
 
@@ -51,13 +52,11 @@ class Native:
         return value if raw else (json.loads(value) if value else None)
 
     def compatible(self, source, head):
-        if subprocess.run(["git", "merge-base", "--is-ancestor", sha(source), sha(head)],
-                          stdin=subprocess.DEVNULL, capture_output=True, timeout=15).returncode != 0:
-            return False
-        return subprocess.run(["git", "diff", "--exit-code", "--quiet", source, head, "--", "src",
-                               ":!src/Intelliman.AppHost", ":(top,glob)*.props", ":(top,glob)*.targets",
-                               "NuGet.Config", "global.json", ".gitattributes"], stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=20).returncode == 0
+        result = compare(sha(source), sha(head))
+        if result is Result.UNKNOWN:
+            # Never select another candidate from an unreadable comparison.
+            raise ValueError("Cannot verify checked publication ancestry/build inputs.")
+        return result is Result.MATCH
 
     def registry(self, record):
         tag = f"{IMAGE}:poc-{record['source']}-{record['run']}-{record['attempt']}"
