@@ -58,6 +58,14 @@ and documentation changes may pass this comparison, but the publication receipt,
 digest and every later environment gate still apply. No account, route, activation,
 or deployment is authorized by the comparison.
 
+The checked-pin selector also distinguishes an unverified comparison from a
+bounded list where all candidate sources have changed Server inputs. It stops
+immediately on an unverified comparison instead of silently trying an older
+candidate. A source-compatible workflow run is not proof it published a valid
+receipt for the requested profile; unrelated receipt or registry failures remain
+generic refusals. The separate promotion orchestrator retains its generic stop
+and checkpoint-reconciliation instructions on failure.
+
 ## Historical receipts (retired direct-pin process)
 
 Under the former temporary process, actual checked-pin workflow

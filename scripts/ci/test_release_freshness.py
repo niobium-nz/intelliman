@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -104,6 +105,42 @@ esac
         self.commit()
         self.assertIn("Cannot verify", self.preflight().stderr)
         self.assertFalse((self.repo / "gh.calls").exists())
+
+    def test_checked_pin_cli_distinguishes_unknown_from_all_stale_without_falling_through(self):
+        self.write("src/Intelliman.Server/Program.cs", "changed")
+        self.write("bin/gh", """#!/bin/sh
+echo "$4" >> pin.calls
+case "$4" in
+  /repos/niobium-nz/intelliman/git/ref/heads/main) printf '{"object":{"sha":"%s"}}' "$GITHUB_SHA" ;;
+  /repos/niobium-nz/intelliman/actions/workflows/server-image.yml/runs*) cat candidates.json ;;
+  *) exit 99 ;;
+esac
+""")
+        self.write("bin/docker", "#!/bin/sh\necho unexpected >> registry.calls\nexit 99\n")
+        (self.repo / "bin/docker").chmod(0o700)
+        head = self.commit()
+        self.env.update(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="niobium-nz/intelliman",
+            GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true", GITHUB_SHA=head,
+            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1", PROFILE="optional",
+            RUNNER_TEMP=str(self.repo), GITHUB_STEP_SUMMARY=str(self.repo / "summary"))
+        for sources, diagnostic in (
+                (["f"*40, head], "Cannot verify candidate source ancestry/build inputs"),
+                ([self.source], "stale Server build inputs")):
+            with self.subTest(diagnostic=diagnostic):
+                self.write("candidates.json", json.dumps({"workflow_runs": [
+                    {"id": i, "run_number": i, "run_attempt": 1, "head_sha": source}
+                    for i, source in zip((13, 12), sources)]}))
+                self.write("pin.calls", "")
+                outcome = self.exec(sys.executable, "-B", "-E", "-s",
+                                    str(ROOT / "scripts/ci/checked_release_pin.py"), check=False)
+                self.assertEqual(1, outcome.returncode)
+                self.assertIn("::error::STOP:", outcome.stderr)
+                self.assertIn(diagnostic, outcome.stderr)
+                self.assertNotIn(head, outcome.stderr)
+                calls = (self.repo / "pin.calls").read_text().splitlines()
+                self.assertEqual(2, len(calls))  # No per-candidate run/receipt lookup or fallback.
+                self.assertFalse((self.repo / "registry.calls").exists())
+                self.assertFalse((self.repo / "checked-release-proposal.json").exists())
 
     def test_shared_build_and_contract_edits_refuse_at_the_operator_entrypoint(self):
         for path in ("Directory.Build.props", "Directory.Build.targets", "NuGet.Config", "global.json",
