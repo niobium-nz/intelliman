@@ -1,13 +1,18 @@
 # Checked Server release receipts and automatic record preparation (#175)
 
-The supported release operation is still the [Intelliman Server image workflow](../../.github/workflows/server-image.yml), with `ordinary` or `optional` compile profile. A public publication must be separately authorized and dispatched on the accepted main source; a successful build or this read-only preparation never gives publication authorization. The native publication guard now requires protected main; the temporary direct-main exception has been withdrawn. Never put a route, private credential, account or recipient in workflow inputs.
+The supported release operation is still the [Intelliman Server image workflow](../../.github/workflows/server-image.yml), with `ordinary` or `optional` compile profile. The [27 December owner decision](../06_Decisions_and_Conversation_Context.md#16-standing-approval-for-public-docker-hub-images-on-27-december-2026-nzdt) provides standing approval for routine new images in the existing public `docker.io/niobiumnz/intelliman` repository through this workflow. Do not request another owner approval for this bounded publication. A successful build is evidence, not by itself a publication decision or permission to widen scope. The native publication guard now requires protected main; the temporary direct-main exception has been withdrawn. Never put a route, private credential, account or recipient in workflow inputs.
 
 ## Normal operator path
 
-1. Review the intended source and normal hosted verification. When the specific public image release is authorized, dispatch the existing image workflow choosing `publish` and the compile profile; the current main source and native owner/protection rules apply. A check-only run makes no public image and no deployment record.
+1. Review the intended source and its exact successful first-attempt main verification, including the retained checked CI image receipt. Inspect the existing bounded publication inventory for a suitable matching checked release and any outstanding or ambiguous attempt before dispatching. Under the standing owner decision, when a new image is needed, dispatch the existing workflow once choosing `publish` and the desired compile profile; recheck current main and obey native protection/access rules. Neither changing main between qualification and dispatch nor a stale receipt authorizes publication of the old or newly moved source. Requalify exact current main instead. A check-only run makes no public image and no deployment record.
 2. The workflow checks all three roles and isolated Direct relay, computes the tested raw archive digest, transfers that archive, verifies it and its exact image ID again before pushing one unique tag, then independently pulls the public immutable digest anonymously. The publish job itself is first-attempt only; immediately before login/push, it independently verifies the current protected main SHA, exact original native build/attempt and artifact custody, tag/profile, image ID and prior source qualification. A failed/single-job rerun cannot reuse successful earlier build outputs to repeat an uncertain registry write. The recheck and public push are separate systems, not an atomic branch lock; a stopped/ambiguous publication is reconciled by its exact original run and tag, not retried. It records exact main source, original run/attempt, compile profile, tested archive identity (raw SHA256 plus GitHub artifact ID/digest), checked and pulled image IDs and public distribution digest in one `publication-receipt-<attempt>` artifact. This is an immutable same-run evidence receipt, not a selected runtime configuration.
 3. [Prepare immutable Server release record](../../.github/workflows/prepare-server-release-record.yml) automatically runs after a successful same-repository main image workflow. The job has Actions/contents read only, no Azure OIDC/secrets or deployment path. It verifies the exact native original run, build/publish/readback/receipt steps, one bounded receipt artifact, its downloaded ZIP SHA256 and canonical schema. It verifies the currently checked-out Server inputs still match the published source and the public exact tag/digest/config image identity, without running a container. Successful check-only input yields an explicit no-publication result.
 4. The automatic job retains the prepared existing five-field deployment pin **with the compile profile** as `server-release-record-<original run>-<original attempt>`. Use it as candidate evidence for the existing authorized preview/stopped installation path. It does not change `direct-release.json`, `catalog-release.json`, deploy a worker, open an account, or select/activate a route. No manual transcription of source, image digest or run ID is needed. The implementation agent prepares the exact release-record PR described below, with no operator script.
+
+The standing approval is for the existing image publication only: no registry
+credential/access setting, release pin, TEST/PROD deployment, account, route,
+provider call, membership operation or activation is authorized by publication.
+Keep ordinary release-record review and all native environment gates unchanged.
 
 ## Reconcile failures rather than re-publish
 
@@ -47,9 +52,9 @@ settings change, Azure mutation or deployment.
 The ordinary and catalog preparation paths compare the pinned source to the selected
 commit before checking the publication. A refusal appears in the workflow annotations. A **changed** result means the pinned source
 is an ancestor but its reviewed Server build inputs differ. The agent checks for a
-matching authorized publication first. If none exists, a successor must be authorized
-and its exact record accepted through the independent PR process before preparation
-can resume. Never edit a digest to silence the check or repeat an uncertain install.
+matching qualified publication first. If none exists, the standing image publication
+approval covers a new compatible candidate; its exact record must still be accepted
+through the independent PR process before preparation can resume. Never edit a digest to silence the check or repeat an uncertain install.
 
 **Cannot verify** means the comparison itself is unavailable (for example, missing
 history or a source outside the selected lineage). Reconcile the source and full

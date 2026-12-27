@@ -1,7 +1,7 @@
 # One-operation checked stopped hosted operator promotion (#175)
 
 Use **Promote the checked stopped hosted operator** after the existing
-explicitly authorized public image publication and checked catalog pin
+[qualified public image publication under the owner’s standing approval](workflow-release-receipts.md) and checked catalog pin
 have succeeded. It never publishes an image, changes the release pin,
 configures an account/source/destination/route or activates a relay.
 The protected current main source and exact compatible, already pinned
