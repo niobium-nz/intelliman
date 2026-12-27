@@ -40,6 +40,53 @@ records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
 account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
 
+## Private inactive settings candidate
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and
+[native Edge staging (#215)](https://github.com/niobium-nz/intelliman/issues/215),
+the [offline adapter](../../scripts/ci/native_routing_stage_settings.py)
+reopens one authenticated private request and the exact immutable bundle
+through the [single-profile plan](../../scripts/ci/native_routing_stage_request.py).
+It accepts one Direct Page or reader profile. The selected configuration
+contains the intended watcher and relay switches. Keep it outside any
+running application, search path, service and mounted settings directory.
+
+The trusted local controller must independently bind a fixed, empty, owner-only
+inactive directory, the request, stage and current UTC time. It must supply a
+fresh request-bound [health observation](../../scripts/ci/edge_control.py)
+and the names of the existing watcher secrets. The fresh candidate path
+requires zero observed pods, zero running, unknown or additional pods and
+the native disk reserve. A stopped pod count cannot identify a prior pod.
+A reader also needs the exact existing local volume name, saved slot,
+account alias and fingerprint. This
+comparison consumes metadata only. It cannot establish host enrollment, key
+availability, permission, account continuity or actual mount ownership by
+itself. Never derive the observation from the request or bundle. A future
+host adapter must separately authenticate the request and private read,
+serialize all owner activity, retain prior versions, and independently check
+the exact stopped graph, image, identities, disk reserve and bindings.
+
+The adapter locks the private directory, refuses existing entries and writes
+one [durable intent](../../scripts/ci/native_routing_stage_journal.py) before
+creating an isolated directory for that request. Only the exact selected
+`appsettings.Production.json` bytes are stored there. Directories require
+mode `0700` and files require owner-only mode `0600` with one link. The file
+must stay private because it can contain source addresses and aliases. No
+raw bundle, key material or reader session is copied.
+
+Interrupted, expired or uncertain attempts keep their evidence. Do not clear
+the directory, select a new slot or resubmit. An empty directory after
+storage loss cannot establish that no attempt occurred. The controller must
+independently exclude earlier submissions before a first attempt.
+Separate read-only inspection can still compare the original bytes after
+expiry. Even an exact match leaves
+`nativeStagingVerified` and `activation` false. It cannot resolve uncertain
+durability or supply the independent stopped-pod proof. The
+[file-backed tests](../../scripts/ci/test_native_routing_stage_settings.py)
+exercise the real staging settings parser against fictional TEST and PROD
+profiles without contacting an engine or provider. This code adds no hosted
+command, installation, credential setup or account operation.
+
 ## Stopped Direct preparation and optional queue inventory
 
 The combined protected stopped-route preparation binds the exact optional
