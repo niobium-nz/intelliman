@@ -13,7 +13,7 @@ import json
 import re
 
 from azure_onboarding_window import power
-from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, onboarding_namespace, require, secret, selected_host, validate, value, westus2
+from hosted_operator_policy import VENDOR_IMAGE, allowed_hosts, exact_env, native_policy, onboarding_namespace, require, secret, selected_host, typed_environment_domain, typed_resource_coordinate, validate, value, westus2
 from onboarding_release_schema import COMMON, LEGACY
 from hosted_operator_writable_model import merge_template_patch
 
@@ -191,11 +191,16 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
     require(cfg["activeRevisionsMode"] == "Single" and (cfg.get("dapr") is None or cfg["dapr"].get("enabled") is False)
             and template["scale"]["minReplicas"] == 0 and template["scale"]["maxReplicas"] == 1
             and template["scale"].get("rules") in ([], None))
-    require(managed_environment.get("id", "").lower() == model.environment_id.lower()
+    require(isinstance(managed_environment, dict))
+    environment_id = managed_environment.get("id")
+    require(typed_resource_coordinate(environment_id, "microsoft.app", "managedenvironments")
+            and environment_id.lower() == model.environment_id.lower()
             and westus2(managed_environment.get("location")))
     report_phase("plan-managed-domain")
-    domain = managed_environment.get("properties", {}).get("defaultDomain")
-    require(isinstance(domain, str))
+    properties = managed_environment.get("properties")
+    require(isinstance(properties, dict))
+    domain = properties.get("defaultDomain")
+    require(typed_environment_domain(domain))
     default_host = model.name + "." + domain
     require(model.valid_host.fullmatch(default_host))
     host = default_host

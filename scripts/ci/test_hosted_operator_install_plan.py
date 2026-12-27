@@ -95,6 +95,20 @@ class InstallPlanTests(unittest.TestCase):
             self.assertNotIn(PRINCIPAL, repr(result.summary()))
             self.assertNotIn(CLIENT, repr(result.summary()))
 
+    def test_initial_preview_refuses_malformed_scope_coordinates_before_any_projection(self):
+        for stage in ("TEST","PROD"):
+            for fault in ("app-name-control","app-region-confusable","env-id-confusable","env-id-control",
+                          "env-region-control","env-domain-invalid"):
+                model,app,auth,revisions,environment=legacy(stage)
+                if fault=="app-name-control":app["name"]=model.name+"\n"
+                elif fault=="app-region-confusable":app["location"]="Weſt US 2"
+                elif fault=="env-id-confusable":environment["id"]=model.environment_id.replace("/subscriptions/","/ſubscriptions/")
+                elif fault=="env-id-control":environment["id"]=model.environment_id+"\n"
+                elif fault=="env-region-control":environment["location"]="West US 2\n"
+                elif fault=="env-domain-invalid":environment["properties"]["defaultDomain"]="-fixture.westus2.azurecontainerapps.io"
+                with self.subTest(stage=stage,fault=fault),self.assertRaises(ValueError):
+                    plan(app,auth,revisions,environment,{},model,BOOTSTRAP,reader_catalog=True)
+
     def test_stopped_existing_common_migration_accepts_documented_read_only_provider_omission(self):
         for stage in ("TEST","PROD"):
             old,app,auth,revs,env=upgrade(stage)

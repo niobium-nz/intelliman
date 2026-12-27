@@ -2,7 +2,7 @@ import copy
 import hashlib
 import unittest
 
-from hosted_operator_policy import Expected, PERMANENT_HOSTS, VENDOR_IMAGE, operator_ids, public_receipt, selected_host, validate
+from hosted_operator_policy import Expected, PERMANENT_HOSTS, VENDOR_IMAGE, operator_ids, public_receipt, exact_managed_certificate, selected_host, typed_environment_domain, typed_region_coordinate, validate, westus2
 from onboarding_release_schema import COMMON, LEGACY, PREFIX
 from dataclasses import replace
 
@@ -277,6 +277,68 @@ class HostedPolicyTests(unittest.TestCase):
         app["location"] = "West US 2 EUAP"
         with self.assertRaises(ValueError):
             validate(app, auth, revisions, expected, stopped=True)
+
+    def test_strict_ascii_scope_names_and_literal_region_representations(self):
+        expected=expect()
+        for location in ("westus2","WESTUS2","West US 2","WEST US 2"):
+            self.assertTrue(westus2(location))
+            app,auth,revisions=meta(expected)
+            app["name"]=expected.name.upper()
+            app["location"]=location
+            self.assertEqual(0,validate(app,auth,revisions,expected,stopped=True)["replicas"])
+        self.assertEqual("eastus",typed_region_coordinate("East US"))
+        for location in ("Weſt US 2","West US 2\n","West US2","West  US 2"," westus2","???"):
+            with self.subTest(location=location):
+                self.assertIsNone(typed_region_coordinate(location))
+                app,auth,revisions=meta(expected);app["location"]=location
+                with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=True)
+        app,auth,revisions=meta(expected);app["name"]=expected.name.replace("test","teſt")
+        with self.assertRaises(ValueError):validate(app,auth,revisions,expected,stopped=True)
+
+    def test_typed_environment_domain_and_canonical_alias_reject_confusables_and_invalid_dns(self):
+        for domain in ("fixture.westus2.azurecontainerapps.io","other.eastus.azurecontainerapps.io"):
+            self.assertTrue(typed_environment_domain(domain))
+        for domain in ("fixture.weſtus2.azurecontainerapps.io","fixture.westus2.azurecontainerapps.io\n",
+                       "-fixture.westus2.azurecontainerapps.io","http://fixture.westus2.azurecontainerapps.io",
+                       "fixture.westus2.azurecontainerapps.io.","not-a-native-domain"):
+            self.assertFalse(typed_environment_domain(domain))
+        expected=expect()
+        app,_,_=meta(expected)
+        ingress=app["properties"]["configuration"]["ingress"]
+        default=ingress["fqdn"]
+        binding={"name":expected.stable_host.upper(),"bindingType":"SniEnabled",
+                 "certificateId":expected.environment_id+"/managedCertificates/fixture"}
+        ingress["customDomains"]=[binding]
+        self.assertEqual(expected.stable_host,selected_host(ingress,expected))
+        binding["name"]=expected.stable_host.replace("test","teſt")
+        self.assertEqual(default,selected_host(ingress,expected))
+        binding["name"]=expected.stable_host
+        binding["certificateId"]=binding["certificateId"].replace("/subscriptions/","/ſubscriptions/")
+        with self.assertRaises(ValueError):selected_host(ingress,expected)
+        ingress["customDomains"]=[]
+        ingress["fqdn"]=expected.name+".-fixture.westus2.azurecontainerapps.io"
+        with self.assertRaises(ValueError):selected_host(ingress,expected)
+
+    def test_managed_certificate_requires_actual_named_resource_in_exact_environment(self):
+        for stage in ("TEST","PROD"):
+            expected=expect(stage)
+            app,_,_=meta(expected)
+            ingress=app["properties"]["configuration"]["ingress"]
+            parent=expected.environment_id+"/managedCertificates/"
+            row={"name":expected.stable_host,"bindingType":"SniEnabled","certificateId":parent+"fixture-name_1.v2"}
+            ingress["customDomains"]=[row]
+            self.assertTrue(exact_managed_certificate(row["certificateId"],expected))
+            self.assertEqual(expected.stable_host,selected_host(ingress,expected))
+            row["certificateId"]=row["certificateId"].upper()
+            self.assertEqual(expected.stable_host,selected_host(ingress,expected))
+            for suffix in (".","..","...","","../fixture","fixture/..","%2e","%2E%2E","fixture?x=1",
+                           "fixture#fragment","fixture\n","a"*256):
+                with self.subTest(stage=stage,suffix=suffix):
+                    row["certificateId"]=parent+suffix
+                    self.assertFalse(exact_managed_certificate(row["certificateId"],expected))
+                    with self.assertRaises(ValueError):selected_host(ingress,expected)
+            row["certificateId"]=parent.replace("intelliman-aca-"+stage.lower(),"fictional-other")+"fixture"
+            self.assertFalse(exact_managed_certificate(row["certificateId"],expected))
 
     def test_native_access_refuses_any_missing_or_broader_policy(self):
         expected = expect()

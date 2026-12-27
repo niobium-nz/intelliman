@@ -21,8 +21,8 @@ import azure_test as azure
 from azure_onboarding_window import once, power, require_scope, scoped_app, scoped_revision_inventory, scoped_revision_identity
 from bundle_catalog_runtime import bundle
 from hosted_operator_install_plan import SDK_IMAGE, ingress_identity, plan
-from hosted_operator_writable_model import UnreviewedWritableTemplate, component_fingerprints, merge_template_patch, versioned_fingerprint
-from hosted_operator_policy import APP_API, AUTH_API, Expected, checked_template, exact_env, guid, operator_ids, native_policy, selected_host, validate, value, westus2
+from hosted_operator_writable_model import UnreviewedWritableTemplate, component_fingerprints, inferred_omission_only, merge_template_patch, versioned_fingerprint
+from hosted_operator_policy import APP_API, AUTH_API, Expected, checked_template, exact_env, guid, operator_ids, native_policy, selected_host, typed_app_name, typed_environment_domain, typed_region_coordinate, typed_resource_coordinate, validate, value, westus2
 from standby_candidate import publication
 from hosted_release import gh, installed_release_record, resolve_release, reconciliation_prior
 from onboarding_vendor_provenance import verified_vendor_sha256
@@ -156,11 +156,14 @@ def environment_coordinates(environment, model):
     # independent evidence, not implied by the app's environmentId alone.
     require(isinstance(environment, dict))
     identifier, location = environment.get("id"), environment.get("location")
-    domain = environment.get("properties", {}).get("defaultDomain")
-    require(isinstance(identifier, str) and identifier.casefold() == model.environment_id.casefold()
-            and westus2(location) and isinstance(domain, str)
+    props = environment.get("properties")
+    require(isinstance(props, dict))
+    domain = props.get("defaultDomain")
+    require(typed_resource_coordinate(identifier, "microsoft.app", "managedenvironments")
+            and identifier.lower() == model.environment_id.lower()
+            and westus2(location) and typed_environment_domain(domain)
             and model.valid_host.fullmatch(model.name + "." + domain))
-    return (identifier.casefold(), "westus2", domain)
+    return (identifier.lower(), "westus2", domain)
 
 
 def nonauth_predecessor(app, model):
@@ -386,21 +389,6 @@ class Controller:
         except UnreviewedWritableTemplate:
             self.latch_release_conflict(observation)
             return None
-        # The joint component matcher is the sole partial-positive model
-        # comparison. In particular, never derive an empty complete launch
-        # from an absent half when every still-compatible model requires an
-        # explicit override. Complete known default-unset fields are allowed
-        # where a compatible lineage actually has that documented default.
-        empty_launch = hashlib.sha256(b"[]").hexdigest()
-        if isinstance(template, dict) and isinstance(template.get("containers"), list):
-            for row in template["containers"]:
-                if not isinstance(row, dict) or row.get("name") not in ("operator", "onboarding-waha"):
-                    continue
-                for field in ("command", "args"):
-                    key = ("container", row["name"], field)
-                    if row.get(field) is None and all(candidate.get(key) != empty_launch for candidate in compatible):
-                        observation.incomplete = True
-                        return None
         # Complete typed versioned evidence is still mandatory. Only after
         # it validates may the complete image/launch pair be derived.
         try:
@@ -432,14 +420,24 @@ class Controller:
         # is positive unrelated custody even if its image and launch agree.
         old_matches = identity == observation.predecessor_release and raw_binding == observation.predecessor_binding
         target_matches = identity == observation.target_release and raw_binding == observation.target_binding
-        if not old_matches and not target_matches:
+        eligible_match = ((old_matches or target_matches) if revision is None else
+                          old_matches if revision == observation.predecessor_revision else target_matches)
+        if not eligible_match:
+            # A structurally typed ARM object can normalize omitted/null
+            # arrays or scalars to documented defaults. That is sufficient
+            # for exact full-model equality, not affirmative evidence that
+            # a required nondefault field in an incomplete sample changed.
+            # Compare the completed component map with the same compatible
+            # cohort: any difference must be confined to components absent
+            # from the actual positive map. Equal complete components but
+            # a different full binding are unexplained competing custody,
+            # as are independently positive different fields (already held).
+            actual_positive = dict(components)
+            completed = dict(component_fingerprints(template, complete=True))
+            if inferred_omission_only(actual_positive, completed, compatible):
+                observation.incomplete = True
+                return None
             self.latch_release_conflict(observation)
-        if revision is not None:
-            if old_matches and not target_matches and revision != observation.predecessor_revision:
-                self.latch_release_conflict(observation)
-            if target_matches and not old_matches and revision == observation.predecessor_revision:
-                self.latch_release_conflict(observation)
-
         return identity
 
     def observed_canonical_host(self, properties, observation):
@@ -450,7 +448,54 @@ class Controller:
             observation.incomplete = True
             return None
 
+    def remember_app_coordinates(self, app, observation):
+        # Only an actual exact resource-ID response can establish competing
+        # app coordinates. Independently typed positive region, environment
+        # or assigned identity differences cannot be erased by a missing
+        # sibling or by a later matching GET. Wrong/unreadable app identity
+        # itself is unscoped, not proof of another app's configuration.
+        if not isinstance(app, dict):
+            return
+        actual_id = app.get("id")
+        if not isinstance(actual_id, str) or actual_id.lower() != self.model.app_id.lower():
+            return
+        name, location = app.get("name"), app.get("location")
+        if (typed_app_name(name) and name.lower() != self.model.name.lower()
+                or typed_region_coordinate(location) not in (None, "westus2")):
+            self.latch_release_conflict(observation)
+        properties = app.get("properties")
+        if isinstance(properties, dict):
+            environment_id = properties.get("environmentId")
+            if (typed_resource_coordinate(environment_id, "microsoft.app", "managedenvironments")
+                    and environment_id.lower() != self.model.environment_id.lower()):
+                self.latch_release_conflict(observation)
+        own = app.get("identity")
+        if not isinstance(own, dict):
+            return
+        kind = own.get("type")
+        # Only recognized literal native enum representations. Never strip
+        # arbitrary control whitespace into a positive identity type.
+        if kind in ("SystemAssigned", "None", "SystemAssigned,UserAssigned", "SystemAssigned, UserAssigned"):
+            self.latch_release_conflict(observation)
+        assigned = own.get("userAssignedIdentities")
+        if not isinstance(assigned, dict):
+            return
+        for identifier, row in assigned.items():
+            if (typed_resource_coordinate(identifier, "microsoft.managedidentity", "userassignedidentities")
+                    and identifier.lower() != self.model.identity_id.lower()):
+                self.latch_release_conflict(observation)
+            if (not isinstance(identifier, str) or identifier.lower() != self.model.identity_id.lower()
+                    or not isinstance(row, dict)):
+                continue
+            try:
+                actual_client = guid(row.get("clientId"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if actual_client != self.model.managed_client:
+                self.latch_release_conflict(observation)
+
     def remember_app_custody(self, app, observation):
+        self.remember_app_coordinates(app, observation)
         try:
             properties = scoped_app(app, self.model)
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -510,11 +555,10 @@ class Controller:
             identifier, location = environment.get("id"), environment.get("location")
             props = environment.get("properties")
             domain = props.get("defaultDomain") if isinstance(props, dict) else None
-            if (isinstance(identifier, str) and identifier
-                    and identifier.casefold() != observation.environment[0]
-                    or isinstance(location, str) and bool(location.strip()) and not westus2(location)
-                    or isinstance(domain, str) and domain
-                    and domain != observation.environment[2]):
+            if (typed_resource_coordinate(identifier, "microsoft.app", "managedenvironments")
+                    and identifier.lower() != observation.environment[0]
+                    or typed_region_coordinate(location) not in (None, "westus2")
+                    or typed_environment_domain(domain) and domain != observation.environment[2]):
                 self.latch_release_conflict(observation)
         try:
             require(environment_coordinates(environment, self.model) == observation.environment)

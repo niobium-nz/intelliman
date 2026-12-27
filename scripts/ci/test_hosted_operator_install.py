@@ -9,10 +9,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, ContainmentStopUnconfirmed, TemplateSubmissionUnconfirmed, OwnershipConflictObserved, Native, public_phase, main
+from hosted_operator_install import Controller, Observed, RELEASE_TAG, RUN_TAG, VENDOR_TAG, ReplicaObserved, ReplicaObservationUnconfirmed, current_release_model, NativeClientSecretMissing, ContainmentStopUnconfirmed, TemplateSubmissionUnconfirmed, OwnershipConflictObserved, Native, typed_resource_coordinate, public_phase, main
 from hosted_release import VerifiedOnboardingRelease
 from onboarding_release_schema import COMMON, LEGACY
-from test_hosted_operator_install_plan import legacy, upgrade
+from test_hosted_operator_install_plan import legacy, upgrade, stable_upgrade
 from hosted_operator_install_plan import plan
 from hosted_operator_writable_model import merge_template_patch
 from test_hosted_operator_policy import BOOTSTRAP, PRINCIPAL
@@ -179,6 +179,20 @@ class NativeInstallTests(unittest.TestCase):
             self.assertEqual("retain", fake.tag_values["existing-unrelated-tag"])
             self.assertNotIn(PRINCIPAL, repr(result))
             self.assertNotIn("args", repr(result))
+
+    def test_noop_stable_alias_dot_certificate_is_not_a_named_resource_or_receipt(self):
+        for stage in ("TEST","PROD"):
+            for suffix in (".",".."):
+                fake=Fake(installed=True,stage=stage)
+                fake.model,fake.app,fake.auth,fake.revisions,fake.environment=stable_upgrade(stage)
+                binding=fake.app["properties"]["configuration"]["ingress"]["customDomains"][0]
+                binding["certificateId"]=fake.model.environment_id+"/managedCertificates/"+suffix
+                ctl=Controller(fake.model,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                               sleep=lambda _:None,current_model=fake.model)
+                with self.subTest(stage=stage,suffix=suffix),self.assertRaises(ValueError):
+                    ctl.run("install",RECEIPT)
+                self.assertEqual([],fake.actions)
+                self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
     def test_existing_exact_host_and_receipt_does_not_repeat_any_write(self):
         fake = Fake(installed=True)
@@ -1280,6 +1294,202 @@ class NativeInstallTests(unittest.TestCase):
             self.assertEqual(["patch","stop"],fake.actions)
             self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
+    def test_missing_or_null_whole_required_arrays_are_not_explicit_empty_graphs(self):
+        for field in ("operator-env","vendor-env","vendor-mounts","vendor-probes","volumes","containers"):
+            for where in ("desired","active"):
+                for fault in ("missing","null","empty"):
+                    fake=Fake(installed=True,wakes=True)
+                    target=replace(fake.model,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+                    seen=False
+                    def inspect():
+                        nonlocal seen
+                        obs=fake.inspect()
+                        if "patch" in fake.actions and not seen:
+                            seen=True
+                            t=(obs.app["properties"]["template"] if where=="desired"
+                               else obs.revisions[0]["properties"]["template"])
+                            if field=="operator-env":owner,key=t["containers"][0],"env"
+                            elif field=="vendor-env":owner,key=t["containers"][1],"env"
+                            elif field=="vendor-mounts":owner,key=t["containers"][1],"volumeMounts"
+                            elif field=="vendor-probes":owner,key=t["containers"][1],"probes"
+                            else:owner,key=t,field
+                            self.assertTrue(owner[key],field)
+                            if fault=="missing":owner.pop(key)
+                            elif fault=="null":owner[key]=None
+                            else:owner[key]=[]
+                        return obs
+                    ctl=Controller(target,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                                   sleep=lambda _:None,current_model=fake.model)
+                    missing=fault in ("missing","null")
+                    with self.subTest(field=field,where=where,fault=fault),                            self.assertRaises(ReplicaObservationUnconfirmed if missing else RuntimeError):
+                        ctl.run("install",RECEIPT)
+                    self.assertTrue(seen)
+                    self.assertEqual(["patch","stop"] if missing else ["patch"],fake.actions)
+                    self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+    def test_inferred_nullable_scalar_default_is_not_positive_explicit_different_value(self):
+        for field,default in (("template-grace",30),("vendor-probe-period",10)):
+            for where in ("desired","active"):
+                for fault in ("missing","null","explicit"):
+                    fake=Fake(installed=True,wakes=True)
+                    target=replace(fake.model,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+                    seen=False
+                    def inspect():
+                        nonlocal seen
+                        obs=fake.inspect()
+                        if "patch" in fake.actions and not seen:
+                            seen=True
+                            t=(obs.app["properties"]["template"] if where=="desired"
+                               else obs.revisions[0]["properties"]["template"])
+                            owner,key=(t,"terminationGracePeriodSeconds") if field=="template-grace" else (
+                                t["containers"][1]["probes"][0],"periodSeconds")
+                            self.assertNotEqual(default,owner[key])
+                            if fault=="missing":owner.pop(key)
+                            elif fault=="null":owner[key]=None
+                            else:owner[key]=default
+                        return obs
+                    ctl=Controller(target,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                                   sleep=lambda _:None,current_model=fake.model)
+                    missing=fault!="explicit"
+                    with self.subTest(field=field,where=where,fault=fault),                            self.assertRaises(ReplicaObservationUnconfirmed if missing else RuntimeError):
+                        ctl.run("install",RECEIPT)
+                    self.assertTrue(seen)
+                    self.assertEqual(["patch","stop"] if missing else ["patch"],fake.actions)
+
+    def test_nested_prior_http_headers_missing_or_null_remain_incomplete_not_explicit_empty(self):
+        for fault in ("missing","null","empty"):
+            fake=Fake(installed=True,wakes=True)
+            old=fake.model
+            probe={"type":"Liveness","httpGet":{"port":8080,"path":"/fixture",
+                    "httpHeaders":[{"name":"x-fixture","value":"invented"}]}}
+            fake.app["properties"]["template"]["containers"][0]["probes"]=[probe]
+            fake.revisions[0]["properties"]["template"]=copy.deepcopy(fake.app["properties"]["template"])
+            previous=fake.inspect()
+            target=replace(old,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+            sampled=False
+            def inspect():
+                nonlocal sampled
+                obs=fake.inspect()
+                if "patch" in fake.actions and not sampled:
+                    sampled=True
+                    # During propagation the known actual prior revision
+                    # may still be active. Compare its own exact cohort.
+                    obs.revisions[:]=copy.deepcopy(previous.revisions)
+                    get=obs.revisions[0]["properties"]["template"]["containers"][0]["probes"][0]["httpGet"]
+                    if fault=="missing":get.pop("httpHeaders")
+                    elif fault=="null":get["httpHeaders"]=None
+                    else:get["httpHeaders"]=[]
+                return obs
+            ctl=Controller(target,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                           sleep=lambda _:None,current_model=old)
+            with self.subTest(fault=fault),self.assertRaises(ReplicaObservationUnconfirmed if fault!="empty" else RuntimeError):
+                ctl.run("install",RECEIPT)
+            self.assertTrue(sampled)
+            self.assertEqual(["patch"] if fault=="empty" else ["patch","stop"],fake.actions)
+
+    def test_positive_exact_app_scope_coordinates_stay_competing_but_missing_or_wrong_id_are_unknown(self):
+        positive_faults=("environment","identity-client","region","name","identity-kind","identity-resource","environment-with-malformed-sibling")
+        incomplete_faults=("missing-environment","malformed-environment","control-in-environment","space-in-resource-group",
+                           "missing-identity","malformed-client","control-in-identity-id","malformed-identity-type",
+                           "malformed-app-name","confusable-app-name","malformed-region","confusable-app-region","control-app-region","control-identity-type","wrong-app-id","confusable-app-id")
+        for fault in (*positive_faults,*incomplete_faults):
+            fake=Fake(installed=True,wakes=True)
+            target=replace(fake.model,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+            seen=False
+            def inspect():
+                nonlocal seen
+                obs=fake.inspect()
+                if "patch" in fake.actions and not seen:
+                    seen=True
+                    app=obs.app
+                    props=app["properties"]
+                    if fault.startswith("environment"):props["environmentId"]=target.environment_id+"-different"
+                    elif fault=="identity-client":app["identity"]["userAssignedIdentities"][target.identity_id]["clientId"]="11111111-1111-4111-8111-111111111111"
+                    elif fault=="region":app["location"]="East US"
+                    elif fault=="name":app["name"]="fictional-other"
+                    elif fault=="identity-kind":app["identity"]["type"]="SystemAssigned"
+                    elif fault=="identity-resource":
+                        row=app["identity"]["userAssignedIdentities"].pop(target.identity_id)
+                        app["identity"]["userAssignedIdentities"][target.identity_id+"-different"]=row
+                    elif fault=="missing-environment":props.pop("environmentId")
+                    elif fault=="malformed-environment":props["environmentId"]="not-an-arm-resource-id"
+                    elif fault=="control-in-environment":props["environmentId"]=target.environment_id+"\n"
+                    elif fault=="space-in-resource-group":
+                        parts=target.environment_id.split("/")
+                        parts[4]+=" invalid"
+                        props["environmentId"]="/".join(parts)
+                    elif fault=="missing-identity":app.pop("identity")
+                    elif fault=="malformed-client":app["identity"]["userAssignedIdentities"][target.identity_id]["clientId"]="invalid"
+                    elif fault=="control-in-identity-id":
+                        row=app["identity"]["userAssignedIdentities"].pop(target.identity_id)
+                        app["identity"]["userAssignedIdentities"][target.identity_id+"\n"]=row
+                    elif fault=="malformed-identity-type":app["identity"]["type"]="SystemAssigned,SystemAssigned"
+                    elif fault=="malformed-app-name":app["name"]="fictional-other-"
+                    elif fault=="confusable-app-name":app["name"]=target.name.replace("test","teſt")
+                    elif fault=="malformed-region":app["location"]="???"
+                    elif fault=="confusable-app-region":app["location"]="Weſt US 2"
+                    elif fault=="control-app-region":app["location"]="West US 2\n"
+                    elif fault=="control-identity-type":app["identity"]["type"]="SystemAssigned\n"
+                    elif fault in ("wrong-app-id","confusable-app-id"):
+                        app["id"]=(target.app_id+"-different" if fault=="wrong-app-id"
+                                  else target.app_id.replace("/subscriptions/","/ſubscriptions/"))
+                        app["location"]="East US"
+                    if fault=="environment-with-malformed-sibling":app["identity"]=None
+                return obs
+            ctl=Controller(target,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                           sleep=lambda _:None,current_model=fake.model)
+            positive=fault in positive_faults
+            with self.subTest(fault=fault),self.assertRaises(RuntimeError if positive else ReplicaObservationUnconfirmed):
+                ctl.run("install",RECEIPT)
+            self.assertTrue(seen)
+            self.assertEqual(["patch"] if positive else ["patch","stop"],fake.actions)
+            self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+    def test_positive_resource_coordinate_requires_well_formed_native_path_and_segments(self):
+        model=Fake().model
+        for value,provider,kind in ((model.environment_id,"microsoft.app","managedenvironments"),
+                                    (model.identity_id,"microsoft.managedidentity","userassignedidentities")):
+            self.assertTrue(typed_resource_coordinate(value,provider,kind))
+            self.assertTrue(typed_resource_coordinate(value.upper(),provider,kind))
+            self.assertTrue(typed_resource_coordinate(value+"-different",provider,kind))
+            segments=value.split("/")
+            for group in ("other group","other\n","other.","", "a"*91, "other/extra"):
+                invalid=segments[:];invalid[4]=group
+                self.assertFalse(typed_resource_coordinate("/".join(invalid),provider,kind))
+            for bad in (value+"\n",value+" ",value.replace("/subscriptions/","/ſubscriptions/"),
+                        value.replace(segments[2],"not-a-guid"),value+"/extra",value+"/"):
+                self.assertFalse(typed_resource_coordinate(bad,provider,kind))
+            # Microsoft ARM permits Unicode letters/digits in resource groups.
+            unicode_group=segments[:];unicode_group[4]="fixture-组1"
+            self.assertTrue(typed_resource_coordinate("/".join(unicode_group),provider,kind))
+
+    def test_native_positive_exact_app_scope_survives_later_failed_auth_read(self):
+        fake=Fake(installed=True,wakes=True)
+        target=replace(fake.model,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+        native=Native(target)
+        reads=0
+        def resource(path,api):
+            nonlocal reads
+            if path==native.tag_path:
+                reads+=1
+                return {"properties":{"tags":dict(fake.tag_values)}}
+            if path==target.app_id:
+                app=copy.deepcopy(fake.app)
+                if reads==2:app["properties"]["environmentId"]=target.environment_id+"-different"
+                return app
+            if path==target.environment_id:return copy.deepcopy(fake.environment)
+            self.fail("unexpected scope read")
+        def auth(_):
+            if reads==2:raise OSError("fictional later auth read")
+            return copy.deepcopy(fake.auth)
+        phases=[]
+        ctl=Controller(target,BOOTSTRAP,True,fake.inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                       sleep=lambda _:None,current_model=fake.model,inspect_with_observations=native.inspect,
+                       read_tags=native.read_tags,report_phase=phases.append)
+        with patch("hosted_operator_install.azure.read_resource",side_effect=resource),                patch("hosted_operator_install.optional_auth",side_effect=auth),                patch("hosted_operator_install.azure.get_list",side_effect=lambda *_:copy.deepcopy(fake.revisions)),                self.assertRaises(RuntimeError):ctl.run("install",RECEIPT)
+        self.assertEqual(["patch"],fake.actions)
+        self.assertIn("install-release-custody-conflict-observed",phases)
+
     def test_absent_required_launch_half_is_incomplete_but_explicit_other_launch_is_positive(self):
         for field in ("command","args"):
             for fault in ("missing","null","empty","different"):
@@ -1453,7 +1663,7 @@ class NativeInstallTests(unittest.TestCase):
                     obs=fake.inspect()
                     if "patch" in fake.actions and not seen:
                         seen=True
-                        if fault.startswith("id"):obs.environment["id"]="/fictional/environment"
+                        if fault.startswith("id"):obs.environment["id"]=target.environment_id+"-different"
                         elif fault=="region":obs.environment["location"]="East US"
                         elif fault=="domain":obs.environment["properties"]["defaultDomain"]="other.westus2.azurecontainerapps.io"
                         if fault=="id-with-malformed-sibling":obs.environment["properties"]=None
@@ -1464,6 +1674,39 @@ class NativeInstallTests(unittest.TestCase):
                 self.assertTrue(seen)
                 self.assertEqual(["patch"],fake.actions)
                 self.assertNotIn(RELEASE_TAG,fake.tag_values)
+
+    def test_malformed_returned_managed_environment_coordinates_never_admit_or_latch_positive_foreign(self):
+        faults=("id-confusable","id-control","id-malformed","region-confusable","region-control",
+                "region-malformed","region-nondocumented-space","domain-malformed","domain-control",
+                "domain-confusable","domain-invalid-dns")
+        for fault in faults:
+            fake=Fake(installed=True,wakes=True)
+            target=replace(fake.model,server_image="docker.io/niobiumnz/intelliman@sha256:"+"e"*64)
+            sampled=False
+            def inspect():
+                nonlocal sampled
+                obs=fake.inspect()
+                if "patch" in fake.actions and not sampled:
+                    sampled=True
+                    env=obs.environment
+                    if fault=="id-confusable":env["id"]=target.environment_id.replace("/subscriptions/","/ſubscriptions/")
+                    elif fault=="id-control":env["id"]=target.environment_id+"\n"
+                    elif fault=="id-malformed":env["id"]="/fictional/environment"
+                    elif fault=="region-confusable":env["location"]="Weſt US 2"
+                    elif fault=="region-control":env["location"]="West US 2\n"
+                    elif fault=="region-malformed":env["location"]="???"
+                    elif fault=="region-nondocumented-space":env["location"]="West  US 2"
+                    elif fault=="domain-malformed":env["properties"]["defaultDomain"]="not-a-native-domain"
+                    elif fault=="domain-control":env["properties"]["defaultDomain"]="fixture.westus2.azurecontainerapps.io\n"
+                    elif fault=="domain-confusable":env["properties"]["defaultDomain"]="fixture.weſtus2.azurecontainerapps.io"
+                    elif fault=="domain-invalid-dns":env["properties"]["defaultDomain"]="-fixture.westus2.azurecontainerapps.io"
+                return obs
+            ctl=Controller(target,BOOTSTRAP,True,inspect,fake.auth_put,fake.patch,fake.stop,fake.tags,
+                           sleep=lambda _:None,current_model=fake.model)
+            with self.subTest(fault=fault),self.assertRaises(ReplicaObservationUnconfirmed):ctl.run("install",RECEIPT)
+            self.assertTrue(sampled)
+            self.assertEqual(["patch","stop"],fake.actions)
+            self.assertNotIn(RELEASE_TAG,fake.tag_values)
 
     def test_missing_environment_coordinates_are_incomplete_not_positive_foreign_custody(self):
         fake=Fake(installed=True,wakes=True)

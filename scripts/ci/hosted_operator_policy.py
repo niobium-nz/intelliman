@@ -20,14 +20,35 @@ def require(condition):
         raise ValueError("Hosted operator metadata or native authentication is not verified.")
 
 
+def typed_region_coordinate(location):
+    # Bound the independently returned literal ASCII region identifier or
+    # its display-name tokens. For this exact expected region recognize only
+    # its documented identifier/display form, not arbitrary whitespace or
+    # Unicode casefold lookalikes.
+    if (not isinstance(location, str) or not 1 <= len(location) <= 64
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*", location)):
+        return None
+    literal = location.lower()
+    normalized = literal.replace(" ", "")
+    if normalized == "westus2" and literal not in ("westus2", "west us 2"):
+        return None
+    return normalized
+
+
 def westus2(location):
-    # ARM can return the canonical region identifier or its display name.
-    # Spaces/case are representation only, not permission to use another region.
-    return isinstance(location, str) and location.casefold().replace(" ", "") == "westus2"
+    return typed_region_coordinate(location) == "westus2"
+
+
+def typed_app_name(name):
+    # ARM Container Apps names are 2–32 ASCII letters/digits/hyphens,
+    # starting with a letter and ending alphanumeric. Returned casing is
+    # representation only; Unicode casefold aliases are not resource names.
+    return (isinstance(name, str) and name.isascii()
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,30}[a-z0-9]", name.lower()) is not None)
 
 
 def same_name(observed, expected):
-    return isinstance(observed, str) and observed.casefold() == expected.casefold()
+    return typed_app_name(observed) and typed_app_name(expected) and observed.lower() == expected.lower()
 
 
 def guid(value):
@@ -38,6 +59,35 @@ def guid(value):
         return str(result)
     except (ValueError, TypeError, AttributeError) as error:
         raise ValueError("Hosted operator identifier not verified.") from error
+
+
+def typed_resource_coordinate(value, provider, resource_type):
+    # A positive different identity must itself be a well-formed bounded
+    # ARM coordinate, not a malformed string which merely contains slashes.
+    # Resource-group and managed-identity name syntax follows Microsoft ARM
+    # naming rules; for managed environments accept only canonical simple
+    # path segments (unrecognized/malformed evidence remains incomplete).
+    if not isinstance(value, str) or len(value) > 1024:
+        return False
+    parts = value.split("/")
+    if len(parts) != 9 or parts[0] != "" or not all(parts[i].isascii() for i in (1,3,5,6,7)) \
+            or parts[1].casefold() != "subscriptions" \
+            or parts[3].casefold() != "resourcegroups" or parts[5].casefold() != "providers" \
+            or parts[6].casefold() != provider or parts[7].casefold() != resource_type:
+        return False
+    try:
+        guid(parts[2])
+    except ValueError:
+        return False
+    group, name = parts[4], parts[8]
+    if (not 1 <= len(group) <= 90 or group.endswith(".")
+            or not all(ch.isalpha() or ch.isdecimal() or ch in "_.-()" for ch in group)):
+        return False
+    if resource_type == "userassignedidentities":
+        return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,127}", name))
+    if resource_type == "managedenvironments":
+        return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.()-]{0,127}", name))
+    return False
 
 
 def operator_ids(value):
@@ -80,6 +130,15 @@ ONBOARDING_FIELDS = {"TableEndpoint", "ClientId", "OperatorKey", "RuntimeKey", "
 def canonical_host(host):
     return isinstance(host, str) and 3 <= len(host) <= 253 and bool(re.fullmatch(
         r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", host))
+
+
+def typed_environment_domain(domain):
+    # An ACA managed environment's default domain is a canonical DNS name
+    # in the provider namespace, with one environment label and one region
+    # label. A malformed URL/control/confusable is not positive evidence.
+    return (isinstance(domain, str) and canonical_host(domain)
+            and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.][a-z0-9]+[.]azurecontainerapps[.]io",
+                             domain) is not None)
 
 
 def onboarding_namespace(env, expected):
@@ -169,6 +228,21 @@ class Expected:
         return re.compile(re.escape(self.name) + r"\.[a-z0-9-]+\.westus2\.azurecontainerapps\.io")
 
 
+def exact_managed_certificate(certificate, expected):
+    # The managed certificate GET/PUT resource path ends in one actual
+    # managedCertificateName under this exact environment. Preserve the
+    # reviewed simple ASCII friendly-name characters with a conservative
+    # local bound; URI dot segments do not identify a certificate resource.
+    if not isinstance(certificate, str) or not certificate.isascii():
+        return False
+    parent = expected.environment_id + "/managedCertificates/"
+    if not certificate.lower().startswith(parent.lower()):
+        return False
+    name = certificate[len(parent):]
+    return (re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", name) is not None
+            and bool(name.strip(".")))
+
+
 def selected_host(ingress, expected):
     """Use the stage's stable alias only after exact same-environment TLS binding.
 
@@ -178,11 +252,12 @@ def selected_host(ingress, expected):
     installer; only the selected exact hostname reaches the application.
     """
     host = ingress.get("fqdn")
-    require(isinstance(host, str) and expected.valid_host.fullmatch(host))
+    require(canonical_host(host) and expected.valid_host.fullmatch(host))
     domains = ingress.get("customDomains") or []
     require(isinstance(domains, list) and all(isinstance(row, dict) and isinstance(row.get("name"), str) for row in domains))
     alias = expected.stable_host
-    matches = [row for row in domains if row["name"].casefold() == alias]
+    matches = [row for row in domains if row["name"].isascii() and canonical_host(row["name"].lower())
+               and row["name"].lower() == alias]
     require(len(matches) <= 1)
     if not matches:
         return host
@@ -190,8 +265,7 @@ def selected_host(ingress, expected):
     kind, certificate = row.get("bindingType"), row.get("certificateId")
     if kind == "Disabled" and not certificate:
         return host
-    require(kind == "SniEnabled" and isinstance(certificate, str))
-    require(re.fullmatch(re.escape(expected.environment_id) + r"/managedCertificates/[a-zA-Z0-9_.-]+", certificate, re.IGNORECASE))
+    require(kind == "SniEnabled" and exact_managed_certificate(certificate, expected))
     return alias
 
 

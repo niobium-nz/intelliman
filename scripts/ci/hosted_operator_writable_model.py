@@ -219,7 +219,10 @@ def component_fingerprints(template, *, complete=False):
                                                separators=(",", ":")).encode()).hexdigest()
 
     def member(key, row, name, normalize):
-        if complete or name in row:
+        # Missing/null is not an independently positive value on a
+        # partial sample. Only the complete typed model may normalize
+        # documented default/unset representations.
+        if complete or name in row and row[name] is not None:
             capture((*key, name), lambda: normalize(row.get(name)))
 
     def names_of(rows, field):
@@ -291,7 +294,7 @@ def component_fingerprints(template, *, complete=False):
             member((*prefix, "resources"), resources, "memory", memory)
 
         env = row.get("env")
-        if complete or "env" in row:
+        if complete or isinstance(env, list):
             capture((*prefix, "env", "order"), lambda: names_of(array(env, maximum=2048), "name"))
         for entry in distinct_rows(env, "name"):
             # Name/order can be independently known, but a name-only row
@@ -303,7 +306,7 @@ def component_fingerprints(template, *, complete=False):
                 capture((*prefix, "env", entry["name"], "binding"), lambda entry=entry: environment([entry])[0])
 
         mounts = row.get("volumeMounts")
-        if complete or "volumeMounts" in row:
+        if complete or isinstance(mounts, list):
             capture((*prefix, "mounts", "count"), lambda: len(array(mounts, maximum=16)))
         if isinstance(mounts, list) and len(mounts) <= 16:
             for i, entry in enumerate(mounts):
@@ -315,7 +318,7 @@ def component_fingerprints(template, *, complete=False):
                 member(key, entry, "subPath", lambda x: optional_text(x, empty_unset=True))
 
         probes = row.get("probes")
-        if complete or "probes" in row:
+        if complete or isinstance(probes, list):
             def probe_types():
                 kinds = names_of(array(probes, maximum=3), "type")
                 require(set(kinds) <= {"Startup", "Readiness", "Liveness"})
@@ -351,6 +354,22 @@ def component_fingerprints(template, *, complete=False):
     return tuple(sorted(parts.items()))
 
 
+def inferred_omission_only(positive, completed, compatible):
+    # A complete-map equality with a different full fingerprint cannot be
+    # explained by an omitted value, even if another cohort has omissions.
+    # Otherwise some compatible candidate must differ only in keys that
+    # did not come from independently positive observed metadata.
+    if any(completed == candidate for candidate in compatible):
+        return False
+    absent = object()
+    for candidate in compatible:
+        differences = {key for key in completed.keys() | candidate.keys()
+                       if completed.get(key, absent) != candidate.get(key, absent)}
+        if differences and differences.isdisjoint(positive):
+            return True
+    return False
+
+
 def writable_template(template):
     explicit_unsupported_topology(template)
     shape(template, ("containers", "initContainers", "revisionSuffix", "scale", "serviceBinds",
@@ -364,6 +383,9 @@ def writable_template(template):
                         no_entries(scale.get("rules")),
                         integer_default(scale, "cooldownPeriod", 300, maximum=2**31-1),
                         integer_default(scale, "pollingInterval", 30, maximum=2**31-1))
+    # The required volume inventory itself must be returned. An omitted
+    # or null inventory cannot be interpreted as an explicit empty graph.
+    require(isinstance(template["volumes"], list))
     raw_volumes = array(template["volumes"], maximum=16)
     if len(raw_volumes) != 1:
         raise UnreviewedWritableTemplate("Explicit unsupported volume topology.")

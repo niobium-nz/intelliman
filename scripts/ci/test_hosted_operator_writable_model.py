@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from hosted_operator_writable_model import (
-    UnreviewedWritableTemplate, component_fingerprints, merge_template_patch, versioned_fingerprint,
+    UnreviewedWritableTemplate, component_fingerprints, inferred_omission_only, merge_template_patch, versioned_fingerprint,
 )
 from test_hosted_operator_install_plan import upgrade
 
@@ -72,6 +72,27 @@ class WritableOperatorTemplateTests(unittest.TestCase):
         partial["containers"][1]["probes"][0]["periodSeconds"]=before["containers"][1]["probes"][0]["periodSeconds"]
         observed=dict(component_fingerprints(partial))
         self.assertTrue(all(expected[key]==value for key,value in observed.items()))
+
+    def test_omission_only_cannot_explain_equal_completed_map_or_positive_difference(self):
+        prior={("identity",):"a",("required",):"configured"}
+        target={("identity",):"a",("required",):"default"}
+        positive={("identity",):"a"}
+        completed={("identity",):"a",("required",):"provider-default"}
+        self.assertTrue(inferred_omission_only(positive,completed,(prior,target)))
+        self.assertFalse(inferred_omission_only({**positive,("required",):"provider-default"},completed,(prior,target)))
+        # Even another cohort with an omission cannot explain an exact
+        # completed map combined with a contradictory full fingerprint.
+        self.assertFalse(inferred_omission_only(positive,target,(prior,target)))
+
+    def test_null_volume_inventory_is_incomplete_not_explicit_empty_unsupported(self):
+        for fault in ("missing","null","empty"):
+            template=target_template()
+            if fault=="missing":template.pop("volumes")
+            elif fault=="null":template["volumes"]=None
+            else:template["volumes"]=[]
+            with self.subTest(fault=fault),self.assertRaises(ValueError) as failed:
+                versioned_fingerprint(template)
+            self.assertEqual(fault=="empty",isinstance(failed.exception,UnreviewedWritableTemplate))
 
     def test_partial_launch_half_does_not_invent_default_but_explicit_empty_is_positive(self):
         before=target_template()
