@@ -60,3 +60,40 @@ scope, and binds four fictional combinations (each workload in each owning
 label). No ARM deployment or data-plane access is required for source
 qualification; actual environment parity and deployed acceptance remain
 separate proof.
+
+## Dedicated Edge issuer metadata
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and
+[environment parity (#185)](https://github.com/niobium-nz/intelliman/issues/185),
+the standalone AppHost export `--include-edge-issuer` emits one
+[unbound storage model](../../src/Intelliman.AppHost/EdgeIssuer.bicep) for
+both TEST and PROD. It covers only the optional self-managed issuer’s public
+discovery documents. The existing [TEST](edge-pod.md#optional-local-test-issuer)
+and [PROD](prod-self-service.md) templates and installation paths remain
+unchanged.
+
+Both resources default to disabled. The owning configuration supplies the
+full resource group ID, its location and the issuer namespace. The namespace
+preserves the existing account name formula, purpose tag and container path.
+The model accepts no arbitrary storage account name. The dedicated account
+requires HTTPS and disables shared key access. The container permits
+anonymous reads of known public documents only. The export creates no keys,
+documents, federation bindings, permissions or workloads.
+
+Both CI distributions export and compile the same template for each scope.
+The [offline check](../../scripts/ci/check_common_edge_issuer.py) compares
+the complete compiled contract, ignoring only the derived compiler hash,
+and binds two distinct fictional resource groups with provisioning off.
+These checks do not establish deployed parity, issuer ownership or private
+Edge recipient identity.
+
+Any future deployment requires separate authorization and independent
+verification of the protected environment, subscription, resource group,
+location, issuer namespace and exclusive administrative control. Reject
+any mismatch, even an empty conditional plan. Require an Incremental preview
+with exactly two creates for a fresh dedicated account and its container.
+Never repurpose an existing account or make application data public. An
+existing issuer requires separate inventory and continuity evidence.
+Complete mode and conditional deprovisioning are outside this model.
+Publishing discovery documents and establishing trust remain separate
+decisions.

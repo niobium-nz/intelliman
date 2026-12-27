@@ -37,12 +37,13 @@ internal static class AzureModelExporter
                 template.Content);
         }
 
-        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer || options.IncludeHostingFoundation || options.IncludeOnboardingCatalog)
+        if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer || options.IncludeHostingFoundation || options.IncludeOnboardingCatalog || options.IncludeEdgeIssuer)
         {
             var modelInfo = new
             {
                 Scope = options switch
                 {
+                    { IncludeEdgeIssuer: true } => "Common unbound Edge issuer metadata account and public document container. Disabled by default. No keys, trust or roles.",
                     { IncludeTestIssuer: true } => "Separate TEST public identity metadata account and one container only. Disabled by default. No keys, trust or roles.",
                     { IncludeOnboardingCatalog: true } => "Common unbound onboarding catalog: one role-specific table and its exact table-scoped grant. Disabled by default. No workload activation or account selection.",
                     { IncludeHostingFoundation: true } => "Common unbound hosting foundation: environment, Dispatcher identity and dedicated sender storage. Disabled by default. No apps or grants.",

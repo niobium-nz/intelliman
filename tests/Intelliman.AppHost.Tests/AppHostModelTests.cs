@@ -692,6 +692,55 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task CommonEdgeIssuerExportIsIsolatedAndIdenticalForBothOwningLabelsAsync()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-edge-issuer-");
+        try
+        {
+            const string template = "intelliman-edge-issuer.bicep";
+            string[] Export(string stage) => ["--export-azure-model", Path.Combine(folder.FullName, stage),
+                "--environment", stage, "--prefix", "fixture", "--location", "westus2", "--include-edge-issuer"];
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(["--include-edge-issuer"]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(Export("LOCAL")));
+            foreach (string stage in new[] { "TEST", "PROD" })
+            {
+                string[] args = Export(stage);
+                foreach (string extra in new[] { "--include-edge-issuer", "--include-test-issuer", "--include-edge-federation",
+                    "--include-hosting-foundation", "--include-onboarding-catalog", "--include-direct-worker", "--include-preprocessor" })
+                {
+                    Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, extra]));
+                }
+
+                Assert.AreEqual(0, await AppHostEntryPoint.RunAsync(args));
+                string directory = args[1];
+                CollectionAssert.AreEquivalent(new[] { template, "model.json" },
+                    new DirectoryInfo(directory).GetFiles().Select(file => file.Name).ToArray());
+                using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
+                Assert.AreEqual(stage, manifest.RootElement.GetProperty("environment").GetString());
+                CollectionAssert.AreEqual(new[] { template }, manifest.RootElement.GetProperty("templates").Deserialize<string[]>()!);
+                string contents = await File.ReadAllTextAsync(Path.Combine(directory, template));
+                StringAssert.Contains(contents, "param provision bool = false");
+                Assert.AreEqual(2, Regex.Matches(contents, @"= if \(enabled\)").Count);
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+            }
+
+            CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(folder.FullName, "TEST", template)),
+                await File.ReadAllBytesAsync(Path.Combine(folder.FullName, "PROD", template)));
+            string compiled = Export("TEST")[1] + "-compiled";
+            Directory.CreateDirectory(compiled);
+            await File.WriteAllTextAsync(Path.Combine(compiled, "intelliman-edge-issuer.json"), "{}");
+            string[] ordinary = Export("TEST")[..^1];
+            ordinary[1] = compiled;
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(ordinary));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task TestIssuerExportIsDedicatedAndDoesNotEnableAnonymousListing()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im111-issuer-");
