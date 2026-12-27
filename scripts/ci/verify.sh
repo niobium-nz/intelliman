@@ -8,8 +8,11 @@ dotnet --version
 aspire --version
 dotnet restore Intelliman.slnx --locked-mode
 dotnet build Intelliman.slnx --configuration Release --no-restore
-dotnet test --solution Intelliman.slnx --configuration Release --no-build \
+# Exercise the normal hosted notice timer once in each build graph. The
+# subsequent coverage pass uses the same scenario with an accelerated timer.
+INTELLIMAN_NOTICE_REAL_CLOCK=1 dotnet test --solution Intelliman.slnx --configuration Release --no-build \
     --report-trx --results-directory "$PWD/$results/trx"
+python3 -B scripts/ci/check_runtime_fixtures.py "$results/trx" | tee "$results/runtime-fixtures.md"
 
 # Merge the native reports so shared application lines count only once.
 # Bash 3.2 on macOS treats an empty array as unbound under nounset.
@@ -44,5 +47,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
         printf '## Intelliman verification\n\nCommit `%s` · Tree `%s`\n\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
         cat "$results/coverage.md"
+        printf '\n'
+        cat "$results/runtime-fixtures.md"
     } >> "$GITHUB_STEP_SUMMARY"
 fi

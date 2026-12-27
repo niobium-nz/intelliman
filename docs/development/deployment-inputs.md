@@ -289,6 +289,8 @@ For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [fea
 2. Only the second job uses the main-only `test` environment and OIDC. GitHub's [workflow_run event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) identifies the protected default-branch commit separately from the feature commit. The job checks out that main commit. Keep [feature code, artifacts and caches](https://docs.github.com/en/actions/reference/security/secure-use) out of this job. The [environment setting](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment) suppresses deployment records for this read-only check.
 3. The [inventory](../../scripts/ci/azure_feature.py) checks both Basic queues, dispatch lock and delivery settings, the private media container, both application tables, the sender identity and storage mount, and the scoped Dapr component. It uses Azure management reads. It does not contact the operator, data plane or live sources.
 
+A successful protected main push can also produce the [notice and recovery assignment observation](session-notice-test-projection.md#read-only-test-notice-and-recovery-access) on the original CI and inventory attempts. It records the optional role model independently of the Direct checks.
+
 Find `TEST inventory for CI run <run ID> attempt <number>` in Actions. Match the source run, attempt, branch and commit. Record the trusted main SHA and require both jobs to pass. This is a management-plane inventory. Data permissions, installed image, live delivery and production promotion require their own evidence.
 
 ### Public Docker Hub image

@@ -60,7 +60,7 @@
     "title": "Compose local roles and inspect Azure exports",
     "guide": "development/apphost.md",
     "terms": ["AppHost", "Aspire", "Azure model", "AzureModelExporter", "Bicep", "export-azure-model", "include-preprocessor", "resource composition", "scale rule"],
-    "paths": ["src/Intelliman.AppHost/*.cs", "src/Intelliman.AppHost/aspire.config.json", "tests/Intelliman.AppHost.Tests/*.cs", "src/Intelliman.AppHost/Test*", "src/Intelliman.AppHost/DirectState.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "scripts/ci/azure_activation.py", "scripts/ci/test_azure_activation.py", "scripts/ci/*azure_broker.py", "scripts/ci/*azure_files.py", "scripts/ci/*azure_state.py", "scripts/ci/*azure_sender.py", "scripts/ci/*azure_test.py", "scripts/ci/*azure_resolver.py", "scripts/ci/prepare_storage_job.sh", "scripts/ci/check_storage_job.sh", ".github/workflows/azure-test-activation.yml", ".github/workflows/azure-test-services.yml", "docs/development/common-hosting-foundation.md"],
+    "paths": ["src/Intelliman.AppHost/*.cs", "src/Intelliman.AppHost/aspire.config.json", "tests/Intelliman.AppHost.Tests/*.cs", "src/Intelliman.AppHost/Test*", "src/Intelliman.AppHost/DirectState.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "src/Intelliman.AppHost/NoticeControlState.bicep", "scripts/ci/azure_activation.py", "scripts/ci/test_azure_activation.py", "scripts/ci/*azure_broker.py", "scripts/ci/*azure_files.py", "scripts/ci/*azure_state.py", "scripts/ci/*azure_sender.py", "scripts/ci/*azure_test.py", "scripts/ci/*azure_resolver.py", "scripts/ci/prepare_storage_job.sh", "scripts/ci/check_storage_job.sh", ".github/workflows/azure-test-activation.yml", ".github/workflows/azure-test-services.yml", "docs/development/common-hosting-foundation.md"],
     "tests": ["tests/Intelliman.AppHost.Tests/AppHostOptionsTests.cs", "tests/Intelliman.AppHost.Tests/AppHostModelTests.cs", "tests/Intelliman.AppHost.Tests/AppHostEntryPointTests.cs"]
   },
   {
@@ -165,7 +165,7 @@
     "guide": "development/session-notice-test-projection.md",
     "terms": ["session notice", "session notification", "email", "Resend", "incident", "maintenance reminder", "session expiry", "SessionNotice", "IM-118"],
     "paths": ["*SessionNotice*", "*SessionNotifications*", "*SessionMaintenance*", "scripts/ci/*notice*", "scripts/direct/notice-*", ".github/workflows/notice-*", "docs/development/reader-notice-account-evidence.md", "docs/development/admin-session-notice-coverage-handoff.md"],
-    "tests": ["tests/Intelliman.Core.Tests/SessionNotificationsTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeHostedTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeEmailTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeStorageTests.cs"]
+    "tests": ["tests/Intelliman.Core.Tests/SessionNotificationsTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeHostedTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeEmailTests.cs", "tests/Intelliman.Server.Tests/SessionNoticeStorageTests.cs", "scripts/ci/test_notice_access_inventory.py"]
   },
   {
     "id": "dashboard",
@@ -253,14 +253,14 @@
     "guide": "development/edge-prepared-handoff.md",
     "terms": ["Edge handoff", "Edge installation", "native Edge", "native health", "guardian", "private handoff", "native routing stage", "Edge recipient", "#176", "#215", "#220"],
     "paths": ["*EdgeRoutingHandoff*", "scripts/ci/*edge_handoff*", "scripts/ci/*native_edge*", "scripts/ci/*native_health*", "scripts/ci/*native_routing*", "scripts/ci/*edge_control*", "scripts/direct/edge/*native*", "scripts/direct/edge/*control*", "scripts/direct/edge/systemd/*", ".github/workflows/*edge-handoff*", ".github/workflows/*native-health*", ".github/workflows/native-edge-health.yml"],
-    "tests": ["scripts/ci/test_edge_handoff.py", "scripts/ci/test_edge_handoff_reconciliation.py", "scripts/ci/test_native_routing_stage_journal.py", "scripts/ci/test_native_health_transition_guard.py"]
+    "tests": ["scripts/ci/test_edge_handoff.py", "scripts/ci/test_edge_handoff_reconciliation.py", "scripts/ci/test_edge_handoff_evidence.py", "scripts/ci/test_native_routing_stage_settings.py", "scripts/ci/test_native_routing_stage_journal.py", "scripts/ci/test_native_health_transition_guard.py"]
   },
   {
     "id": "worker",
     "title": "Export and check the Direct worker model",
     "guide": "development/direct-worker.md",
     "terms": ["Direct worker", "private worker", "worker model", "DirectWorker", "worker parameters", "direct access", "sender supervisor", "TEST worker"],
-    "paths": ["src/Intelliman.AppHost/DirectWorker.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "scripts/ci/*azure_direct*", "scripts/ci/*direct_mode*", "scripts/ci/*direct_model*", "scripts/ci/*direct_preview*", "scripts/ci/*azure_worker*", "scripts/ci/*access_model*", "scripts/ci/*access_plan*", ".github/workflows/azure-test-direct.yml", "docs/development/test-reliability-sender-projection.md", "docs/development/gated-test-dispatch-projection.md"],
+    "paths": ["src/Intelliman.AppHost/DirectWorker.bicep", "src/Intelliman.AppHost/DirectAccess.bicep", "src/Intelliman.AppHost/NoticeControlState.bicep", "scripts/ci/*azure_direct*", "scripts/ci/*direct_mode*", "scripts/ci/*direct_model*", "scripts/ci/*direct_preview*", "scripts/ci/*azure_worker*", "scripts/ci/*access_model*", "scripts/ci/*access_plan*", ".github/workflows/azure-test-direct.yml", "docs/development/test-reliability-sender-projection.md", "docs/development/gated-test-dispatch-projection.md"],
     "tests": ["scripts/ci/test_direct_model.py", "scripts/ci/test_azure_direct.py", "scripts/ci/test_azure_direct_access.py", "scripts/ci/test_gated_dispatch_test_models.py"]
   },
   {
@@ -308,8 +308,8 @@
     "title": "Run or inspect a bounded synthetic TEST fixture",
     "guide": "development/native-test-fixture-workflow.md",
     "terms": ["fixture", "synthetic test", "isolated TEST", "fixture cleanup", "edge-handoff-storage", "native-test-fixture", "#178"],
-    "paths": ["scripts/ci/*edge_fixture*", "scripts/ci/verify_*fixture*", ".github/workflows/*fixture*", "docs/development/reusable-fixture-proof.md"],
-    "tests": ["scripts/ci/test_edge_fixture.py", "scripts/ci/test_notice_fixture_lifecycle.py", "scripts/ci/test_notice_reusable.py"]
+    "paths": ["scripts/ci/*edge_fixture*", "scripts/ci/*_runtime_fixtures.py", "scripts/ci/verify_*fixture*", ".github/workflows/*fixture*", "docs/development/reusable-fixture-proof.md"],
+    "tests": ["scripts/ci/test_edge_fixture.py", "scripts/ci/test_notice_fixture_lifecycle.py", "scripts/ci/test_notice_reusable.py", "scripts/ci/test_runtime_fixtures.py"]
   },
   {
     "id": "health",
@@ -339,9 +339,9 @@
     "id": "parity",
     "title": "Compare TEST and PROD under the common model",
     "guide": "development/environment-parity-audit.md",
-    "terms": ["parity", "QA", "TEST and PROD", "common hosting", "HostingFoundation", "shared model", "configuration migration", "#182", "#183", "#184", "#185"],
-    "paths": ["src/Intelliman.AppHost/HostingFoundation.bicep", "scripts/ci/*hosting-foundation*", "scripts/ci/*common_hosting*", "scripts/ci/*common_onboarding*", "scripts/ci/*common_edge*", "docs/development/common-hosting-foundation.md", "docs/development/relay-parity-migration.md"],
-    "tests": ["scripts/ci/test_common_hosting_foundation.py", "scripts/ci/test_common_onboarding_catalog.py", "scripts/ci/test_common_edge_issuer.py"]
+    "terms": ["parity", "QA", "TEST and PROD", "common hosting", "HostingFoundation", "NoticeControlState", "include-notice-control-state", "shared model", "configuration migration", "#182", "#183", "#184", "#185"],
+    "paths": ["src/Intelliman.AppHost/HostingFoundation.bicep", "src/Intelliman.AppHost/NoticeControlState.bicep", "scripts/ci/*common_notice_control.py", "scripts/ci/notice-control-state-compiled-contract.json", "scripts/ci/*hosting-foundation*", "scripts/ci/*common_hosting*", "scripts/ci/*common_onboarding*", "scripts/ci/*common_edge*", "docs/development/common-hosting-foundation.md", "docs/development/relay-parity-migration.md"],
+    "tests": ["scripts/ci/test_common_hosting_foundation.py", "scripts/ci/test_common_onboarding_catalog.py", "scripts/ci/test_common_edge_issuer.py", "scripts/ci/test_common_notice_control.py"]
   },
   {
     "id": "poc",

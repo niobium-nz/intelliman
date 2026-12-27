@@ -76,6 +76,12 @@ class NativeStageRequestTests(unittest.TestCase):
                     self.assertNotIn(b"@g.us",body)
                     self.assertNotIn(b"destinationGroups",body)
 
+    def test_preparation_run_requires_same_integer_representation(self):
+        bundle, ctx, receipt = fixture("TEST")
+        receipt["context"] = dict(ctx, run=123.0)
+        with self.assertRaises(ValueError):
+            make_request(receipt, ctx, bundle, "456", "b" * 40, NOW)
+
     def test_unknown_mutated_or_expired_preparation_refuses(self):
         raw,ctx,receipt=fixture("PROD");body=make_request(receipt,ctx,raw,"456","b"*40,NOW)
         request=read_request(body,"PROD",NOW)

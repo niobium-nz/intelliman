@@ -71,6 +71,26 @@ def receipt(body, *, stage, revision, image, stored):
             "nativeStagingVerified": False, "activated": False}
 
 
+def read_blob(response):
+    """Return exact bytes or a typed missing object. Never infer from a prefix."""
+    require(type(response.status) is int and response.status in (200, 404)
+            and not response.headers.defects
+            and all(response.getheader(name) is None for name in (
+                "Content-Range", "Content-Encoding", "Transfer-Encoding", "Trailer")))
+    code = response.getheader("x-ms-error-code")
+    # For a missing object, require Azure's explicit header and complete
+    # framing too. Discard the bounded error body without decoding it.
+    missing = response.status == 404
+    require(code == ("BlobNotFound" if missing else None))
+    raw = response.read(MAX_BUNDLE + 1)
+    require(isinstance(raw, bytes) and len(raw) <= MAX_BUNDLE
+            and response.getheader("Content-Length") == str(len(raw)))
+    if missing:
+        return None
+    checksum(raw)
+    return raw
+
+
 class Store:
     """Storage-audience token only; no shared key, SAS or credential output."""
 
@@ -86,12 +106,7 @@ class Store:
         try:
             connection.request("GET", key(self.stage, revision, image), headers=self.headers())
             with connection.getresponse() as response:
-                if response.status == 404 and response.getheader("x-ms-error-code") == "BlobNotFound":
-                    return None
-                require(response.status == 200)
-                body = response.read(MAX_BUNDLE + 1)
-                checksum(body)
-                return body
+                return read_blob(response)
         finally:
             connection.close()
 

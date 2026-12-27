@@ -28,7 +28,7 @@ public sealed class BasicRepairFixtureTests
     private const string Nonce = "0123456789abcdef";
     private const string Queue = "im116-" + Nonce;
     private const string Container = Queue;
-    private static readonly DeadLetterScope Scope = new(DeploymentEnvironment.Test,"intelliman-sb-test",RelayQueue.Dispatch);
+    private static readonly DeadLetterScope DefaultScope = new(DeploymentEnvironment.Test,"intelliman-sb-test",RelayQueue.Dispatch);
     private static readonly DateTimeOffset Now = new(2026,12,25,0,0,0,TimeSpan.Zero);
     private static readonly string Binding = new('a',64), Receipt = new('f',64);
     private static readonly CancellationToken Token = CancellationToken.None;
@@ -177,12 +177,16 @@ public sealed class BasicRepairFixtureTests
         internal ConfirmedDeadLetterRepair? ApprovedRepair;
         internal int Submissions,Peeks;
         internal bool Unknown,RefuseOrdinary;
+        internal CancellationTokenSource? CancelDuringSubmit;
+        private readonly DeadLetterScope Scope;
+        internal IDeadLetterPeekTransport? Broker;
         internal TaskCompletionSource? GateBarrier;
         private int gateArrivals;
         // Logical product decoder remains unchanged. Unlike Phase A real wire, these
         // synthetic envelopes deliberately use the contract topic, not fixture physical topic.
-        internal Fixture()
+        internal Fixture(DeadLetterScope? scope = null)
         {
+            Scope = scope ?? DefaultScope;
             Command=DispatchPostCommand.Create("fixture-route","fixture-rev",
                 new(new(SourceKind.FacebookPage,"fictional-source"),"fixture-post",Now,Now,"synthetic",[]),[new("fictional-target","fixture-account")]);
             Bytes=JsonSerializer.SerializeToUtf8Bytes(Command,JsonSerializerOptions.Web);
@@ -200,7 +204,7 @@ public sealed class BasicRepairFixtureTests
         internal DeadLetterInspection Inspection()
         {
             var decoder=new DaprDispatchDeadLetterDecoder(Queue,"im116-fixture-bus");
-            return new(Scope,this,decoder,new DurableDeadLetterRecoveryState(Scope,decoder,Publications(),Payloads(),Targets(),
+            return new(Scope,Broker ?? this,decoder,new DurableDeadLetterRecoveryState(Scope,decoder,Publications(),Payloads(),Targets(),
                 (command,plan)=>command.JobId==Command.JobId&&plan.PlanSha256==Plan.PlanSha256,Clock),this);
         }
         internal DeadLetterRepairAdmission Admission()=>new(Inspection(),this,Intents(),Clock);
@@ -225,13 +229,17 @@ public sealed class BasicRepairFixtureTests
         internal async Task<TargetDeliveryState> State()=>(await Targets().ReadAsync(Plan.JobId,Plan.Targets.Single().TargetKey,Token))!;
         internal async Task<ConfirmedDeadLetterRepair> Approve()
         {
-            var evidence=(await Inspection().InspectAsync(0,1,Token)).Items.Single();
+            var page = Broker is IDeadLetterEvidenceTransport
+                ? await Inspection().InspectAsync(null, 1, Token)
+                : await Inspection().InspectAsync(0, 1, Token);
+            var evidence = page.Items.Single();
             Assert.AreEqual(Hash(Envelope),evidence.BodySha256);
             var request=ApprovedPreview=new(evidence,RepairAction.ResumeExhausted,"fixture-authorized",Plan.Targets.Single().TargetKey);
             var preview=await Inspection().PreviewRepairAsync(request,Token);
             return ApprovedRepair=new(Guid.NewGuid(),Tenant,Subject,"fictional repair",request,preview.OwnershipSha256!);
         }
-        internal Task<DurableDispatchRepairResult> Execute(DeadLetterRepairIntent grant)=>Coordinator().RunRepairAsync(Scope,grant.OwnershipKey,Guid.ParseExact(grant.RepairId,"N"),Tenant,Subject,Token);
+        internal Task<DurableDispatchRepairResult> Execute(DeadLetterRepairIntent grant, CancellationToken token = default)
+            => Coordinator().RunRepairAsync(Scope, grant.OwnershipKey, Guid.ParseExact(grant.RepairId, "N"), Tenant, Subject, token);
         public Task<IReadOnlyList<PeekedDeadLetter>> PeekAsync(DeadLetterScope scope,long sequence,int count,CancellationToken token)
         {
             Assert.AreEqual(Scope,scope);Interlocked.Increment(ref Peeks);
@@ -248,6 +256,12 @@ public sealed class BasicRepairFixtureTests
             Interlocked.Increment(ref Submissions);
             if(RefuseOrdinary){Assert.IsTrue(state.Attempts is >=1 and <=3);return new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure);}
             Assert.AreEqual(4,state.Attempts);
+            if (CancelDuringSubmit != null)
+            {
+                Wire.LostTargetWrites = 1;
+                CancelDuringSubmit.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
             return Unknown?new(DispatchSubmissionOutcome.Unknown):new(DispatchSubmissionOutcome.ProviderAccepted,Binding,Receipt);
         }
         public Task<TargetHistoryEvidence> ReadAsync(TargetHistoryRequest request,CancellationToken token)=>throw new AssertFailedException("No history/provider call expected.");
@@ -257,6 +271,61 @@ public sealed class BasicRepairFixtureTests
             return new(target.Target.JobId,target.Target.TargetKey,target.Version,target.StoreETag!,claimId,Clock.Current.AddSeconds(20));
         }
         public void Dispose(){Blob.Dispose();Wire.Dispose();}
+    }
+
+    [TestMethod]
+    [DataRow(DeploymentEnvironment.Test, "fixture-qa")]
+    [DataRow(DeploymentEnvironment.Prod, "fixture-live")]
+    public async Task CancelledOpaqueRepairPreservesUncertainResultAfterLostCommit(DeploymentEnvironment environment, string alias)
+    {
+        var scope = new DeadLetterScope(environment, alias, RelayQueue.Dispatch);
+        using var f = new Fixture(scope);
+        var broker = new DeadLetterAdapterTests.OpaqueFixture(f.Envelope, "MaxDeliveryCountExceeded")
+        {
+            FullyQualifiedNamespace = alias + ".servicebus.windows.net"
+        };
+        f.Broker = new ServiceBusDeadLetterTransport(scope, broker.FullyQualifiedNamespace, broker, broker, broker.Legacy);
+        await f.Seed();
+        var approval = await f.Approve();
+        var evidence = approval.Request.Evidence;
+        Assert.AreEqual(-1L, evidence.SequenceNumber);
+        Assert.IsNotNull(evidence.EvidenceReference);
+        broker.WrongReference = true;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => f.Admission().RecordAsync(approval, Token));
+        Assert.AreEqual(0, f.Wire.RepairCreates);
+        broker.WrongReference = false;
+        var grant = await f.Admission().RecordAsync(approval, Token);
+        Assert.AreEqual(DeadLetterRepairAdmission.ScopeKey(scope), grant.ScopeKey);
+        Assert.AreEqual(evidence.EvidenceReference, grant.EvidenceReference);
+        Assert.AreEqual(20L, grant.SequenceNumber);
+        int reads = broker.ReferenceCalls + broker.ExactCalls + broker.NativeCalls;
+
+        using var cancellation = new CancellationTokenSource();
+        f.CancelDuringSubmit = cancellation;
+        var result = await f.Execute(grant, cancellation.Token);
+        Assert.IsTrue(cancellation.IsCancellationRequested);
+        Assert.IsTrue(result.GrantConsumed);
+        Assert.IsFalse(result.OperationAccepted);
+        Assert.AreEqual(DurableDispatchOutcome.Uncertain, result.Outcome);
+        Assert.AreEqual(0, f.Wire.LostTargetWrites);
+        var saved = await f.State();
+        Assert.AreEqual(TargetState.Uncertain, saved.State);
+        Assert.AreEqual(approval.RepairId, saved.LastRepairClaim!.RepairId);
+        Assert.AreEqual(4, saved.Attempts);
+        Assert.HasCount(0, saved.Receipts);
+
+        // Independently reopen the stores and coordinator after the caller
+        // disappeared. Only readback is allowed for this spent grant.
+        f.CancelDuringSubmit = null;
+        var recorded = await f.Admission().ReadRecordedAsync(evidence, approval.ExpectedOwnershipSha256,
+            approval.RepairId, f.Tenant, f.Subject, Token);
+        Assert.AreEqual(grant, recorded);
+        Assert.AreEqual(result, await f.Execute(recorded!));
+        Assert.AreEqual(saved.StoreETag, (await f.State()).StoreETag);
+        Assert.AreEqual(1, f.Wire.RepairCreates);
+        Assert.AreEqual(1, f.Submissions);
+        Assert.AreEqual(reads, broker.ReferenceCalls + broker.ExactCalls + broker.NativeCalls);
+        Assert.AreEqual(evidence, (await f.Inspection().InspectAsync(null, 1, Token)).Items.Single());
     }
 
     [TestMethod]
@@ -357,8 +426,8 @@ public sealed class BasicRepairFixtureTests
     {
         using var f=new Fixture();
         var decoder=new DaprDispatchDeadLetterDecoder(Queue,"im116-fixture-bus");
-        Assert.AreEqual(f.Command.JobId,decoder.DecodeJobId(Scope,f.Envelope));
-        Assert.IsNull(decoder.DecodeJobId(Scope,f.Wrap(Queue)));
+        Assert.AreEqual(f.Command.JobId,decoder.DecodeJobId(DefaultScope,f.Envelope));
+        Assert.IsNull(decoder.DecodeJobId(DefaultScope,f.Wrap(Queue)));
         Assert.ThrowsExactly<InvalidOperationException>(()=>PhysicalTable("SourceObservations"));
         Assert.AreNotEqual(PublicationIntent.Table,PhysicalTable(PublicationIntent.Table));
     }

@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
+from check_worker_parameters import unique
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
 from hosted_release import installed_release_record, gh
 from onboarding_release_schema import COMMON, LEGACY
@@ -64,6 +65,34 @@ def expected(scope, stage):
                     configured_stable_host=os.environ.get("ONBOARDING_STABLE_HOSTNAME") or None)
 
 
+def stop_rejected(response, raw):
+    # A conflict can license a second stop only if its entire bounded ARM
+    # response is unambiguous. In particular, JSON must not pick the last
+    # of two contradictory error codes or ignore a second error envelope.
+    def invalid_number(_value):
+        raise ValueError("Invalid JSON number.")
+
+    # HTTPResponse can finish the first advertised length even when
+    # conflicting headers make that length ambiguous.
+    lengths = response.headers.get_all("Content-Length", [])
+    transfer = response.headers.get_all("Transfer-Encoding", [])
+    codes = response.headers.get_all("x-ms-error-code", [])
+    if (not isinstance(raw, bytes) or not 0 < len(raw) <= 16384
+            or response.headers.defects or response.headers.get("Content-Range") is not None
+            or response.headers.get("Content-Encoding") is not None
+            or codes not in ([], ["ContainerAppOperationInProgress"])
+            # HTTPResponse discards trailers and tolerates incomplete chunk
+            # terminators. Neither case can establish a definite rejection.
+            or transfer or lengths != [str(len(raw))]):
+        return False
+    try:
+        response = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_number)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(response, dict) and set(response) == {"error"} and isinstance(response["error"], dict)
+            and response["error"].get("code") == "ContainerAppOperationInProgress")
+
+
 def once(method, path, version, body=None):
     # Use one HTTPS request with the existing signed-in ARM token. The Azure CLI
     # client and an automatic HTTP retry could repeat an uncertain start/stop.
@@ -83,12 +112,11 @@ def once(method, path, version, body=None):
             # an uncertain accepted write. Only the owner controller may wait
             # and resubmit it after a fresh same-lease state read.
             if method == "POST" and path.endswith("/stop") and response.status == 409:
-                try:
-                    raw = response.read(16385)
-                    if len(raw) <= 16384 and json.loads(raw).get("error", {}).get("code") == "ContainerAppOperationInProgress":
-                        raise OperationInProgress("Azure explicitly rejected stop while a power operation was in progress.")
-                except (ValueError, AttributeError, TypeError):
-                    pass
+                raw = response.read(16385)
+                # A bounded read can return a syntactically complete prefix
+                # even when Content-Length says that more bytes are due.
+                if response.isclosed() and stop_rejected(response, raw):
+                    raise OperationInProgress("Azure explicitly rejected stop while a power operation was in progress.")
             return response.status
     except (http.client.HTTPException, OSError) as error:
         raise RuntimeError("Azure management response unconfirmed.") from error

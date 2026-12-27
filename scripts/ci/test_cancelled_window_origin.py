@@ -8,6 +8,7 @@ from cancelled_window_origin import verify_origin
 
 WORKFLOW = "actions/workflows/onboarding-operator-window.yml"
 RUN = "actions/runs/123"
+CLOSING = "actions/runs/124"
 JOBS = RUN + "/attempts/1/jobs?per_page=100"
 APPROVALS = RUN + "/approvals"
 MAIN = "git/ref/heads/main"
@@ -29,6 +30,9 @@ def origin_fixture(stage, *, reviewed=None):
     run = dict(cancelled, id=123, workflow_id=51, path=path, event="workflow_dispatch", name=title,
                display_title=title, repository=repo, head_repository=repo.copy(), head_commit={"id": source},
                actor={"id": 71, "type": "User"}, triggering_actor={"id": 71, "type": "User"})
+    close_title = f"Onboarding operator ({stage.lower()} / close-completed-owner-window)"
+    closing = dict(deepcopy(run), id=124, name=close_title, display_title=close_title, status="in_progress",
+                   conclusion=None, actor={"id": 74, "type": "User"}, triggering_actor={"id": 74, "type": "User"})
 
     def step(number, name, begin, end, conclusion="success"):
         return dict(number=number, name=name, status="completed", conclusion=conclusion,
@@ -52,10 +56,10 @@ def origin_fixture(stage, *, reviewed=None):
     rules = [{"type": "branch_policy"}]
     if reviewed:
         rules.append({"type": "required_reviewers", "prevent_self_review": True,
-                      "reviewers": [{"type": "User", "reviewer": {"id": 72}}]})
+                      "reviewers": [{"type": "User", "reviewer": {"id": 72, "type": "User"}}]})
     policy = "environments/" + stage.lower()
     return env, {
-        "actions/runs/124/approvals": [deepcopy(approval)] if reviewed else [],
+        CLOSING: closing, CLOSING + "/approvals": [deepcopy(approval)] if reviewed else [],
         policy: {**target, "protection_rules": rules, "can_admins_bypass": not reviewed,
                  "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}},
         policy + "/deployment-branch-policies": {"total_count": 1, "branch_policies": [{"type": "branch", "name": "main"}]},
@@ -128,6 +132,29 @@ class CancelledWindowOriginTests(unittest.TestCase):
         responses[APPROVALS] = [approval]
         with self.assertRaises(ValueError):
             verify_origin("TEST", "123", env=env, fetch=responses.__getitem__)
+
+    def test_current_close_must_be_the_active_first_attempt_on_the_same_stage_and_source(self):
+        closing = self.responses[CLOSING]
+        self.reject_changes(closing, id=123, workflow_id=True, run_attempt=2, path="other.yml", event="schedule",
+                            name="Onboarding operator (prod / open)", head_branch="other", head_sha="b" * 40,
+                            display_title="Onboarding operator (test / close-completed-owner-window)",
+                            status="completed", conclusion="cancelled", head_commit=None)
+        self.reject_changes(closing["actor"], id=71)
+        self.reject_changes(closing["triggering_actor"], id=71)
+        for key in ("repository", "head_repository"):
+            self.reject_changes(closing[key], id=True, full_name="fork/intelliman")
+        closing.pop("conclusion")
+        with self.assertRaises(ValueError):
+            verify_origin("PROD", "123", env=self.env, fetch=self.responses.__getitem__)
+
+    def test_only_user_actors_and_reviewers_on_both_dispatches(self):
+        for path in (RUN, CLOSING):
+            for key in ("actor", "triggering_actor"):
+                self.reject_changes(self.responses[path][key], type="Bot")
+            self.reject_changes(self.responses[path + "/approvals"][0]["user"], type="Team")
+        rule = self.responses["environments/prod"]["protection_rules"][1]
+        self.reject_changes(rule["reviewers"][0]["reviewer"], type=None)
+        self.reject_changes(rule, reviewers=rule["reviewers"] * 2)
 
     def test_configured_review_rule_applies_equally_and_prod_cannot_downgrade(self):
         for stage in ("TEST", "PROD"):

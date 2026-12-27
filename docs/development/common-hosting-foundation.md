@@ -128,3 +128,39 @@ provider, and neither stages nor deploys an actual configured Edge host.
 The existing path-triggered native Edge CI may separately stage disposable
 network-disabled fixture pods on GitHub-hosted runners. That rehearsal
 is not target-host staging, current installed state or live acceptance.
+
+## Notice and recovery control state
+
+For [IM-111](https://github.com/niobium-nz/intelliman/issues/17) and
+[environment parity #185](https://github.com/niobium-nz/intelliman/issues/185),
+the standalone AppHost option `--include-notice-control-state` exports
+[one unbound template](../../src/Intelliman.AppHost/NoticeControlState.bicep).
+Use a separate empty export directory for each owning label. To bind either
+model, supply the owning resource group ID and location,
+existing application storage account, Edge storage identity and Dispatcher
+identity. The model checks the group ID and location and requires distinct
+identity names, ignoring case. Each switch defaults to false.
+
+| Switch | Table | Table Data Contributor on that table |
+| --- | --- | --- |
+| `provisionNotices` | `SessionRecoveryNotices` | Edge storage and Dispatcher |
+| `provisionControl` | `RecoveryControl` | Dispatcher only |
+
+Both CI profiles run the [offline comparison](../../scripts/ci/check_common_notice_control.py).
+They compile byte-identical TEST and PROD exports with the pinned compiler,
+compare the complete [compiled contract](../../scripts/ci/notice-control-state-compiled-contract.json)
+apart from its derived template hash, and bind distinct fictional inputs
+with both switches off. The comparison recompiles both unchanged
+[historical TEST preparations](reliability-test-state-preparation.md),
+checks their recorded hashes and verifies the same table names, assignment
+ID formulas, principal references, dependencies and table scopes after substituting
+the historical names. The [role matrix tests](../../scripts/ci/test_common_notice_control.py)
+also check agreement with the normal TEST inventory.
+
+These checks do not evaluate ARM expressions, verify existing ownership or
+permissions, or qualify deployment. A future installation requires separate
+authorization, verification of the actual group, storage and principals, and
+an Incremental preview limited to the selected table and its exact grants.
+Reject a mismatched or unexpectedly empty plan. Never use Complete mode or
+interpret a false condition as deprovisioning. The export creates no resources,
+starts no workload, initializes no gate and sends no notice.

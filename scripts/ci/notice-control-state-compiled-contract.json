@@ -1,0 +1,112 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provisionNotices": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "provisionControl": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "owningResourceGroupId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "owningResourceGroupLocation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "storageAccountName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24
+    },
+    "edgeStorageIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "dispatcherIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    }
+  },
+  "variables": {
+    "admitted": "[and(and(equals(resourceGroup().id, parameters('owningResourceGroupId')), equals(resourceGroup().location, parameters('owningResourceGroupLocation'))), not(equals(toLower(parameters('edgeStorageIdentityName')), toLower(parameters('dispatcherIdentityName')))))]",
+    "noticesEnabled": "[and(parameters('provisionNotices'), variables('admitted'))]",
+    "controlEnabled": "[and(parameters('provisionControl'), variables('admitted'))]",
+    "writer": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('noticesEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('noticesEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), variables('writer'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('writer')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices')]"
+      ]
+    },
+    {
+      "condition": "[variables('noticesEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('writer'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('writer')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SessionRecoveryNotices')]"
+      ]
+    },
+    {
+      "condition": "[variables('controlEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'RecoveryControl')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('controlEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'RecoveryControl')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'RecoveryControl'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('writer'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('writer')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'RecoveryControl')]"
+      ]
+    }
+  ]
+}

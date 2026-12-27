@@ -1,12 +1,13 @@
 from copy import deepcopy
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
+from http.client import HTTPMessage, HTTPResponse
 import json
 import os
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import edge_handoff_reconciliation as reconciliation
 from edge_handoff_reconciliation import (
@@ -48,7 +49,10 @@ def scope(stage):
 
 class SyntheticResponse:
     def __init__(self, status, code=None, raw=b"", headers=None):
-        self.status=status; self.raw=raw; self.headers=headers or {}; self.code=code
+        self.status=status; self.raw=raw; self.code=code
+        self.headers = HTTPMessage()
+        for name, value in {"Content-Length":str(len(raw)), **(headers or {})}.items():
+            self.headers[name] = value
         self.reads=[]
     def getheader(self,key):
         return self.code if key=="x-ms-error-code" else self.headers.get(key)
@@ -148,6 +152,31 @@ class ReconciliationTests(unittest.TestCase):
                        verified["revision"],IMAGE,expected))
         self.assertEqual(1,len(calls));self.assertTrue(c.closed)
 
+    def test_ambiguous_blob_framing_never_confirms_presence_or_absence(self):
+        _, _, _, expected, verified = scope("TEST")
+        for status, body, code in ((200, expected, ""), (404, b"error", "x-ms-error-code: BlobNotFound\r\n")):
+            length = f"Content-Length: {len(body)}\r\n"
+            chunks = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n"
+            for headers, payload in ((length + "Transfer-Encoding: chunked\r\n", chunks),
+                                     ("Transfer-Encoding: chunked\r\n", chunks),
+                                     (length + length, body), ("", body), (length, body[:-1])):
+                def connect(host, timeout):
+                    socket = Mock()
+                    wire = f"HTTP/1.1 {status} Response\r\n{code}{headers}\r\n".encode() + payload
+                    socket.makefile.return_value = BytesIO(wire)
+                    response = HTTPResponse(socket)
+                    response.begin()
+                    return FakeConnection(response, calls)
+
+                calls = []
+                store = Store("TEST", "fictional", connect)
+                with self.subTest(status=status, headers=headers):
+                    self.assertEqual("StorageReadUnconfirmed",
+                                     observe(store, "TEST", verified["revision"], IMAGE, expected))
+                    with self.assertRaises(ValueError):
+                        store.get(verified["revision"], IMAGE)
+                    self.assertEqual(["GET", "GET"], [m for m, _, _ in calls])
+
     def test_drift_catalog_and_identity_never_get_or_qualify(self):
         meta,p,j,_,verified=scope("TEST")
         rec=prior(meta,canonical(p),canonical(j),"TEST",IMAGE,"123")
@@ -203,6 +232,10 @@ class ReconciliationTests(unittest.TestCase):
                          "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"456",
                          "PRIOR_RUN":"123","STAGE":stage,"RUNNER_TEMP":str(root),"GITHUB_SHA":"b"*40,
                          "GITHUB_OUTPUT":str(output),"GITHUB_STEP_SUMMARY":str(summary)}
+                    env.update(GITHUB_WORKFLOW_REF=reconciliation.RECONCILE_REF,GITHUB_WORKFLOW_SHA=env["GITHUB_SHA"])
+                    if state!="invalid-prior":
+                        record=prior(meta,canonical(plan),canonical(journal),stage,IMAGE,"123")
+                        env["PRIOR_EVIDENCE_SHA256"]=reconciliation.digest(canonical(record))
                     calls=[]
                     response=SyntheticResponse(200,raw=expected) if state=="present" else SyntheticResponse(404,"BlobNotFound")
                     def loader(actual_stage,revision):

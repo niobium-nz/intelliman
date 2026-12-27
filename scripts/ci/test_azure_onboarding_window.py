@@ -2,6 +2,8 @@ import json
 import os
 import unittest
 from dataclasses import replace
+from email.message import Message
+from io import BytesIO
 from onboarding_release_schema import COMMON
 from hosted_release import VerifiedOnboardingRelease
 from types import SimpleNamespace
@@ -137,6 +139,9 @@ class AzureWindowTests(unittest.TestCase):
                 patch.object(native.http.client, "HTTPSConnection") as connection:
             response = connection.return_value.getresponse.return_value.__enter__.return_value
             response.status = 409
+            response.isclosed.return_value = True
+            response.headers = Message()
+            response.headers["Content-Length"] = str(len(b'{"error":{"code":"ContainerAppOperationInProgress"}}'))
             response.read.return_value = b'{"error":{"code":"ContainerAppOperationInProgress"}}'
             with self.assertRaises(OperationInProgress):
                 native.once("POST", expect().app_id + "/stop", native.APP_API)
@@ -144,6 +149,60 @@ class AzureWindowTests(unittest.TestCase):
             self.assertEqual(409, native.once("POST", expect().app_id + "/stop", native.APP_API))
             response.read.return_value = b'{"error":{"code":"ContainerAppOperationInProgress"}}'
             self.assertEqual(409, native.once("POST", expect().app_id + "/start", native.APP_API))
+
+    def test_ambiguous_or_incomplete_conflict_never_licenses_a_second_stop(self):
+        rejected = b'{"error":{"code":"ContainerAppOperationInProgress","message":"still starting"}}'
+        cases = [
+            (rejected, False, True),
+            (rejected, True, False),
+            (rejected + b" " * 16384, False, False),
+            (b'{"error":{"code":"Other","code":"ContainerAppOperationInProgress"}}', False, False),
+            (b'{"error":null,' + rejected[1:], False, False),
+            (b'{"code":"Other",' + rejected[1:], False, False),
+            (rejected.replace(b'"still starting"', b'NaN'), False, False),
+            (rejected.replace(b'"still starting"', b'"\xff"'), False, False),
+            (b'{"error":null}', False, False),
+            (b'[', False, False),
+        ]
+        for index, (body, short, accepted) in enumerate(cases):
+            with self.subTest(index=index), patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), \
+                    patch.object(native.azure, "az", return_value="fixture"), \
+                    patch.object(native.http.client, "HTTPSConnection") as connection:
+                socket = MagicMock()
+                header = f"HTTP/1.1 409 Conflict\r\nContent-Length: {len(body) + int(short)}\r\n\r\n"
+                socket.makefile.return_value = BytesIO(header.encode() + body)
+                response = native.http.client.HTTPResponse(socket)
+                response.begin()
+                channel = connection.return_value
+                channel.getresponse.return_value = response
+                failure = OperationInProgress if accepted else ValueError
+                with self.assertRaises(failure):
+                    native.AzureOperator(expect()).stop()
+                channel.request.assert_called_once()
+                channel.close.assert_called_once()
+
+    def test_stop_conflict_requires_unambiguous_http_framing(self):
+        body = b'{"error":{"code":"ContainerAppOperationInProgress"}}'
+        length = f"Content-Length: {len(body)}\r\n"
+        chunked = "Transfer-Encoding: chunked\r\n"
+        chunks = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+        for header, payload, expected in (
+                (length + "Content-Length: 999\r\n", body, False),
+                (length + "Content-Range: bytes 0-50/100\r\n", body, False),
+                (length + "x-ms-error-code: AnotherConflict\r\n", body, False),
+                (length + "x-ms-error-code: ContainerAppOperationInProgress\r\n", body, True),
+                (chunked + length, chunks, False),
+                (chunked, chunks, False),
+                (chunked, chunks[:-2], False),
+                (chunked, chunks[:-2] + b"x-ms-error-code: AnotherConflict\r\n\r\n", False)):
+            with self.subTest(header=header):
+                socket = MagicMock()
+                socket.makefile.return_value = BytesIO(
+                    ("HTTP/1.1 409 Conflict\r\n" + header + "\r\n").encode() + payload)
+                response = native.http.client.HTTPResponse(socket)
+                response.begin()
+                with response:
+                    self.assertIs(native.stop_rejected(response, response.read(16385)), expected)
 
     def test_once_has_no_retry_or_redirect(self):
         with patch.dict(os.environ, {"EXPECTED_SUBSCRIPTION": SUB}), patch.object(native.azure, "az", return_value="fictional-only"), \

@@ -47,21 +47,21 @@ public sealed class DeadLetterAdapterTests
         Assert.AreEqual(20L,row.SequenceNumber);
     }
 
-    private sealed class OpaqueFixture : IServiceBusDeadLetterInspector, IDeadLetterEvidenceReader
+    internal sealed class OpaqueFixture(byte[]? payload = null, string reason = "fixture") : IServiceBusDeadLetterInspector, IDeadLetterEvidenceReader
     {
-        public string FullyQualifiedNamespace => "fixture.servicebus.windows.net";
+        public string FullyQualifiedNamespace { get; init; } = "fixture.servicebus.windows.net";
         public string QueueName => "dispatchpostcommand";
         public string Destination => QueueName;
         public bool Removed, Changed, WrongReference;
         public int NativeCalls, ReferenceCalls, ExactCalls;
-        private readonly byte[] body = [1, 2, 3];
+        private readonly byte[] body = payload ?? [1, 2, 3];
         private DeadLetterMessage Current => new(new string('a',64),"opaque-framework-point",new string('b',64),
-            Changed ? new byte[] { 1, 2, 9 } : body,3,false,"fixture",3);
+            Changed ? new byte[] { 1, 2, 9 } : body,body.Length,false,reason,3);
         public Task<IReadOnlyList<ServiceBusDeadLetter>> PeekAsync(long sequence,int maximum,CancellationToken token)
         {
             NativeCalls++;
             return Task.FromResult<IReadOnlyList<ServiceBusDeadLetter>>(sequence <= 20
-                ? [new(20,new string('b',64),body,"fixture",3)] : []);
+                ? [new(20,new string('b',64),body,reason,3)] : []);
         }
         Task<Niobium.Messaging.DeadLetterPage> IDeadLetterInspector.PeekAsync(string? continuation,int maximum,CancellationToken token)
             => throw new AssertFailedException("The migration bridge must obtain the exact legacy association.");

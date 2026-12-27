@@ -83,8 +83,10 @@ esac
     def test_deployment_and_docs_changes_still_require_publication_evidence(self):
         self.write("src/Intelliman.AppHost/worker.bicep", "v2")
         self.write("docs/guide.md", "v2")
+        self.write("src/AGENTS.md", "Source tree guidance")
         self.commit()
         self.assertEqual(0, self.preflight().returncode)
+        self.assertEqual(["called"] * 2, (self.repo / "gh.calls").read_text().splitlines())
         self.write("jobs.json", '{"jobs":[]}')
         result = self.preflight()
         self.assertNotEqual(0, result.returncode)
@@ -144,7 +146,9 @@ esac
 
     def test_shared_build_and_contract_edits_refuse_at_the_operator_entrypoint(self):
         for path in ("Directory.Build.props", "Directory.Build.targets", "NuGet.Config", "global.json",
-                     ".gitattributes", "src/Intelliman.Contracts/Example.cs", "src/Intelliman.Core/A.cs"):
+                     ".gitattributes", "src/Intelliman.Contracts/Example.cs", "src/Intelliman.Core/A.cs",
+                     "src/Intelliman.Server/AGENTS.md", "src/AGENTS.md.props", "src/Other.md",
+                     "src/AGENTS.md/Nested.cs"):
             with self.subTest(path=path):
                 self.write(path, "# changed\n")
                 self.commit()

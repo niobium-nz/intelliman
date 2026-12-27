@@ -27,6 +27,11 @@ def identifier(value):
     return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,17}", value)
 
 
+def user_id(actor):
+    require(isinstance(actor, dict) and actor.get("type") == "User" and positive(actor.get("id")))
+    return actor["id"]
+
+
 def verify_approvals(stage, runs, fetch):
     """Use the selected native policy, including when QA requires review."""
     name = stage.lower()
@@ -55,18 +60,33 @@ def verify_approvals(stage, runs, fetch):
     rule = rules[kinds.index("required_reviewers")]
     allowed = rule.get("reviewers")
     require(rule.get("prevent_self_review") is True and isinstance(allowed, list) and allowed
-            and all(isinstance(row, dict) and row.get("type") == "User"
-                    and isinstance(row.get("reviewer"), dict) and positive(row["reviewer"].get("id"))
-                    for row in allowed))
+            and all(isinstance(row, dict) and row.get("type") == "User" for row in allowed))
+    eligible = {user_id(row.get("reviewer")) for row in allowed}
+    require(len(eligible) == len(allowed))
     for actor_id, reviews in runs:
         require(len(reviews) == 1)
         review = reviews[0]
-        require(isinstance(review, dict) and review.get("state") == "approved"
-                and isinstance(review.get("user"), dict) and positive(review["user"].get("id"))
-                and review["user"]["id"] != actor_id and review["user"]["id"] in {row["reviewer"]["id"] for row in allowed})
+        require(isinstance(review, dict) and review.get("state") == "approved")
+        reviewer = user_id(review.get("user"))
+        require(reviewer != actor_id and reviewer in eligible)
         targets = review.get("environments")
         require(isinstance(targets, list) and len(targets) == 1 and isinstance(targets[0], dict)
                 and targets[0].get("name") == name and positive(targets[0].get("id")) and targets[0]["id"] == target["id"])
+
+
+def dispatch_actor(run, run_id, workflow_id, title, source, repo_id):
+    require(isinstance(run, dict) and positive(run.get("id")) and run["id"] == int(run_id)
+            and positive(run.get("workflow_id")) and run["workflow_id"] == workflow_id
+            and positive(run.get("run_attempt")) and run["run_attempt"] == 1 and run.get("path") == WORKFLOW
+            and run.get("event") == "workflow_dispatch" and run.get("display_title") == run.get("name") == title
+            and run.get("head_branch") == "main" and run.get("head_sha") == source
+            and isinstance(run.get("head_commit"), dict) and run["head_commit"].get("id") == source)
+    for repo in (run.get("repository"), run.get("head_repository")):
+        require(isinstance(repo, dict) and repo.get("full_name") == REPO and positive(repo.get("id"))
+                and repo["id"] == repo_id)
+    actor = user_id(run.get("actor"))
+    require(user_id(run.get("triggering_actor")) == actor)
+    return actor
 
 
 def verify_origin(stage, run_id, *, env, fetch):
@@ -92,23 +112,22 @@ def verify_origin(stage, run_id, *, env, fetch):
     path = "actions/runs/" + run_id
     title = f"Onboarding operator ({stage.lower()} / open)"
     run = fetch(path)
-    require(isinstance(run, dict) and positive(run.get("id")) and run["id"] == int(run_id)
-            and positive(run.get("workflow_id")) and run["workflow_id"] == workflow["id"]
-            and positive(run.get("run_attempt")) and run["run_attempt"] == 1 and run.get("path") == WORKFLOW
-            and run.get("event") == "workflow_dispatch" and run.get("display_title") == run.get("name") == title
-            and run.get("head_branch") == "main" and run.get("head_sha") == source
-            and isinstance(run.get("head_commit"), dict) and run["head_commit"].get("id") == source
-            and run.get("status") == "completed" and run.get("conclusion") == "cancelled")
-    for repo in (run.get("repository"), run.get("head_repository")):
-        require(isinstance(repo, dict) and repo.get("full_name") == REPO and positive(repo.get("id"))
-                and repo["id"] == int(env["GITHUB_REPOSITORY_ID"]))
-    actor = run.get("actor")
-    trigger = run.get("triggering_actor")
-    require(isinstance(actor, dict) and positive(actor.get("id")) and isinstance(trigger, dict)
-            and positive(trigger.get("id")) and trigger["id"] == actor["id"])
+    repo_id = int(env["GITHUB_REPOSITORY_ID"])
+    actor = dispatch_actor(run, run_id, workflow["id"], title, source, repo_id)
+    require(run.get("status") == "completed" and run.get("conclusion") == "cancelled")
+
+    # A prior approval alone cannot authorize a stopped, superseded or
+    # otherwise unrelated closing run. Reopen it before each native mutation.
+    close_id = env["GITHUB_RUN_ID"]
+    close_path = "actions/runs/" + close_id
+    closing = fetch(close_path)
+    closer = dispatch_actor(closing, close_id, workflow["id"],
+                            f"Onboarding operator ({stage.lower()} / {CLOSE})", source, repo_id)
+    require(closer == int(env["GITHUB_ACTOR_ID"]) and closing.get("status") == "in_progress"
+            and "conclusion" in closing and closing["conclusion"] is None)
     verify_approvals(stage, (
-        (actor["id"], fetch(path + "/approvals")),
-        (int(env["GITHUB_ACTOR_ID"]), fetch("actions/runs/" + env["GITHUB_RUN_ID"] + "/approvals")),
+        (actor, fetch(path + "/approvals")),
+        (closer, fetch(close_path + "/approvals")),
     ), fetch)
 
     page = fetch(path + "/attempts/1/jobs?per_page=100")

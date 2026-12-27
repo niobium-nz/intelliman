@@ -29,6 +29,8 @@ internal static class AppHostEntryPoint
         Add --include-hosting-foundation alone in an empty TEST or PROD export directory
         for one common unbound model of the environment, Dispatcher identity and dedicated sender storage.
         The owning protected deployment supplies explicit resource names and location; export does not deploy.
+        Add --include-notice-control-state alone in an empty TEST or PROD export directory
+        for unbound notice and recovery control tables with scoped grants. Both default to disabled.
         Add --include-onboarding-catalog alone for the common unbound role-specific catalog.
         Its one table and one existing-identity scoped assignment default to disabled; no deployment.
         The historical --include-prod-hosting export remains pinned for existing release evidence.

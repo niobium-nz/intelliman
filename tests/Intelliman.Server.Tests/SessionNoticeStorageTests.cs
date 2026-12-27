@@ -7,6 +7,7 @@ using Azure.Core.Pipeline;
 using Azure.Data.Tables;
 using Intelliman.Core.Recovery;
 using Intelliman.Server.Recovery;
+using Microsoft.AspNetCore.WebUtilities;
 using Niobium;
 using Niobium.Database.StorageTable;
 
@@ -52,17 +53,49 @@ public sealed class SessionNoticeStorageTests
         Assert.IsFalse(await store.TryReplaceNoticeAsync(selected,claim,default)); // simulated stale ETag
     }
 
+    [TestMethod]
+    [DataRow("TEST", "PROD")]
+    [DataRow("PROD", "TEST")]
+    public async Task DueScanIsReadOnlyAndRejectsOutOfScopeOrOversizedPages(string environment, string other)
+    {
+        var scope = Scope with { Environment = environment };
+        string partition = TableSessionNoticeStore.Partition(environment, scope.Role, scope.AccountAlias);
+        string foreign = TableSessionNoticeStore.Partition(other, scope.Role, scope.AccountAlias);
+        string row = "notice-" + new string('a', 64);
+        using Wire wire = new(environment);
+        var store = new TableSessionNoticeStore(wire);
+        foreach (var page in new[]
+        {
+            new[] { new { PartitionKey = foreign, RowKey = row } },
+            [new { PartitionKey = partition, RowKey = "monitor" }],
+            [new { PartitionKey = partition, RowKey = "notice-unknown" }],
+            [new { PartitionKey = partition, RowKey = row }, new { PartitionKey = partition, RowKey = "notice-" + new string('b', 64) }]
+        })
+        {
+            wire.Page = page;
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => store.ReadDueAsync(scope, Now, 1, default));
+        }
+        Assert.AreEqual(4, wire.PageReads);
+        CollectionAssert.AreEqual(Enumerable.Repeat(DatabasePermissions.Query, 4).ToArray(), wire.Requested);
+        Assert.IsNull(wire.ClaimETag);
+        Assert.IsNull(wire.Batch);
+    }
+
     private sealed class Wire(string environment) : HttpMessageHandler,IAzureTableClientFactory
     {
         private readonly string partition = TableSessionNoticeStore.Partition(environment,RecoveryRole.Sender,"sender");
         internal string? Batch,ClaimETag;
         internal SessionNotice? Notice;
+        internal object[]? Page;
+        internal int PageReads;
+        internal List<DatabasePermissions> Requested { get; } = [];
         private int updates;
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,
             string? scope = null,CancellationToken cancellationToken = default)
         {
             Assert.AreEqual(TableSessionNoticeStore.Table,table);
             Assert.AreEqual(partition,scope);
+            Requested.AddRange(permissions);
             return Task.FromResult(new TableServiceClient(new Uri("https://notice.fixture.invalid"),
                 new TableSharedKeyCredential("fictional",Convert.ToBase64String(new byte[32])),
                 new TableClientOptions { Transport = new HttpClientTransport(new HttpClient(this,false)),
@@ -84,10 +117,14 @@ public sealed class SessionNoticeStorageTests
                 return new(HttpStatusCode.NotFound);
             if (request.Method == HttpMethod.Get)
             {
-                string query = Uri.UnescapeDataString(request.RequestUri.Query);
-                StringAssert.Contains(query,partition);
-                StringAssert.Contains(query,"RecoveryActive");
-                StringAssert.Contains(query,"DueUtc");
+                var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
+                Assert.AreEqual("PartitionKey,RowKey", query["$select"].ToString());
+                Assert.AreEqual(Page is null ? "10" : "1", query["$top"].ToString());
+                string filter = TableClient.CreateQueryFilter($"PartitionKey eq {partition} and RecoveryActive eq {true} and DueUtc le {Now}");
+                Assert.AreEqual(filter, query["$filter"].ToString());
+                PageReads++;
+                if (Page is not null)
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = Page }) };
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
                     { value = new[] { new Dictionary<string,string> { ["PartitionKey"] = partition, ["RowKey"] = "notice-"+Notice!.NoticeId } } }) };
             }
