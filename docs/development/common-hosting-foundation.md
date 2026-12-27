@@ -60,3 +60,69 @@ scope, and binds four fictional combinations (each workload in each owning
 label). No ARM deployment or data-plane access is required for source
 qualification; actual environment parity and deployed acceptance remain
 separate proof.
+
+## Dedicated Edge issuer metadata
+
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and
+[environment parity (#185)](https://github.com/niobium-nz/intelliman/issues/185),
+the standalone AppHost export `--include-edge-issuer` emits one
+[unbound storage model](../../src/Intelliman.AppHost/EdgeIssuer.bicep) for
+both TEST and PROD. It covers only the optional self-managed issuer’s public
+discovery documents. The existing [TEST](edge-pod.md#optional-local-test-issuer)
+and [PROD](prod-self-service.md) templates and installation paths remain
+unchanged.
+
+Both resources default to disabled. The owning configuration supplies the
+full resource group ID, its location and the issuer namespace. The namespace
+preserves the existing account name formula, purpose tag and container path.
+The model accepts no arbitrary storage account name. The dedicated account
+requires HTTPS and disables shared key access. The container permits
+anonymous reads of known public documents only. The export creates no keys,
+documents, federation bindings, permissions or workloads.
+
+Both CI distributions export and compile the same template for each scope.
+The [offline check](../../scripts/ci/check_common_edge_issuer.py) compares
+the complete compiled contract, ignoring only the derived compiler hash,
+and binds two distinct fictional resource groups with provisioning off.
+These checks do not establish deployed parity, issuer ownership or private
+Edge recipient identity.
+
+Any future deployment requires separate authorization and independent
+verification of the protected environment, subscription, resource group,
+location, issuer namespace and exclusive administrative control. Reject
+any mismatch, even an empty conditional plan. Require an Incremental preview
+with exactly two creates for a fresh dedicated account and its container.
+Never repurpose an existing account or make application data public. An
+existing issuer requires separate inventory and continuity evidence.
+Complete mode and conditional deprovisioning are outside this model.
+Publishing discovery documents and establishing trust remain separate
+decisions.
+
+
+### Historical migration compatibility (source evidence only)
+
+The current common model adds a paired offline compatibility comparison
+against both unchanged historical `TestIssuer.bicep` and `ProdIssuer.bicep`.
+Both ordinary and optional CI compile those fixed sources with the same
+checksum-pinned compiler used for the common exports. The exact historical
+compiled model is compared to a restrictive projection of the reviewed
+common contract: only the legacy owning resource-group admission, fixed
+historical location, stage-derived account/container and purpose tag
+expressions may differ. All resource kinds, condition references, API
+versions, SKU, HTTPS/TLS and shared-key/cross-tenant/public-read policy,
+dependency, default-off provisioning, compiler and absence of extra
+resources/outputs remain exact. In particular this does not permit an
+anonymous listing policy, an application-data container or an extra role.
+
+The comparison does not evaluate ARM expressions or prove a resource's
+ownership, actual deployment or uninterrupted issuer custody. It verifies
+source compatibility and rejects wrong-stage/changed naming, scope,
+properties, compiler or resource graph. The historical templates and
+operating paths are not modified. A future reviewed deployment must
+independently verify the exact environment and existing resource
+ownership before any authorized create-only preview. This model comparison
+publishes no public document, creates no trust, key or grant, calls no
+provider, and neither stages nor deploys an actual configured Edge host.
+The existing path-triggered native Edge CI may separately stage disposable
+network-disabled fixture pods on GitHub-hosted runners. That rehearsal
+is not target-host staging, current installed state or live acceptance.

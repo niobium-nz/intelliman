@@ -264,6 +264,13 @@ jobs:
             "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/edge-issuer/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-edge-issuer
+            "$root/bicep" build "$root/edge-issuer/$stage/intelliman-edge-issuer.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
           python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/selection-sender" --environment TEST \
@@ -360,6 +367,13 @@ jobs:
             "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/edge-issuer/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-edge-issuer
+            "$root/bicep" build "$root/edge-issuer/$stage/intelliman-edge-issuer.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
       - name: Check the optional Linux image and Direct regression without networking
         id: image
         env:

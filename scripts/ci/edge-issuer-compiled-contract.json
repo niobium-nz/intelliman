@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provision": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "owningResourceGroupId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "owningResourceGroupLocation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "issuerNamespace": {
+      "type": "string",
+      "allowedValues": [
+        "test",
+        "prod"
+      ]
+    }
+  },
+  "variables": {
+    "enabled": "[and(and(parameters('provision'), equals(resourceGroup().id, parameters('owningResourceGroupId'))), equals(resourceGroup().location, parameters('owningResourceGroupLocation')))]",
+    "accountName": "[format('im{0}edgeoidc{1}', take(parameters('issuerNamespace'), 1), uniqueString(resourceGroup().id))]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('accountName')]",
+      "location": "[parameters('owningResourceGroupLocation')]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "tags": {
+        "purpose": "[format('intelliman-{0}-public-issuer-only', parameters('issuerNamespace'))]"
+      },
+      "properties": {
+        "supportsHttpsTrafficOnly": true,
+        "minimumTlsVersion": "TLS1_2",
+        "allowSharedKeyAccess": false,
+        "defaultToOAuthAuthentication": true,
+        "allowBlobPublicAccess": true,
+        "allowCrossTenantReplication": false,
+        "publicNetworkAccess": "Enabled"
+      }
+    },
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('accountName'), 'default', format('intelliman-edge-{0}', parameters('issuerNamespace')))]",
+      "properties": {
+        "publicAccess": "Blob"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('accountName'))]"
+      ]
+    }
+  ]
+}

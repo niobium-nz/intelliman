@@ -24,6 +24,7 @@
     <EmbeddedResource Include="HostingFoundation.bicep" LogicalName="HostingFoundation.bicep" />
     <EmbeddedResource Include="OnboardingCatalog.bicep" LogicalName="OnboardingCatalog.bicep" />
     <EmbeddedResource Include="DirectAccess.bicep" LogicalName="DirectAccess.bicep" />
+    <EmbeddedResource Include="EdgeIssuer.bicep" LogicalName="EdgeIssuer.bicep" />
     <EmbeddedResource Include="TestIssuer.bicep" LogicalName="TestIssuer.bicep" />
     <EmbeddedResource Include="EdgeFederation.bicep" LogicalName="EdgeFederation.bicep" />
     <EmbeddedResource Include="EdgeIdentities.bicep" LogicalName="EdgeIdentities.bicep" />

@@ -32,7 +32,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
-def check_template(model):
+def check_template(model, *, contract=CONTRACT):
     # The actual pinned compiler version and complete unbound resource model
     # are part of the contract. Only its derived template hash can vary.
     normalized = deepcopy(model)
@@ -43,8 +43,8 @@ def check_template(model):
             raise ValueError("Unexpected compiler hash.")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Unexpected compiler metadata.") from error
-    if canonical(normalized) != canonical(read(CONTRACT)):
-        raise ValueError("Common hosting foundation differs from its reviewed inert contract.")
+    if canonical(normalized) != canonical(read(contract)):
+        raise ValueError("Compiled export differs from its reviewed inert contract.")
 
 
 def fictional_values(stage):
@@ -69,24 +69,24 @@ def check_parameters(model, values):
         raise ValueError("Fictional parameter binding or default-off state differs.")
 
 
-def verify_pair(root, compiler):
+def verify_exports(root, compiler, *, template_name, scope, contract, bindings):
     templates = []
     for stage in ("TEST", "PROD"):
         directory = root / stage
         manifest = read(directory / "model.json")
-        expected_manifest = {"scope": MANIFEST_SCOPE, "environment": stage, "prefix": "fixture",
-                             "azureLocation": "westus2", "templates": [TEMPLATE_NAME]}
+        expected_manifest = {"scope": scope, "environment": stage, "prefix": "fixture",
+                             "azureLocation": "westus2", "templates": [template_name]}
         if canonical(manifest) != canonical(expected_manifest):
             raise ValueError("Common export manifest differs.")
-        template = directory / TEMPLATE_NAME
+        template = directory / template_name
         templates.append(template.read_bytes())
-        check_template(read(template.with_suffix(".json")))
-        values = fictional_values(stage)
+        check_template(read(template.with_suffix(".json")), contract=contract)
+        values = bindings(stage)
         # Use the actual pinned local compiler on two equivalent synthetic
         # configurations; no ARM evaluation, service access, or deployment.
         with tempfile.TemporaryDirectory(prefix="binding-", dir=directory) as folder:
             target = Path(folder) / "fixture.bicepparam"
-            lines = [f"using '../{TEMPLATE_NAME}'", ""]
+            lines = [f"using '../{template_name}'", ""]
             for name, value in values.items():
                 literal = "false" if value is False else f"'{value}'"
                 lines.append(f"param {name} = {literal}")
@@ -94,10 +94,15 @@ def verify_pair(root, compiler):
             completed = subprocess.run([str(compiler), "build-params", str(target), "--no-restore"],
                                        capture_output=True, check=False, timeout=60)
             if completed.returncode != 0:
-                raise ValueError("Pinned compiler did not bind the fictional foundation.")
+                raise ValueError("Pinned compiler did not bind the fictional parameters.")
             check_parameters(read(target.with_suffix(".json")), values)
     if templates[0] != templates[1]:
         raise ValueError("Equivalent owning labels did not export byte-identical Bicep.")
+
+
+def verify_pair(root, compiler):
+    verify_exports(root, compiler, template_name=TEMPLATE_NAME, scope=MANIFEST_SCOPE,
+                   contract=CONTRACT, bindings=fictional_values)
     print("PASS — same unbound hosting foundation and inert fictional bindings in both owning labels")
 
 
