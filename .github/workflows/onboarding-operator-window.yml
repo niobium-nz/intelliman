@@ -14,9 +14,9 @@ on:
         default: test
         required: true
       operation:
-        description: Read-only inspect, bounded open, reconcile, or automated linked TEST verification
+        description: Inspect, open, close a cancelled owner window, reconcile, or verify linked TEST
         type: choice
-        options: [inspect, inspect-stopped, open, reconcile-expired, renew-certificate, verify-linked-test, verify-linked-test-groups]
+        options: [inspect, inspect-stopped, open, close-completed-owner-window, reconcile-expired, renew-certificate, verify-linked-test, verify-linked-test-groups]
         default: inspect
         required: true
       window_minutes:
@@ -27,6 +27,11 @@ on:
         required: true
       expected_source:
         description: Exact optional orchestration source SHA; mismatch never opens or verifies another release
+        type: string
+        default: ''
+        required: false
+      originating_run_id:
+        description: For early close only, the cancelled open run ID from the Actions URL (digits only)
         type: string
         default: ''
         required: false
@@ -61,6 +66,8 @@ jobs:
       OPERATION: ${{ github.event_name == 'schedule' && 'renew-certificate' || inputs.operation }}
       WINDOW_MINUTES: ${{ github.event_name == 'schedule' && '30' || inputs.window_minutes }}
       EXPECTED_PARENT_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_source || '' }}
+      ORIGINATING_RUN_ID: ${{ inputs.originating_run_id || '' }}
+      SELECTED_ENVIRONMENT: ${{ inputs.target_environment || '' }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
       EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       EXPECTED_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
@@ -90,7 +97,13 @@ jobs:
             test "$EXPECTED_PARENT_SOURCE" = "$GITHUB_SHA"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           fi
-          case "$OPERATION" in inspect|inspect-stopped|open|reconcile-expired|renew-certificate|verify-linked-test|verify-linked-test-groups) ;; *) exit 1 ;; esac
+          case "$OPERATION" in inspect|inspect-stopped|open|close-completed-owner-window|reconcile-expired|renew-certificate|verify-linked-test|verify-linked-test-groups) ;; *) exit 1 ;; esac
+          if [[ "$OPERATION" == close-completed-owner-window ]]; then
+            [[ "$ORIGINATING_RUN_ID" =~ ^[1-9][0-9]{0,17}$ && "$SELECTED_ENVIRONMENT" = "${STAGE,,}" ]]
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          else
+            test -z "$ORIGINATING_RUN_ID"
+          fi
           case "$WINDOW_MINUTES" in 10|20|30) ;; *) exit 1 ;; esac
           if [[ "$OPERATION" == verify-linked-test || "$OPERATION" == verify-linked-test-groups ]]; then
             test "$STAGE" = TEST && test "$WINDOW_MINUTES" = 30

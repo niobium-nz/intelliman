@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from onboarding_window import Lease, OperationInProgress, Snapshot, Window, WINDOW, DEADLINE, REVISION
+from onboarding_window import Lease, OperationInProgress, Snapshot, Window, WINDOW, DEADLINE, REVISION, PHASE
 
 SOURCE = "a" * 40
 REV = "intelliman-onboarding-test--fixture"
@@ -94,8 +94,11 @@ class WindowTests(unittest.TestCase):
             self.assertEqual({"other-owner": "preserved"}, f.tags)
             self.assertEqual(["available", "stopped"], [item["status"] for item in f.reports])
             self.assertEqual(0, f.replicas)
-            self.assertEqual(["Merge", "Delete"], [item[0] for item in f.patch_calls])
-            self.assertEqual(f.patch_calls[0][1], f.patch_calls[1][1])
+            self.assertEqual(["Merge", "Merge", "Merge", "Delete"], [item[0] for item in f.patch_calls])
+            marker = f.patch_calls[1][1][PHASE]
+            self.assertRegex(marker, r"^available/123/1/[a-f0-9]{64}$")
+            self.assertEqual({PHASE: marker.replace("available/", "closing/")}, f.patch_calls[2][1])
+            self.assertEqual({**f.patch_calls[0][1], **f.patch_calls[2][1]}, f.patch_calls[3][1])
 
     def test_no_start_if_missing_native_auth_not_stopped_or_foreign_window(self):
         for change in (lambda f: setattr(f, "native", False), lambda f: setattr(f, "power", "Running"),

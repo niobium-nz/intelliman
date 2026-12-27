@@ -3,7 +3,7 @@
 Only the exact protected TEST/PROD onboarding app is handled. This entry point
 must run from the trusted workflow with its native environment and concurrency.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import http.client
 import json
@@ -17,14 +17,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import azure_test as azure
 from hosted_operator_policy import APP_API, AUTH_API, Expected, guid, operator_ids, same_name, validate, westus2
-from hosted_release import installed_release_record
-from onboarding_release_schema import LEGACY
+from hosted_release import installed_release_record, gh
+from onboarding_release_schema import COMMON, LEGACY
 from hosted_certificate_renewal import Renewal
-from onboarding_window import KEYS, Lease, OperationInProgress, Snapshot, Window
+from onboarding_window import ALL_KEYS, KEYS, PHASE, Lease, OperationInProgress, Snapshot, Window
+from cancelled_window_origin import CLOSE, REPO, WORKFLOW, verify_origin
 from hosted_linked_acceptance import run as verify_linked_test, verify_release as verify_linked_release
 
-REPO = "niobium-nz/intelliman"
-WORKFLOW = ".github/workflows/onboarding-operator-window.yml"
 TAG_API = "2021-04-01"
 
 
@@ -164,7 +163,12 @@ class AzureOperator:
         return Snapshot(state, replicas, revision, tags, native)
 
     def patch(self, operation, tags):
-        require(operation in ("Merge", "Delete") and set(tags) == set(KEYS))
+        if operation == "Merge" and set(tags) == {PHASE}:
+            require(re.fullmatch(r"(available|closing)/[1-9][0-9]{0,17}/1/[a-f0-9]{64}", tags[PHASE]))
+        else:
+            require(operation in ("Merge", "Delete") and (set(tags) == set(KEYS)
+                    or (operation == "Delete" and set(tags) == set(ALL_KEYS)))
+                    and Lease.from_tags(tags) is not None)
         # No whole-resource tag replace or global delete. Exact name/value
         # selective patch from Tags Update At Scope 2021-04-01.
         status = once("PATCH", self.tag_path, TAG_API, {"operation": operation, "properties": {"tags": tags}})
@@ -276,6 +280,61 @@ def linked_preflight_guard(model, runner, previous, observed):
             and Window.unrelated(observed) == previous.tags and runner.host == model.stable_host)
 
 
+def close_completed(runner, run_id):
+    model = runner.model
+    before = runner.inspect()
+    lease = Lease.from_tags(before.tags)
+    # Never substitute the legacy image pin or a temporary hostname. Bind
+    # the independently reopened installed release and all non-lease tags
+    # through the final post-delete power and native authentication read.
+    installed = installed_release_record(before.tags, model.stage)
+    require(before.native_verified and runner.host == model.stable_host
+            and installed is not None and installed.install_kind == "install"
+            and installed.image == model.server_image and installed.vendor == model.vendor_bootstrap_sha256
+            and installed.schema == model.schema == COMMON)
+    baseline = Window.unrelated(before)
+    start, end = verify_origin(model.stage, run_id, env=os.environ, fetch=gh)
+    now = datetime.now(timezone.utc)
+    require(end <= now < end + timedelta(minutes=30))
+
+    def inspect():
+        current = runner.inspect()
+        require(current.active_revision == before.active_revision and Window.unrelated(current) == baseline)
+        # A transitional state may be observed, never used to authorize a
+        # write. The normal wait loop requires a settled state before stop.
+        require(current.power == "Progressing" or (current.native_verified and runner.host == model.stable_host))
+        return current
+
+    receipt = {"operation": CLOSE, "environment": model.stage, "originatingRunId": run_id,
+               "originatingAttempt": 1, "nativeAuthenticationVerified": True, "replicas": 0}
+    if lease is None:
+        require(Window.stopped(before) and inspect() == before)
+        report({**receipt, "status": "already-stopped", "ownedWindowPresent": False, "readOnly": True})
+        return
+    require(lease.owner == run_id + "/1" and lease.source == os.environ["GITHUB_SHA"]
+            and lease.phase in ("available", "closing") and Window.own(before, lease) and now < lease.deadline
+            and any(start <= lease.deadline - timedelta(minutes=n) <= end for n in (10, 20, 30)))
+    if lease.phase == "closing":
+        # A prior stop or tag retirement may have been accepted. Confirm
+        # zero replicas independently if possible, but never repeat either.
+        require(Window.stopped(before) and inspect() == before)
+        report({**receipt, "status": "stopped-lease-retained", "ownedWindowPresent": True, "readOnly": True})
+        raise ValueError("Existing close intent requires expiry reconciliation.")
+
+    def authorize_write(observed):
+        # A later attempt, changed main or a native observation that changed
+        # while checking GitHub must hold, even on an explicit 409 rejection.
+        require(verify_origin(model.stage, run_id, env=os.environ, fetch=gh) == (start, end)
+                and observed.native_verified and inspect() == observed and datetime.now(timezone.utc) < lease.deadline)
+
+    def outcome(result):
+        report({**receipt, **result} if result["status"] == "stopped" else result)
+
+    window = Window(inspect=inspect, patch=runner.patch, stop=runner.stop, start=None,
+                    now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=outcome, verify_available=None)
+    window.close(lease, authorize_write=authorize_write)
+
+
 def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
@@ -283,11 +342,18 @@ def main():
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
             and (os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or
                  (os.environ["GITHUB_EVENT_NAME"] == "schedule" and stage == "TEST" and operation == "renew-certificate"))
-            and stage in ("TEST", "PROD") and operation in ("inspect", "inspect-stopped", "open", "reconcile-expired", "renew-certificate", "verify-linked-test", "verify-linked-test-groups")
+            and stage in ("TEST", "PROD") and operation in ("inspect", "inspect-stopped", "open", CLOSE, "reconcile-expired", "renew-certificate", "verify-linked-test", "verify-linked-test-groups")
             and (operation not in ("verify-linked-test","verify-linked-test-groups") or (stage == "TEST"
                  and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["WINDOW_MINUTES"] == "30")))
+    origin = os.environ.get("ORIGINATING_RUN_ID", "")
+    require((operation == CLOSE and re.fullmatch(r"[1-9][0-9]{0,17}", origin)
+             and os.environ.get("SELECTED_ENVIRONMENT") == stage.lower())
+            or (operation != CLOSE and not origin))
     model = expected(require_scope(stage), stage)
     runner = AzureOperator(model)
+    if operation == CLOSE:
+        close_completed(runner, origin)
+        return
     window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
                     now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=report, verify_available=runner.ready_probe,
                     authorize_recovery=runner.recovery_authorized)
