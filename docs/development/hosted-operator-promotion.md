@@ -77,6 +77,41 @@ The single workflow offers:
   promotion run's checkpoint and known child run metadata. Choose the
   original run ID only for reconciliation, not a routine installation.
 
+## Existing authenticated native operator route
+
+When the connected source/review tools lack a native workflow-dispatch call,
+use the already authorized native GitHub CLI or browser route, not a new
+executing repository trigger, copied token, credential export or generic
+dispatch bridge. A connected designated operator host with an existing native
+GitHub CLI authentication can avoid repeated interactive sign-in. Verify its
+actual account/repository access and trusted installed executable with no
+credential override, and reserve the host for the exact operation. Keep source,
+CI/publication/image, prior conflict/lease observations and current head frozen
+through admission. Do not infer operational authority from CLI authentication.
+
+For an established stopped-only TEST update under the existing isolated TEST
+grant, admit only the exact `preview-test` parent (empty `origin_run`), then
+the existing **Install stopped hosted onboarding operator** with
+`target_environment=test`, `operation=install`, current `expected_source`
+and empty `failed_install_run`, then the independent **Open or reconcile
+authenticated onboarding operator** `target_environment=test`,
+`operation=inspect-stopped`, `window_minutes=30`, current `expected_source`
+and empty `originating_run_id`. Each actual separate operation needs its
+own current gates, one-use custody and native evidence. The stopped-only install
+does not request the linked-group or saved-link window. Retain the exact
+reviewed pending intent before a single dispatch invocation; capture the native
+returned positive run ID and verify repository/workflow/source/attempt,
+terminal successful job and redacted result, rather than guessing the latest
+run. A denied or uncertain response stays unresolved. Do not repeat it or
+switch authentication routes to bypass it; reconcile the actual native origin
+and use its defined read-only recovery path. Reserve actual start, provider,
+linked/account, recipient, Edge and PROD scope for their separate gates.
+
+See [current engineering status](current-engineering-status.md#exact-source-image-and-native-proof)
+for the actual 28 December NZDT stopped-only TEST preview, installation and
+independent stopped readback. Sampled stopped/zero is not continuous proof
+of no transient startup; it is not linked-account or PROD acceptance.
+
 The protected first-attempt coordinator uses the GitHub REST
 [workflow dispatch run ID response](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event)
 instead of guessing the latest run. It uses repository-scoped
