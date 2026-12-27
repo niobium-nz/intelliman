@@ -35,7 +35,14 @@ installation workflow runs (4 unsuccessful) and 40 operator-window runs
 historical no-write, actual scope, receipt integrity, deleted/expired
 history, current stopped state or complete historical workflow identity.
 In particular, do not assert that the earlier unsuccessful attempts
-were resolved merely because subsequent runs succeeded.
+were resolved merely because subsequent runs succeeded. A separate
+read-only immutable source check reopened the catalog record at every
+one of the 15 historical source commits used by the 34 manual promotion
+parent/installation runs; all remote Git blob identities matched their
+actual bytes. These comprised 9 different records and 9 different
+immutable image digests, none equal to the current optional record or
+image. This establishes historical **record/source difference**, not
+actual historical deployment, no-write or current stopped state.
 
 The current protected [install preview plan](../../scripts/ci/hosted_operator_install_plan.py)
 requires the exact current operator to be stopped, zero replicas, with
@@ -57,7 +64,8 @@ Do not claim the preview proves historical delivery or resolves each old
 attempt. Refuse active/pending/unknown inventory, unverifiable historical
 workflow identities, missing prior attempt membership, a previously
 ambiguous preview intent or an unresolved legacy preview/install of a
-possibly equal record. An older source, new request ID or same image does
+possibly equal record or immutable image digest. A different request
+or catalog JSON hash cannot by itself prove a different release. An older source, new request ID or same image does
 not release uncertainty. Reconcile a prior matching preview from its
 exact original receipt; never submit another POST to recover a lost
 response. The later actual mutating intent still needs separately
@@ -144,7 +152,12 @@ flag in the fixture result is false.
    not proof of all historical workflows. A native adapter must
    establish complete historical path/identity inventory, expanding
    every attempt; a current workflow list, paginated or deleted history
-   cannot prove absence. All compatible prior preview intent attempts
+   cannot prove absence. Ordinary trusted-main CI completions with an
+   independently authenticated exact historical non-preview-path delta
+   and successful original no-dispatch run are a distinct no-request
+   classification; never invent request, record or image hashes for
+   these no-ops. Unknown/mixed source, unverified terminal no-op or
+   rerun remains held. All compatible prior preview intent attempts
    must be independently reconciled and may not be duplicated. Terminal
    legacy uncertainty can remain explicitly unresolved only under
    bounded non-mutating reconciliation above. No current stopped claim
@@ -162,8 +175,15 @@ flag in the fixture result is false.
    admission artifact **before any child POST**: parent/event/attempt,
    request/record/qualifying CI/reviewer/grant evidence, exact historical
    inventory plus explicit unresolved-history fingerprint. Verify its
-   returned native ID, artifact origin, bounded ZIP and canonical bytes
-   against upload result before the singular fixed POST. Lost response,
+   returned native ID, archive digest, complete unique-name artifact
+   inventory, origin, bounded ZIP and canonical bytes against upload
+   result before the singular fixed POST. Derive the record from the
+   independently rechecked metadata and history rather than accepting
+   caller-selected digest claims. Bind the exact typed returned child
+   response to the reopened admission artifact ID, archive digest,
+   canonical receipt hash and original parent/source/request/record/image.
+   The fixtures check that aggregate linkage, not actual native ordering.
+   Lost response,
    expired/deleted custody, runner interruption or uncertain state holds
    with no retry. Use exact read-only reconciliation of original run,
    never another dispatch merely to obtain a receipt.
@@ -181,7 +201,13 @@ flag in the fixture result is false.
    replicas, no lease, no runtime started**. Setup deficiency or changed
    identity/grant/record/source/competing operation refuses. The
    proposed fixture receipt illustrates the exact fields; no actual
-   receipt-producing child code or workflow trigger is added here.
+   receipt-producing child code or workflow trigger is added here. A
+   future exact successful `Retain redacted stopped TEST preview receipt`
+   step and complete native child artifact inventory with a unique
+   matching result archive are required by the completion fixture, not
+   a caller-selected artifact or guessed observed child. Its final digest
+   binds reopened admission, returned response, result and both history
+   fingerprints, and retains all native/authority flags false.
    Re-read complete conflict history: only the singular exact returned
    and verified preview child may appear as the new operation delta.
    Preserve exact child and final evidence with durable reviewed

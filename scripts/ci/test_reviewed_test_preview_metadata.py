@@ -253,6 +253,29 @@ class Rehearsal(unittest.TestCase):
             change(args[-1])
             self.refusal(*args)
 
+    def test_reread_explicit_ci_artifact_identity_archive_digest_and_size(self):
+        args=fixture()
+        first=s.rehearse(*args)
+        args[-1]["artifacts"]["artifacts"][0]["id"]+=1
+        second=s.rehearse(*args)
+        self.assertNotEqual(first["proofSha256"],second["proofSha256"])
+        with self.assertRaises(s.Unconfirmed):
+            s.confirm_same(first,second)
+        args=fixture()
+        first=s.rehearse(*args)
+        with zipfile.ZipFile(io.BytesIO(args[-1]["receipt"]),"r") as old:
+            inner=old.read("checked-image-ci-receipt.json")
+        stream=io.BytesIO()
+        with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_DEFLATED) as new:
+            new.writestr("checked-image-ci-receipt.json",inner)
+        raw=stream.getvalue()
+        args[-1]["receipt"]=raw
+        args[-1]["artifacts"]["artifacts"][0].update(size_in_bytes=len(raw),digest="sha256:"+hashlib.sha256(raw).hexdigest())
+        second=s.rehearse(*args)
+        self.assertNotEqual(first["proofSha256"],second["proofSha256"])
+        with self.assertRaises(s.Unconfirmed):
+            s.confirm_same(first,second)
+
     def test_reread_detects_changed_material_but_never_authorizes(self):
         args = fixture()
         first = s.rehearse(*args)

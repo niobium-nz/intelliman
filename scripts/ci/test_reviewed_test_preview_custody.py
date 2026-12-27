@@ -7,11 +7,14 @@ import zipfile
 
 import reviewed_test_preview_custody as s
 from hosted_operator_promotion import child_spec
+from test_reviewed_test_preview_metadata import fixture as metadata_fixture, MERGED as SOURCE, PARENT as CURRENT
 
-SOURCE, OLD = "a"*40, "b"*40
-CURRENT, CHILD, ORDINARY = 200, 201, 100
-REQUEST_SHA, RECORD_SHA, OLD_RECORD = "3"*64, "4"*64, "8"*64
-IMAGE = "docker.io/niobiumnz/intelliman@sha256:"+"5"*64
+SHAPE, RAW_REQUEST, RAW_PIN, GRANT, METADATA = metadata_fixture()
+OLD = "b"*40
+CHILD, ORDINARY = 201, 100
+REQUEST_SHA, RECORD_SHA, OLD_RECORD = SHAPE["requestSha256"], SHAPE["catalogRecordSha256"], "8"*64
+IMAGE = SHAPE["image"]
+OLD_IMAGE = "docker.io/niobiumnz/intelliman@sha256:"+"6"*64
 INSTALL = ".github/workflows/install-hosted-operator.yml"
 WINDOW = ".github/workflows/onboarding-operator-window.yml"
 REPO = {"full_name": "niobium-nz/intelliman", "id": s.REPO_ID}
@@ -22,11 +25,13 @@ def row(rid, workflow, event, source=OLD, status="completed", conclusion="succes
             "attempt": attempt, "latestAttempt": latest, "status": status, "conclusion": conclusion}
 
 
-def proof(r, cls="verified-resolved-stopped", origin="native-artifact-unexpired", request=None, record=OLD_RECORD):
+def proof(r, cls="verified-resolved-stopped", origin="native-artifact-unexpired", request=None,
+          record=OLD_RECORD, image=OLD_IMAGE, no_request_delta=None):
     return {"run": r["id"], "workflow": r["workflow"], "event": r["event"],
             "source": r["source"], "attempt": r["attempt"], "terminalConclusion": r["conclusion"],
             "classification": cls, "receiptOrigin": origin, "receiptSha256": "1"*64,
-            "historicalCodeSha256": "2"*64, "previewRequestSha256": request, "recordSha256": record}
+            "historicalCodeSha256": "2"*64, "previewRequestSha256": request, "recordSha256": record, "image": image,
+            "noRequestDeltaSha256": no_request_delta}
 
 
 def add(inventory, r):
@@ -47,7 +52,7 @@ def fixture():
 
 def current_history(inv, proofs):
     return s.check_history(inv, proofs, current_parent=CURRENT, current_source=SOURCE,
-                           request_sha=REQUEST_SHA, record_sha=RECORD_SHA)
+                           request_sha=REQUEST_SHA, record_sha=RECORD_SHA, image=IMAGE)
 
 
 def admission():
@@ -80,7 +85,7 @@ def preview():
     after, next_proofs = copy.deepcopy(before), copy.deepcopy(prior)
     r = row(CHILD, INSTALL, "workflow_dispatch", SOURCE)
     add(after, r)
-    child_proof = proof(r, "verified-readonly-no-write", request=REQUEST_SHA, record=RECORD_SHA)
+    child_proof = proof(r, "verified-readonly-no-write", request=REQUEST_SHA, record=RECORD_SHA, image=IMAGE)
     next_proofs.append(child_proof)
     spec = child_spec("test-preview", SOURCE)
     evidence = {"run": {"repository": REPO, "head_repository": REPO, "id": CHILD,
@@ -88,7 +93,7 @@ def preview():
         "run_attempt": 1, "display_title": spec["title"], "status": "completed", "conclusion": "success"},
         "jobs": {"total_count": 1, "jobs": [{"id": 202, "name": spec["job"], "head_sha": SOURCE,
           "run_id": CHILD, "run_attempt": 1, "status": "completed", "conclusion": "success",
-          "steps": [{"name": n, "conclusion": "success"} for n in spec["steps"]]}]},
+          "steps": [{"name": n, "conclusion": "success"} for n in (*spec["steps"], s.PREVIEW_RESULT_STEP)]}]},
         "summary": {"environment": "TEST", "requiresClientSecretSetup": False,
                     "requiresNativeAuthSetup": False, "operatorPatchPrepared": True,
                     "runtimeStarted": False, "activation": False},
@@ -109,14 +114,30 @@ def preview():
                 "workflow_run": {"id": CHILD, "repository_id": s.REPO_ID,
                     "head_repository_id": s.REPO_ID, "head_sha": SOURCE, "head_branch": "main"}}
     child_proof["receiptSha256"] = s.hash_bytes(result_raw)
-    evidence.update(result=result, resultArtifact=artifact, resultArchive=result_zip)
-    return evidence, before, prior, after, next_proofs
+    evidence.update(result=result, resultArtifacts={"total_count":1,"artifacts":[artifact]}, resultArchive=result_zip)
+    shape,raw,pin,grant,metadata = metadata_fixture()
+    value = s.expected_admission(shape, raw, pin, grant, metadata, before, prior)
+    admission_raw, admission_artifact = archive(value)
+    receipt = s.reopen_admission(admission_raw, admission_artifact, value,
+                                  uploaded_id=admission_artifact["id"],
+                                  uploaded_archive_digest=admission_artifact["digest"])
+    returned = {"schema": 1, "classification": "returned-preview-response-fixture-only",
+        "parentRun": CURRENT, "parentAttempt": 1, "source": SOURCE, "requestSha256": REQUEST_SHA,
+        "recordSha256": RECORD_SHA, "image": IMAGE, "admissionArtifactId": receipt["artifactId"],
+        "admissionReceiptSha256": receipt["receiptSha256"], "admissionArchiveDigest": receipt["archiveDigest"],
+        "response": {"workflow_run_id": CHILD,
+            "run_url": f"https://api.github.com/repos/niobium-nz/intelliman/actions/runs/{CHILD}",
+            "html_url": f"https://github.com/niobium-nz/intelliman/actions/runs/{CHILD}"},
+        "dispatchAuthorized": False}
+    return [evidence, before, prior, after, next_proofs, shape, raw, pin, grant, metadata, admission_raw,
+            {"total_count":1,"artifacts":[admission_artifact]}, admission_artifact["id"], admission_artifact["digest"], returned]
 
 
 def preview_check(args):
-    return s.check_preview(args[0], source=SOURCE, child=CHILD, current_parent=CURRENT,
-                           request_sha=REQUEST_SHA, record_sha=RECORD_SHA, image=IMAGE,
-                           before_inventory=args[1], before_proofs=args[2],
+    return s.check_preview(args[0], shape=args[5], raw_request=args[6], raw_pin=args[7], grant=args[8],
+                           metadata=args[9], before_inventory=args[1], before_proofs=args[2],
+                           admission_archive=args[10], admission_artifacts=args[11], uploaded_id=args[12],
+                           uploaded_archive_digest=args[13], returned_child=args[14],
                            after_inventory=args[3], after_proofs=args[4])
 
 
@@ -163,20 +184,24 @@ class Custody(unittest.TestCase):
         self.assertFalse(result["dispatchAuthorized"])
         proofs[0]["recordSha256"] = RECORD_SHA
         self.refused(current_history, inv, proofs)
+        proofs[0]["recordSha256"] = OLD_RECORD
+        proofs[0]["image"] = IMAGE
+        self.refused(current_history, inv, proofs)
         proofs[0]["recordSha256"] = None
         self.refused(current_history, inv, proofs)
 
     def test_prior_preview_intent_unknown_or_compatible_is_a_hold(self):
-        for cls, origin, req, record in (
-            ("historical-terminal-unresolved", "native-terminal-metadata-only", "9"*64, OLD_RECORD),
-            ("verified-readonly-no-write", "native-artifact-unexpired", REQUEST_SHA, OLD_RECORD),
-            ("verified-readonly-no-write", "native-artifact-unexpired", "9"*64, RECORD_SHA),
-            ("verified-no-dispatch", "native-artifact-unexpired", None, OLD_RECORD),
+        for cls, origin, req, record, image in (
+            ("historical-terminal-unresolved", "native-terminal-metadata-only", "9"*64, OLD_RECORD, OLD_IMAGE),
+            ("verified-readonly-no-write", "native-artifact-unexpired", REQUEST_SHA, OLD_RECORD, OLD_IMAGE),
+            ("verified-readonly-no-write", "native-artifact-unexpired", "9"*64, RECORD_SHA, OLD_IMAGE),
+            ("verified-readonly-no-write", "native-artifact-unexpired", "9"*64, OLD_RECORD, IMAGE),
+            ("verified-no-dispatch", "native-artifact-unexpired", None, OLD_RECORD, OLD_IMAGE),
         ):
             inv, proofs = fixture()
             r = row(900, s.WORKFLOW, "workflow_run")
             add(inv,r)
-            proofs.append(proof(r, cls, origin, req, record))
+            proofs.append(proof(r, cls, origin, req, record, image))
             self.refused(current_history, inv, proofs)
         inv, proofs = fixture()
         r = row(900, s.WORKFLOW, "workflow_run")
@@ -185,6 +210,31 @@ class Custody(unittest.TestCase):
         got = current_history(inv, proofs)
         self.assertTrue(got["historyShapeVerified"])
         self.assertFalse(got["dispatchAuthorized"])
+
+    def test_authenticated_nonrequest_noop_requires_no_fabricated_request_record_or_image(self):
+        inv, proofs = fixture()
+        old = row(901, s.WORKFLOW, "workflow_run")
+        add(inv, old)
+        verified = proof(old, "verified-nonrequest-no-dispatch", "native-nonrequest-delta-proof",
+                         request=None, record=None, image=None, no_request_delta="9"*64)
+        proofs.append(verified)
+        got = current_history(inv, proofs)
+        self.assertTrue(got["historyShapeVerified"])
+        self.assertFalse(got["dispatchAuthorized"])
+        # An unknown/mixed/unattested prior candidate cannot be recast as
+        # a no-request run to clear compatible or ambiguous custody.
+        for key, val in (("noRequestDeltaSha256", None), ("previewRequestSha256", "8"*64),
+                         ("recordSha256", OLD_RECORD), ("image", OLD_IMAGE),
+                         ("receiptOrigin", "native-terminal-metadata-only"),
+                         ("classification", "verified-no-dispatch")):
+            bad = dict(verified, **{key: val})
+            self.refused(current_history, inv, [*proofs[:-1], bad])
+        old["latestAttempt"] = 2
+        retry = row(901, s.WORKFLOW, "workflow_run", attempt=2, latest=2)
+        add(inv,retry)
+        proofs.append(proof(retry, "verified-nonrequest-no-dispatch", "native-nonrequest-delta-proof",
+                            request=None, record=None, image=None, no_request_delta="9"*64))
+        self.refused(current_history, inv, proofs)
 
     def test_rerun_cannot_substitute_original_ambiguous_attempt(self):
         inv, proofs = fixture()
@@ -247,23 +297,58 @@ class Custody(unittest.TestCase):
             lambda e: e["result"].update(leasePresent=True),
             lambda e: e["result"].update(image="docker.io/other:latest"),
             lambda e: e["result"].update(recordSha256="9"*64),
-            lambda e: e["resultArtifact"].update(expired=True),
-            lambda e: e["resultArtifact"]["workflow_run"].update(id=CURRENT),
-            lambda e: e["resultArtifact"].update(digest="sha256:"+"9"*64),
+            lambda e: e["resultArtifacts"]["artifacts"][0].update(expired=True),
+            lambda e: e["resultArtifacts"]["artifacts"][0]["workflow_run"].update(id=CURRENT),
+            lambda e: e["resultArtifacts"]["artifacts"][0].update(digest="sha256:"+"9"*64),
             lambda e: e.update(resultArchive=b"not a zip"),
         ):
             args = preview()
             change(args[0])
             self.refused(preview_check,args)
         args = preview()
-        args[-1][-1]["receiptSha256"] = "9"*64
+        args[4][-1]["receiptSha256"] = "9"*64
         self.refused(preview_check,args)
+
+    def test_aggregate_requires_same_admission_metadata_history_and_exact_response(self):
+        for case in ("missing-admission", "changed-review", "changed-history", "unknown-upload-id",
+                     "wrong-upload-digest", "wrong-correlation", "lost-response", "other-child",
+                     "missing-artifact", "duplicate-admission-artifact"):
+            args = preview()
+            if case=="missing-admission": args[10]=b""
+            elif case=="changed-review": args[9]["reviews"][0]["body"]+="\nFictional valid edit."
+            elif case=="changed-history":
+                args[2][0]["receiptSha256"]="8"*64
+                args[4][0]["receiptSha256"]="8"*64
+            elif case=="unknown-upload-id": args[12]=999
+            elif case=="wrong-upload-digest": args[13]="sha256:"+"9"*64
+            elif case=="wrong-correlation": args[14]["admissionReceiptSha256"]="9"*64
+            elif case=="lost-response": args[14]["response"]=None
+            elif case=="other-child":
+                args[14]["response"]={"workflow_run_id":999,
+                    "run_url":"https://api.github.com/repos/niobium-nz/intelliman/actions/runs/999",
+                    "html_url":"https://github.com/niobium-nz/intelliman/actions/runs/999"}
+            elif case=="missing-artifact": args[11]={"total_count":0,"artifacts":[]}
+            elif case=="duplicate-admission-artifact":
+                a=copy.deepcopy(args[11]["artifacts"][0]);a["id"]+=1
+                args[11]["artifacts"].append(a);args[11]["total_count"]+=1
+            self.refused(preview_check,args)
+
+    def test_unique_result_artifact_and_exact_producer_step_required(self):
+        for case in ("missing-producer", "failed-producer", "duplicate-result", "incomplete-result-page"):
+            args=preview(); e=args[0]
+            if case=="missing-producer": e["jobs"]["jobs"][0]["steps"].pop()
+            elif case=="failed-producer": e["jobs"]["jobs"][0]["steps"][-1]["conclusion"]="failure"
+            elif case=="duplicate-result":
+                a=copy.deepcopy(e["resultArtifacts"]["artifacts"][0]);a["id"]+=1
+                e["resultArtifacts"]["artifacts"].append(a);e["resultArtifacts"]["total_count"]+=1
+            elif case=="incomplete-result-page": e["resultArtifacts"]["total_count"]=2
+            self.refused(preview_check,args)
 
     def test_preview_failure_source_scope_or_intervening_run_holds(self):
         for case in ("failure", "wrong-source", "wrong-title", "wrong-workflow-id", "wrong-repo-id", "prod", "client-secret", "auth-setup",
                      "started", "job-failure", "extra-active", "extra-resolved", "old-proof-edit", "old-run-edit", "duplicate-preview-proof"):
             args = preview()
-            e, before, prior, after, proofs = args
+            e, before, prior, after, proofs = args[:5]
             if case == "failure": e["run"]["conclusion"] = "failure"
             elif case == "wrong-source": e["branch"]["commit"]["sha"] = OLD
             elif case == "wrong-title": e["run"]["display_title"] = "Hosted operator installation (test / install)"

@@ -13,10 +13,10 @@ import json
 import re
 import zipfile
 
-from reviewed_test_preview_metadata import REPO_ID, WORKFLOW, positive_id, hash_bytes
+from reviewed_test_preview_metadata import REPO_ID, WORKFLOW, positive_id, hash_bytes, rehearse as metadata_rehearse
 from intent_native_metadata_smoke import repository, exact_id
 from stopped_test_preview_intent import SHA, DIGEST, IMAGE, OPERATION, matches, canonical, unique
-from hosted_operator_promotion import child_spec, checked_run as child_run, checked_job
+from hosted_operator_promotion import child_spec, checked_run as child_run, checked_job, exact_dispatch
 import copy
 
 # Exact current protected source lists these paths as sharing the TEST
@@ -33,6 +33,7 @@ SHARED = frozenset(".github/workflows/" + name + ".yml" for name in (
 PATHS = SHARED | {WORKFLOW}
 LEGACY_PREVIEW_PATHS = {WORKFLOW, ".github/workflows/install-hosted-operator.yml"}
 INSTALL_WORKFLOW_ID = 467796122
+PREVIEW_RESULT_STEP = "Retain redacted stopped TEST preview receipt"
 MAX_RUNS = 10000
 MAX_RECEIPT = 8192
 MAX_ARCHIVE = 32 * 1024
@@ -42,7 +43,7 @@ TERMINAL = frozenset(("success", "failure", "cancelled", "timed_out", "skipped",
 RUN_FIELDS = frozenset({"id", "workflow", "event", "source", "attempt", "latestAttempt", "status", "conclusion"})
 PROOF_FIELDS = frozenset({"run", "workflow", "event", "source", "attempt", "terminalConclusion",
                          "classification", "receiptOrigin", "receiptSha256", "historicalCodeSha256",
-                         "previewRequestSha256", "recordSha256"})
+                         "previewRequestSha256", "recordSha256", "image", "noRequestDeltaSha256"})
 
 
 class Hold(ValueError):
@@ -77,7 +78,7 @@ def checked_run(row):
     return row
 
 
-def check_history(inventory, proofs, *, current_parent, current_source, request_sha, record_sha):
+def check_history(inventory, proofs, *, current_parent, current_source, request_sha, record_sha, image):
     """Complete fixture inventory and exact historical receipt classification.
 
     All prior relevant runs and every original/rerun attempt, direct children, direct/scheduled and shared
@@ -97,7 +98,8 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
     """
     try:
         id(current_parent)
-        require(matches(SHA, current_source) and matches(DIGEST, request_sha) and matches(DIGEST, record_sha))
+        require(matches(SHA, current_source) and matches(DIGEST, request_sha) and matches(DIGEST, record_sha)
+                and matches(IMAGE, image))
         require(isinstance(inventory, dict) and set(inventory) == PATHS
                 and isinstance(proofs, list) and len(proofs) <= MAX_RUNS)
         all_rows = {}
@@ -155,22 +157,39 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
             # actual historical authenticity and current stop still need
             # independent proof.
             cls = proof["classification"]
-            prior_request, prior_record = proof["previewRequestSha256"], proof["recordSha256"]
+            prior_request, prior_record, prior_image = proof["previewRequestSha256"], proof["recordSha256"], proof["image"]
             require((prior_request is None or matches(DIGEST, prior_request))
-                    and (prior_record is None or matches(DIGEST, prior_record)))
+                    and ((prior_record is None and prior_image is None)
+                         or (matches(DIGEST, prior_record) and matches(IMAGE, prior_image))))
             # Old terminal ambiguities may be explicitly observed as
             # reconciliation targets for a *read-only* preview. They
             # cannot be relabeled no-write/resolved, and an unresolved
             # earlier preview-intent parent/child cannot be duplicated.
             intent_parent = row["workflow"] == WORKFLOW and row["event"] == "workflow_run"
+            if cls == "verified-nonrequest-no-dispatch":
+                # Ordinary trusted main CI completions will legitimately
+                # no-op before any request, token, or mutation. A later
+                # real adapter must independently authenticate the exact
+                # historical source delta with no preview-request path,
+                # terminal original (not rerun) no-dispatch run and
+                # source code. Never fabricate a record or request hash.
+                require(intent_parent and row["attempt"] == row["latestAttempt"] == 1
+                        and row["conclusion"] == "success"
+                        and prior_request is None and prior_record is None and prior_image is None
+                        and matches(DIGEST, proof["noRequestDeltaSha256"])
+                        and proof["receiptOrigin"] in ("native-nonrequest-delta-proof",
+                                                       "separately-reviewed-durable-reconciliation"))
+                ledger[key] = proof
+                continue
+            require(proof["noRequestDeltaSha256"] is None)
             if intent_parent or prior_request is not None:
-                require(matches(DIGEST, prior_request) and matches(DIGEST, prior_record)
+                require(matches(DIGEST, prior_request) and matches(DIGEST, prior_record) and matches(IMAGE, prior_image)
                         and row["attempt"] == 1
                         and cls in ("verified-no-dispatch", "verified-readonly-no-write"))
                 # A fresh source or request ID must not bypass custody of
                 # the same prior optional release. Reopen the exact earlier
                 # receipt instead of issuing a compatible duplicate.
-                require(prior_request != request_sha and prior_record != record_sha)
+                require(prior_request != request_sha and prior_record != record_sha and prior_image != image)
             if cls == "historical-terminal-unresolved":
                 require(not intent_parent and prior_request is None
                         and proof["receiptOrigin"] == "native-terminal-metadata-only")
@@ -179,7 +198,8 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
                 # not prevent read-only reconciliation of a different
                 # exact release; uncertainty about the same record holds.
                 if row["workflow"] in LEGACY_PREVIEW_PATHS:
-                    require(matches(DIGEST, prior_record) and prior_record != record_sha)
+                    require(matches(DIGEST, prior_record) and matches(IMAGE, prior_image)
+                            and prior_record != record_sha and prior_image != image)
                 unresolved.append({"run": row["id"], "attempt": row["attempt"],
                                    "source": row["source"], "workflow": row["workflow"]})
             else:
@@ -195,7 +215,7 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
         # no-write preview child (historical records alone are not enough).
         unresolved.sort(key=lambda x: (x["run"], x["attempt"]))
         fingerprint = hash_bytes(canonical({"inventory": inventory,
-                    "requestSha256": request_sha, "recordSha256": record_sha,
+                    "requestSha256": request_sha, "recordSha256": record_sha, "image": image,
                     "proofs": sorted(proofs, key=lambda x: (x["run"], x["attempt"]))}))
         return {"schema": 1, "classification": "prior-operation-preview-custody-fixture-only",
                 "historyShapeVerified": True, "historySha256": fingerprint,
@@ -259,7 +279,7 @@ def reopen_admission(raw, artifact, expected, *, uploaded_id, uploaded_archive_d
             require(admission_bytes(value) == want)
         return {"schema": 1, "classification": "write-ahead-custody-fixture-only",
                 "artifactId": artifact["id"], "receiptSha256": hash_bytes(want),
-                "shapeVerified": True, "nativeCustodyVerified": False, "dispatchAuthorized": False}
+                "archiveDigest": uploaded_archive_digest, "shapeVerified": True, "nativeCustodyVerified": False, "dispatchAuthorized": False}
     except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError,
             RecursionError, zipfile.BadZipFile):
         raise Hold("Stopped TEST preview custody fixture unconfirmed.") from None
@@ -321,7 +341,7 @@ def reopen_preview_result(raw, artifact, expected):
     return hash_bytes(want)
 
 
-def check_preview(evidence, *, source, child, current_parent, request_sha, record_sha, image,
+def _check_preview_observation(evidence, *, source, child, current_parent, request_sha, record_sha, image,
                   before_inventory, before_proofs, after_inventory, after_proofs):
     """The claimed existing exact no-write preview is the first child.
 
@@ -335,13 +355,18 @@ def check_preview(evidence, *, source, child, current_parent, request_sha, recor
     """
     try:
         require(isinstance(evidence, dict) and set(evidence) == {"run", "jobs", "summary", "branch",
-                    "result", "resultArtifact", "resultArchive"} and matches(SHA, source) and matches(IMAGE,image))
+                    "result", "resultArtifacts", "resultArchive"} and matches(SHA, source) and matches(IMAGE,image))
         id(child)
         require(child != current_parent)
         branch = evidence["branch"]
         require(branch.get("name") == "main" and branch.get("protected") is True
                 and branch["commit"]["sha"] == source)
         spec = child_spec("test-preview", source)
+        # Future independently reviewed additive redacted producer step.
+        # Its exact successful native job and artifact inventory must
+        # exist before completion; current operational workflow does not
+        # implement this step yet.
+        spec["steps"] = (*spec["steps"], PREVIEW_RESULT_STEP)
         native_run = evidence["run"]
         require(repository(native_run.get("repository")) and repository(native_run.get("head_repository"))
                 and exact_id(native_run.get("workflow_id"), INSTALL_WORKFLOW_ID))
@@ -361,9 +386,10 @@ def check_preview(evidence, *, source, child, current_parent, request_sha, recor
             "leasePresent": False, "requiresClientSecretSetup": False, "requiresNativeAuthSetup": False,
             "operatorPatchPrepared": summary["operatorPatchPrepared"], "runtimeStarted": False, "activation": False}
         require(preview_result_bytes(evidence["result"]) == preview_result_bytes(expected_result))
-        result_sha = reopen_preview_result(evidence["resultArchive"], evidence["resultArtifact"], expected_result)
+        result_artifact = select_unique_artifact(evidence["resultArtifacts"], f"stopped-test-preview-result-{child}-1")
+        result_sha = reopen_preview_result(evidence["resultArchive"], result_artifact, expected_result)
         before = check_history(before_inventory, before_proofs, current_parent=current_parent,
-                               current_source=source, request_sha=request_sha, record_sha=record_sha)
+                               current_source=source, request_sha=request_sha, record_sha=record_sha, image=image)
         # One exact returned and independently proved preview is the only
         # permissible inventory change. Another direct/parent/scheduled
         # run, changed existing context, reattempt or proof replacement is
@@ -381,6 +407,7 @@ def check_preview(evidence, *, source, child, current_parent, request_sha, recor
         proof = after_ledger.pop((child, 1))
         require(set(proof) == PROOF_FIELDS and proof["classification"] == "verified-readonly-no-write" and before_ledger == after_ledger
                 and proof["previewRequestSha256"] == request_sha and proof["recordSha256"] == record_sha
+                and proof["image"] == image and proof["noRequestDeltaSha256"] is None
                 and proof["run"] == child and proof["workflow"] == spec["path"]
                 and proof["event"] == "workflow_dispatch" and proof["source"] == source
                 and type(proof["attempt"]) is int and proof["attempt"] == 1
@@ -395,14 +422,118 @@ def check_preview(evidence, *, source, child, current_parent, request_sha, recor
         page["runs"] = [row for row in page["runs"] if (row["id"], row["attempt"]) != (child, 1)]
         page["totalCount"] -= 1
         repeated = check_history(reconciled, list(after_ledger.values()), current_parent=current_parent,
-                                 current_source=source, request_sha=request_sha, record_sha=record_sha)
+                                 current_source=source, request_sha=request_sha, record_sha=record_sha, image=image)
         require(before == repeated)
-        return {"schema": 1, "classification": "no-write-preview-fixture-only", "child": child,
-                "job": job, "previewResultSha256": result_sha, "historyBeforeSha256": before["historySha256"],
+        return {"schema": 1, "classification": "no-write-preview-observation-shape-only", "child": child,
+                "job": job, "previewResultSha256": result_sha, "resultArtifactId": result_artifact["id"],
+                "resultArchiveDigest": result_artifact["digest"], "historyBeforeSha256": before["historySha256"],
                 "historyAfterSha256": hash_bytes(canonical({"prior": repeated["historySha256"], "child": added, "proof": proof})),
                 "historicalUnresolvedCount": before["historicalUnresolvedCount"],
-                "historicalUnresolvedSha256": before["historicalUnresolvedSha256"], "fixtureShapeVerified": True,
+                "historicalUnresolvedSha256": before["historicalUnresolvedSha256"], "observationShapeVerified": True,
                 "nativePreviewVerified": False, "installedStateVerified": False,
                 "dispatchAuthorized": False}
+    except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError, RecursionError, zipfile.BadZipFile):
+        raise Hold("Stopped TEST preview custody fixture unconfirmed.") from None
+
+
+def select_unique_artifact(page, name):
+    # The native caller must establish actual complete paging and native
+    # origin. A caller-picked artifact object alone is not an inventory.
+    require(isinstance(page, dict) and type(page.get("total_count")) is int
+            and isinstance(page.get("artifacts"), list)
+            and 0 < page["total_count"] == len(page["artifacts"]) <= 100
+            and all(isinstance(a, dict) for a in page["artifacts"]))
+    rows = page["artifacts"]
+    require(len({id(x["id"]) for x in rows}) == len(rows))
+    exact = [x for x in rows if x.get("name") == name]
+    require(len(exact) == 1)
+    return exact[0]
+
+
+def expected_admission(shape, raw_request, raw_pin, grant, metadata, before_inventory, before_proofs):
+    """Derive, never accept caller-chosen, all canonical admission fields.
+
+    The recomputed metadata and history predicates retain false authority
+    flags. A future real adapter must independently authenticate their
+    provenance and rerun them within the protected serialization boundary.
+    """
+    facts = metadata_rehearse(shape, raw_request, raw_pin, grant, metadata)
+    before = check_history(before_inventory, before_proofs,
+                           current_parent=facts["parentRun"], current_source=facts["source"],
+                           request_sha=facts["requestSha256"], record_sha=facts["recordSha256"],
+                           image=facts["image"])
+    value = {"schema": 1, "classification": "write-ahead-admission-fixture-only",
+             "parentRun": facts["parentRun"], "parentAttempt": 1, "parentEvent": "workflow_run",
+             "source": facts["source"], "pr": facts["pr"], "review": facts["review"], "originCI": facts["originCI"],
+             "requestSha256": facts["requestSha256"], "recordSha256": facts["recordSha256"], "image": facts["image"],
+             "metadataProofSha256": facts["proofSha256"], "historySha256": before["historySha256"],
+             "historicalUnresolvedSha256": before["historicalUnresolvedSha256"],
+             "operation": OPERATION, "targetEnvironment": "test",
+             "initialState": "historical-terminal-inventory-fixture; fresh-read-only-preview-required",
+             "dispatchAuthorized": False}
+    admission_bytes(value)
+    return value
+
+
+def exact_returned_preview(correlation, admission, receipt):
+    # This is a fictional correlation claim, not a real POST or proof that
+    # it occurred after the native artifact was durably retained. A future
+    # reviewed runtime must independently establish that sequencing with
+    # the actual native write-ahead custody and exact returned response.
+    require(isinstance(correlation, dict) and set(correlation) == {
+        "schema", "classification", "parentRun", "parentAttempt", "source", "requestSha256",
+        "recordSha256", "image", "admissionArtifactId", "admissionReceiptSha256", "admissionArchiveDigest",
+        "response", "dispatchAuthorized"})
+    expected = {"schema": 1, "classification": "returned-preview-response-fixture-only",
+                "parentRun": admission["parentRun"], "parentAttempt": 1, "source": admission["source"],
+                "requestSha256": admission["requestSha256"], "recordSha256": admission["recordSha256"],
+                "image": admission["image"], "admissionArtifactId": receipt["artifactId"],
+                "admissionReceiptSha256": receipt["receiptSha256"], "admissionArchiveDigest": receipt["archiveDigest"],
+                "response": correlation["response"], "dispatchAuthorized": False}
+    require(canonical(correlation) == canonical(expected))
+    child = id(exact_dispatch(correlation["response"]))
+    require(child != admission["parentRun"] and child != admission["originCI"])
+    return child
+
+
+def check_preview(evidence, *, shape, raw_request, raw_pin, grant, metadata,
+                  before_inventory, before_proofs, admission_archive, admission_artifacts,
+                  uploaded_id, uploaded_archive_digest, returned_child, after_inventory, after_proofs):
+    """Integrated fictional admission→write-ahead→singular preview proof.
+
+    No positive final fixture completion without recomputing the exact
+    local metadata history, retaining/reopening the unique bounded native
+    artifact, tying its bytes/ID/digest and exact typed response to the
+    sole preview child, and checking the unique preview result producer.
+    Missing or uncertain response is a hold, never select a convenient
+    observed child. No actual transport, authority or POST occurs here.
+    """
+    try:
+        value = expected_admission(shape, raw_request, raw_pin, grant, metadata, before_inventory, before_proofs)
+        selected = select_unique_artifact(admission_artifacts, f"stopped-test-preview-admission-{value['parentRun']}-1")
+        receipt = reopen_admission(admission_archive, selected, value,
+                                   uploaded_id=uploaded_id, uploaded_archive_digest=uploaded_archive_digest)
+        child = exact_returned_preview(returned_child, value, receipt)
+        observation = _check_preview_observation(evidence, source=value["source"], child=child,
+                      current_parent=value["parentRun"], request_sha=value["requestSha256"],
+                      record_sha=value["recordSha256"], image=value["image"],
+                      before_inventory=before_inventory, before_proofs=before_proofs,
+                      after_inventory=after_inventory, after_proofs=after_proofs)
+        require(observation["historyBeforeSha256"] == value["historySha256"]
+                and observation["historicalUnresolvedSha256"] == value["historicalUnresolvedSha256"])
+        fingerprint = hash_bytes(canonical({"admission": value, "admissionReceipt": receipt,
+                                            "returnedChild": returned_child, "observation": observation}))
+        return {"schema": 1, "classification": "no-write-preview-fixture-only",
+                "fixtureShapeVerified": True, "proofSha256": fingerprint,
+                "admissionArtifactId": receipt["artifactId"], "admissionReceiptSha256": receipt["receiptSha256"],
+                "admissionArchiveDigest": receipt["archiveDigest"], "child": child, "job": observation["job"],
+                "previewResultSha256": observation["previewResultSha256"], "resultArtifactId": observation["resultArtifactId"],
+                "resultArchiveDigest": observation["resultArchiveDigest"], "historyBeforeSha256": observation["historyBeforeSha256"],
+                "historyAfterSha256": observation["historyAfterSha256"],
+                "historicalUnresolvedCount": observation["historicalUnresolvedCount"],
+                "historicalUnresolvedSha256": observation["historicalUnresolvedSha256"],
+                "nativeTransportVerified": False, "operationAuthorityVerified": False,
+                "nativeCustodyVerified": False, "nativePreviewVerified": False,
+                "installedStateVerified": False, "dispatchAuthorized": False}
     except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError, RecursionError, zipfile.BadZipFile):
         raise Hold("Stopped TEST preview custody fixture unconfirmed.") from None

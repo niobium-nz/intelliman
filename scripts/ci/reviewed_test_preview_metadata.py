@@ -288,9 +288,12 @@ def rehearse(shape, raw, pin, grant, evidence):
             "shape": shape, "requestBlob": blob, "status": status, "pr": list(identity),
             "mergedAt": evidence["pr"]["merged_at"], "review": review_id, "ledgerSha256": ledger_hash,
             "grant": expected_attestation(grant, shape, identity[0]), "originCI": origin,
-            "parent": parent, "receipt": receipt}))
+            "parent": parent, "selectedCiCustody": custody, "receipt": receipt}))
         return {"schema": 1, "classification": "stopped-test-preview-native-metadata-fixture-only",
                 "proofSha256": fingerprint, "fixtureShapeVerified": True,
+                "source": shape["merged"], "pr": identity[0], "review": review_id,
+                "originCI": origin, "parentRun": parent, "requestSha256": shape["requestSha256"],
+                "recordSha256": shape["catalogRecordSha256"], "image": shape["image"],
                 "nativeTransportVerified": False, "operationAuthorityVerified": False,
                 "priorAttemptCustodyVerified": False, "installedStateVerified": False,
                 "dispatchAuthorized": False}
@@ -304,11 +307,16 @@ def confirm_same(first, second):
     for proof in (first, second):
         require(isinstance(proof, dict) and set(proof) == {
             "schema", "classification", "proofSha256", "fixtureShapeVerified",
+            "source", "pr", "review", "originCI", "parentRun", "requestSha256", "recordSha256", "image",
             "nativeTransportVerified", "operationAuthorityVerified",
             "priorAttemptCustodyVerified", "installedStateVerified", "dispatchAuthorized"}
             and type(proof["schema"]) is int and proof["schema"] == 1
             and proof["classification"] == "stopped-test-preview-native-metadata-fixture-only"
             and proof["fixtureShapeVerified"] is True and matches(DIGEST, proof["proofSha256"])
+            and matches(SHA,proof["source"]) and matches(IMAGE,proof["image"])
+            and all(matches(DIGEST,proof[k]) for k in ("requestSha256","recordSha256"))
+            and all(type(proof[k]) is int and 0<proof[k]<MAX_ID for k in ("pr","review","originCI","parentRun"))
+            and proof["originCI"] != proof["parentRun"]
             and all(proof[k] is False for k in ("nativeTransportVerified", "operationAuthorityVerified",
                     "priorAttemptCustodyVerified", "installedStateVerified", "dispatchAuthorized")))
     require(first == second)
