@@ -95,7 +95,12 @@ def checked_ingress(ingress, *, report_phase=lambda _: None, current_revision=No
     with ingress_diagnostic(report_phase, "plan-ingress-target-port"):
         require(type(ingress["targetPort"]) is int and ingress["targetPort"] == 8080)
     with ingress_diagnostic(report_phase, "plan-ingress-transport"):
-        require(ingress["transport"] in ("auto", "http", "http2"))
+        transport = ingress["transport"]
+        # Azure's ContainerAppIngressTransportMethod uses case-insensitive
+        # equality for its documented tokens. Accept only the three explicit
+        # ASCII HTTP modes, not TCP, missing/null, whitespace or other values.
+        require(isinstance(transport, str) and transport.isascii()
+                and transport.lower() in ("auto", "http", "http2"))
     with ingress_diagnostic(report_phase, "plan-ingress-additional-ports"):
         require(ingress.get("additionalPortMappings") in (None, []))
     exposed = ingress.get("exposedPort")
@@ -190,7 +195,11 @@ def checked_ingress(ingress, *, report_phase=lambda _: None, current_revision=No
     # inactive TCP-only exposedPort. FQDN is bound separately in the identity.
     # Nullable unset optionals are not configured values. This view is only
     # compared, not sent back to Azure for an established ingress.
-    return deepcopy({k: v for k, v in ingress.items() if k not in ("fqdn", "exposedPort") and v is not None})
+    body = deepcopy({k: v for k, v in ingress.items() if k not in ("fqdn", "exposedPort") and v is not None})
+    # Canonicalize only this documented enum's casing for private comparison;
+    # keep distinct HTTP modes and never write back sampled established ingress.
+    body["transport"] = transport.lower()
+    return body
 
 
 def ingress_identity(ingress, *, report_phase=lambda _: None, current_revision=None):
