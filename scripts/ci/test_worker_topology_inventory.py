@@ -110,6 +110,7 @@ class Fixture:
         self.app(top.PRE, PRE_ID, image=top.LEGACY_IMAGE if legacy else PIN, legacy=legacy, active=active)
         self.app(top.PROBE, SENDER_ID, image=top.LEGACY_IMAGE, legacy=True)
         self.grant(top.DISPATCH, SENDER_ID, top.RECEIVE, "77777777-7777-4777-8777-777777777777")
+        self.grant(top.DISPATCH, SENDER_ID, top.SEND, "66666666-6666-4666-8666-666666666666")
         self.grant(top.PREPROCESS, PRE_ID, top.RECEIVE, "88888888-8888-4888-8888-888888888888")
         self.grant(top.DISPATCH, PRE_ID, top.SEND, "99999999-9999-4999-8999-999999999999")
 
@@ -284,12 +285,8 @@ class Fixture:
                 "condition": None,
             },
         }
-        self.put(
-            path + "/providers/Microsoft.Authorization/roleAssignments",
-            top.ROLE_API,
-            {"value": [value]},
-            identity[1],
-        )
+        page = (path + "/providers/Microsoft.Authorization/roleAssignments", top.ROLE_API, identity[1])
+        self.rows.setdefault(page, {"value": []})["value"].append(value)
 
     def result(self):
         return top.collect(SCOPE, TENANT, PIN, self)
@@ -566,6 +563,70 @@ class WorkerTopologyTests(unittest.TestCase):
                     r = f.result()
                     self.assertEqual(top.UNKNOWN, r["roles"]["preprocessor"]["component"])
                     self.assertFalse(r["configuredProductShapeObserved"])
+
+    def test_dispatcher_recovery_send_is_independently_required_from_the_same_page(self):
+        path = BUS + "/queues/" + top.DISPATCH + "/providers/Microsoft.Authorization/roleAssignments"
+        page = (path, top.ROLE_API, SENDER_ID[1])
+        for active in (True, False):
+            for change in ("missing", "inherited", "condition", "duplicate", "other-principal", "no-receive"):
+                with self.subTest(active=active, change=change):
+                    f = Fixture(active=active)
+                    rows = f.rows[page]["value"]
+                    send = rows[1]
+                    if change == "missing":
+                        rows.pop()
+                    elif change == "inherited":
+                        send["properties"]["scope"] = BUS
+                        send["id"] = BUS + "/providers/Microsoft.Authorization/roleAssignments/" + send["name"]
+                    elif change == "condition":
+                        send["properties"]["condition"] = "restricted"
+                    elif change == "duplicate":
+                        f.grant(top.DISPATCH, SENDER_ID, top.SEND, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+                    elif change == "other-principal":
+                        send["properties"]["principalId"] = PRE_ID[1]
+                    else:
+                        rows.pop(0)
+                    result = f.result()
+                    self.assertEqual(1, f.calls.count(page))
+                    grants = result["directExpectedQueueAssignments"]
+                    self.assertTrue(grants["preprocessorSend"])
+                    if change in ("missing", "inherited"):
+                        self.assertIs(grants["dispatcherRecoverySend"], False)
+                        self.assertIs(grants["dispatcherReceive"], True)
+                    elif change == "no-receive":
+                        self.assertIs(grants["dispatcherRecoverySend"], True)
+                        self.assertIs(grants["dispatcherReceive"], False)
+                    else:
+                        self.assertIsNone(grants["dispatcherRecoverySend"])
+                    self.assertFalse(result["configuredProductShapeObserved"])
+                    self.assertFalse(result["stoppedProductPreparationObserved"])
+
+    def test_competing_roles_are_rejected_even_when_both_revision_views_agree(self):
+        for role in (top.PRE, top.SENDER):
+            for active in (False, True):
+                for field in (*top.COMPETING_FLAGS, *top.DISPATCH_OPTIONS, "Intelliman__StartupProbeRunId",
+                              "Intelliman__DirectProbe__RunId", "Intelliman__Relay__Enabled__Child",
+                              "DOTNET_Intelliman__Invitation__Enabled", "ASPNETCORE_Intelliman__Role",
+                              "Intelliman:GroupAdministration:Enabled"):
+                    with self.subTest(role=role.label, active=active, field=field):
+                        f = Fixture(active=active)
+                        for model in (f.app_body(role)["properties"], f.revision(role)):
+                            model["template"]["containers"][0]["env"].append(env(field, "True"))
+                        result = f.result()
+                        compatible = active and role == top.SENDER and field in top.DISPATCH_OPTIONS
+                        self.assertEqual(compatible, result["configuredProductShapeObserved"])
+                        self.assertFalse(result["stoppedProductPreparationObserved"])
+
+    def test_projected_switches_reject_one_sided_changes_and_allow_explicit_off(self):
+        for role in (top.PRE, top.SENDER):
+            f = Fixture(active=True)
+            for model in (f.app_body(role)["properties"], f.revision(role)):
+                model["template"]["containers"][0]["env"].extend(
+                    env(field, "False") for field in (*top.COMPETING_FLAGS, *top.DISPATCH_OPTIONS)
+                )
+            self.assertTrue(f.result()["configuredProductShapeObserved"])
+            f.revision(role)["template"]["containers"][0]["env"][-1]["value"] = "True"
+            self.assertFalse(f.result()["configuredProductShapeObserved"])
 
     def test_only_unconditional_exact_queue_grants(self):
         for key, value in (

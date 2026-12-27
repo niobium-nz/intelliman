@@ -83,7 +83,31 @@ SENDER_FLAGS = (
     "Intelliman__WhatsApp__Runtime__Enabled",
     "Intelliman__WhatsApp__Catalog__Enabled",
 )
-ENV_FIELDS = SENDER_FLAGS + (
+# Program selects these other hosts before Direct, or rejects them when
+# composing a mixed-route worker. None belongs on either selected role.
+COMPETING_FLAGS = (
+    "Intelliman__Invitation__Enabled",
+    "Intelliman__GroupAdministration__Enabled",
+    "Intelliman__WhatsAppOnboarding__Enabled",
+    "Intelliman__DeadLetterOperator__Enabled",
+    "Intelliman__SenderSignIn__Enabled",
+    "Intelliman__OperatorProbe__Enabled",
+    "Intelliman__WhatsApp__LegacyCatalog__Enabled",
+    "Intelliman__Relay__PreprocessSource__Enabled",
+    "Intelliman__Relay__PublicationOutbox__Enabled",
+    "Intelliman__Relay__HistoryRecovery__Enabled",
+    "Intelliman__Relay__HistoryRecovery__WhatsAppEnabled",
+    "Intelliman__Watchers__WhatsApp__Enabled",
+    "Intelliman__Watchers__FacebookPage__Enabled",
+)
+# Only a consuming, durable Dispatcher can host these optional overlays.
+DISPATCH_OPTIONS = (
+    "Intelliman__Relay__RecoveryControl__Enabled",
+    "Intelliman__Relay__SessionNotices__Enabled",
+    "Intelliman__Relay__HistoryRecovery__TargetEnabled",
+    "Intelliman__Relay__DurableDispatch__RepairExecution__Enabled",
+)
+ENV_FIELDS = SENDER_FLAGS + COMPETING_FLAGS + DISPATCH_OPTIONS + (
     "Intelliman__Dapr__PublisherAppId",
     "Intelliman__Dapr__PublisherComponent",
     "Intelliman__Dapr__RecoveryPublisherAppId",
@@ -195,7 +219,15 @@ def env_projection(container, fields=ENV_FIELDS):
         name = entry["name"]
         # .NET configuration treats both colon and double underscore as
         # separators. A second spelling of a selected key is ambiguous.
-        key = names.get(name.replace(":", "__").casefold())
+        normalized = name.replace(":", "__").casefold()
+        if fields is ENV_FIELDS:
+            # Existence alone selects a probe. Never examine its key or ID.
+            require(normalized not in ("intelliman__startupproberunid", "intelliman__directprobe")
+                    and not normalized.startswith("intelliman__directprobe__"))
+            # RelaySettings also rejects children of its scalar booleans.
+            require(not normalized.startswith(("intelliman__relay__enabled__", "intelliman__direct__enabled__")))
+            require(not normalized.startswith(("dotnet_intelliman__", "aspnetcore_intelliman__")))
+        key = names.get(normalized)
         if key is None:
             continue
         require(
@@ -207,7 +239,7 @@ def env_projection(container, fields=ENV_FIELDS):
             and len(entry["value"]) <= 256
         )
         value = entry["value"]
-        if key.endswith("__Enabled"):
+        if key.endswith("Enabled"):
             # ARM string(bool) and literal Bicep strings differ in case.
             # Normalize only known switches, never names or other values.
             require(value in ("True", "False", "true", "false"))
@@ -472,10 +504,10 @@ def queue_properties(reader, bus, name):
         return None
 
 
-def queue_grant(reader, queue, subscription, observed_identity, role_id):
-    """Only positive direct intended assignment; not effective RBAC proof."""
+def queue_grants(reader, queue, subscription, observed_identity, *role_ids):
+    """Check all expected direct roles from one filtered page for this principal."""
     if observed_identity is None:
-        return None
+        return dict.fromkeys(role_ids)
     try:
         status, body = reader.get(
             queue + "/providers/Microsoft.Authorization/roleAssignments",
@@ -489,7 +521,7 @@ def queue_grant(reader, queue, subscription, observed_identity, role_id):
             and isinstance(body.get("value"), list)
             and len(body["value"]) <= 150
         )
-        found = False
+        found = dict.fromkeys(role_ids, False)
         seen = set()
         ancestors = (subscription, queue.split("/providers/", 1)[0], queue.rsplit("/queues/", 1)[0])
         for row in body["value"]:
@@ -517,22 +549,27 @@ def queue_grant(reader, queue, subscription, observed_identity, role_id):
                 definition = definition[len(subscription) :]
             require(definition.lower().startswith(prefix.lower()))
             actual_role = guid(definition[len(prefix) :])
-            if same(scope, queue) and actual_role == role_id:
+            if same(scope, queue) and actual_role in found:
                 require(
-                    not found
+                    not found[actual_role]
                     and no_reference(p.get("condition"))
                     and no_reference(p.get("conditionVersion"))
                     and no_reference(p.get("delegatedManagedIdentityResourceId"))
                 )
-                found = True
+                found[actual_role] = True
         return found
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
-        return None
+        return dict.fromkeys(role_ids)
 
 
 def matches_role(template, role):
     """Match the mixed-route worker switches, including the dispatcher's recovery prerequisites."""
     env = template["env"]
+    if any(env.get(flag, "false") != "false" for flag in COMPETING_FLAGS):
+        return False
+    if role != SENDER or env.get("Intelliman__Dispatch__Enabled") != "true":
+        if any(env.get(flag, "false") != "false" for flag in DISPATCH_OPTIONS):
+            return False
     edge = (
         env.get("Intelliman__Dapr__PublisherAppId") == "intelliman-edge-test"
         and env.get("Intelliman__Dapr__PublisherComponent") == "intelliman-edge-queues"
@@ -699,12 +736,17 @@ def collect(scope, tenant, pin, reader):
     # conflicting identity metadata. Neither role can qualify in that case.
     if left is not None and right is not None and left[1] == right[1]:
         left = right = None
+    # The consuming Dispatcher also publishes due outbox entries. Read
+    # receive and recovery-send authority from the same principal page.
+    dispatch_queue = bus + "/queues/" + DISPATCH
+    dispatcher = queue_grants(reader, dispatch_queue, subscription, left, RECEIVE, SEND)
     grants = {
-        "dispatcherReceive": queue_grant(reader, bus + "/queues/" + DISPATCH, subscription, left, RECEIVE),
-        "preprocessorReceive": queue_grant(
+        "dispatcherReceive": dispatcher[RECEIVE],
+        "dispatcherRecoverySend": dispatcher[SEND],
+        "preprocessorReceive": queue_grants(
             reader, bus + "/queues/" + PREPROCESS, subscription, right, RECEIVE
-        ),
-        "preprocessorSend": queue_grant(reader, bus + "/queues/" + DISPATCH, subscription, right, SEND),
+        )[RECEIVE],
+        "preprocessorSend": queue_grants(reader, dispatch_queue, subscription, right, SEND)[SEND],
     }
     product = [roles[SENDER.label], roles[PRE.label]]
     bound = (
