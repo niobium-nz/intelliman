@@ -17,9 +17,11 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "c" * 64
 
 
-def fixture(stage, kind="pages"):
+def fixture(stage, kind="pages", *, backend="LurkApiPublic"):
     f = Fixture(stage)
     if kind == "pages":
+        f.draft["pageSettings"]["backend"] = backend
+        f.settings["Watchers:FacebookPage:Backend"] = backend
         f.draft["sources"].pop();f.draft["routes"].pop();f.payload["readers"] = []
         f.payload["workerSettings"] = {k:v for k,v in f.settings.items() if ":WhatsApp:" not in k}
     elif kind in ("reader","reader-queue"):
