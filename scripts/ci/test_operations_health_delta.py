@@ -102,6 +102,61 @@ class HealthDeltaTests(unittest.TestCase):
         self.assertTrue(compare(after, unknown, 9)["newAttention"])
         self.assertIsNone(compare(after, unknown, 9)["increasingDeadLetters"][0]["before"])
 
+    def test_real_collector_lost_queue_or_replica_visibility_is_not_recovery(self):
+        # This invokes the actual inventory collector with its fixture management transport,
+        # then crosses the exact raw report -> validated delta boundary used by the workflow.
+        from test_operations_health import OperationalHealthTests
+        for stage in ("TEST", "PROD"):
+            with self.subTest(stage=stage):
+                fixture = OperationalHealthTests()
+                fixture.setUp()
+                fixture.stage = stage
+                suffix = stage.lower()
+                fixture.scope = f"/subscriptions/fixture-subscription/resourceGroups/rg-intelliman-{suffix}/providers/"
+                fixture.apps = [fixture.app("sender", suffix), fixture.app("onboarding", suffix)]
+                fixture.versions = {role: [fixture.revision(role, suffix, replicas=2 if role == "sender" else 0)]
+                                    for role in ("sender", "onboarding")}
+                props = fixture.queues["dispatchpostcommand"]["properties"]
+                props["messageCount"] = props["countDetails"]["deadLetterMessageCount"] = 3
+                broken = fixture.report(True)
+                del props["countDetails"]["deadLetterMessageCount"]
+                props["messageCount"] = 0
+                fixture.versions["sender"] = None
+                partial = compare(fixture.report(True), broken, 9)
+                relevant = {ATTENTION, "queue.dispatchpostcommand.standby-not-empty",
+                            "app.sender.stopped-with-replicas", "app.sender.replicas-over-limit",
+                            "app.sender.standby-unconfirmed"}
+                self.assertTrue(relevant.issubset(partial["unconfirmedPriorFindings"]))
+                self.assertTrue(relevant.isdisjoint(partial["resolvedFindings"]))
+                props["countDetails"]["deadLetterMessageCount"] = 0
+                fixture.versions["sender"] = [fixture.revision("sender", suffix)]
+                recovered = compare(fixture.report(True), broken, 9)
+                self.assertTrue(relevant.issubset(recovered["resolvedFindings"]))
+                self.assertEqual([], recovered["unconfirmedPriorFindings"])
+
+    def test_each_missing_dead_letter_count_keeps_the_prior_finding_unconfirmed(self):
+        old = report([ATTENTION], dead=3)
+        for field in ("deadLetterMessageCount", "transferDeadLetterMessageCount"):
+            now = report([f"queue.{QUEUE}.metadata-unconfirmed"])
+            now["queues"][QUEUE]["countDetails"][field] = None
+            delta = compare(now, old, 9)
+            self.assertEqual([ATTENTION], delta["unconfirmedPriorFindings"])
+            self.assertEqual([], delta["resolvedFindings"])
+        # An authenticated historical predecessor with no presence extension is supported.
+        now = report()
+        self.assertEqual([ATTENTION], compare(now, old, 9)["resolvedFindings"])
+
+    def test_partial_app_progress_and_disappearance_are_not_repairs(self):
+        old = report(["app.sender.provisioning-failed"])
+        for replacement in ({"state": "unknown"}, {"state": "not-installed"},
+                            {**report()["apps"]["sender"], "provisioning": "Updating"}):
+            now = report()
+            now["apps"]["sender"] = replacement
+            delta = compare(now, old, 9)
+            self.assertEqual(["app.sender.provisioning-failed"], delta["unconfirmedPriorFindings"])
+            self.assertEqual([], delta["resolvedFindings"])
+        self.assertEqual(["app.sender.provisioning-failed"], compare(report(), old, 9)["resolvedFindings"])
+
     def test_same_scope_and_strict_redacted_schema_required(self):
         for other in (report(stage="PROD"), report(standby=True)):
             with self.assertRaises(Unconfirmed):
@@ -202,6 +257,14 @@ class OptionalPresenceReceiptTests(unittest.TestCase):
         self.assertEqual([],result["newFindings"])
         self.assertEqual([],result["increasingDeadLetters"])
         self.assertFalse(result["newAttention"])
+
+    def test_verified_optional_absence_cannot_prove_dead_letters_were_cleared(self):
+        code = "queue.preprocesspostcommand.dead-letter"
+        before = report([code])
+        before["queues"]["preprocesspostcommand"]["countDetails"]["deadLetterMessageCount"] = 2
+        result = compare(self.current_absent(), before, 9)
+        self.assertEqual([code], result["unconfirmedPriorFindings"])
+        self.assertEqual([], result["resolvedFindings"])
 
     def test_absence_cannot_mask_unknown_or_missing_required_installed_queue(self):
         self.assertEqual(self.current_absent(True),validated_report(self.current_absent(True)))

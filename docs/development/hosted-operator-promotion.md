@@ -1,7 +1,7 @@
 # One-operation checked stopped hosted operator promotion (#175)
 
 Use **Promote the checked stopped hosted operator** after the existing
-explicitly authorized public image publication and checked catalog pin
+[qualified public image publication under the owner’s standing approval](workflow-release-receipts.md) and checked catalog pin
 have succeeded. It never publishes an image, changes the release pin,
 configures an account/source/destination/route or activates a relay.
 The protected current main source and exact compatible, already pinned
@@ -20,15 +20,17 @@ receipt. The first-attempt exact-main publication workflow independently
 checks the completed native CI run, both named image-check/hash jobs,
 receipt artifact origin, digest and decoded bytes before publication.
 A failed, rerun, stale, missing, expired or ambiguous receipt cannot
-authorize a publication. Publication remains a separate explicitly
-authorized protected-main dispatch, with its own checked archive and
-anonymous registry pull comparison. Version-2 publication receipts link
+authorize a publication. Publication remains a separate protected-main
+dispatch under the standing owner approval, with its own checked archive
+and anonymous registry pull comparison. Version-2 publication receipts link
 the qualifying CI metadata to that separately tested release; historical
 version-1 deployment pins remain supported. The withdrawn temporary
 direct-main publication/auto-pin exception is no longer available.
 
 For a normal release, use **Intelliman Server image** with
-`operation=publish` and the intended adapter profile after approval.
+`operation=publish` and the intended adapter profile after exact
+source/CI qualification under that standing approval (no additional owner
+confirmation).
 The existing **Prepare immutable Server release record** workflow runs
 automatically after a successful publication, independently verifies the
 native receipt and public digest, and retains the exact reviewed
@@ -53,6 +55,8 @@ Promotion independently qualifies the exact current pinned-source CI
 and records qualification beside its immutable image and known child
 runs. Historical first-attempt repository-dispatch CI receipts remain
 readable; new reviewed pin merges receive ordinary main push CI.
+
+The [owner's standing isolated TEST authorization](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt) covers the exact checked stopped TEST installation/verification below, including eligible newly qualified pinned successors, without repetitive owner approval. Preserve source/CI/release, native TEST identity and preview/no-send/no-new-QR/stopped readback gates; do not replay an uncertain operation or change real accounts, recipients, external routes, native Edge, paid providers or permissions. Actual PROD operation remains separate and is not authorized by the TEST grant.
 
 The single workflow offers:
 

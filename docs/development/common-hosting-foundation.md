@@ -97,3 +97,29 @@ existing issuer requires separate inventory and continuity evidence.
 Complete mode and conditional deprovisioning are outside this model.
 Publishing discovery documents and establishing trust remain separate
 decisions.
+
+
+### Historical migration compatibility (source evidence only)
+
+The current common model adds a paired offline compatibility comparison
+against both unchanged historical `TestIssuer.bicep` and `ProdIssuer.bicep`.
+Both ordinary and optional CI compile those fixed sources with the same
+checksum-pinned compiler used for the common exports. The exact historical
+compiled model is compared to a restrictive projection of the reviewed
+common contract: only the legacy owning resource-group admission, fixed
+historical location, stage-derived account/container and purpose tag
+expressions may differ. All resource kinds, condition references, API
+versions, SKU, HTTPS/TLS and shared-key/cross-tenant/public-read policy,
+dependency, default-off provisioning, compiler and absence of extra
+resources/outputs remain exact. In particular this does not permit an
+anonymous listing policy, an application-data container or an extra role.
+
+The comparison does not evaluate ARM expressions or prove a resource's
+ownership, actual deployment or uninterrupted issuer custody. It verifies
+source compatibility and rejects wrong-stage/changed naming, scope,
+properties, compiler or resource graph. The historical templates and
+operating paths are not modified. A future reviewed deployment must
+independently verify the exact environment and existing resource
+ownership before any authorized create-only preview; no public document,
+trust, key, grant, provider, native staging or deployment is performed
+by CI.

@@ -76,11 +76,16 @@ private revision. Tell Intelli only the opaque prepared revision ID. Do not
 send a binding file, group ID, session state or key through chat or GitHub.
 
 Pause the selected onboarding account and verify its **Stopped** state when
-finished. Lock the console and close the tab. The bounded window closes at
-its deadline; closing a browser alone is not proof of stopped state. Intelli
-verifies the actual operator has zero replicas, stages the protected selected
-revision and reports readiness without starting the route. If the window was
-interrupted, inspect/reconcile its owned expired lease before opening another.
+finished. Lock the console and close the tab. The access window normally
+closes at its deadline. To finish sooner, ask Intelli to close that window.
+You do not need to copy account details or run a script. Closing the tab or
+cancelling a GitHub run alone leaves the operator's power state unconfirmed.
+
+Intelli follows the [protected early-close procedure](onboarding-operator-window.md#finish-an-interactive-window-early)
+and verifies **Stopped**, zero replicas and no remaining lease in a separate
+inspection before opening another window or proceeding with separately
+authorized staging. If closure is uncertain, keep the window on hold for
+inspection and protected recovery at expiry. The relay remains off.
 
 The owner decides when real route activation and recipient acceptance should
 occur. A prepared draft or verified stopped deployment is not a live send.

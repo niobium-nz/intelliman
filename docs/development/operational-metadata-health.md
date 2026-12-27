@@ -7,3 +7,14 @@ Choose TEST or PROD and leave `expect_standby` false for ordinary observation. S
 The summary and short private-operation-style aggregate artifact include only role labels, public digest(s), counts, stable finding codes and a SHA256 signature of the code set for later deduplicated notifications. Raw subscription/tenant/client IDs, runtime parameters, account/group identifiers, credentials, message bodies, provider tokens and raw Azure responses never enter the output. No external notification or automatic recovery, deletion, replay or spend setting is performed. Cost/credit and retention review collection, a deduplicated notification path and authorized bounded repair invocation remain distinct #177 work. The separate application-owned #23 scheduled recovery is unaffected.
 
 Actual source fixture tests validate TEST/PROD exact reads, expected standby behavior, running zero scale, unknown versus zero, malformed/repeated IDs, unrelated resources, queue failure/dead letters and public-image-only readback. Actual GitHub TEST observation and native allowed PROD inspection are separate evidence. Do not call this a real delivery or selected production pilot.
+
+### What “resolved” means in the comparison
+
+The schema-2 comparison lists a previous finding under `resolvedFindings` only
+when the latest comparable observation establishes that its condition cleared.
+For example, both dead-letter counts must now be zero. A queue read failure, a
+missing count, or an absent resource is not proof that old messages were handled.
+A previous finding no longer reported but not positively cleared is listed under
+`unconfirmedPriorFindings`. These are comparisons of two observations, not a
+durable incident tracker or evidence of a particular repair. The original
+observations, repeat-alert policy, PROD alert setting and read permissions are unchanged.
