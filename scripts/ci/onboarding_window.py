@@ -4,7 +4,7 @@ The controller is pure orchestration over injected management operations. A
 deployment workflow must supply the separately validated native ingress policy,
 same-environment app identity, and GitHub concurrency (no direct provider calls).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import re
 
@@ -13,6 +13,8 @@ DEADLINE = "intelliman-operator-deadline"
 REVISION = "intelliman-operator-revision"
 SOURCE = "intelliman-operator-source"
 KEYS = (WINDOW, DEADLINE, REVISION, SOURCE)
+PHASE = "intelliman-operator-phase"
+ALL_KEYS = (*KEYS, PHASE)
 
 
 def require(condition):
@@ -39,17 +41,21 @@ class Lease:
     deadline: datetime
     revision: str
     source: str
+    phase: str | None = None
 
     def __post_init__(self):
         require(isinstance(self.owner, str) and re.fullmatch(r"[1-9][0-9]{0,17}/[1-9][0-9]{0,5}", self.owner)
                 and isinstance(self.revision, str) and re.fullmatch(r"intelliman-onboarding-(?:test|prod)--[a-z0-9-]{1,64}", self.revision)
                 and isinstance(self.source, str) and re.fullmatch(r"[a-f0-9]{40}", self.source)
-                and utc(self.deadline) == self.deadline)
+                and utc(self.deadline) == self.deadline and self.phase in (None, "available", "closing"))
 
     @property
     def tags(self):
-        return {WINDOW: self.owner, DEADLINE: self.deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        tags = {WINDOW: self.owner, DEADLINE: self.deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 REVISION: self.revision, SOURCE: self.source}
+        if self.phase:
+            tags[PHASE] = self.phase + "/" + self.owner
+        return tags
 
     @classmethod
     def from_tags(cls, tags):
@@ -58,11 +64,14 @@ class Lease:
         # spelling variant or half-written prior lease.
         seen = {key.lower(): key for key in tags}
         require(len(seen) == len(tags))
-        present = set(seen) & set(KEYS)
+        present = set(seen) & set(ALL_KEYS)
         if not present:
             return None
-        require(present == set(KEYS) and all(seen[key] == key for key in KEYS))
-        return cls(tags[WINDOW], parse_deadline(tags[DEADLINE]), tags[REVISION], tags[SOURCE])
+        require(set(KEYS) <= present and all(seen[key] == key for key in present))
+        phase = tags[PHASE].partition("/")[0] if PHASE in present else None
+        lease = cls(tags[WINDOW], parse_deadline(tags[DEADLINE]), tags[REVISION], tags[SOURCE], phase)
+        require(all(tags[key] == value for key, value in lease.tags.items()))
+        return lease
 
 
 @dataclass(frozen=True)
@@ -105,7 +114,7 @@ class Window:
 
     @staticmethod
     def unrelated(snapshot):
-        return {key: value for key, value in snapshot.tags.items() if key.lower() not in KEYS}
+        return {key: value for key, value in snapshot.tags.items() if key.lower() not in ALL_KEYS}
 
     def wait_for(self, lease, *, state, until, native=False):
         # Inspection errors or revision/lease changes fail closed; callers never
@@ -121,11 +130,11 @@ class Window:
             self.sleep(2)
         raise ValueError("Operator window power transition was not verified.")
 
-    def claim(self, *, owner, source, minutes, claim_guard=None):
+    def claim(self, *, owner, source, minutes, claim_guard=None, interactive=False):
         require(type(minutes) is int and minutes in (10, 20, 30))
         before = self.inspect()
         require(before.native_verified and self.stopped(before) and Lease.from_tags(before.tags) is None)
-        require(len(before.tags) <= 50 - len(KEYS))
+        require(len(before.tags) <= 50 - len(KEYS) - int(interactive))
         require(claim_guard is None or claim_guard(before))
         lease = Lease(owner, utc(self.now()) + timedelta(minutes=minutes), before.active_revision, source)
         self.patch("Merge", lease.tags)
@@ -135,17 +144,38 @@ class Window:
         require(claim_guard is None or claim_guard(after))
         return lease
 
+    def mark(self, lease, snapshot, phase):
+        # Change only the optional interactive marker. Never overwrite the
+        # four ownership tags, even when recovering a lost PATCH response.
+        require(self.own(snapshot, lease) and (lease.phase, phase) in ((None, "available"), ("available", "closing")))
+        marked = replace(lease, phase=phase)
+        try:
+            self.patch("Merge", {PHASE: marked.tags[PHASE]})
+        except InterruptedError:
+            raise
+        except (ValueError, RuntimeError, OSError):
+            # One readback may establish the exact result, never issue another write.
+            pass
+        after = self.inspect()
+        require(self.own(after, marked) and self.unrelated(after) == self.unrelated(snapshot))
+        return marked, after
+
     def retire(self, lease, snapshot):
         require(self.own(snapshot, lease) and self.stopped(snapshot))
         before = self.unrelated(snapshot)
         # Delete only exact name/value pairs, not the entire tag resource or
         # other workloads. Verify the stopped state and preserved unrelated tags.
-        self.patch("Delete", lease.tags)
+        try:
+            self.patch("Delete", lease.tags)
+        except (ValueError, RuntimeError, OSError):
+            if lease.phase != "closing":
+                raise
+            # A lost response can only be resolved by the exact read below.
         after = self.inspect()
         require(self.stopped(after) and after.active_revision == lease.revision
                 and Lease.from_tags(after.tags) is None and after.tags == before)
 
-    def close(self, lease, *, force_stop=False):
+    def close(self, lease, *, force_stop=False, authorize_write=None):
         current = self.inspect()
         require(self.own(current, lease))
         until = utc(self.now()) + timedelta(minutes=4)
@@ -153,6 +183,14 @@ class Window:
         # an already-accepted asynchronous start from rejecting our stop.
         if current.power == "Progressing":
             current = self.wait_for(lease, state=lambda value: value.power != "Progressing", until=until)
+        if lease.phase == "available":
+            # The original finally and an explicit early close share the same
+            # marker. A cut-off stop cannot authorize a second early stop.
+            if authorize_write:
+                authorize_write(current)
+            lease, current = self.mark(lease, current, "closing")
+            if current.power == "Progressing":
+                current = self.wait_for(lease, state=lambda value: value.power != "Progressing", until=until)
         initially_stopped = self.stopped(current)
         if force_stop or not initially_stopped:
             # A stop is allowed only for this exact owned revision. Even if
@@ -160,6 +198,8 @@ class Window:
             # possible via the validated resource/revision readback.
             failure = None
             for _ in range(48):
+                if authorize_write:
+                    authorize_write(current)
                 try:
                     self.stop()
                     failure = None
@@ -191,6 +231,8 @@ class Window:
         self.sleep(2)
         confirmed = self.inspect()
         require(self.own(confirmed, lease) and self.stopped(confirmed))
+        if authorize_write:
+            authorize_write(confirmed)
         self.retire(lease, confirmed)
         self.report({"status": "stopped", "replicas": 0, "leaseRetired": True})
 
@@ -199,7 +241,8 @@ class Window:
         start_attempted = False
         ready_confirmed = False
         try:
-            lease = self.claim(owner=owner, source=source, minutes=minutes, claim_guard=claim_guard)
+            lease = self.claim(owner=owner, source=source, minutes=minutes, claim_guard=claim_guard,
+                               interactive=maintenance is None)
             # Submit exactly once. An ambiguous start response never licenses a
             # second start. The finally path can close this own revision safely.
             start_attempted = True
@@ -216,7 +259,9 @@ class Window:
                 self.report({"status": "maintenance-ready", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})
                 maintenance(lease)
                 return  # the same finally block immediately closes the owned window
-            self.report({"status": "available", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})
+            lease, available = self.mark(lease, after_probe, "available")
+            require(available.native_verified and available.power == "Running" and utc(self.now()) < lease.deadline)
+            self.report({"status": "available", "deadlineUtc": lease.tags[DEADLINE], "replicas": available.replicas})
             for _ in range(121):
                 if utc(self.now()) >= lease.deadline:
                     break
