@@ -15,6 +15,7 @@ The [eight bounded checks](evidence/core-poc.md) include [queue delivery from ze
 ## Environment parity
 
 - [QA/PROD configuration and runtime parity audit (26 December 2026)](development/environment-parity-audit.md): exact findings, unresolved implementation gaps and acceptance standard.
+- [Reviewed TEST promotion intent proposal](development/reviewed-test-promotion-intent-proposal.md): non-operative connector-access design and offline source-shape rehearsal.
 
 ## Implemented scaffold
 
