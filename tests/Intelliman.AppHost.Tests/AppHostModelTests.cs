@@ -888,6 +888,51 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
+    public async Task NoticeControlStateExportIsIsolatedAndIdenticalForBothOwningLabelsAsync()
+    {
+        const string option = "--include-notice-control-state";
+        const string template = "intelliman-notice-control-state.bicep";
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-notice-control-");
+        try
+        {
+            string[] Export(string stage) => ["--export-azure-model", Path.Combine(folder.FullName, stage),
+                "--environment", stage, "--prefix", "fixture", "--location", "westus2", option];
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([option]));
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(Export("LOCAL")));
+            foreach (string stage in new[] { "TEST", "PROD" })
+            {
+                string[] args = Export(stage);
+                foreach (string extra in new[] { option, "--include-onboarding-catalog", "--include-direct-state",
+                    "--include-direct-access", "--include-direct-worker", "--include-preprocessor" })
+                {
+                    Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, extra]));
+                }
+
+                Assert.AreEqual(0, await AppHostEntryPoint.RunAsync(args));
+                string directory = args[1];
+                CollectionAssert.AreEquivalent(new[] { template, "model.json" },
+                    new DirectoryInfo(directory).GetFiles().Select(file => file.Name).ToArray());
+                using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "model.json")));
+                Assert.AreEqual(stage, manifest.RootElement.GetProperty("environment").GetString());
+                CollectionAssert.AreEqual(new[] { template }, manifest.RootElement.GetProperty("templates").Deserialize<string[]>()!);
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args));
+                Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(args[..^1]));
+            }
+
+            CollectionAssert.AreEqual(await File.ReadAllBytesAsync(Path.Combine(folder.FullName, "TEST", template)),
+                await File.ReadAllBytesAsync(Path.Combine(folder.FullName, "PROD", template)));
+            string[] ordinary = Export("TEST")[..^1];
+            ordinary[1] = folder.CreateSubdirectory("compiled").FullName;
+            await File.WriteAllTextAsync(Path.Combine(ordinary[1], Path.ChangeExtension(template, ".json")), "{}");
+            Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse(ordinary));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task CommonOnboardingCatalogExportsSameUnboundTemplateForBothOwningLabelsAsync()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-onboarding-catalog-");

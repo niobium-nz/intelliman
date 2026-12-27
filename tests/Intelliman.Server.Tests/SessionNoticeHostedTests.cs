@@ -38,6 +38,23 @@ public sealed class SessionNoticeHostedTests
             return timer;
         }
     }
+    // Watch one uninterrupted service lifetime. Only the first one-minute
+    // inter-sweep delay is accelerated outside the real-clock CI run.
+    private sealed class PeriodicClock(bool realTime) : TimeProvider
+    {
+        private int delays;
+        public TaskCompletionSource SecondIdle { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == TimeSpan.FromMinutes(1) && period == Timeout.InfiniteTimeSpan)
+            {
+                int delay = Interlocked.Increment(ref delays);
+                if (delay == 1 && !realTime) dueTime = TimeSpan.FromMilliseconds(20);
+                if (delay == 2) SecondIdle.TrySetResult();
+            }
+            return TimeProvider.System.CreateTimer(callback, state, dueTime, period);
+        }
+    }
     private sealed class Session : IWahaSession
     {
         public WahaSessionState State=WahaSessionState.ScanQrCode;
@@ -71,13 +88,15 @@ public sealed class SessionNoticeHostedTests
     }
     // Real Table SDK requests are intercepted in-process. Preserve actual
     // transaction JSON, ETags, partition queries and notice projections.
-    private sealed class Database(Clock clock, params RecoveryScope[] allowedScopes) : IAzureTableClientFactory
+    private sealed class Database(TimeProvider clock, params RecoveryScope[] allowedScopes) : IAzureTableClientFactory
     {
         private sealed record Stored(Dictionary<string,JsonElement> Payload,int Version);
         private readonly Dictionary<(string Partition,string Row),Stored> rows=[];
         public int Batches,Queries,Replacements;
         public List<Exception> TransportErrors=[];
         public bool LoseAcceptedReceipt;
+        public bool LoseObservationResponse;
+        public string? CommittedNotice;
         static string Partition(RecoveryScope s)=>TableSessionNoticeStore.Partition(s.Environment,s.Role,s.AccountAlias);
         static string Tag(Stored saved)=>"W/\"version-"+saved.Version+"\"";
         private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -127,7 +146,7 @@ public sealed class SessionNoticeHostedTests
                 string query=Uri.UnescapeDataString(request.RequestUri.Query);
                 StringAssert.Contains(query,partition);StringAssert.Contains(query,"RecoveryActive");StringAssert.Contains(query,"DueUtc");
                 var found=rows.Where(r=>r.Key.Partition==partition&&r.Key.Row.StartsWith("notice-",StringComparison.Ordinal))
-                    .Where(r=>r.Value.Payload["RecoveryActive"].GetBoolean()&&r.Value.Payload["DueUtc"].GetDateTimeOffset()<=clock.Now)
+                    .Where(r=>r.Value.Payload["RecoveryActive"].GetBoolean()&&r.Value.Payload["DueUtc"].GetDateTimeOffset()<=clock.GetUtcNow())
                     .Select(r=>new Dictionary<string,string>{["PartitionKey"]=partition,["RowKey"]=r.Key.Row}).ToArray();
                 return new(HttpStatusCode.OK){Content=JsonContent.Create(new {value=found})};
             }
@@ -142,6 +161,12 @@ public sealed class SessionNoticeHostedTests
                 Assert.AreEqual("monitor",Value(items[0],"RowKey"));
                 Assert.IsTrue(items.Skip(1).All(i=>!rows.ContainsKey((partition,Value(i,"RowKey")))));
                 for(int i=0;i<items.Length;i++)Put(partition,items[i],i==0?old.Version+1:1);
+                if (LoseObservationResponse)
+                {
+                    LoseObservationResponse = false;
+                    CommittedNotice = Value(items.Single(i => Value(i, "RowKey") != "monitor"), "RowKey");
+                    throw new IOException("Fictional observation committed before response loss.");
+                }
                 string response="--batchresponse\r\nContent-Type: multipart/mixed; boundary=changesetresponse\r\n\r\n";
                 for(int i=0;i<items.Length;i++)response+="--changesetresponse\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: "+i+"\r\n\r\nHTTP/1.1 204 No Content\r\nETag: W/\"fictional\"\r\n\r\n";
                 response+="--changesetresponse--\r\n--batchresponse--\r\n";
@@ -163,7 +188,7 @@ public sealed class SessionNoticeHostedTests
         }
     }
 
-    private static ServiceProvider Host(Clock clock,Database db,Session session,SessionNoticeSettings settings,Handoff? handoff)
+    private static ServiceProvider Host(TimeProvider clock,Database db,Session session,SessionNoticeSettings settings,Handoff? handoff)
     {
         var services=new ServiceCollection();
         services.AddSingleton<TimeProvider>(clock);services.AddSingleton(settings);services.AddSingleton<IWahaSession>(session);
@@ -174,6 +199,45 @@ public sealed class SessionNoticeHostedTests
         if(handoff!=null){services.AddSingleton<ISessionNoticeHandoff>(handoff);services.AddScoped<SessionNoticeDelivery>();}
         services.AddHostedService<SessionNoticeHostedService>();
         return services.BuildServiceProvider();
+    }
+    [TestMethod]
+    public async Task PeriodicSweepRecoversCommittedObservationWithoutRestartOrDuplicate()
+    {
+        bool realTime = Environment.GetEnvironmentVariable("INTELLIMAN_NOTICE_REAL_CLOCK") == "1";
+        await Task.WhenAll(Exercise("TEST"), Exercise("PROD"));
+        if (realTime) Console.WriteLine("PASS notice-periodic real-clock TEST PROD");
+
+        async Task Exercise(string environment)
+        {
+            var scope = Sender with { Environment = environment };
+            var clock = new PeriodicClock(realTime);
+            var db = new Database(clock, scope) { LoseObservationResponse = true };
+            var output = new Handoff(environment);
+            var settings = new SessionNoticeSettings(scope, "fixture@example.invalid", "operator@example.invalid", null, [scope]);
+            await using var host = Host(clock, db, new Session(), settings, output);
+            var worker = host.GetRequiredService<IHostedService>();
+            long start = clock.GetTimestamp();
+            await worker.StartAsync(default);
+            try
+            {
+                await clock.SecondIdle.Task.WaitAsync(TimeSpan.FromSeconds(realTime ? 90 : 8));
+            }
+            finally
+            {
+                await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(8));
+            }
+            if (realTime) Assert.IsTrue(clock.GetElapsedTime(start) >= TimeSpan.FromSeconds(59));
+            Assert.HasCount(0, db.TransportErrors);
+            Assert.AreEqual(2, db.Batches);
+            Assert.AreEqual(2L, db.Monitor(scope).Version);
+            Assert.AreEqual(1L, db.Monitor(scope).IncidentSequence);
+            Assert.AreEqual(1, db.Queries);
+            var notice = db.Notices(scope).Single();
+            Assert.AreEqual("notice-" + notice.NoticeId, db.CommittedNotice);
+            Assert.AreEqual(notice.NoticeId, output.Calls.Single().NoticeId);
+            Assert.AreEqual(SessionNoticeState.HandedOff, notice.State);
+            Assert.AreEqual(1, notice.Attempts);
+        }
     }
     private static async Task Sweep(Clock clock,Database db,Session observed,SessionNoticeSettings settings,Handoff? handoff)
     {

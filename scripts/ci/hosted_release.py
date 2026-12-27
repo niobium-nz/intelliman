@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 import json
 import re
 import subprocess
+from check_worker_parameters import unique
 from onboarding_release_schema import LEGACY, source_schema
 from onboarding_vendor_provenance import verified_vendor_sha256
 
@@ -26,7 +27,7 @@ def gh(path):
     response = subprocess.run(["gh", "api", f"/repos/{REPO}/" + path], capture_output=True,
                               check=False, timeout=35)
     require(response.returncode == 0 and 0 < len(response.stdout) <= 512 * 1024)
-    return json.loads(response.stdout)
+    return json.loads(response.stdout, object_pairs_hook=unique)
 
 
 def release_attempt(run_id, stage, fetch=gh, *, source=None, successful=True, operations=("install", "reconcile-stopped"),

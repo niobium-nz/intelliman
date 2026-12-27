@@ -33,7 +33,7 @@ def checked_preparation(receipt, expected):
     require(ctx == expected and isinstance(receipt, dict)
             and set(receipt) == {"schema", "context", "stages", "activation"}
             and type(receipt["schema"]) is int and receipt["schema"] == 3
-            and receipt["context"] == expected and receipt["activation"] is False)
+            and compact(receipt["context"]) == compact(expected) and receipt["activation"] is False)
     stages = receipt["stages"]
     require(isinstance(stages, list) and len(stages) == 3
             and [row["stage"] for row in stages] == ["sender-install", "edge-stage", "verify"]

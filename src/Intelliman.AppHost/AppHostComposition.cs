@@ -81,6 +81,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludeNoticeControlState)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("NoticeControlState.bicep")!);
+            builder.AddBicepTemplateString("intelliman-notice-control-state", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeOnboardingCatalog)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("OnboardingCatalog.bicep")!);

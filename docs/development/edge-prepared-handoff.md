@@ -8,7 +8,7 @@ Bind the private handoff to its exact environment, release, revision, profile an
 
 **Implementation**  [edge_handoff.py](../../scripts/ci/edge_handoff.py), [edge_handoff_store.py](../../scripts/ci/edge_handoff_store.py), [native_routing_stage_journal.py](../../scripts/ci/native_routing_stage_journal.py)
 
-**Checks**  [test_edge_handoff.py](../../scripts/ci/test_edge_handoff.py), [test_edge_handoff_reconciliation.py](../../scripts/ci/test_edge_handoff_reconciliation.py), [test_native_routing_stage_journal.py](../../scripts/ci/test_native_routing_stage_journal.py), [test_native_health_transition_guard.py](../../scripts/ci/test_native_health_transition_guard.py)
+**Checks**  [test_edge_handoff.py](../../scripts/ci/test_edge_handoff.py), [test_edge_handoff_reconciliation.py](../../scripts/ci/test_edge_handoff_reconciliation.py), [test_edge_handoff_evidence.py](../../scripts/ci/test_edge_handoff_evidence.py), [test_native_routing_stage_settings.py](../../scripts/ci/test_native_routing_stage_settings.py), [test_native_routing_stage_journal.py](../../scripts/ci/test_native_routing_stage_journal.py), [test_native_health_transition_guard.py](../../scripts/ci/test_native_health_transition_guard.py)
 
 The stopped routing planner already verifies the selected revision and both
 private account catalogs. The next deployment phase derives one private
@@ -50,11 +50,52 @@ records, and refusal of extra credential, destination or cross-stage settings.
 This is source/contract work only. No native host, private store, provider,
 account or messages were touched. The **Prepare private Edge handoff from a verified revision** workflow supports preview and private stage with the same opaque revision. It verifies the existing exact public release, reopens the selected private record and independently compares the exact conditional Blob publication; a lost response is resolved by one readback, not a repeat or replacement. No Blob body is logged. Five additional synthetic storage/custody tests cover accidental overwrite, lost-response reconciliation, wrong-stage/duplicate profiles and the immutable `If-None-Match: *` HTTP contract. Actual container/role installation and selected TEST Blob custody, then registered host no-account stopped staging/readback, remain the next acceptance steps.
 
+## Read-only reconciliation after the catalog image changes
+
+[IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and
+[#220](https://github.com/niobium-nz/intelliman/issues/220) track the
+[halted preparation](https://github.com/niobium-nz/intelliman/actions/runs/51952360826).
+The sender install was verified. The next journal row records only intent
+to stage the private Edge handoff. The [first independent inspection](https://github.com/niobium-nz/intelliman/actions/runs/51958802211)
+reported `StorageAccessDenied`. It did not establish the presence or absence
+of that Blob. Keep the original journal intact. Do not repeat either write.
+
+The Blob key includes the image digest. After a release change the active
+catalog cannot identify that historical object. For a separately authorized
+read, the existing [protected reconciliation workflow](../../.github/workflows/reconcile-private-edge-handoff.yml)
+takes the owning environment and the original run number. Its
+[GitHub evidence check](../../scripts/ci/edge_handoff_evidence.py) runs
+before Azure sign-in. It keeps the current release check, verifies the exact
+failed first attempt on first-parent main, selects each aggregate artifact
+by its unique authenticated ID, verifies its ZIP size and SHA-256 and reads
+one bounded member. It checks the attempt again and passes a digest of the
+validated record to the [read-only consumer](../../scripts/ci/edge_handoff_reconciliation.py).
+
+Only first attempt `51952360826` has a historical image binding. It requires
+the original reviewed plan and partial journal hashes, exact GitHub archive
+identities, the catalog pin from [the original source](https://github.com/niobium-nz/intelliman/commit/576d3373a7d42fe43a1f737abdc878306c37c1b5)
+and the authenticated [optional image publication](https://github.com/niobium-nz/intelliman/actions/runs/51934250843)
+with matching Server inputs, successful jobs and exact checked receipt.
+Historical Git content is read as data only. Every other preparation must
+match the current catalog image. Missing, expired or inconsistent evidence
+stops the workflow before Azure sign-in. The original plan's listed expiry
+is 9 January 2027 at 13:12 UTC. A local copy cannot replace a missing artifact.
+
+The consumer reopens the selected current private catalog and compares the
+projection against the original intent before one fixed-path Blob GET. A
+schema-two `ExactPresent` proves historical byte equality only. It sets
+`historicalHandoffVerified` true while `privateHandoffVerified`,
+`nativeStagingVerified` and `activated` stay false. All other observations
+remain on hold. This does not prove present sender or queue state, historical
+recipient continuity, installation eligibility or native custody for
+[#215](https://github.com/niobium-nz/intelliman/issues/215). Those checks
+and any future write need their own independent evidence and authorization.
+
 ## Private inactive settings candidate
 
 For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and
 [native Edge staging (#215)](https://github.com/niobium-nz/intelliman/issues/215),
-the [offline adapter](../../scripts/ci/native_routing_stage_settings.py)
+the [inactive settings adapter](../../scripts/ci/native_routing_stage_settings.py)
 reopens one authenticated private request and the exact immutable bundle
 through the [single-profile plan](../../scripts/ci/native_routing_stage_request.py).
 It accepts one Direct Page or reader profile. The selected configuration
@@ -75,6 +116,16 @@ itself. Never derive the observation from the request or bundle. A future
 host adapter must separately authenticate the request and private read,
 serialize all owner activity, retain prior versions, and independently check
 the exact stopped graph, image, identities, disk reserve and bindings.
+
+A controller can supply bytes directly or call `materialize_from_store`
+with a restricted, same-stage [Blob reader](../../scripts/ci/edge_handoff_store.py).
+The controller must independently check the approved request ID, release
+and authority to read. Under the same lock, the adapter checks that selection,
+the empty slot and fresh health before a single GET of the revision and image
+path. It reopens the exact expected bundle and profile, then rechecks freshness
+and the local inventory before any intent. Missing, partial, stale or
+unconfirmed responses leave the candidate on hold. This path cannot create
+a Blob or establish the outcome of an earlier interrupted preparation.
 
 The adapter locks the private directory, refuses existing entries and writes
 one [durable intent](../../scripts/ci/native_routing_stage_journal.py) before

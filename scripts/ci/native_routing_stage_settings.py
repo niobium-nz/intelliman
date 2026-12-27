@@ -1,4 +1,4 @@
-"""IM-111 (#215). Offline, single-use custody of a private inactive Edge candidate.
+"""IM-111 (#215). Single-use custody of a private inactive Edge candidate.
 
 The root, authenticated request, independent host observation and UTC clock
 belong to a trusted local controller. Never select the root from the request.
@@ -7,10 +7,12 @@ verify native staging, or authorize another attempt.
 """
 from contextlib import contextmanager
 import fcntl
+import http.client
 import os
 
 from edge_control import checked_health, object_bytes, stamp, utc_stamp
 from edge_handoff import MAX_PROFILE_BYTES
+from edge_handoff_store import Store
 import native_routing_stage_journal as journal
 from native_routing_stage_request import profile_plan, read_request
 from prepared_routing import require
@@ -28,7 +30,7 @@ def _exclusive(root):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             journal.root_current(path, fd)
             yield path, fd
-    except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, OverflowError):
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, OverflowError, http.client.HTTPException):
         # Native paths, request IDs and parser inputs are private.
         raise ValueError("Private Edge candidate unconfirmed. Hold for inspection.") from None
 
@@ -42,7 +44,7 @@ def _inventory(fd, *names):
     require(not remaining)
 
 
-def _admission(request, plan, observation, now):
+def _health(request, observation, now):
     """Match independent metadata, never key material or files from a session."""
     utc_stamp(now)
     observed = object_bytes(observation)
@@ -58,6 +60,11 @@ def _admission(request, plan, observation, now):
             and health["observedOwnPods"] == 0
             and journal.MIN_FREE_BYTES <= health["graphFreeBytes"] < 2**53
             and health["memoryFreeBytes"] < 2**53)
+    return observed
+
+
+def _admission(request, plan, observation, now):
+    observed = _health(request, observation, now)
     prefix = "intelliman-edge-" + request["environment"].lower() + "-"
     if plan["kind"] == "pages":
         expected = {prefix + plan["providerReference"]}
@@ -108,9 +115,32 @@ def _readback(root, fd, request, begun, settings, now):
 
 def materialize(root, request_bytes, bundle, stage, observation, clock):
     """Consume one fresh admitted intent and create only the selected settings."""
+    return _materialize(root, request_bytes, stage, observation, clock, lambda _: bundle)
+
+
+def materialize_from_store(root, request_bytes, stage, observation, clock, *, store, approved_id, release):
+    """Read one immutable bundle into the same locked, inactive slot.
+
+    The controller provides an independently authenticated request ID, a
+    checked release and its own storage reader. No host, token, path or
+    alternate release is accepted from mailbox or Blob contents.
+    """
+    def fetch(request):
+        require(request["requestId"] == approved_id and request["image"] == release)
+        require(type(store) is Store and store.stage == stage
+                and store.host == "intellimanstd" + stage.lower() + ".blob.core.windows.net")
+        return store.get(request["revision"], release)
+
+    return _materialize(root, request_bytes, stage, observation, clock, fetch)
+
+
+def _materialize(root, request_bytes, stage, observation, clock, fetch):
     with _exclusive(root) as (path, fd):
         now = clock()
         request = read_request(request_bytes, stage, now)
+        _inventory(fd)
+        _health(request, observation, now)
+        bundle = fetch(request)
         plan = profile_plan(request, bundle, stage, now)
         # The caller must separately exclude prior submissions. An empty slot
         # alone cannot clear a prior uncertain attempt after storage loss.

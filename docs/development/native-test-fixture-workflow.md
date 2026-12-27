@@ -10,6 +10,48 @@ Use only the selected protected TEST scenario and fictional inputs. Check the or
 
 **Checks**  [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
 
+## Current application checks
+
+For [#178](https://github.com/niobium-nz/intelliman/issues/178) and
+[environment parity #185](https://github.com/niobium-nz/intelliman/issues/185),
+the [ordinary and optional CI jobs](../../.github/workflows/verify.yml)
+exercise the current Server assembly with fictional TEST and PROD settings.
+The [verification script](../../scripts/ci/verify.sh) enables the real timer
+for the first test pass. The two service instances run concurrently. Local
+unit and coverage runs accelerate that delay by default.
+
+- [Hosted notices](../../tests/Intelliman.Server.Tests/SessionNoticeHostedTests.cs)
+  lose the response after committing a monitor and its new notice. The
+  same hosted service waits one minute, observes the same incident and
+  delivers the original notice once to an in-memory handoff.
+- [Notice storage](../../tests/Intelliman.Server.Tests/SessionNoticeStorageTests.cs)
+  checks the Table SDK's exact partition filter, cutoff, page size and
+  key-only projection. Foreign partitions, unexpected rows, malformed
+  identifiers and excess rows must fail before a claim or write.
+- [Basic repair](../../tests/Intelliman.Server.Tests/BasicRepairFixtureTests.cs)
+  runs the current Service Bus evidence adapter against a fictional
+  inspector. A changed reference blocks admission. A cancelled submission
+  and lost Table commit response leave the grant consumed and delivery
+  uncertain. Reopening the stores returns the same result without another
+  submission or a change to the original dead letter.
+
+The [receipt check](../../scripts/ci/check_runtime_fixtures.py) requires all
+five passing cases in the fresh Server TRX, including the real-clock marker
+and duration. Each verification artifact keeps `runtime-fixtures.md` with the
+TRX digest alongside the existing source revision and report. A missing,
+duplicate, skipped or accelerated result cannot qualify this check.
+
+These checks use in-process transports. Installed worker identities, grants,
+normal application events and provider outcomes still need separate evidence.
+The ordinary notice store supports scoped queries, additions and conditional
+updates. It has no contract for deleting a synthetic partition. Keep native
+notice checks read-only and report missing observations as unavailable.
+Do not point historical empty-table harnesses at normal QA data or add
+resources or permissions for this exercise. See the
+[parity audit](environment-parity-audit.md#withdrawn-178-approach).
+
+## Isolated Edge handoff evidence
+
 **Run or inspect isolated native TEST fixture** is a purpose-named hosted
 workflow. Its first scenario, `edge-handoff-storage`, uses the existing
 dedicated private handoff Blob container and exact protected TEST identity,
@@ -53,6 +95,10 @@ handoff fixture).
 
 
 ## Retained hosted session-notice fixture preview
+
+The following sections preserve historical diagnostics. The separate
+notice-fixture foundation was withdrawn. These procedures do not qualify
+the current application or authorize another resource or permission.
 
 **Verify isolated Intelliman fixture proof** now has an optional
 `preview_native` flag on the manual `notice-hosted` scenario. Its ordinary

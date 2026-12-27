@@ -17,7 +17,7 @@ import azure_onboarding_window as native
 from bundle_catalog_runtime import bundle
 from onboarding_vendor_provenance import ENTRY
 from onboarding_window import DEADLINE, PHASE, REVISION, SOURCE, WINDOW, Lease
-from test_cancelled_window_origin import origin_fixture, START
+from test_cancelled_window_origin import origin_fixture, START, CLOSING
 from test_hosted_operator_policy import CLIENT, MANAGED, PRINCIPAL, SUB, TENANT, expect, meta
 from test_hosted_release import fixture, marker_responses, ACTUAL_VENDOR
 
@@ -300,6 +300,7 @@ class CloseWindowTests(unittest.TestCase):
         for action in ("Merge", "stop"):
             for change in (lambda f: f.auth["properties"]["platform"].update(enabled=False),
                            lambda f: f.github["actions/runs/123"].update(status="in_progress", run_attempt=2),
+                           lambda f: f.github[CLOSING].update(status="completed", conclusion="cancelled"),
                            lambda f: f.github["git/ref/heads/main"]["object"].update(sha="b"*40),
                            lambda f: f.tags.update({"unrelated": "changed"}),
                            lambda f: f.tags.update({SOURCE: "b"*40}),
@@ -310,6 +311,45 @@ class CloseWindowTests(unittest.TestCase):
                     f.dispatch()
                 self.assertEqual(["Merge"] if action == "Merge" else ["Merge", "stop"], f.writes)
                 self.assertIn(WINDOW, f.tags)
+
+    def test_rejected_stop_needs_fresh_active_close_and_review_before_resubmission(self):
+        for drift in (None, "cancelled", "superseded", "review"):
+            with self.subTest(drift=drift):
+                f = InterruptedWindow("PROD")
+                write = f.write
+                def reject_first(method, path, version, body=None):
+                    if method == "POST" and "stop" not in f.writes:
+                        f.writes.append("stop")
+                        if drift == "cancelled":
+                            f.github[CLOSING].update(status="completed", conclusion="cancelled")
+                        elif drift == "superseded":
+                            f.github[CLOSING].update(run_attempt=2)
+                        elif drift == "review":
+                            f.github[CLOSING + "/approvals"][0]["user"]["type"] = "Bot"
+                        raise native.OperationInProgress()
+                    return write(method, path, version, body)
+                f.write = reject_first
+                if drift is None:
+                    self.assertTrue(f.dispatch()["leaseRetired"])
+                    self.assertEqual(["Merge", "stop", "stop", "Delete"], f.writes)
+                else:
+                    with self.assertRaises(ValueError):
+                        f.dispatch()
+                    self.assertEqual(["Merge", "stop"], f.writes)
+                    self.assertEqual("closing", Lease.from_tags(f.tags).phase)
+
+    def test_duplicate_github_decision_fields_refused_before_intent(self):
+        f = InterruptedWindow("TEST")
+        github_response = f.github_response
+        def conflicting_metadata(command, **kwargs):
+            result = github_response(command, **kwargs)
+            if command[-1].endswith("/" + CLOSING):
+                result.stdout = b'{"status":"completed",' + result.stdout[1:]
+            return result
+        f.github_response = conflicting_metadata
+        with self.assertRaises(ValueError):
+            f.dispatch()
+        self.assertEqual([], f.writes)
 
     def test_verified_stopped_owned_lease_never_submits_stop(self):
         f = InterruptedWindow("PROD")

@@ -10,7 +10,9 @@ import subprocess
 import sys
 
 # Keep the reviewed input boundary for catalog and ordinary releases alike.
-INPUTS = ("src", ":!src/Intelliman.AppHost", ":(top,glob)*.props",
+# src/AGENTS.md sits outside all three Server project directories. The
+# single-character glob keeps Git from also excluding a same-named subtree.
+INPUTS = ("src", ":!src/Intelliman.AppHost", ":(top,exclude,glob)src/AGENTS.m[d]", ":(top,glob)*.props",
           ":(top,glob)*.targets", "NuGet.Config", "global.json", ".gitattributes")
 
 

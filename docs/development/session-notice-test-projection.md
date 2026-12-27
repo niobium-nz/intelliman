@@ -101,3 +101,42 @@ and tests to the existing source CI when integrating.
 ### Current source-only target history projection
 
 The single optional `--target-history` input in the gated TEST Dispatcher generator (including mixed and notice variants) now generates both C# and named-supervisor switches from the one consuming mode; no manual dual maintenance or Edge/provider/PROD change. See [the exact tested projection](target-history-test-projection.md). The earlier source-only no-template state above is superseded only for this explicit generated TEST option; actual matching published image and controlled acceptance are still required.
+
+## Read-only TEST notice and recovery access
+
+The [main CI inventory](../../.github/workflows/azure-test-feature.yml) checks
+the ordinary TEST table assignments for IM-111 [#17](https://github.com/niobium-nz/intelliman/issues/17),
+[#177](https://github.com/niobium-nz/intelliman/issues/177),
+[#178](https://github.com/niobium-nz/intelliman/issues/178) and
+[#185](https://github.com/niobium-nz/intelliman/issues/185).
+The extra observation runs after the Direct inventory only when both the
+successful main push verification and its protected inventory are on their
+first attempt. Feature pushes continue to receive the Direct inventory alone.
+
+| Existing table | Edge storage identity | Dispatcher identity |
+| --- | --- | --- |
+| [SessionRecoveryNotices](../../src/Intelliman.AppHost/SessionNoticeTestState.bicep) | Table Data Contributor | Table Data Contributor |
+| [RecoveryControl](../../src/Intelliman.AppHost/RecoveryControlTestState.bicep) | Empty filtered assignment list | Table Data Contributor |
+
+Find `noticeAndControlModel` in the inventory summary. Match the source,
+CI and inventory run IDs and attempts with GitHub. A successful inventory
+job alone does not establish the optional role model.
+
+- `ExpectedDirectAssignmentsObserved` means the two normal managed
+  identities, tables and all four filtered assignment lists matched. Each
+  writer must have exactly one unconditional table-scoped direct grant.
+- `Unconfirmed` means the observation was unavailable, incomplete or
+  different. Never infer a missing role or add a grant from that result.
+
+The [collector](../../scripts/ci/notice_access_inventory.py) makes at most
+eight ARM GETs in a 60-second observation window after login and scope
+verification. It discards late results. It reads no rows, invokes no
+provider, and never initializes a recovery gate. Samples are independent.
+Group-derived grants, deny assignments, effective workload access, runtime
+observations and successful notification delivery remain unverified.
+
+The [historical state deployments](reliability-test-state-preparation.md)
+provide dated evidence. A current match still cannot establish partition
+ownership or conditional cleanup. Keep fictional SDK tests separate from
+deployed evidence. Do not run the historical empty-table fixture against
+the normal TEST tables.

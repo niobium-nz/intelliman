@@ -183,3 +183,16 @@ failure, and read-only origin reconciliation. No actual child workflow
 has been dispatched, published, installed, started or promoted by
 this source branch. Actual independent TEST linked-account acceptance
 and stopped PROD gate evidence remain required.
+
+## Separate TEST stopped observation on 28 December 2026 NZDT
+
+For [IM-111](https://github.com/niobium-nz/intelliman/issues/17) and
+[hosted operator acceptance](https://github.com/niobium-nz/intelliman/issues/175),
+the [saved-account group check](https://github.com/niobium-nz/intelliman/actions/runs/52178985344)
+reported one account and nine eligible groups. The subsequent independent
+[TEST stopped inspection](https://github.com/niobium-nz/intelliman/actions/runs/52183902477/job/161367571020)
+on [the same main revision](https://github.com/niobium-nz/intelliman/commit/8ab42a63dc0f83d718e2096941b5b6b63583b66a)
+reported native authentication verified, Stopped, zero replicas, no owned
+window and no deadline. Both were first attempts. This observation applies
+to that instant only. It does not demonstrate a pause and restore, an early
+close during cancellation, a current install or stopped PROD composition.

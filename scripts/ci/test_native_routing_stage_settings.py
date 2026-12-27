@@ -13,9 +13,11 @@ from unittest.mock import patch
 
 from edge_control import MAX, utc_stamp
 from edge_handoff import MAX_PROFILE_BYTES, compact
+from edge_handoff_store import MAX_BUNDLE, Store, key
+from test_edge_handoff_reconciliation import FakeConnection, SyntheticResponse
 from native_routing_stage_request import make_request, profile_plan, read_request
 import native_routing_stage_journal as journal
-from native_routing_stage_settings import SETTINGS, inspect, materialize
+from native_routing_stage_settings import SETTINGS, inspect, materialize, materialize_from_store
 from test_edge_control import health
 from test_native_routing_stage_request import fixture, NOW
 from test_prepared_routing import Fixture
@@ -59,6 +61,79 @@ class NativeSettingsTests(unittest.TestCase):
     def refuse(self, action, *args):
         with self.assertRaisesRegex(ValueError, "^Private Edge candidate unconfirmed. Hold for inspection.$"):
             action(*args)
+
+    def test_only_selected_storage_path_once_before_private_candidate(self):
+        for stage in ("TEST", "PROD"):
+            for kind in ("pages", "reader"):
+                with self.subTest(stage=stage, kind=kind):
+                    root, calls = self.slot(), []
+                    args = inputs(stage, kind)
+                    payload, bundle, _, observed = args
+                    request = read_request(payload, stage)
+                    response = SyntheticResponse(200, raw=bundle, headers={"Content-Length": str(len(bundle))})
+                    connection = FakeConnection(response, calls)
+
+                    def connect(host, timeout):
+                        self.assertEqual("intellimanstd" + stage.lower() + ".blob.core.windows.net", host)
+                        self.assertEqual(30, timeout)
+                        return connection
+
+                    def submit():
+                        return materialize_from_store(root, payload, stage, observed, lambda: NOW,
+                            store=Store(stage, "fictional", connect), approved_id=request["requestId"],
+                            release=request["image"])
+
+                    self.assertEqual(MATCH, submit())
+                    self.assertEqual(profile_plan(request, bundle, stage, NOW)["settings"], settings_path(root, args).read_bytes())
+                    self.refuse(submit)
+                    self.assertEqual([("GET", key(stage, request["revision"], request["image"]))],
+                                     [(method, path) for method, path, _ in calls])
+                    self.assertEqual([MAX_BUNDLE + 1], response.reads)
+                    self.assertTrue(connection.closed)
+
+    def test_selection_and_health_checked_before_any_read(self):
+        payload, bundle, stage, observed = inputs()
+        request = read_request(payload, stage)
+        for problem in ("id", "release", "stage", "host", "expired", "observation", "occupied"):
+            with self.subTest(problem=problem):
+                root, calls = self.slot(), []
+                connection = FakeConnection(SyntheticResponse(200, raw=bundle), calls)
+                store = Store("PROD" if problem == "stage" else stage, "fictional", lambda *a, **kw: connection)
+                if problem == "host":
+                    store.host = "other.invalid"
+                if problem == "occupied":
+                    (root / "prior").touch()
+                before = list(root.iterdir())
+                self.refuse(lambda: materialize_from_store(root, payload, stage,
+                    b"{}" if problem == "observation" else observed, lambda: LATER if problem == "expired" else NOW,
+                    store=store, approved_id="other" if problem == "id" else request["requestId"],
+                    release=request["image"].replace("c" * 64, "d" * 64) if problem == "release" else request["image"]))
+                self.assertEqual([], calls)
+                self.assertEqual(before, list(root.iterdir()))
+
+    def test_missing_uncertain_or_stale_read_holds_without_intent(self):
+        payload, bundle, stage, observed = inputs()
+        request = read_request(payload, stage)
+        for problem, response in (
+                ("disconnect", None),
+                ("missing", SyntheticResponse(404, "BlobNotFound")),
+                ("partial", SyntheticResponse(206, raw=bundle)),
+                ("range", SyntheticResponse(200, raw=bundle, headers={"Content-Range": "bytes 0-9/20"})),
+                ("length", SyntheticResponse(200, raw=bundle, headers={"Content-Length": str(len(bundle) + 1)})),
+                ("error", SyntheticResponse(200, "BlobNotFound", bundle)),
+                ("wrong", SyntheticResponse(200, raw=inputs("PROD")[1])),
+                ("oversize", SyntheticResponse(200, raw=b"x" * (MAX_BUNDLE + 1))),
+                ("expired", SyntheticResponse(200, raw=bundle))):
+            with self.subTest(problem=problem):
+                root, calls = self.slot(), []
+                connection = FakeConnection(response, calls, fail=response is None)
+                store = Store(stage, "fictional", lambda *a, **kw: connection)
+                times = iter((NOW, LATER if problem == "expired" else NOW))
+                self.refuse(lambda: materialize_from_store(root, payload, stage, observed, times.__next__,
+                    store=store, approved_id=request["requestId"], release=request["image"]))
+                self.assertEqual(["GET"], [method for method, _, _ in calls])
+                self.assertTrue(connection.closed)
+                self.assertEqual([], list(root.iterdir()))
 
     def test_exact_private_files_feed_existing_staging_parser_and_never_complete(self):
         for stage in ("TEST", "PROD"):

@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cd scripts/ci
-          python3 -B -m unittest -q test_edge_handoff_reconciliation test_edge_handoff_store test_stopped_routing_preparation
+          python3 -B -m unittest -q test_edge_handoff_reconciliation test_edge_handoff_evidence test_edge_handoff_store test_stopped_routing_preparation
   inspect:
     needs: validate
     name: Inspect exact private Edge handoff after verified stopped sender (no writes)
@@ -70,6 +70,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and retrieve only authenticated aggregate custody
+        id: evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -79,31 +80,7 @@ jobs:
           test "$(gh api repos/niobium-nz/intelliman/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
           [[ "$PRIOR_RUN" =~ ^[1-9][0-9]{0,17}$ && "$PRIOR_RUN" != "$GITHUB_RUN_ID" ]]
           bash scripts/ci/check_release.sh catalog
-          custody="$RUNNER_TEMP/edge-reconciliation"
-          mkdir "$custody"
-          mkdir "$custody/metadata" "$custody/plan" "$custody/journal"
-          gh api "repos/niobium-nz/intelliman/actions/runs/$PRIOR_RUN" --jq '
-            {id,run_attempt,event,head_branch,head_sha,status,conclusion,path,workflow_id,
-             repository:.repository.full_name,head_repository:.head_repository.full_name}' > "$custody/metadata/run.json"
-          jq -e --argjson run "$PRIOR_RUN" '
-            .id==$run and .run_attempt==1 and .event=="workflow_dispatch" and .head_branch=="main" and
-            .status=="completed" and .conclusion=="failure" and .workflow_id==468299652 and
-            .path==".github/workflows/prepare-stopped-routing-revision.yml" and
-            .repository=="niobium-nz/intelliman" and .head_repository=="niobium-nz/intelliman"
-            ' "$custody/metadata/run.json" >/dev/null
-          # Verify exact unique bounded artifacts before downloading. No
-          # public artifact contains raw private routing material.
-          gh api "repos/niobium-nz/intelliman/actions/runs/$PRIOR_RUN/artifacts?per_page=100" |
-            jq -e --arg plan "stopped-routing-plan-$PRIOR_RUN-1" --arg journal "stopped-routing-preparation-$PRIOR_RUN-1" '
-              .total_count == (.artifacts | length) and .total_count >= 2 and .total_count <= 100 and
-              ([.artifacts[] | select(.name==$plan)] | length == 1) and
-              ([.artifacts[] | select(.name==$journal)] | length == 1) and
-              ([.artifacts[] | select(.name==$plan or .name==$journal)] |
-                all(.expired==false and (.size_in_bytes|type)=="number" and
-                    .size_in_bytes>0 and .size_in_bytes<=131072))
-              ' >/dev/null
-          gh run download "$PRIOR_RUN" --repo niobium-nz/intelliman --name "stopped-routing-plan-$PRIOR_RUN-1" --dir "$custody/plan"
-          gh run download "$PRIOR_RUN" --repo niobium-nz/intelliman --name "stopped-routing-preparation-$PRIOR_RUN-1" --dir "$custody/journal"
+          python3 -B -E -s scripts/ci/edge_handoff_evidence.py
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -112,6 +89,8 @@ jobs:
           audience: api://AzureADTokenExchange
       - name: Reopen exact prepared catalog and perform one fixed-scope Blob GET
         id: reconcile
+        env:
+          PRIOR_EVIDENCE_SHA256: ${{ steps.evidence.outputs.sha256 }}
         run: |
           set -euo pipefail
           umask 077
