@@ -191,3 +191,14 @@ The owner directed Intelliman to retain the existing work-account grants. The [e
 The [runbook](development/deployment-inputs.md#retain-the-owners-existing-test-queue-administration-grant) now distinguishes the one owner-designated human `Azure Service Bus Data Owner` assignment from superseded or extra application access. No Azure role is changed. The owner accepts that the designated human retains TEST queue data access even while a worker is active. The check reports expected access, not a guarantee of workload-only queue access. PROD isolation, named application grants and issuer and federation verification stay separate. A managed identity, old sender or unlisted grant is not covered by this decision.
 
 **Maintainer rule:** Before making a new TEST-only assumption a rollout blocker, point to the approved requirement, platform limit or concrete failure that makes it necessary. If it is instead a material choice, explain the practical impact and ask the owner for a decision once. Record that decision and test the boundary. Do not invent or silently add release conditions for TEST.
+
+
+## 16. Standing approval for public Docker Hub images on 27 December 2026 NZDT
+
+At 19:39 NZDT the owner replied to the exact approved-main optional Intelliman Server image publication request:
+
+> new image publication to Docker hub is always permitted and approved, please document this in your repo and do not ask again
+
+This is standing approval, with no per-publication owner re-approval, for routine new Intelliman Server images through the existing protected-main [Intelliman Server image workflow](../.github/workflows/server-image.yml) and its existing public destination `docker.io/niobiumnz/intelliman`. Both existing ordinary and optional compile profiles are eligible when their exact native CI and immutable checked publication prerequisites hold. Check whether an equivalent qualified publication exists first; no repeated or ambiguous push, mutable tag overwrite, registry configuration/credential/access change, or unrelated package/image publication is implied. Follow the [release receipt process](development/workflow-release-receipts.md) and retain the verified digest, profile and original run/attempt evidence.
+
+Publication alone does not change either release pin or any installed environment. The ordinary independently reviewed release-record PR, precise native TEST/PROD environment gates, private handoff/account and route choices, provider or membership/send actions, paid calls, and any actual activation or deployment remain separate. This decision supersedes earlier *per-publication* approval requirements only for this exact existing routine image publication path; historical approvals and evidence remain historical. It cannot replace native access, safety or confirmation requirements.
