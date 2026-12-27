@@ -1,8 +1,8 @@
 # intelliman: Architecture
 
-Version 0.4 | 14 December 2026, New Zealand | Accepted design with clarified Edge authentication persistence; live provider features and PoC remain unimplemented
+Version 0.4 | 14 December 2026, New Zealand | Historical accepted design with clarified Edge authentication persistence
 
-Implementation status: [IM-101 scaffold and verification](development/verification.md) establish local role/configuration hosting only. The architecture below remains the target design.
+The original [IM-101 scaffold and verification](development/verification.md) established local role/configuration hosting. This document preserves the accepted architecture and original release scope. For subsequent completed PoC checks, implemented work and remaining live acceptance, check the [current engineering status](development/current-engineering-status.md), the [development document index](development/README.md) and live issue evidence.
 
 ## 1. Decisions from the review
 
@@ -206,6 +206,6 @@ Apply Contracts/Core/Server ownership, model-owned identities and Blob reference
 
 The repository and project name are confirmed as `niobium-nz/intelliman` and `intelliman`. On 14 December 2026 (New Zealand), the owner also confirmed resource prefix `intelliman` and Azure region West US 2 (`westus2`). TEST and PROD remain isolated; those choices define export-model naming and location, not existing resources or verified access.
 
-The owner assigned the first linked TEST account to the Dispatcher as Sender A and the second to Edge as Reader B. The [deployment input inventory](development/deployment-inputs.md) tracks the remaining operator access, independent Azure pairing, destination selection and runtime grants. The Azure sender persistence and ownership tests remain open.
+The owner assigned the first linked TEST account to the Dispatcher as Sender A and the second to Edge as Reader B. The [deployment input inventory](development/deployment-inputs.md) tracks the remaining operator access, independent Azure pairing, destination selection and runtime grants. The later [PoC evidence](evidence/core-poc.md) records the completed bounded sender persistence and ownership tests; current installed-state verification and the actual pilot remain separate.
 
-The bounded public-Page discovery read and subsequent [scaffold verification](development/verification.md) are separate evidence. Neither establishes authenticated WhatsApp sessions, deployed TEST/PROD infrastructure or completion of the mandatory provider/hosting PoC.
+The bounded public-Page discovery read and subsequent [scaffold verification](development/verification.md) are separate evidence. Neither alone establishes authenticated WhatsApp sessions, deployed infrastructure or completion of the mandatory provider/hosting PoC. The later [PoC decision record](evidence/core-poc.md) records all eight completed bounded checks.

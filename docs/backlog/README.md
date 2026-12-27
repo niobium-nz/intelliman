@@ -8,4 +8,6 @@ Start with the [actual issue index](ISSUE_INDEX.md), [tracking guide](CREATION_G
 
 R29 permits persistent local Edge authentication and a minimal local authentication-only SQLite helper if needed. Ordinary application data stays in Azure Table/Blob; no new shared SQLite framework or offline post spool is introduced.
 
+The generated issue bodies, checklist wording, data inventory and planning version are historical scope/traceability records. In particular, original feature-deployment or post-merge PROD language does not override the current [PR review process](../pr-approval-handoff.md), [owner decisions](../06_Decisions_and_Conversation_Context.md) or exact operational gates. Consult the live issues and [current engineering status](../development/current-engineering-status.md) for acceptance; closing an obsolete PR does not close its issue.
+
 The two selected source types remain configurable. Facebook MVP implements one PoC-selected backend, not both. Templates/diagrams describe intended behavior; a bounded public read is not the hosting/application PoC.

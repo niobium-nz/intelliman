@@ -4,13 +4,15 @@ Configurable intelligence capture, optional transformation and message dispatch 
 
 ## Status
 
+Start with the dated [current engineering status](docs/development/current-engineering-status.md) and [development document index](docs/development/README.md), then check the linked live issues and exact workflow evidence. The architecture and MVP roadmap below preserve the original accepted scope, not a claim that implementation or deployment is still at the scaffold stage.
+
 The architecture and phased development plan are approved by the project owner as of 14 December 2026, including local WhatsApp authentication persistence on Podman Edge. The [IM-101 scaffold](docs/development/build-and-run.md) now provides the four C# project boundaries, independently configured host roles, tests and a local-only Aspire resource-model export.
 
 **All eight bounded PoC checks passed.** The [decision record](docs/evidence/core-poc.md) covers the scaffold, sender persistence and ownership, independent queue consumers and both source integrations. In the [final TEST run](docs/evidence/core-poc.md#f05-live-queue-delivery), one queue command woke the paired Dispatcher from zero and the operator received one exact copy. The [IM-104 Go](docs/evidence/core-poc.md#release-owner-decision) authorizes the functional Direct MVP and its required Niobium packages. Production rollout, new live messages and membership changes need separate approval.
 
 The owner confirmed Azure **West US 2 (`westus2`)** and resource prefix **`intelliman`** on 14 December 2026 (New Zealand). The first linked TEST account is Sender A and the second is Reader B. The operator linked Sender A independently in Azure and verified both controlled posts in the selected TEST group. Reader B remains paused. GitHub Actions used OIDC to [provision and verify the two TEST queues and media storage](docs/evidence/core-poc.md#azure-test-services). The [inventory](docs/development/deployment-inputs.md) tracks outstanding runtime grants and application credentials. The local export takes explicit environment, prefix and location inputs; it does not deploy resources.
 
-The [published Linux AMD64 scaffold](docs/evidence/core-poc.md#published-server-image) can be pulled anonymously from Docker Hub. All three roles passed isolated startup checks on the same image. The scaffold has no active provider integrations.
+The [original published Linux AMD64 scaffold](docs/evidence/core-poc.md#published-server-image) established anonymous Docker Hub pull and isolated startup of all three roles on the same image. It had no active provider integrations. The current shared image and reviewed source pin are recorded in the [checked release receipts](docs/development/workflow-release-receipts.md); publication and pin selection are not installed-state acceptance.
 
 The first production milestone is a small functional relay for original text and supported images. Reliability hardening, optional AI rewriting, group administration and operational improvements have separate later stages.
 
@@ -25,13 +27,13 @@ dotnet build Intelliman.slnx --configuration Release --no-restore
 dotnet run --project src/Intelliman.Server --launch-profile Edge
 ```
 
-Both watchers are disabled locally. Startup needs no Azure or provider credentials. All three roles use Niobium.Platform `5.0.94` for readiness (`/health`) and liveness (`/alive`). In Development, `/scaffold` reports the selected role and the empty list of active integrations.
+The original disabled-watchers local scaffold needed no Azure or provider credentials and used Niobium.Platform `5.0.94` for readiness (`/health`) and liveness (`/alive`). The current Server source pins `5.0.139`; integration startup requirements depend on the selected role and explicit configuration. See the build guide and current project/lock files rather than treating the original scaffold package/version or empty integration report as the current implementation.
 
 See the [build guide](docs/development/build-and-run.md), [AppHost usage](docs/development/apphost.md), [dependency versions](docs/development/dependency-baseline.md) and [verification results](docs/development/verification.md).
 
 ## Review and completion
 
-Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the scaffold on feature pushes, pull requests to `main` and merged commits. The [manual TEST workflow](docs/development/apphost.md#provision-test-poc-services) can provision the Basic queues and media storage for IM-103. The [Server image workflow](docs/development/deployment-inputs.md#public-docker-hub-image) checks all three roles and can publish the shared image to `docker.io/niobiumnz/intelliman` on explicit dispatch.
+Follow the [PR approval handoff](docs/pr-approval-handoff.md) for branch verification, native code and security review, independent approval and merge checks. GitHub Actions verifies the implemented source on feature pushes, pull requests to `main` and merged commits. The existing [automatic TEST inventory](.github/workflows/azure-test-feature.yml) runs protected-main code after qualified main or feature-push CI and is read-only, not a deployment; evaluate exact native workflow triggers, independent reviews and current stage evidence before any operational action. The [manual TEST workflow](docs/development/apphost.md#provision-test-poc-services) can provision the Basic queues and media storage for IM-103. The [Server image workflow](docs/development/deployment-inputs.md#public-docker-hub-image) checks all three roles and can publish the shared image to `docker.io/niobiumnz/intelliman` on explicit dispatch.
 
 ## Target deployment model
 
@@ -60,7 +62,7 @@ Service Bus uses Basic queues only. Dapr handles messaging, explicit queue scale
 - [Current GitHub issues](https://github.com/niobium-nz/intelliman/issues)
 - [Bounded Facebook read evidence](docs/evidence/facebook-public-read.md)
 
-The documentation distinguishes approved product decisions, externally documented platform behavior and untested implementation candidates. The Azure WAHA credential layout and runtime ownership need the PoC; the Facebook watcher implements one backend selected through real Page-authored text/image tests.
+The documentation distinguishes approved product decisions, externally documented platform behavior and untested implementation candidates. The PoC established bounded Azure WAHA credential persistence and runtime ownership; the Facebook watcher implements one backend selected through real Page-authored text/image tests. This does not establish the latest installed release or the full production pilot.
 
 The [original issue index](docs/backlog/ISSUE_INDEX.md) records the planning keys and dependencies. Its issue numbers have changed. Use the planning key to find each current GitHub issue.
 
@@ -77,6 +79,6 @@ See the [operational automation review](docs/development/operational-automation-
 | M4 | IM-122 through IM-124 | Group queries and membership administration |
 | M5 | IM-125 through IM-126 | Operator views and measured lifecycle/capacity work |
 
-The MVP has no outbox, per-target delivery ledger, custom retry framework, recovery sweep or performance gate. Partial fanout can duplicate earlier sends on broker redelivery, and interrupted writes can leave work unfinished. At-least-once recovery remains a later-stage objective.
+The original functional MVP design did not require an outbox, per-target delivery ledger, custom retry framework, recovery sweep or performance gate. Later implementation and separate acceptance of those capabilities do not change that MVP gate. Avoid claiming end-to-end recovery or duplicate elimination without the corresponding current evidence.
 
 The [MVP issue index](docs/backlog/ISSUE_INDEX.md#m1---small-production-mvp) lists dependencies. The shared Dapr adapter ([IM-105 #11](https://github.com/niobium-nz/intelliman/issues/11)) and WAHA client ([IM-106 #12](https://github.com/niobium-nz/intelliman/issues/12)) come first.
