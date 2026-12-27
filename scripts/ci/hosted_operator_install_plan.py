@@ -5,6 +5,7 @@ single client-secret reference and verify the separate auth policy before
 submitting the planned external-ingress patch; the normal window controller
 then remains responsible for bounded runtime access.
 """
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
@@ -61,72 +62,129 @@ def shape(v, allowed, required=()):
     require(isinstance(v, dict) and set(required) <= set(v) <= set(allowed))
 
 
-def checked_ingress(ingress):
+@contextmanager
+def ingress_diagnostic(report_phase, phase):
+    """Report one fixed failure category, never an observed field or value."""
+    try:
+        yield
+    except (ValueError, KeyError, TypeError, AttributeError):
+        report_phase(phase)
+        raise
+
+
+def checked_ingress(ingress, *, report_phase=lambda _: None, current_revision=None):
     """Validate known ingress values for private semantic custody only.
 
     This accepts only the single latest-revision HTTP listener. The established
     template-only PATCH never writes any of these sampled ingress values.
     Refuse any unknown field or incompatible routing before native writes.
+    Diagnostics only distinguish fixed predicates which already refuse.
     """
-    shape(ingress, INGRESS_FIELDS, ("fqdn", "external", "allowInsecure", "targetPort", "transport"))
-    require(bounded_text(ingress["fqdn"]) and ingress["external"] is True
-            and ingress["allowInsecure"] is False and type(ingress["targetPort"]) is int
-            and ingress["targetPort"] == 8080 and ingress["transport"] in ("auto", "http", "http2")
-            and ingress.get("additionalPortMappings") in (None, []))
+    with ingress_diagnostic(report_phase, "plan-ingress-object"):
+        require(isinstance(ingress, dict))
+    with ingress_diagnostic(report_phase, "plan-ingress-required-fields"):
+        require({"fqdn", "external", "allowInsecure", "targetPort", "transport"} <= set(ingress))
+    with ingress_diagnostic(report_phase, "plan-ingress-unknown-fields"):
+        require(set(ingress) <= INGRESS_FIELDS)
+    with ingress_diagnostic(report_phase, "plan-ingress-fqdn-value"):
+        require(bounded_text(ingress["fqdn"]))
+    with ingress_diagnostic(report_phase, "plan-ingress-external"):
+        require(ingress["external"] is True)
+    with ingress_diagnostic(report_phase, "plan-ingress-allow-insecure"):
+        require(ingress["allowInsecure"] is False)
+    with ingress_diagnostic(report_phase, "plan-ingress-target-port"):
+        require(type(ingress["targetPort"]) is int and ingress["targetPort"] == 8080)
+    with ingress_diagnostic(report_phase, "plan-ingress-transport"):
+        require(ingress["transport"] in ("auto", "http", "http2"))
+    with ingress_diagnostic(report_phase, "plan-ingress-additional-ports"):
+        require(ingress.get("additionalPortMappings") in (None, []))
     exposed = ingress.get("exposedPort")
-    require(exposed is None or (type(exposed) is int and exposed == 0))
-    require(ingress.get("clientCertificateMode") in (None, "ignore", "accept", "require"))
+    with ingress_diagnostic(report_phase, "plan-ingress-exposed-port"):
+        require(exposed is None or (type(exposed) is int and exposed == 0))
+    with ingress_diagnostic(report_phase, "plan-ingress-client-certificate-mode"):
+        require(ingress.get("clientCertificateMode") in (None, "ignore", "accept", "require"))
 
     domains = ingress.get("customDomains")
     if domains is not None:
-        require(bounded_array(domains))
+        with ingress_diagnostic(report_phase, "plan-ingress-custom-domains"):
+            require(bounded_array(domains))
         for row in domains:
-            shape(row, ("name", "bindingType", "certificateId"), ("name", "bindingType"))
-            require(bounded_text(row["name"]) and row["bindingType"] in ("Disabled", "SniEnabled")
-                    and (row.get("certificateId") is None or bounded_text(row["certificateId"])))
-        require(len({row["name"].casefold() for row in domains}) == len(domains))
+            with ingress_diagnostic(report_phase, "plan-ingress-custom-domain-entry-shape"):
+                shape(row, ("name", "bindingType", "certificateId"), ("name", "bindingType"))
+            with ingress_diagnostic(report_phase, "plan-ingress-custom-domain-entry-value"):
+                require(bounded_text(row["name"]) and row["bindingType"] in ("Disabled", "SniEnabled")
+                        and (row.get("certificateId") is None or bounded_text(row["certificateId"])))
+        with ingress_diagnostic(report_phase, "plan-ingress-custom-domain-duplicates"):
+            require(len({row["name"].casefold() for row in domains}) == len(domains))
 
     rules = ingress.get("ipSecurityRestrictions")
     if rules is not None:
-        require(bounded_array(rules))
+        with ingress_diagnostic(report_phase, "plan-ingress-ip-restrictions"):
+            require(bounded_array(rules))
         for row in rules:
-            shape(row, ("action", "description", "ipAddressRange", "name"),
-                  ("action", "ipAddressRange", "name"))
-            require(row["action"] in ("Allow", "Deny") and bounded_text(row["name"])
-                    and bounded_text(row["ipAddressRange"])
-                    and "/" in row["ipAddressRange"]
-                    and (row.get("description") is None or row.get("description") == ""
-                         or bounded_text(row["description"])))
+            with ingress_diagnostic(report_phase, "plan-ingress-ip-rule-shape"):
+                shape(row, ("action", "description", "ipAddressRange", "name"),
+                      ("action", "ipAddressRange", "name"))
+            with ingress_diagnostic(report_phase, "plan-ingress-ip-rule-value"):
+                require(row["action"] in ("Allow", "Deny") and bounded_text(row["name"])
+                        and bounded_text(row["ipAddressRange"])
+                        and "/" in row["ipAddressRange"]
+                        and (row.get("description") is None or row.get("description") == ""
+                             or bounded_text(row["description"])))
             # Azure specifies CIDR. Validate without changing the received text.
-            ipaddress.ip_network(row["ipAddressRange"], strict=False)
-        require(len({row["name"].casefold() for row in rules}) == len(rules)
-                and len({row["action"] for row in rules}) <= 1)
+            with ingress_diagnostic(report_phase, "plan-ingress-ip-rule-cidr"):
+                ipaddress.ip_network(row["ipAddressRange"], strict=False)
+        with ingress_diagnostic(report_phase, "plan-ingress-ip-rule-cohort"):
+            require(len({row["name"].casefold() for row in rules}) == len(rules)
+                    and len({row["action"] for row in rules}) <= 1)
 
     cors = ingress.get("corsPolicy")
     if cors is not None:
         arrays = ("allowedHeaders", "allowedMethods", "allowedOrigins", "exposeHeaders")
-        shape(cors, (*arrays, "allowCredentials", "maxAge"))
-        for key in arrays:
-            values = cors.get(key)
-            require(values is None or bounded_array(values) and all(bounded_text(v) for v in values))
+        with ingress_diagnostic(report_phase, "plan-ingress-cors-shape"):
+            shape(cors, (*arrays, "allowCredentials", "maxAge"))
+        with ingress_diagnostic(report_phase, "plan-ingress-cors-arrays"):
+            for key in arrays:
+                values = cors.get(key)
+                require(values is None or bounded_array(values) and all(bounded_text(v) for v in values))
         credentials, age = cors.get("allowCredentials"), cors.get("maxAge")
-        require(credentials is None or type(credentials) is bool)
-        require(age is None or type(age) is int and 0 <= age <= 2147483647)
+        with ingress_diagnostic(report_phase, "plan-ingress-cors-credentials"):
+            require(credentials is None or type(credentials) is bool)
+        with ingress_diagnostic(report_phase, "plan-ingress-cors-max-age"):
+            require(age is None or type(age) is int and 0 <= age <= 2147483647)
 
     sticky = ingress.get("stickySessions")
     if sticky is not None:
-        shape(sticky, ("affinity",), ("affinity",))
-        require(sticky["affinity"] in ("none", "sticky"))
+        with ingress_diagnostic(report_phase, "plan-ingress-sticky-shape"):
+            shape(sticky, ("affinity",), ("affinity",))
+        with ingress_diagnostic(report_phase, "plan-ingress-sticky-affinity"):
+            require(sticky["affinity"] in ("none", "sticky"))
 
     traffic = ingress.get("traffic")
     if traffic not in (None, []):
-        require(isinstance(traffic, list) and len(traffic) == 1)
+        with ingress_diagnostic(report_phase, "plan-ingress-traffic-count"):
+            require(isinstance(traffic, list) and len(traffic) == 1)
         row = traffic[0]
-        shape(row, ("latestRevision", "weight", "label", "revisionName"), ("latestRevision", "weight"))
+        with ingress_diagnostic(report_phase, "plan-ingress-traffic-shape"):
+            shape(row, ("latestRevision", "weight", "label", "revisionName"), ("latestRevision", "weight"))
         # An explicit revision or named traffic label is not a stopped
         # single-revision image upgrade. Do not retarget or remove either.
-        require(row["latestRevision"] is True and type(row["weight"]) is int and row["weight"] == 100
-                and row.get("label") is None and row.get("revisionName") is None)
+        with ingress_diagnostic(report_phase, "plan-ingress-traffic-latest"):
+            require(row["latestRevision"] is True)
+        with ingress_diagnostic(report_phase, "plan-ingress-traffic-weight"):
+            require(type(row["weight"]) is int and row["weight"] == 100)
+        label = row.get("label")
+        if label is not None:
+            report_phase("plan-ingress-traffic-label-empty" if label == "" else "plan-ingress-traffic-label-present")
+        require(label is None)
+        revision = row.get("revisionName")
+        if revision is not None:
+            # Only a fixed comparison category; never emit the revision name.
+            report_phase("plan-ingress-traffic-revision-empty" if revision == "" else
+                         "plan-ingress-traffic-revision-current" if isinstance(revision, str)
+                         and current_revision is not None and revision == current_revision else
+                         "plan-ingress-traffic-revision-present")
+        require(revision is None)
 
     # Exclude provider-issued FQDN from this subordinate property view and
     # inactive TCP-only exposedPort. FQDN is bound separately in the identity.
@@ -135,10 +193,10 @@ def checked_ingress(ingress):
     return deepcopy({k: v for k, v in ingress.items() if k not in ("fqdn", "exposedPort") and v is not None})
 
 
-def ingress_identity(ingress):
+def ingress_identity(ingress, *, report_phase=lambda _: None, current_revision=None):
     if ingress is None:
         return None
-    body = checked_ingress(ingress)
+    body = checked_ingress(ingress, report_phase=report_phase, current_revision=current_revision)
     # Documented no-extra-port/no-rule/no-domain, default no sticky affinity
     # and single latest revision may have equivalent empty/explicit shapes.
     # Other fields, including mTLS and CORS, retain exact observed values.
@@ -223,8 +281,10 @@ def plan(app, auth, revisions, managed_environment, tags, model, bootstrap, *, r
         # diagnostic once that existing policy was independently verified.
         require(current_native)
         report_phase("plan-existing-ingress-shape")
-        require(isinstance(current_ingress, dict) and current_ingress.get("fqdn") == default_host)
-        current_ingress_identity = ingress_identity(current_ingress)
+        with ingress_diagnostic(report_phase, "plan-ingress-fqdn-binding"):
+            require(isinstance(current_ingress, dict) and current_ingress.get("fqdn") == default_host)
+        current_ingress_identity = ingress_identity(current_ingress, report_phase=report_phase,
+                                                    current_revision=previous)
         report_phase("plan-current-canonical-host")
         host = selected_host(current_ingress, old_model)
         require(selected_host(current_ingress, model) == host)
