@@ -1,6 +1,6 @@
 # Proposal: connector-reviewed stopped TEST promotion intent (IM-111 / #175)
 
-**Source-only rehearsal, not an enabled trigger or operational request.** On
+**Source-only rehearsal, not an enabled trigger or operational request.** The later [separate read-only preview and reconciliation proposal](reviewed-test-preview-reconciliation.md) is the preparatory no-login path; it does not enable this mutating-operation lane. On
 27 December 2026 the approved stopped TEST upgrade was blocked by recurrent
 interactive GitHub sign-in/session loss. The connected GitHub app supports
 reviewed source PRs, native Actions evidence and existing-run reruns, but
