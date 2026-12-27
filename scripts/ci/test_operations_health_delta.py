@@ -1,14 +1,20 @@
 import copy
+from collections import Counter
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import os
+import struct
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from operations_health import COUNT_FIELDS, QUEUES, ROLES
-from operations_health_delta import (WORKFLOW, REPOSITORY, Unconfirmed, compare, previous_report,
-                                     read_archive, select_artifact, validated_report)
+from operations_health_delta import (WORKFLOW, WORKFLOW_ID, REPOSITORY, HISTORY_PAGE_SIZE, MAX_HISTORY_RUNS,
+                                     Unconfirmed, compare, native_comparison, native_history_rows, read_history_listing,
+                                     reopen_prior, read_archive, select_artifact, validated_report)
 
 SOURCE = "a" * 40
 QUEUE = "dispatchpostcommand"
@@ -38,9 +44,10 @@ def run(run_id=10, *, stage="TEST", minute=0, current=False, event="workflow_dis
     repo = {"full_name": REPOSITORY, "id": 77}
     return {
         "id": run_id, "run_attempt": attempt, "head_sha": SOURCE, "head_branch": "main",
-        "path": WORKFLOW, "event": event, "display_title": f"Operational inventory ({stage.lower()})",
+        "path": WORKFLOW, "workflow_id": WORKFLOW_ID, "event": event, "display_title": f"Operational inventory ({stage.lower()})",
         "status": "in_progress" if current else "completed", "conclusion": None if current else "success",
         "repository": repo, "head_repository": repo, "created_at": f"2026-12-25T06:{minute:02}:00Z",
+        "run_started_at": f"2026-12-25T06:{minute:02d}:00Z", "updated_at": f"2026-12-25T06:{minute:02d}:01Z",
     }
 
 
@@ -58,7 +65,7 @@ def custody(record, *, size, digest):
     r = record["id"]
     attempt = record["run_attempt"]
     jobs = {"total_count": 1, "jobs": [{
-        "name": "Read exact environment queue and app metadata", "run_id": r, "run_attempt": attempt,
+        "name": "Read exact environment queue and app metadata", "id": 909, "run_id": r, "run_attempt": attempt,
         "head_sha": SOURCE, "status": "completed", "conclusion": "success",
         "steps": [{"name": step, "conclusion": "success"} for step in
                   ("Collect management metadata only", "Retain the bounded aggregate observation")],
@@ -173,9 +180,10 @@ class HealthDeltaTests(unittest.TestCase):
         for current in (True, False):
             item = run(current=current, attempt=2)
             jobs, artifacts = custody(item, size=len(content), digest=digest)
-            self.assertEqual((777, digest), select_artifact(item, jobs, artifacts, stage="TEST", current=current,
+            self.assertEqual((777, digest, len(content)), select_artifact(item, jobs, artifacts, stage="TEST", current=current,
                              expected_run=10, expected_attempt=2, expected_sha=SOURCE))
-            self.assertEqual(report(), read_archive(content, digest))
+            self.assertEqual(report(), read_archive(content, digest, len(content)))
+            with self.assertRaises(Unconfirmed):read_archive(content, digest, len(content)+1)
             for key, value in (("expired", True), ("name", "operational-metadata-10-1"), ("digest", "sha256:bad")):
                 altered = copy.deepcopy(artifacts)
                 altered["artifacts"][0][key] = value
@@ -193,48 +201,300 @@ class HealthDeltaTests(unittest.TestCase):
         with self.assertRaises(Unconfirmed):
             read_archive(content, "sha256:" + "0" * 64)
 
-    def test_most_recent_exact_same_scope_and_mode_only_and_bad_custody_does_not_fall_back(self):
-        current = run(11, minute=10, current=True)
-        old = run(6, minute=1)
-        newer = run(8, minute=5)
-        mode_difference = run(9, minute=6)
-        future = run(12, minute=11)
-        wrong_env = run(10, stage="PROD", minute=7)
-        listed = {"workflow_runs": [old, wrong_env, future, mode_difference, newer, current]}
-        calls = []
-        def reopen(record):
-            calls.append(record["id"])
-            return report(standby=(record["id"] == 9))
-        prior, prior_id = previous_report(current, report(), listing=listed, reopen=reopen)
-        self.assertEqual(8, prior_id)
-        self.assertEqual([9, 8], calls)
-        self.assertEqual(report(), prior)
+    def test_exact_typed_job_and_artifact_origin_and_duplicate_metadata(self):
+        from operations_health_delta import read_json
+        item=run(current=True); content,digest=archive(report())
+        jobs,artifacts=custody(item,size=len(content),digest=digest)
+        for field,value in (("id",True),("run_id",10.0),("run_attempt",True)):
+            altered=copy.deepcopy(jobs);altered["jobs"][0][field]=value
+            with self.assertRaises(Unconfirmed):select_artifact(item,altered,artifacts,stage="TEST",current=True)
+        for field,value in (("id",10.0),("repository_id",77.0),("head_repository_id",77.0)):
+            altered=copy.deepcopy(artifacts);altered["artifacts"][0]["workflow_run"][field]=value
+            with self.assertRaises(Unconfirmed):select_artifact(item,jobs,altered,stage="TEST",current=True)
+        for malformed in (b'{"id":10,"id":11}',b'{"nested":{"id":10,"id":11}}'):
+            with patch("operations_health_delta.github",return_value=malformed),self.assertRaises(Unconfirmed):
+                read_json("fixed-fixture")
+
+    def test_native_history_listing_exact_complete_two_pass_pages_or_no_history(self):
+        rows=[run(100,minute=50,current=True)] + [run(200+i,stage="PROD",minute=49-i) for i in range(34)]
+        calls=[]
+        def page(number, values=rows, total=None):
+            calls.append(number);index=(number-1)*HISTORY_PAGE_SIZE
+            return {"total_count":len(values) if total is None else total,
+                    "workflow_runs":values[index:index+HISTORY_PAGE_SIZE]}
+        listing=read_history_listing(page)
+        self.assertEqual(rows,listing["workflow_runs"]);self.assertEqual([1,2,1,2],calls)
+        # The count exceeds the whole inventory bound. No second-page/past
+        # receipt read, even though a visible same-stage candidate looks good.
+        calls.clear();bound=read_history_listing(lambda number:page(number,total=MAX_HISTORY_RUNS+1))
+        self.assertEqual([1],calls);self.assertEqual(MAX_HISTORY_RUNS+1,bound["total_count"])
+        # Missing/duplicated page, count churn, or same-ID changed relevant
+        # metadata between complete passes cannot qualify a partial listing.
+        for bad in (rows[:30]+[rows[0]]+rows[31:],rows[:30]+rows[31:],
+                    rows[:32]+[{**rows[32],"head_sha":"b"*40}]+rows[33:],
+                    rows[:32]+[{**rows[32],"conclusion":"failure"}]+rows[33:]):
+            calls.clear()
+            def drift(number):
+                second=len(calls)>=2
+                return page(number,bad if second else rows)
+            with self.assertRaises(Unconfirmed):read_history_listing(drift)
         calls.clear()
-        def unavailable(record):
-            calls.append(record["id"])
-            raise Unconfirmed("Expired.")
-        with self.assertRaises(Unconfirmed):
-            previous_report(current, report(), listing=listed, reopen=unavailable)
-        self.assertEqual([9], calls)
-        self.assertEqual((None, None), previous_report(current, report(), listing={"workflow_runs": [future, wrong_env]},
-                                                       reopen=unavailable))
+        with self.assertRaises(Unconfirmed):read_history_listing(lambda number:page(number,total=36 if number==2 else None))
+        self.assertEqual([1,2],calls)
+        for ticks,expected in (([0,60],[]),([0,1,60],[1])):
+            calls.clear();times=iter(ticks)
+            with self.assertRaises(Unconfirmed):read_history_listing(page,now=lambda:next(times))
+            self.assertEqual(expected,calls)
 
-    def test_failed_run_and_unexpected_source_or_environment_never_used(self):
+    def test_malformed_history_json_and_matching_corrupt_zip_keep_current_attention(self):
+        from operations_health_delta import read_json
+        import hashlib
+        current=run(11,minute=10,current=True); prior=run(9,minute=8)
+        listing={"total_count":2,"workflow_runs":[current,prior]}
+        def delta(reopen):
+            value=native_comparison(current,report([ATTENTION],dead=3),listing=listing,reopen=reopen)
+            self.assertEqual("unavailable",value["historyBoundary"])
+            self.assertEqual([ATTENTION],value["newFindings"]);self.assertTrue(value["newAttention"])
+        malformed=(b'['*10000+b'0'+b']'*10000,b'{"value":'+b'1'*10000+b'}',
+                   b'{"value":NaN}',b'{"value":1e999}',b'\xff')
+        for raw in malformed:
+            with patch("operations_health_delta.github",return_value=raw):
+                with self.assertRaises(Unconfirmed):read_json("fixture-only")
+                delta(lambda _:read_json("fixture-only"))
+            out=io.BytesIO()
+            with zipfile.ZipFile(out,"w") as bundle:bundle.writestr("operations-health.json",raw)
+            content=out.getvalue();digest="sha256:"+hashlib.sha256(content).hexdigest()
+            with self.assertRaises(Unconfirmed):read_archive(content,digest,len(content))
+            delta(lambda _:read_archive(content,digest,len(content)))
+        compressed=io.BytesIO()
+        with zipfile.ZipFile(compressed,"w",compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("operations-health.json",json.dumps(report()))
+        content=bytearray(compressed.getvalue())
+        with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+            info=bundle.infolist()[0];name,extra=struct.unpack_from("<HH",content,info.header_offset+26)
+            start=info.header_offset+30+name+extra
+            content[start:start+info.compress_size]=b"\xff"*info.compress_size
+        content=bytes(content);digest="sha256:"+hashlib.sha256(content).hexdigest()
+        with self.assertRaises(Unconfirmed):read_archive(content,digest,len(content))
+        delta(lambda _:read_archive(content,digest,len(content)))
+
+    def test_native_authentic_suffix_separate_environment_and_mode_barrier(self):
         current = run(11, minute=10, current=True)
-        older = run(9, minute=7)
-        bad = {**older, "conclusion": "failure"}
-        self.assertEqual((None, None), previous_report(current, report(), listing={"workflow_runs": [bad]},
-                                                       reopen=lambda _: self.fail("Failed run reopened.")))
-        with self.assertRaises(Unconfirmed):
-            previous_report(current, report(), listing={"workflow_runs": [{**older, "path": "unexpected"}]},
-                            reopen=lambda _: self.fail("Mismatched run reopened."))
-        with self.assertRaises(Unconfirmed):
-            previous_report(current, report(), listing={"workflow_runs": [older, older]},
-                            reopen=lambda _: self.fail("Ambiguous run reopened."))
+        old = run(6, minute=1); newer = run(8, minute=5); mode = run(9, minute=6)
+        future = {**run(12, minute=11),"status":"queued","conclusion":None}; wrong_env = run(10, stage="PROD", minute=7)
+        def listed(*rows, total=None):
+            return {"workflow_runs": list(rows), "total_count": len(rows) if total is None else total}
+        calls = []
+        def reopen(item):
+            calls.append(item["id"])
+            return report(standby=(item["id"] == 9))
+        delta = native_comparison(current, report([ATTENTION],dead=1),
+                                  listing=listed(old,wrong_env,future,mode,newer,current),reopen=reopen)
+        self.assertEqual([9],calls)
+        self.assertEqual("incomparable",delta["historyBoundary"])
+        self.assertEqual(0,delta["historyDepth"])
+        self.assertEqual([ATTENTION],delta["newFindings"])
+        calls.clear()
+        delta = native_comparison(current, report(), listing=listed(old,wrong_env,future,newer,current), reopen=reopen)
+        self.assertEqual([8,6],calls)
+        self.assertEqual([{"run":8,"attempt":1},{"run":6,"attempt":1}],delta["historyOrigins"])
+        self.assertEqual(8,delta["previousRun"])
+        self.assertEqual("bounded-authenticated-native-observation-suffix",delta["historyScope"])
+        self.assertEqual(MAX_HISTORY_RUNS,delta["historyListingBound"])
 
+    def test_native_unverified_relevant_run_is_barrier_not_older_fallback(self):
+        current = run(11, minute=10, current=True)
+        recent = run(9, minute=8); older = run(8, minute=7)
+        cases = (
+            ({**recent,"conclusion":"failure"},"terminal-failed"),
+            ({**recent,"conclusion":"cancelled"},"cancelled"),
+            ({**recent,"conclusion":"skipped"},"skipped"),
+            ({**recent,"status":"in_progress","conclusion":None},"active"),
+            ({**recent,"status":"queued","conclusion":None},"active"),
+            ({**recent,"status":"other"},"ambiguous"),
+            ({**recent,"run_attempt":2},"ambiguous"),
+        )
+        for item, state in cases:
+            with self.subTest(state=state):
+                delta=native_comparison(current,report([ATTENTION],dead=1),
+                    listing={"total_count":3,"workflow_runs":[older,item,current]},
+                    reopen=lambda _:self.fail("Incomparable run or older history reopened."))
+                self.assertEqual(state, delta["historyBoundary"])
+                self.assertEqual([ATTENTION],delta["newFindings"])
+                self.assertEqual(0,delta["historyDepth"])
+        calls=[]
+        def unavailable(item):
+            calls.append(item["id"]);raise Unconfirmed("Expired.")
+        delta=native_comparison(current,report([ATTENTION],dead=1),
+            listing={"total_count":3,"workflow_runs":[older,recent,current]},reopen=unavailable)
+        self.assertEqual([9],calls)
+        self.assertEqual("unavailable",delta["historyBoundary"])
+        self.assertEqual([ATTENTION],delta["newFindings"])
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_native_listing_custody_current_inclusion_and_typed_identity(self):
+        current=run(11,minute=10,current=True); old=run(9,minute=7)
+        malformed=(
+            None, {"workflow_runs":[current,old]}, {"workflow_runs":[current,old],"total_count":3},
+            {"workflow_runs":[old,old,current],"total_count":3},
+            {"workflow_runs":[old],"total_count":1},
+            {"workflow_runs":[current,{**old,"path":"unexpected"}],"total_count":2},
+            {"workflow_runs":[current,{**old,"id":True}],"total_count":2},
+            {"workflow_runs":[current,{**old,"display_title":"unknown"}],"total_count":2},
+            {"workflow_runs":[{**current,"run_attempt":2},old],"total_count":2},
+            {"workflow_runs":[{**current,"status":"completed","conclusion":"failure"},old],"total_count":2},
+            {"workflow_runs":[{**current,"workflow_id":WORKFLOW_ID+1},old],"total_count":2},
+            {"workflow_runs":[current,{**old,"head_repository":{"full_name":REPOSITORY,"id":78}}],"total_count":2},
+        )
+        for page in malformed:
+            delta=native_comparison(current,report([ATTENTION],dead=1),listing=page,
+                                    reopen=lambda _:self.fail("Malformed list reopened."))
+            self.assertEqual("listing-unconfirmed",delta["historyBoundary"])
+            self.assertEqual([ATTENTION],delta["newFindings"])
+        # Actual native attempt two is a new observation with old creation
+        # time; it cannot select predecessors and silently suppress findings.
+        rerun={**current,"run_attempt":2}
+        delta=native_comparison(rerun,report([ATTENTION],dead=1),listing=None,
+                                reopen=lambda _:self.fail("Current rerun reopened prior."))
+        self.assertEqual("current-rerun",delta["historyBoundary"])
+        self.assertEqual([ATTENTION],delta["newFindings"])
+
+    def test_native_tied_time_bounded_page_and_budget_are_not_suppression_proof(self):
+        current=run(100,minute=50,current=True)
+        calls=[]
+        def reopen(item):calls.append(item["id"]);return report()
+        rows=[run(200+i,minute=49-i) for i in range(11)]
+        # Both records at the twelfth position must be treated as ambiguous,
+        # even when one would fall outside the twelve-row reopening bound.
+        rows.extend([run(90,minute=38),run(91,minute=38)])
+        delta=native_comparison(current,report(),listing={"total_count":len(rows)+1,"workflow_runs":[current,*rows]},reopen=reopen)
+        self.assertEqual("ambiguous-time",delta["historyBoundary"])
+        self.assertEqual(11,delta["historyDepth"])
+        self.assertEqual(11,len(calls))
+        self.assertNotIn(90,calls);self.assertNotIn(91,calls)
+        calls.clear()
+        # A partial creation-ordered page can hide a later-started run.
+        # Even an apparent compatible visible predecessor cannot suppress.
+        other_rows=[run(300+i,stage="PROD",minute=i) for i in range(28)]
+        listed=[current,rows[0],*other_rows]
+        for total,boundary in ((70,"listing-unconfirmed"),(MAX_HISTORY_RUNS+1,"listing-bound-reached")):
+            delta=native_comparison(current,report([ATTENTION],dead=1),
+                listing={"total_count":total,"workflow_runs":listed},reopen=reopen)
+            self.assertEqual(boundary,delta["historyBoundary"]);self.assertEqual([],calls)
+            self.assertEqual([ATTENTION],delta["newFindings"]);self.assertTrue(delta["newAttention"])
+        # Budget exhaustion before or after one successful retrieval cannot
+        # promote that potentially late observation to suppression evidence.
+        for clock_values,expected_calls in (([0,120],0),([0,1,120],1)):
+            calls.clear();ticks=iter(clock_values)
+            delta=native_comparison(current,report([ATTENTION],dead=1),
+                listing={"total_count":2,"workflow_runs":[current,rows[0]]},reopen=reopen,now=lambda:next(ticks))
+            self.assertEqual("budget-exhausted",delta["historyBoundary"])
+            self.assertEqual([ATTENTION],delta["newFindings"]);self.assertEqual(expected_calls,len(calls))
+
+    def test_native_uses_started_interval_not_creation_order(self):
+        current=run(11,minute=10,current=True)
+        earlier=run(9,minute=7); later=run(8,minute=8)
+        # Earlier requested run actually started after the later-requested run.
+        earlier["created_at"]="2026-12-25T06:01:00Z"
+        earlier["run_started_at"]="2026-12-25T06:09:00Z"
+        earlier["updated_at"]="2026-12-25T06:09:01Z"
+        calls=[]
+        def reopen(item):calls.append(item["id"]);return report()
+        def check(*items):
+            return native_comparison(current,report([ATTENTION],dead=1),
+                listing={"total_count":len(items)+1,"workflow_runs":[current,*items]},reopen=reopen)
+        result=check(later,earlier)
+        self.assertEqual([9,8],calls);self.assertEqual(9,result["previousRun"])
+        calls.clear()
+        for bad in ({**earlier,"updated_at":"2026-12-25T06:10:00Z"},
+                    {**earlier,"run_started_at":None},
+                    {**earlier,"run_started_at":"2026-12-25T06:11:00Z"}):
+            result=check(later,bad)
+            self.assertEqual("ambiguous-time",result["historyBoundary"])
+            self.assertEqual([],calls);self.assertEqual([ATTENTION],result["newFindings"])
+        # Overlapping earlier-started observation invalidates the potentially
+        # later observation too, rather than suppressing through uncertain order.
+        overlapping={**later,"updated_at":"2026-12-25T06:09:01Z"}
+        result=check(earlier,overlapping)
+        self.assertEqual("ambiguous-time",result["historyBoundary"])
+        self.assertEqual([],calls);self.assertEqual(0,result["historyDepth"])
+        # A completed same-environment run allegedly created during the active
+        # current run is not a safely ignorable future completed observation.
+        result=check(earlier,run(12,minute=11))
+        self.assertEqual("ambiguous-time",result["historyBoundary"]);self.assertEqual([],calls)
+        # A contradictory schedule receipt cannot establish a mode barrier or
+        # suppress an observation as if the schedule accepted manual inputs.
+        result=native_comparison(current,report([ATTENTION],dead=1),
+            listing={"total_count":2,"workflow_runs":[current,{**later,"event":"schedule"}]},
+            reopen=lambda _:report(standby=True))
+        self.assertEqual("unavailable",result["historyBoundary"])
+
+    def test_reopened_prior_must_match_exact_listed_run_identity(self):
+        prior=run(9,minute=7)
+        for changed in ({**prior,"run_attempt":2},{**prior,"event":"schedule"},
+                        {**prior,"head_sha":"b"*40},{**prior,"created_at":"2026-12-25T06:08:00Z"},
+                        {**prior,"conclusion":"failure"},
+                        {**prior,"run_started_at":"2026-12-25T06:07:01Z"},
+                        {**prior,"updated_at":"2026-12-25T06:07:02Z"}):
+            with patch("operations_health_delta.read_json",return_value=changed), \
+                 patch("operations_health_delta.receipt",side_effect=AssertionError("Unbound receipt read")), \
+                 self.assertRaises(Unconfirmed):
+                reopen_prior(prior,stage="TEST")
+        with patch("operations_health_delta.read_json",return_value=prior) as point, \
+             patch("operations_health_delta.receipt",return_value=report()) as read:
+            self.assertEqual(report(),reopen_prior(prior,stage="TEST"))
+            read.assert_called_once_with(prior,stage="TEST",expected_run=9,expected_attempt=1,expected_sha=SOURCE)
+            self.assertEqual(2,point.call_count)
+        with patch("operations_health_delta.read_json",side_effect=[prior,{**prior,"run_attempt":2}]), \
+             patch("operations_health_delta.receipt",return_value=report()),self.assertRaises(Unconfirmed):
+            reopen_prior(prior,stage="TEST")
+
+    def test_native_main_reads_current_and_bounded_prior_aggregate_only(self):
+        from operations_health_delta import main
+        current=run(11,minute=10,current=True); recent=run(9,minute=8); older=run(8,minute=7)
+        current_report=report([ATTENTION],dead=3)
+        previous_reports={11:current_report,9:report([ATTENTION],dead=3),8:report()}
+        base=f"/repos/{REPOSITORY}/actions"
+        response={}
+        for item in (current,recent,older):
+            rid=item["id"];content,digest=archive(previous_reports[rid])
+            jobs,artifacts=custody(item,size=len(content),digest=digest)
+            artifacts["artifacts"][0]["id"]=rid+1000
+            response[f"{base}/runs/{rid}"]=json.dumps(item).encode()
+            response[f"{base}/runs/{rid}/attempts/1/jobs?per_page=100"]=json.dumps(jobs).encode()
+            response[f"{base}/runs/{rid}/artifacts?per_page=100"]=json.dumps(artifacts).encode()
+            response[f"{base}/artifacts/{rid+1000}/zip"]=content
+        listing_path=f"{base}/workflows/operations-health.yml/runs?branch=main&per_page=30&page=1"
+        response[listing_path]=json.dumps(
+            {"total_count":3,"workflow_runs":[current,recent,older]}).encode()
+        calls=[]
+        def github(path,limit=512*1024):
+            calls.append(path);self.assertIn(path,response);self.assertLessEqual(len(response[path]),limit);return response[path]
+        env={"GITHUB_REPOSITORY":REPOSITORY,"GITHUB_REF":"refs/heads/main","GITHUB_RUN_ID":"11",
+             "GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":SOURCE,"STAGE":"TEST","EXPECT_STANDBY":"false"}
+        out=io.StringIO()
+        with patch.dict(os.environ,env,clear=True),patch("operations_health_delta.github",side_effect=github),redirect_stdout(out):
+            main()
+        delta=json.loads(out.getvalue())
+        self.assertEqual(3,delta["schema"]);self.assertEqual(2,delta["historyDepth"])
+        self.assertEqual([ATTENTION],delta["persistentFindings"]);self.assertFalse(delta["newAttention"])
+        expected=Counter({path:1 for path in response});expected[listing_path]=2
+        expected[f"{base}/runs/9"]=expected[f"{base}/runs/8"]=2
+        self.assertEqual(expected,Counter(calls))
+        # The deployed entry point must retain the verified current warning
+        # when the native history listing itself cannot even be decoded.
+        calls.clear();response[listing_path]=b'['*10000+b'0'+b']'*10000;out=io.StringIO()
+        with patch.dict(os.environ,env,clear=True),patch("operations_health_delta.github",side_effect=github),redirect_stdout(out):
+            main()
+        fallback=json.loads(out.getvalue())
+        self.assertEqual("listing-unconfirmed",fallback["historyBoundary"])
+        self.assertEqual([ATTENTION],fallback["newFindings"]);self.assertTrue(fallback["newAttention"])
+        self.assertNotIn(f"{base}/runs/9",calls);self.assertNotIn(f"{base}/runs/8",calls)
+        # Current receipt custody is not optional: malformed current bytes
+        # cannot produce a fabricated observed/new or healthy comparison.
+        calls.clear();response[f"{base}/artifacts/1011/zip"]=b"invalid";out=io.StringIO()
+        with patch.dict(os.environ,env,clear=True),patch("operations_health_delta.github",side_effect=github),redirect_stdout(out),self.assertRaises(Unconfirmed):
+            main()
+        self.assertEqual("",out.getvalue());self.assertNotIn(listing_path,calls)
 
 
 class OptionalPresenceReceiptTests(unittest.TestCase):
@@ -299,3 +559,7 @@ class OptionalPresenceReceiptTests(unittest.TestCase):
             prior["status"]="attention"
             prior["findingSignature"]=hashlib.sha256(code.encode()).hexdigest()
             with self.assertRaises(Unconfirmed):validated_report(prior)
+
+
+if __name__ == "__main__":
+    unittest.main()

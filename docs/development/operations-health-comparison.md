@@ -1,11 +1,98 @@
 # Operational metadata change reporting
 
-The `Inspect Intelliman operational metadata` GitHub workflow is the normal read-only entry point. Use the existing daily TEST observation or choose TEST/PROD and optionally the explicit stopped-standby expectation in **Run workflow**. PROD remains a native protected environment operation. No new operator account, CLI, provider key or message-data permission is needed.
+The [Inspect Intelliman operational metadata](../../.github/workflows/operations-health.yml)
+GitHub workflow is the normal read-only entry point. Use the existing daily
+TEST observation or choose TEST/PROD and optionally the explicit stopped-standby
+expectation in **Run workflow**. PROD remains a native protected environment
+operation. No new operator account, provider key or message-data permission
+is needed. An existing authenticated GitHub operator route may submit the
+same reviewed native workflow without asking the owner to sign in again.
+Do not expose its credentials, invent a new trigger or retry uncertain dispatches.
 
-The first job gathers the original redacted management observation. A separate GitHub-only job authenticates the exact workflow/run/attempt/head and successful inventory steps; reopens the immutable, hash-checked current artifact and at most twelve earlier potentially comparable attempts from the same trusted main workflow. The latest matching environment and standby mode is used. Previous data from another environment, a failed/skipped attempt, future run or other workflow cannot suppress a finding. A missing, expired or corrupt potentially comparable prior receipt also prevents suppression; it never substitutes an older healthy receipt.
+## What is compared
 
-Only newly observed finding codes or increasing dead-letter counts produce the native warning. A repeated unchanged finding remains visible in **Persistent findings** in the summary/artifact, without a new warning. Resolved findings and observed public image digest changes are reported as changes, not assertions of failure or authorized deployment. No run compares private messages, names, session data, credentials, paid source calls or raw resource responses. Unknown counts remain unknown, and a newly verified positive dead-letter count is reported. There is no external notification destination, automatic restart, replay, cleanup or activation.
+The first job gathers the original redacted management observation. A separate
+GitHub-only job authenticates the exact current repository, workflow, main
+source, run/attempt, successful inventory steps and immutable aggregate artifact
+origin, size, SHA256 and strict decoded schema. It reads the complete returned
+main run inventory in up to 4 pages of 30 (120 runs), then repeats that bounded
+inventory and requires identical ordering-relevant row identity, attempt,
+source, environment, event, status and terminal time bounds. The current run
+must be present with exact matching identity. A 60-second shared listing
+budget prevents starting more page reads; an overdue response is not used.
+Count, duplicate, partial, changed, malformed or over-bound inventory cannot
+prove a complete ordering: all current findings remain new and no prior
+receipt suppresses them. This is a bounded observed inventory, not an atomic
+snapshot or proof that a deleted run never existed. It reopens at most 12
+preceding reports, on the same environment and standby mode, from original
+successful attempts and verifies each exact run identity before and after the
+receipt reads. The original run-start timestamps and terminal
+last-update bounds must establish nonoverlapping ordering; request creation
+time alone is not execution order. Indeterminate, tied or overlapping groups
+cannot establish an ordered comparison. Other-environment or definitely later requests cannot
+suppress a finding. A same-environment mode change, rerun, failed, skipped,
+cancelled, active, unknown or missing/expired/corrupt receipt is a boundary,
+not permission to substitute an older healthy receipt. An earlier request
+whose execution cannot be placed conservatively holds history. A current rerun
+reports without prior suppression. No new receipt reopening starts after the
+120-second history budget; an in-flight bounded native read chain can finish,
+but an overdue receipt is not used. Each existing GitHub read has a 25-second
+limit. A malformed historical response or invalid compressed/JSON receipt
+is unavailable evidence, not failure of the already verified current report.
+An invalid current receipt still refuses the comparison.
 
-For investigation, use the per-run redacted original receipt and delta artifacts. They expire after 30 days; the first usable observation, or an observation with no verified comparable prior, deliberately reports all current findings as new. The inspector and comparison use separate least-privilege job roles: Azure workload identity only for the former; GitHub read-only Actions and source only for the latter.
+The schema-3 delta includes `previousRun` (the immediate verified predecessor,
+if any), `historyDepth`, `historyOrigins`, `historyBoundary`, `historyBound`
+and `historyListingBound`. These describe only the bounded authenticated suffix
+of the complete observed run inventory, not all history or proof that older/deleted
+runs never existed. The former schema-2 two-report fields remain present.
+Only currently reported new finding codes or a newly observed/increasing
+positive dead-letter count produce the existing native warning. Repeated
+current codes remain visible under `persistentFindings`. A previously known
+condition may also remain under `unconfirmedPriorFindings` across multiple
+verified partial observations or verified absence of an optional queue; it
+is resolved only by positive evidence of clearance within this same suffix.
+For example, both dead-letter counts must be explicitly zero, not inferred
+from a deleted/absent queue or an unknown count. Numeric increases and public
+image changes use the immediate verified predecessor only, not a stale number
+or image through an observation gap. A positive count following an unknown
+count is a new actionable observation even when its finding identity persists.
+An observed image change is neither failure nor authorization to deploy.
 
-This implements bounded repeat suppression, not cost/credit collection or retention reference collection. Those require their separate verified read-only integrations under #177.
+## Operator use and limits
+
+Use the per-run redacted original receipt and delta artifacts, which expire
+after 30 days. With no verified comparable prior, all current findings are
+reported as new. Once the full native inventory exceeds the explicit 120-run
+bound, the source deliberately stops repeat suppression until a separately
+reviewed durable history approach is available; it never invents a prior
+from a truncated creation-ordered page. The bounded previous observations can establish neither an
+exhaustive incident ledger nor the success of any particular repair, and old
+conditions beyond a disclosed boundary must not be interpreted as resolved.
+The comparison and collector have separate existing least-privilege roles:
+Azure workload identity for the original observation, read-only GitHub Actions
+and source access for the comparison. There is no private reference traversal,
+external notification destination, new permission, new schedule, automatic
+restart, replay, cleanup, provider call or activation.
+
+For current readiness, pair the native **TEST** aggregate with the existing
+[stopped retention readiness](retention-inventory-review.md#hosted-metadata-readiness-177)
+`review=readiness` result when needed; do not open private reference metadata
+or wake producers just to obtain a report. [Cost data readiness](lifecycle-capacity.md#cost-data-readiness-177)
+is a separate existing read-only, on-demand query for seven complete usage
+days older than 48 hours; billing lag, unavailable readings and provider credit
+coverage remain distinct from zero. Neither this comparison nor readiness
+extends actual storage or billing authority. Existing bounded private repair
+admission remains separate and never follows an aggregate finding automatically.
+
+The 26 December UTC original TEST observations [52027129636](https://github.com/niobium-nz/intelliman/actions/runs/52027129636)
+and [51869593788](https://github.com/niobium-nz/intelliman/actions/runs/51869593788),
+and original historical PROD observations [51953383013](https://github.com/niobium-nz/intelliman/actions/runs/51953383013)
+and [51939049232](https://github.com/niobium-nz/intelliman/actions/runs/51939049232),
+have reopened bounded aggregate receipts verified against native job and artifact
+custody, actual ZIP size and digest, and the strict redacted schema. Both TEST receipts
+had no current finding; both PROD receipts contained one current finding.
+These are historical receipt compatibility evidence, not a new cloud observation,
+current installed state, a new PROD authorization or proof of a completed issue.
+The revised historical comparison still requires its actual current protected
+native TEST qualification after normal source review. [Current evidence index](current-engineering-status.md).
