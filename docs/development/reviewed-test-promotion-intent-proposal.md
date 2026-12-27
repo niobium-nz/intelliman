@@ -41,21 +41,25 @@ the current standing grant, operation and verification bounds. This
 does not authorize an arbitrary unqualified source or any PROD operation, relax
 native or independent source PR gates, or turn general TEST approval
 into a generic Actions dispatch bridge. A new active lane still needs
-exact independently reviewed and controlled integration within the
-authorized scope.
+separate explicit activation authorization, exact independently reviewed
+implementation and controlled integration within the authorized scope.
 
 Before enabling the lane, separately establish a machine-verifiable
 native operation-authority record for the actual current standing owner
-grant. Bind its independently authenticated authority/attestor, durable
-owner decision reference, bounded TEST-only operation scope, version/
-digest and revocation custody. The normal independent PR code/security
-approval alone is not an operation grant; a label or self-asserted
-request field cannot establish or broaden standing authority. The
+grant. Bind its authenticated owner or specifically owner-authorized
+independently verified attestor, durable owner decision reference,
+bounded TEST-only operation scope, version/digest and current delegation/
+revocation custody. The normal independent PR code/security approval
+or mere collaborator/reviewer eligibility alone is not an operation
+grant; a label or self-asserted request field cannot establish or
+broaden standing authority. Refuse if the owner attestation or precise
+attestor delegation cannot be verified; no new role, grant or token is
+proposed. The
 exact immutable intent PR must bind the actual current grant/version,
 historical base, reviewed head, request hash, optional record/image
 digest, fixed TEST operation and one-operation custody. Reverify
-grant scope, authentic eligible authority evidence, current decision/
-revocation or contradictory evidence, and the exact request independently
+grant scope, authentic eligible owner-authority and delegation evidence,
+current decision/revocation or contradictory evidence, and the exact request independently
 at admission and immediately before operation. A successor source/image
 can qualify under the unchanged standing grant only if the exact
 intent, review, native CI/preview, replay and stop gates pass. No new
