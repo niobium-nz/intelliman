@@ -48,7 +48,7 @@ GET_PATHS = {
     "receipt": f"actions/artifacts/{CI_ARTIFACT}/zip",
 }
 # Native GraphQL is a read-only query (never a mutation). This constant is
-# future proposed evidence transport input; no implementation performs it.
+# fixed transport input; this pure module never performs it.
 THREAD_QUERY = """query {
   repository(owner: "niobium-nz", name: "intelliman") {
     databaseId
@@ -143,7 +143,7 @@ def check_pr(evidence):
     return instant(pr["merged_at"])
 
 
-def check_reviews(evidence, merged_at):
+def check_review_ledger(evidence, merged_at):
     # Complete list adapter requirements are separate from the fixture. This
     # fixed historical case has one formal review and zero comments/threads.
     # A changed inventory is held, even if a later record looks favorable.
@@ -158,22 +158,43 @@ def check_reviews(evidence, merged_at):
     require(formal_reviews(reviews, HEAD, AUTHOR) == ([REVIEWER], []))
     require(independent_review(reviews, HEAD, BASE, BASE, AUTHOR) is not None)
     require(native_objections(evidence["issue"], HEAD) == [])
+
+
+def check_reviewer_permission(evidence):
     permission = evidence["permission"]
     require(permission.get("permission") == "write" and actor(permission.get("user"), REVIEWER, REVIEWER_ID))
+
+
+def check_graphql_envelope(evidence):
     response = evidence["threads"]
     require(isinstance(response, dict))
     # GraphQL errors must be absent or an actual empty list. Null,
     # false-like primitives and objects are not a verified error-free reply.
     errors = response.get("errors", [])
-    require(isinstance(errors, list) and not errors)
-    repo = response["data"]["repository"]
+    require(isinstance(errors, list))
+    return errors
+
+
+def check_graphql_identity(evidence):
+    repo = evidence["threads"]["data"]["repository"]
     require(repo.get("nameWithOwner") == REPO and exact_id(repo.get("databaseId"), REPO_ID))
     pr = repo["pullRequest"]
     require(pr.get("id") == PR_NODE and exact_id(pr.get("number"), PR) and pr.get("merged") is True
             and pr["mergeCommit"]["oid"] == MERGED)
-    threads = pr["reviewThreads"]
+
+
+def check_graphql_threads(evidence):
+    threads = evidence["threads"]["data"]["repository"]["pullRequest"]["reviewThreads"]
     require(exact_id(threads.get("totalCount"), 0) and threads["pageInfo"]["hasNextPage"] is False
             and threads.get("nodes") == [])
+
+
+def check_reviews(evidence, merged_at):
+    check_review_ledger(evidence, merged_at)
+    check_reviewer_permission(evidence)
+    require(not check_graphql_envelope(evidence))
+    check_graphql_identity(evidence)
+    check_graphql_threads(evidence)
 
 
 def check_ci_metadata(evidence, expectation):

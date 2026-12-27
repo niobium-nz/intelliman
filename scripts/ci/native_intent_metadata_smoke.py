@@ -5,6 +5,7 @@ read-only GraphQL query. No client follows redirects automatically. The
 one known public CI receipt can follow one validated token-free storage
 redirect. This never grants operation authority.
 """
+import hashlib
 import http.client
 import json
 import os
@@ -13,11 +14,13 @@ import selectors
 import subprocess
 import sys
 import time
+import zipfile
 from urllib.parse import urlsplit
 
 from intent_native_metadata_smoke import (
     CI_RUN, GET_PATHS, HISTORICAL_RECEIPT, PR, REPO, REPO_ID,
-    THREAD_QUERY, Unconfirmed, check_pr, check_reviews, check_ci_metadata, rehearse, require,
+    THREAD_QUERY, Unconfirmed, check_pr, check_review_ledger, check_reviewer_permission,
+    check_graphql_envelope, check_graphql_identity, check_graphql_threads, check_ci_metadata, check_ci, rehearse, require,
 )
 from prepared_routing import unique
 
@@ -31,6 +34,23 @@ ACTIVATION_PATHS = frozenset({
     "scripts/ci/intent_native_metadata_smoke.py", "scripts/ci/native_intent_metadata_smoke.py",
     "scripts/ci/test_intent_native_metadata_smoke.py", "scripts/ci/test_native_intent_metadata_smoke.py",
 })
+# Separate reviewed diagnostic addition; the original failed workflow and
+# its exact admitted parent are immutable history, not a rerun mechanism.
+DIAGNOSTIC_WORKFLOW = ".github/workflows/native-intent-metadata-diagnostic.yml"
+DIAGNOSTIC_BASE = "2aaa2781b1ce77d84ede3df8a89691d3bfa475dd"
+DIAGNOSTIC_PATHS = frozenset({
+    DIAGNOSTIC_WORKFLOW, "docs/development/reviewed-test-promotion-native-smoke-plan.md",
+    "scripts/ci/intent_native_metadata_smoke.py", "scripts/ci/native_intent_metadata_smoke.py",
+    "scripts/ci/test_native_intent_metadata_smoke.py",
+})
+
+
+def activation(diagnostic):
+    require(type(diagnostic) is bool)
+    return ((DIAGNOSTIC_WORKFLOW, DIAGNOSTIC_BASE, DIAGNOSTIC_PATHS) if diagnostic
+            else (WORKFLOW, ACTIVATION_BASE, ACTIVATION_PATHS))
+
+
 MAX_JSON = 1024 * 1024
 MAX_HEADER = 64 * 1024
 MAX_LOCATION = 8192
@@ -39,9 +59,13 @@ API_VERSION = "2026-03-10"
 USER_AGENT = "Intelliman-historical-metadata-smoke"
 SHA = re.compile(r"[0-9a-f]{40}")
 RUN = re.compile(r"[1-9][0-9]{0,17}")
-STAGES = frozenset({"native-source", "native-current-main", "native-self-run", "historical-evidence",
-                    "completion-evidence", "metadata-threads"} |
-                   {"metadata-" + key for key in GET_PATHS})
+PROOF_STAGES = frozenset({"pr", "review-ledger", "reviewer-eligibility", "graphql-envelope",
+                          "graphql-reported-errors", "graphql-forbidden", "graphql-not-found",
+                          "graphql-identity", "graphql-threads", "ci-metadata", "archive-sha",
+                          "receipt-content", "aggregate", "changed-review"})
+STAGES = frozenset({"native-source", "native-current-main", "native-self-run", "metadata-threads"} |
+                   {"metadata-" + key for key in GET_PATHS} |
+                   {phase + "-" + check for phase in ("historical", "completion") for check in PROOF_STAGES})
 
 
 class Stop(ValueError):
@@ -52,9 +76,10 @@ class Stop(ValueError):
         super().__init__("Historical metadata smoke unconfirmed.")
 
 
-def source_context(env, local_head):
+def source_context(env, local_head, *, diagnostic=False):
     # All checks are before reading or using the step token. Explicit
     # before/after checks are necessary even with a native paths filter.
+    workflow, base, _ = activation(diagnostic)
     source = env.get("GITHUB_SHA")
     run = env.get("GITHUB_RUN_ID")
     require(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_KIND") == "github-hosted"
@@ -62,11 +87,11 @@ def source_context(env, local_head):
             and env.get("GITHUB_REPOSITORY_ID") == str(REPO_ID)
             and env.get("GITHUB_REF") == "refs/heads/main" and env.get("GITHUB_REF_PROTECTED") == "true"
             and env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_RUN_ATTEMPT") == "1"
-            and env.get("GITHUB_WORKFLOW_REF") == WORKFLOW_REF
+            and env.get("GITHUB_WORKFLOW_REF") == REPO + "/" + workflow + "@refs/heads/main"
             and isinstance(source, str) and SHA.fullmatch(source)
             and env.get("GITHUB_WORKFLOW_SHA") == source and local_head == source
             and isinstance(run, str) and RUN.fullmatch(run)
-            and env.get("PUSH_BEFORE") == ACTIVATION_BASE and env.get("PUSH_AFTER") == source
+            and env.get("PUSH_BEFORE") == base and env.get("PUSH_AFTER") == source
             and env.get("PUSH_REF") == "refs/heads/main"
             and all(env.get(key) == "false" for key in ("PUSH_CREATED", "PUSH_DELETED", "PUSH_FORCED")))
     return source, int(run)
@@ -114,25 +139,26 @@ def read_local_head():
     return data[:-1].decode("ascii")
 
 
-def confirm_activation_delta(source, read=git_read):
+def confirm_activation_delta(source, read=git_read, *, diagnostic=False):
     # Check the immutable original squash parent and exact expected tree
     # delta, not the server path filter or candidate-supplied commit list.
-    require(SHA.fullmatch(source) and SHA.fullmatch(ACTIVATION_BASE))
-    for ref in (source, ACTIVATION_BASE):
+    workflow, base, expected_paths = activation(diagnostic)
+    require(SHA.fullmatch(source) and SHA.fullmatch(base))
+    for ref in (source, base):
         require(read("cat-file", "-t", ref, limit=16) == b"commit\n")
     raw = read("cat-file", "-p", source, limit=64*1024)
     header = raw.split(b"\n\n", 1)[0].splitlines()
     require(header and re.fullmatch(rb"tree [a-f0-9]{40}", header[0]))
     parents = [line[7:] for line in header[1:] if line.startswith(b"parent ")]
-    require(parents == [ACTIVATION_BASE.encode("ascii")])
+    require(parents == [base.encode("ascii")])
     paths = read("diff-tree", "-r", "--no-commit-id", "--name-only", "-z",
                  "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
-                 ACTIVATION_BASE, source, limit=8192)
-    expected = [path.encode("ascii") for path in ACTIVATION_PATHS]
+                 base, source, limit=8192)
+    expected = [path.encode("ascii") for path in expected_paths]
     require(paths.endswith(b"\0") and sorted(paths[:-1].split(b"\0")) == sorted(expected))
-    require(read("ls-tree", "-z", ACTIVATION_BASE, "--", WORKFLOW, limit=256) == b"")
-    row = read("ls-tree", "-z", source, "--", WORKFLOW, limit=256)
-    require(re.fullmatch(rb"100644 blob [a-f0-9]{40}\t" + re.escape(WORKFLOW.encode("ascii")) + rb"\0", row))
+    require(read("ls-tree", "-z", base, "--", workflow, limit=256) == b"")
+    row = read("ls-tree", "-z", source, "--", workflow, limit=256)
+    require(re.fullmatch(rb"100644 blob [a-f0-9]{40}\t" + re.escape(workflow.encode("ascii")) + rb"\0", row))
 
 
 def response_headers(response):
@@ -264,7 +290,8 @@ class ReadOnlyNative:
         return self.call("native-self-run", "/repos/" + REPO + f"/actions/runs/{self.target_run}/attempts/1")
 
 
-def confirm_native_context(native, source, run):
+def confirm_native_context(native, source, run, *, diagnostic=False):
+    workflow, _, _ = activation(diagnostic)
     branch = native.current_main()
     if not (isinstance(branch, dict) and branch.get("name") == "main"
             and branch.get("protected") is True and isinstance(branch.get("commit"), dict)
@@ -276,55 +303,76 @@ def confirm_native_context(native, source, run):
             and type(i.get("id")) is int and i["id"] == REPO_ID for i in repos)
             and type(row.get("id")) is int and row["id"] == run and row.get("head_sha") == source
             and row.get("head_branch") == "main" and row.get("event") == "push"
-            and row.get("path") == WORKFLOW and type(row.get("run_attempt")) is int
+            and row.get("path") == workflow and type(row.get("run_attempt")) is int
             and row["run_attempt"] == 1 and row.get("status") == "in_progress"):
         raise Stop("native-self-run")
 
 
-def collect(native, stage, original_receipt=None):
+def checked_proof(phase, check, function):
+    try:
+        return function()
+    except (Unconfirmed, ValueError, TypeError, KeyError, AttributeError, RuntimeError,
+            OSError, IndexError, RecursionError, zipfile.BadZipFile):
+        raise Stop(phase + "-" + check) from None
+
+
+def collect(native, phase, original_receipt=None):
     result = {key: native.get(key) for key in GET_PATHS if key != "receipt"}
     result["threads"] = native.threads()
-    # Verify review and exact artifact ownership/size/digest before fetching
-    # even the one explicitly allowed public archive.
-    try:
-        check_reviews(result, check_pr(result))
-        check_ci_metadata(result, HISTORICAL_RECEIPT)
-    except (Unconfirmed, ValueError, TypeError, KeyError, AttributeError, RuntimeError,
-            OSError, IndexError, RecursionError):
-        raise Stop(stage) from None
+    # No proof requirement is relaxed: report only fixed substage codes.
+    merged_at = checked_proof(phase, "pr", lambda: check_pr(result))
+    checked_proof(phase, "review-ledger", lambda: check_review_ledger(result, merged_at))
+    checked_proof(phase, "reviewer-eligibility", lambda: check_reviewer_permission(result))
+    errors = checked_proof(phase, "graphql-envelope", lambda: check_graphql_envelope(result))
+    if errors:
+        # A recognized fixed error category is evidence of a refused query,
+        # never an assertion about the hidden message or a permission grant.
+        kind = "graphql-reported-errors"
+        for label, code in (("graphql-forbidden", "FORBIDDEN"), ("graphql-not-found", "NOT_FOUND")):
+            if all(isinstance(error, dict) and error.get("type") == code for error in errors):
+                kind = label
+        raise Stop(phase + "-" + kind)
+    checked_proof(phase, "graphql-identity", lambda: check_graphql_identity(result))
+    checked_proof(phase, "graphql-threads", lambda: check_graphql_threads(result))
+    checked_proof(phase, "ci-metadata", lambda: check_ci_metadata(result, HISTORICAL_RECEIPT))
     result["receipt"] = native.get("receipt") if original_receipt is None else original_receipt
-    try:
-        rehearse(result, HISTORICAL_RECEIPT)
-    except Unconfirmed:
-        raise Stop(stage) from None
+    def archive_sha():
+        raw = result["receipt"]
+        require(isinstance(raw, bytes) and len(raw) == HISTORICAL_RECEIPT.size
+                and "sha256:" + hashlib.sha256(raw).hexdigest() == HISTORICAL_RECEIPT.archive_digest)
+    checked_proof(phase, "archive-sha", archive_sha)
+    # The pure aggregate parser retains its complete original proof. Check
+    # inner content separately first, then revalidate all supplied claims.
+    checked_proof(phase, "receipt-content", lambda: check_ci(result, HISTORICAL_RECEIPT))
+    checked_proof(phase, "aggregate", lambda: rehearse(result, HISTORICAL_RECEIPT))
     return result
 
 
-def local_admission(env, local_head, read=git_read):
+def local_admission(env, local_head, read=git_read, *, diagnostic=False):
     try:
-        source, run = source_context(env, local_head)
-        confirm_activation_delta(source, read)
+        source, run = source_context(env, local_head, diagnostic=diagnostic)
+        confirm_activation_delta(source, read, diagnostic=diagnostic)
         return source, run
     except (Unconfirmed, ValueError, TypeError, OSError, subprocess.SubprocessError):
         raise Stop("native-source") from None
 
 
-def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read):
-    source, run = local_admission(env, local_head, read)
+def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read, diagnostic=False):
+    source, run = local_admission(env, local_head, read, diagnostic=diagnostic)
     token = env.get("SMOKE_READ_TOKEN")
     if not isinstance(token, str) or not token or "\r" in token or "\n" in token:
         raise Stop("native-source")
     native = ReadOnlyNative(run, token, connect)
-    confirm_native_context(native, source, run)
-    initial = collect(native, "historical-evidence")
+    confirm_native_context(native, source, run, diagnostic=diagnostic)
+    initial = collect(native, "historical")
     # Reopen all dynamic metadata. Keep just the previously authenticated
     # exact bounded archive bytes in memory for independent revalidation.
-    final = collect(native, "completion-evidence", initial["receipt"])
+    final = collect(native, "completion", initial["receipt"])
     # Even different otherwise-valid text/model on the same review ID
     # changes its material proof. Do not silently accept the new decision.
     if final["reviews"] != initial["reviews"] or final["pr"]["merged_at"] != initial["pr"]["merged_at"]:
-        raise Stop("completion-evidence")
-    confirm_native_context(native, source, run)
+        raise Stop("completion-changed-review")
+    confirm_native_context(native, source, run, diagnostic=diagnostic)
     actual = connect is http.client.HTTPSConnection and read is git_read
     return {"schema": 1, "classification": ("historical-public-native-metadata-smoke-only" if actual
                                           else "historical-native-metadata-transport-fixture-only"),
@@ -338,14 +386,17 @@ def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read
 def main():
     try:
         args = sys.argv[1:]
+        diagnostic = args in (["--diagnostic"], ["--diagnostic", "--check-push-source"])
+        if diagnostic:
+            args = args[1:]
         head = read_local_head()
         if args == ["--check-push-source"]:
             # The separate workflow step supplies no token to this path.
-            local_admission(os.environ, head)
+            local_admission(os.environ, head, diagnostic=diagnostic)
             print("Exact one-time local source admission verified; no native token or dispatch used.")
             return
         require(not args)
-        result = smoke(os.environ, head)
+        result = smoke(os.environ, head, diagnostic=diagnostic)
     except Stop as err:
         status = f" HTTP {err.status}" if err.status is not None else ""
         sys.exit(f"STOP: historical metadata smoke unconfirmed ({err.stage}{status}); no dispatch authorized.")
