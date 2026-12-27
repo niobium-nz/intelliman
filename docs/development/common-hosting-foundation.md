@@ -120,6 +120,9 @@ source compatibility and rejects wrong-stage/changed naming, scope,
 properties, compiler or resource graph. The historical templates and
 operating paths are not modified. A future reviewed deployment must
 independently verify the exact environment and existing resource
-ownership before any authorized create-only preview; no public document,
-trust, key, grant, provider, native staging or deployment is performed
-by CI.
+ownership before any authorized create-only preview. This model comparison
+publishes no public document, creates no trust, key or grant, calls no
+provider, and neither stages nor deploys an actual configured Edge host.
+The existing path-triggered native Edge CI may separately stage disposable
+network-disabled fixture pods on GitHub-hosted runners. That rehearsal
+is not target-host staging, current installed state or live acceptance.
