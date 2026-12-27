@@ -8,7 +8,7 @@ Require the optional invitation build and a separate hosted worker with verified
 
 **Implementation**  [InvitationWorkerRegistration.cs](../../src/Intelliman.Server/Invitations/InvitationWorkerRegistration.cs), [ScopedExistingLinkWire.cs](../../src/Intelliman.Server/Invitations/ScopedExistingLinkWire.cs), [InvitationExecution.cs](../../src/Intelliman.Core/Invitations/InvitationExecution.cs)
 
-**Checks**  [InvitationAdmissionTests.cs](../../tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs), [InvitationConsentReaderTests.cs](../../tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs), [InvitationExecutionTests.cs](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.cs), [InvitationAuditStorageTests.cs](../../tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs), [test_invitation_standby_models.py](../../scripts/ci/test_invitation_standby_models.py)
+**Checks**  [InvitationAdmissionTests.cs](../../tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs), [InvitationConsentReaderTests.cs](../../tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs), [InvitationExecutionTests.cs](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.cs), [Invitation callback telemetry](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.Telemetry.cs), [InvitationAuditStorageTests.cs](../../tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs), [test_invitation_standby_models.py](../../scripts/ci/test_invitation_standby_models.py)
 
 This is an optional transport for the existing
 `IInvitationConsentReader`. It is **not a consent issuer** and does not
@@ -140,6 +140,25 @@ alone is not issuer authorization. Actual table/role/identity selection,
 grant/deployment and issuer configuration are not performed or implied
 by this source. If the issuer exposes another trustworthy lookup, use
 the custom reader with no duplicate Table.
+
+## Invitation privacy checks (#172)
+
+Run the [callback tests](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.Telemetry.cs)
+with the [optional build profile](dependency-baseline.md). The tests use a
+fictional recipient, group and guard. They check the Dapr response and
+intercept the exported logs, traces and metrics in memory. Each signal must
+contain evidence of the callback. The tests check for the fixture's phone
+digits, link material, group address and credentials without printing
+the captured data. They cover malformed input, acceptance and an uncertain
+result after submission. Provider acceptance does not prove delivery or a join.
+
+Keep the [standby queue](common-invitation-standby-model.md) disabled.
+The active queue's 15-minute lifetime does not expire dead letters.
+Before enabling invitations, obtain an independently approved policy for
+who may inspect expired bodies, the maximum time they may remain, the
+cleanup schedule and the evidence of removal. Keep phone numbers and
+links out of diagnostics. The offline tests do not inspect the broker or
+establish consent, retention or live delivery.
 
 ## Historical offline verification receipt (#172)
 
