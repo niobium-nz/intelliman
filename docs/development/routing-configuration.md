@@ -1,5 +1,15 @@
 # Configure relay routes
 
+<a id="rule-routing"></a>
+
+<!-- rule:routing -->
+Use Relay:Enabled and the same RoutingRevision across participating roles. Change the revision when routing or recipient bindings change. Select one explicit Destination or Queue next hop. Resolve aliases against a single verified sender account and its own destination map. Keep physical group addresses off Edge. Queue requires the durable preprocessing configuration, exact profile and eventual destinations. Reject competing settings, mixed account scope and silent fallback to Direct.
+<!-- /rule -->
+
+**Implementation**  [RelaySettings.cs](../../src/Intelliman.Server/Direct/RelaySettings.cs), [PreprocessRouteSettings.cs](../../src/Intelliman.Server/Preprocessing/PreprocessRouteSettings.cs), [DirectRouting.cs](../../src/Intelliman.Core/Direct/DirectRouting.cs)
+
+**Checks**  [RelaySettingsTests.cs](../../tests/Intelliman.Server.Tests/RelaySettingsTests.cs), [ScopedRoutingTests.cs](../../tests/Intelliman.Server.Tests/ScopedRoutingTests.cs), [PreprocessDisabledRouteTests.cs](../../tests/Intelliman.Server.Tests/PreprocessDisabledRouteTests.cs), [test_routing_references.py](../../scripts/ci/test_routing_references.py)
+
 Configure the next hop on each route. The route ID is a label; no prefix or
 substring changes what a route does. `Relay:Enabled` enables the relay host
 without selecting a route type.
@@ -7,12 +17,10 @@ without selecting a route type.
 | Next hop | What it means | Status |
 | --- | --- | --- |
 | `{"Kind":"Destination","Destinations":["north"]}` | Forward to the listed receiving-group aliases. Dapr still transports the typed dispatch job to the Dispatcher. | Implemented |
-| `{"Kind":"Queue","Queue":"preprocesspostcommand"}` | Hand off to the Preprocessor's queue as the next hop, without going straight to a WhatsApp group. | Planned in [#26](https://github.com/niobium-nz/intelliman/issues/26); rejected until there is a real Preprocessor |
+| `{"Kind":"Queue","Queue":"preprocesspostcommand"}` | Hand off to the Preprocessor's queue as the next hop, without going straight to a WhatsApp group. | Implemented behind [explicit preprocessing settings](preprocessor-worker.md) for [#26](https://github.com/niobium-nz/intelliman/issues/26) |
 
-Legacy `Destinations` arrays outside `NextHop` remain Direct; do not set both.
-A queue route does not fall back to Direct. Where the AI service gets its later
-destination and transform policy is part of [#26](https://github.com/niobium-nz/intelliman/issues/26),
-not implied by a route name or environment variable.
+Legacy `Destinations` arrays outside `NextHop` remain Direct. Do not set both.
+For Queue configure the sibling `Preprocess` block with `ProfileId`, `ProfileVersion` and `Destinations`. Direct routes reject this block. A Queue route requires the durable outbox, `Relay:PreprocessSource:Enabled` on Edge, the separate worker and `Relay:PreprocessorDispatch:Enabled` on the durable Dispatcher. The [Edge stager](edge-durable-staging.md) currently limits this option to TEST. Without preprocessing enabled, the ordinary route parser rejects Queue.
 
 ## Routing revision and destination references
 
@@ -67,10 +75,4 @@ multiple runtime sessions. Do not point different account aliases at the same
 saved session. One existing reader pod still owns one private account binding
 and one dedicated reader volume.
 
-[Onboarding UI #171](https://github.com/niobium-nz/intelliman/issues/171) will
-list accounts, link a new account, and manage receiving group aliases within the
-selected account. The same underlying account may be selected as a reader or
-sender, but their runtime sessions and storage remain separate. A group alias
-may be reused in a different account; future multi-account destination routing
-must resolve both the account alias and the group alias, not the group alias
-alone. The currently deployed Dispatcher still binds one sender account.
+[Onboarding UI #171](https://github.com/niobium-nz/intelliman/issues/171) manages linked accounts and receiving aliases. Use the [private operator](whatsapp-onboarding.md) for authorized setup. One sender account owns each route. Use an array of `{"AccountAlias":"sender","GroupAlias":"north"}` references when aliases are scoped. An unscoped alias belongs to the configured sender. Keep the forms consistent within a route and resolve each verified binding at dispatch. Verify the installed account independently.

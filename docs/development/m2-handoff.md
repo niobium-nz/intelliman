@@ -1,5 +1,7 @@
 # Independent reliability and later-stage implementation handoff
 
+> **Historical record.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This branch preserves staged, disabled-by-default work which is deliberately separate from the released image pin on main. Current owner-selected PROD account, source, destination and route are not configured by these changes. No new real provider operation or paid poll, sends, invitations, admin mutations, Azure updates or deployments are involved.
 
 ## Evidence and continuation

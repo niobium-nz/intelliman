@@ -1,14 +1,24 @@
 # Direct Dispatcher
 
+<a id="rule-dispatch"></a>
+
+<!-- rule:dispatch -->
+Enable consumption only for the owning Dispatcher with a verified WAHA runtime and destination allowlist. Validate the Dapr publisher and component pair, command revision, account, aliases and media before sending. Keep the private sender operator separate from active consumption. Report partial failure truthfully. Treat a provider acceptance as submission evidence only. Use the durable coordinator when durable dispatch is enabled.
+<!-- /rule -->
+
+**Implementation**  [DirectDispatch.cs](../../src/Intelliman.Server/Direct/DirectDispatch.cs), [SenderRuntime.cs](../../src/Intelliman.Server/Direct/SenderRuntime.cs), [DispatchFlow.cs](../../src/Intelliman.Core/Direct/DispatchFlow.cs)
+
+**Checks**  [DirectDispatchTests.cs](../../tests/Intelliman.Server.Tests/DirectDispatchTests.cs), [DaprAdapterTests.cs](../../tests/Intelliman.Server.Tests/DaprAdapterTests.cs), [SenderStatusCommandTests.cs](../../tests/Intelliman.Server.Tests/SenderStatusCommandTests.cs), [test-guard.cjs](../../scripts/direct/test-guard.cjs)
+
 [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16) adds an opt-in queue consumer to the [Direct Dispatcher profile](direct-storage.md). No watcher credentials or running Edge are required. Use an independent sender account, private storage and environment-specific secrets. Keep the [operator-only profile](#operator-access) separate from the live subscription.
 
 ## Configuration
 
-This illustrative fragment extends the Dispatcher example under `Intelliman`. The default configuration leaves the sender and its queue subscription off. Enable the runtime for a private operator window. Set `Dispatch:Enabled` to true only for a reviewed and authorized route set with a working, verified sender. The local Dapr subscription uses the contract-derived queue `dispatchpostcommand`. Its publisher app ID and publisher component must match the permitted Edge producer. Give both ends the same configuration version and change it whenever a binding changes.
+This illustrative fragment extends the Dispatcher example under `Intelliman`. The default configuration leaves the sender and its queue subscription off. Enable the runtime for a private operator window. Set `Dispatch:Enabled` to true only for a reviewed and authorized route set with a working, verified sender. The local Dapr subscription uses the contract-derived queue `dispatchpostcommand`. The ordinary subscription requires the permitted Edge publisher and component. [Publication recovery](publication-recovery-runtime.md) and [preprocessing](preprocessor-worker.md) add independent exact publisher pairs only when enabled. Give both ends the same routing revision and change it whenever a binding changes.
 
 ```json
 {
-  "ConfigurationVersion": "synthetic-v1",
+  "RoutingRevision": "synthetic-v1",
   "WhatsApp": {
     "AccountAlias": "sender",
     "Runtime": { "Enabled": true }
@@ -64,9 +74,9 @@ Standby, queue workers and Edge cannot use this command. Do not start a second S
 
 ## Delivery and recovery
 
-Before sending, the dispatcher validates the configuration version and resolves the complete list of destination aliases against its own group allowlist. It allows 30 seconds for normal startup within the callback and waits 500 ms between observations. A QR request, failed state, late result, cancellation or missing ownership prevents success. The handler checks working status before each operation and verifies media references against Blob contents. For each group, a text-only post becomes one text. An album becomes individual photos in source order with the original text on the first photo only.
+In the base Direct profile the dispatcher validates the routing revision and resolves the complete list of destination aliases against its own group allowlist. It allows 30 seconds for normal startup within the callback and waits 500 ms between observations. A QR request, failed state, late result, cancellation or missing ownership prevents success. The handler checks working status before each operation and verifies media references against Blob contents. For each group, a text-only post becomes one text. An album becomes individual photos in source order with the original text on the first photo only.
 
-The handler returns success only after all required provider receipts match. Failures or uncertainty return the Dapr failure result where possible. A timeout or partial fanout can leave messages accepted at some destinations. The platform can redeliver the job. There is no application retry, transaction, outbox, per-target ledger or delivery guarantee. Inspect the queue and receiving phones privately before recovery. Do not replay any PoC approval or uncertain attempt.
+The handler returns success only after all required provider receipts match. Failures or uncertainty return the Dapr failure result where possible. A timeout or partial fanout can leave messages accepted at some destinations. The platform can redeliver the job. The base profile has no per-target application retry or ledger. With `Relay:DurableDispatch:Enabled`, the [durable coordinator](durable-dispatch-coordinator.md) instead uses frozen targets, operation receipts and [bounded retry](target-retry-policy.md). The callback still fails if any operation lacks provider acceptance. Inspect the queue and receiving phones privately before recovery. Do not replay any PoC approval or uncertain attempt.
 
 The offline checks use synthetic CloudEvents and media, a simulated WAHA transport and disposable ownership fixtures. [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) owns packaging, access, queue scaling and deployed verification. A local pass does not demonstrate real login persistence, callback timing for a particular album, group delivery or production release.
 

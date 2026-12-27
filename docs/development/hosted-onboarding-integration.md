@@ -1,5 +1,7 @@
 # Hosted onboarding integration acceptance
 
+> **Historical record.** [Link WhatsApp accounts and save verified group aliases](whatsapp-onboarding.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 A visual spinner is not evidence that the underlying action works. Actual
 hosted TEST reported the two distinct defects: the old **Check groups** button
 under a historical linked account called the local emergency bridge route that

@@ -1,5 +1,7 @@
 # Evaluate LurkAPI for public Page capture
 
+> **Historical record.** [Poll public Facebook Pages through one backend](page-polling.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 [Intelliman #18](https://github.com/niobium-nz/intelliman/issues/18) remains on the existing ScrapeCreators backend. This is a documentation comparison only. No LurkAPI key, live call, new dependency, sender, or route is included.
 
 | Surface | ScrapeCreators | LurkAPI |

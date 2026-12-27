@@ -1,5 +1,7 @@
 # #26 actual isolated preprocessing custody receipt
 
+> **Historical fixture.** See the [fixture guide](../../../../docs/development/native-test-fixture-workflow.md) and [parity requirements](../../../../docs/development/environment-parity-audit.md) for current scope. Preserve the original receipt and avoid replaying its operations.
+
 2026-12-24 UTC; source-only TEST fixture acceptance, not product release or issue closure.
 
 - Exact fixture source `98a56b0ebbae2a4775deabe4314bb3c6357fb493`, model commit `3e0404e4e077648c978f3e55bf32cce9df0f6f54`, prior management runbook `751f04aa5dfaefeff1289f3bfa24af244de3aff1`.

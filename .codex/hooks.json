@@ -1,0 +1,28 @@
+{
+  "description": "Local project design reminders. Review scripts/doc_context.py and the routed rules.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = c4193e0e5a534d8930a462bf294b3fe3fc808cb9 && python3 -I -S -B \"$runner\" --hook 7f9e564019cec11a45e88de1fce122fc20b61a53df95c6fe1cc8ccaeb51bcc22",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = c4193e0e5a534d8930a462bf294b3fe3fc808cb9 && python3 -I -S -B \"$runner\" --hook 7f9e564019cec11a45e88de1fce122fc20b61a53df95c6fe1cc8ccaeb51bcc22",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

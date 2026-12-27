@@ -1,8 +1,16 @@
 # Durable dispatch coordinator (IM-114 / #20)
 
-This is provider-neutral orchestration with conditional storage ports and
-synthetic tests. It is not yet the registered Dispatcher. Nothing in this
-change opens a real provider connection or changes the existing dispatch path.
+<a id="rule-ledger"></a>
+
+<!-- rule:ledger -->
+Require cloud publication recovery for durable dispatch. Match the exact persisted publication, job bytes and current route. Freeze the verified account, destination bindings and ordered operations before claiming a target. Check claim, deadline, media and sender identity before each provider call. Preserve earlier successful operations on partial failure. Record ambiguous submissions as uncertain and reconcile before any further send.
+<!-- /rule -->
+
+**Implementation**  [DurableDispatchCoordinator.cs](../../src/Intelliman.Core/Direct/DurableDispatchCoordinator.cs), [TargetDeliveryLedger.cs](../../src/Intelliman.Core/Direct/TargetDeliveryLedger.cs), [DurableDispatchRuntime.cs](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs)
+
+**Checks**  [DurableDispatchCoordinatorTests.cs](../../tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs), [TargetDeliveryLedgerTests.cs](../../tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs), [DurableDispatchRuntimeTests.cs](../../tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs), [TargetDeliveryStorageTests.cs](../../tests/Intelliman.Server.Tests/TargetDeliveryStorageTests.cs)
+
+[DirectComposition](../../src/Intelliman.Server/Direct/DirectComposition.cs) requires publication recovery when durable dispatch is selected. The sender registers the coordinator only for the enabled durable path. Check the selected account proof and publication custody before following this flow.
 
 1. Point-read the existing #19 publication by source/post. Verify its
    authoritative ETag, publication identity/state, exact durable payload bytes,
@@ -59,6 +67,8 @@ change opens a real provider connection or changes the existing dispatch path.
    automatically resubmits an uncertain result.
 
 ## Integration and proof gaps
+
+> **Original implementation checkpoint.** The registration and adapter gaps below describe the initial slice. Use the [current Server wiring](../../src/Intelliman.Server/Direct/DurableDispatchRuntime.cs), [retry policy](target-retry-policy.md) and [release checkpoint](current-engineering-status.md) for subsequent work.
 
 - Bind the publication intent, payload, and target delivery stores to the
   owning environment's existing actual Niobium Table/Blob adapters; no broad

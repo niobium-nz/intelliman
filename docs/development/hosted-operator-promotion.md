@@ -1,5 +1,15 @@
 # One-operation checked stopped hosted operator promotion (#175)
 
+<a id="rule-promotion"></a>
+
+<!-- rule:promotion -->
+Qualify the exact protected main, pin, immutable digest, CI and publication receipt. Check every child operation against current scope before dispatch. Record the reviewed intent and original run ID privately. Preview, install and independently verify the exact stopped release, zero replicas and no outstanding lease. Reconcile ambiguity without retry. Linked-account checks, saved-link restoration, activation and PROD actions require separate scope.
+<!-- /rule -->
+
+**Implementation**  [promote-stopped-hosted-operator.yml](../../.github/workflows/promote-stopped-hosted-operator.yml), [install-hosted-operator.yml](../../.github/workflows/install-hosted-operator.yml), [hosted_operator_promotion.py](../../scripts/ci/hosted_operator_promotion.py)
+
+**Checks**  [test_hosted_operator_install.py](../../scripts/ci/test_hosted_operator_install.py), [test_hosted_operator_promotion.py](../../scripts/ci/test_hosted_operator_promotion.py), [test_hosted_operator_policy.py](../../scripts/ci/test_hosted_operator_policy.py), [test_hosted_release.py](../../scripts/ci/test_hosted_release.py)
+
 Use **Promote the checked stopped hosted operator** after the existing
 [qualified public image publication under the owner’s standing approval](workflow-release-receipts.md) and checked catalog pin
 have succeeded. It never publishes an image, changes the release pin,
@@ -58,7 +68,9 @@ readable; new reviewed pin merges receive ordinary main push CI.
 
 The [owner's standing isolated TEST authorization](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt) covers the exact checked stopped TEST installation/verification below, including eligible newly qualified pinned successors, without repetitive owner approval. Preserve source/CI/release, native TEST identity and preview/no-send/no-new-QR/stopped readback gates; do not replay an uncertain operation or change real accounts, recipients, external routes, native Edge, paid providers or permissions. Actual PROD operation remains separate and is not authorized by the TEST grant.
 
-The single workflow offers:
+Check every child against the intended scope. A stopped-only request cannot use an option that additionally contacts a linked account. For the difference between recorded stopped installation and full linked-account acceptance, see [the dated checkpoint](current-engineering-status.md).
+
+The workflow exposes these operations.
 
 - **preview-test** or **preview-prod**: existing protected read-only
   stopped operator planning.

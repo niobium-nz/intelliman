@@ -1,5 +1,7 @@
 # IM-120 recovered working custody
 
+> **Historical record.** [Route posts through the optional Preprocessor](preprocessor-worker.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This is a privately verified source-integration checkpoint, not a released or deployed build. The previous local implementation was lost in a cloud executor reset. It was reconstructed and independently verified again rather than asserting a prior fixture receipt for revised source.
 
 Fresh cloud proof (2026-12-24 UTC):

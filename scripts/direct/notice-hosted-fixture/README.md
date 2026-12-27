@@ -1,7 +1,8 @@
 # Isolated cloud-sender hosted session-notice proof (#24)
 
-This is a source-only fixture for the otherwise unproved **same-instance**
-startup and periodic session-notice hosted-service boundary. It does not
+> **Historical fixture.** See the [fixture guide](../../../docs/development/native-test-fixture-workflow.md) and [parity requirements](../../../docs/development/environment-parity-audit.md) for current scope. Preserve the original receipt and avoid replaying its operations.
+
+Read the [model proof](model-proof.md) and [subsequent isolated TEST receipt](actual-test-receipt.md) together. The original fixture targeted **same-instance** startup and periodic session-notice execution. It does not
 start the product sender, Reader, Edge, a queue, WAHA or any email provider.
 Prior TEST [native cron proof](../../../docs/development/im117-cron-2000-actual-receipt.md)
 proved natural cloud activation and a real periodic publication worker, not

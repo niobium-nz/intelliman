@@ -1,5 +1,7 @@
 # Page durable capture outage proof (IM-113 / #19)
 
+> **Historical record.** [Poll public Facebook Pages through one backend](page-polling.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Exact baseline `c1270f3e4c6b77517b4b4643eb771077b39248aa`, tree `3b6598dd919d41d24b3c83109763ce40b213dba6`. This adds tests only; no production code or defaults changed.
 
 The prior Page regression covered an ambiguous broker handoff after a durable commit; the Reader regression covered failed Table capture. The new Page tests exercise the actual configured application poller/tracking/outbox/media composition, Niobium CloudTableRepository/CloudBlobRepository and Azure SDK, using only fictional terminal HTTP transports, fictional Page data and a recording queue sink. Faults are injected at progress, observation and intent point reads; media write/readback; immutable payload write/readback; intent create; and a committed intent with lost create response. No successful result, queue publication, observation or completed checkpoint is recorded before the confirmed durable capture boundary. Separate fresh application hosting over the same simulated external storage verifies resumed capture and one publication, or a known retained intent without duplicate media acquisition/publication after the lost response. A hosted watcher test also checks the actual incomplete-poll stop and absence of a success receipt.

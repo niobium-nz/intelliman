@@ -1,5 +1,7 @@
 # IM-101 scaffold verification
 
+> **Historical record.** [Build the solution and check role startup](build-and-run.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) tracks the local scaffold and [deployment inputs](deployment-inputs.md). The earlier scaffold results below apply to their respective revisions.
 
 ## Niobium container defaults

@@ -1,7 +1,17 @@
 # Private status dashboard runtime (IM-125 / #31)
 
+<a id="rule-dashboard"></a>
+
+<!-- rule:dashboard -->
+Serve status only through the private gated Dispatcher and its exact configured operator and sender scope. Limit reads to owned evidence. Distinguish missing, stale, partial and unavailable evidence from successful delivery. Keep raw payloads, physical addresses and credentials out of responses. Route pause, resume and replay through the existing authenticated, confirmed recovery actions.
+<!-- /rule -->
+
+**Implementation**  [DashboardEndpoint.cs](../../src/Intelliman.Server/Dashboard/DashboardEndpoint.cs), [TableDashboardEvidenceReader.cs](../../src/Intelliman.Server/Dashboard/TableDashboardEvidenceReader.cs), [OperatorDashboard.cs](../../src/Intelliman.Core/Dashboard/OperatorDashboard.cs)
+
+**Checks**  [OperatorDashboardTests.cs](../../tests/Intelliman.Core.Tests/OperatorDashboardTests.cs), [DashboardEndpointTests.cs](../../tests/Intelliman.Server.Tests/DashboardEndpointTests.cs), [DashboardConsoleBridgeTests.cs](../../tests/Intelliman.Server.Tests/DashboardConsoleBridgeTests.cs), [test-dashboard-recovery.cjs](../../scripts/ci/test-dashboard-recovery.cjs)
+
 The DashboardEndpoint is an actual read-only status surface and thin client for existing scoped recovery actions on the
-existing gated durable TEST Dispatcher, enabled alongside
+owning gated durable TEST or PROD Dispatcher, enabled alongside
 Relay:RecoveryControl:Enabled. It reuses the configured RecoveryScope and
 single actor, and existing WHATSAPP_SENDER_OPERATOR_KEY. There are no new
 credentials, provider connections, worker loops or status tables. Normal
@@ -83,6 +93,8 @@ permits future verified workload observations without changing delivery
 storage.
 
 ## Offline verification and integration gaps
+
+> **Historical evidence.** For later results see the [Azure receipt](dashboard-azure-fixture-actual-proof.md) and [resume receipt](dashboard-status-resume-actual-proof.md).
 
 The actual Azure Table SDK transport fixture proves bounded exact partition/
 job predicates and continuation behavior, exact Page checkpoint point read,

@@ -1,5 +1,7 @@
 # Recovery control owning custody
 
+> **Supporting reference.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md).
+
 The Table recovery control adapter receives the single registered sender
 scope from composition. A caller may not substitute another scope object,
 including one with the same label or account but different sources or

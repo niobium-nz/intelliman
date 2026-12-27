@@ -1,5 +1,7 @@
 # Evaluate Meta Page Public Content Access without delivery
 
+> **Historical record.** [Poll public Facebook Pages through one backend](page-polling.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This is an evaluation plan, not an installed source or an approved provider. [IM-109](https://github.com/niobium-nz/intelliman/issues/15) chose the ScrapeCreators backend for the existing MVP. [IM-112](https://github.com/niobium-nz/intelliman/issues/18) proves that existing backend's relay, not Meta Graph access. The project evidence does not establish an authorized Meta app, verified owning business, PPCA approval or a successful Graph media read. An Ads connection or a ScrapeCreators key is not Graph authorization.
 
 ## What Meta authorizes

@@ -1,8 +1,16 @@
-# Build and run the intelliman scaffold
+# Build and run intelliman
 
-Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). This is the local configuration/hosting scaffold. An [opt-in synthetic Dapr test](#isolated-dapr-transport-probe) exercises the two cloud roles locally. A [Facebook-only Edge probe](#isolated-facebook-media-probe) checks synthetic media and direct publication. Provider jobs, persisted posts, account pairing and deployment remain in the [scope record](im-101-scope.md).
+<a id="rule-build"></a>
 
-See [Direct routing and storage](direct-storage.md) for the opt-in IM-107 profiles.
+<!-- rule:build -->
+Restore the locked solution, build Release and run the matching tests with the pinned SDK and Aspire CLI. Keep each launch profile on the shared Server entry point. Bind watcher details only on Edge. Preserve /health, /alive and Development-only diagnostics without exposing private values. Check authored line coverage across Contracts, Core, Server and AppHost at 80% per module and 90% combined. Verify both ordinary and optional CI profiles before claiming source acceptance.
+<!-- /rule -->
+
+**Implementation**  [Program.cs](../../src/Intelliman.Server/Program.cs), [HostProfile.cs](../../src/Intelliman.Core/Hosting/HostProfile.cs), [verify.sh](../../scripts/ci/verify.sh), [verify.yml](../../.github/workflows/verify.yml)
+
+**Checks**  [HostProfileTests.cs](../../tests/Intelliman.Core.Tests/HostProfileTests.cs), [ScaffoldServerTests.cs](../../tests/Intelliman.Server.Tests/ScaffoldServerTests.cs), [test_coverage_gate.py](../../scripts/ci/test_coverage_gate.py), [test-telemetry.cjs](../../scripts/ci/test-telemetry.cjs)
+
+Start with the disabled local profiles below. For a configured worker see [Direct routing and storage](direct-storage.md), [private onboarding](whatsapp-onboarding.md) or [preprocessing](preprocessor-worker.md). [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) records the [original scaffold scope](im-101-scope.md). The [synthetic Dapr](#isolated-dapr-transport-probe) and [Facebook media](#isolated-facebook-media-probe) probes exercise narrower configurations.
 
 ## Prerequisites and restore
 
@@ -24,11 +32,11 @@ Commit package lock files when an intentional dependency update changes the grap
 
 | Project | Implemented responsibility |
 | --- | --- |
-| `Intelliman.Contracts` | Small, provider-independent role, environment and watcher configuration types plus synthetic `Poc` commands. |
-| `Intelliman.Core` | Validated host profile and synthetic fixture factory. |
-| `Intelliman.Server` | The single ASP.NET Core host for every role; selected configuration, Niobium service defaults, health endpoints, Development diagnostics and an opt-in TEST probe. |
-| `Intelliman.AppHost` | Independent local role processes and an explicit local-only Azure definition export. |
-| Three `*.Tests` projects | Core configuration behavior, the real Server entry point, and AppHost composition/export behavior. |
+| `Intelliman.Contracts` | Role settings, post and command types, durable state identities and media references. |
+| `Intelliman.Core` | Routing, capture and delivery rules, retry, recovery, rewrite, administration and invitation policy. |
+| `Intelliman.Server` | Shared entry point, profile validation, provider and storage adapters, worker subscriptions and private operators. |
+| `Intelliman.AppHost` | Independent local roles, Azure export, infrastructure and identity models. |
+| Three `*.Tests` projects | Core rules, Server integration, AppHost composition and export. |
 
 ## Run a single role
 
@@ -51,9 +59,9 @@ The Niobium probes return only a status in every environment.
 - `GET /health` checks readiness, including the application lifecycle and all registered checks. A degraded or unhealthy result returns HTTP 503.
 - `GET /alive` checks only registrations tagged `live`. A failing readiness-only dependency leaves this probe healthy.
 
-The scaffold has no queue, storage or provider checks. In Development, `GET /scaffold` reports the selected role, environment, watcher switches and empty `activeIntegrations` array. The default `AllowedHosts` permits local hostnames only. Deployment must set the host policy and restrict network access to the anonymous probes.
+With all integrations disabled the probes cover host health only. In Development, `GET /scaffold` reports the selected role, environment, watcher switches and empty `activeIntegrations` array. The default `AllowedHosts` permits local hostnames only. Deployment must set the host policy and restrict network access to the anonymous probes.
 
-Only the Edge role binds watcher settings. A disabled Facebook watcher does not parse its detailed scope, and cloud roles ignore the Edge watcher section. Malformed active settings fail startup. When enabled for configuration inspection, Facebook scope is restricted to `PublicThirdPartyPage` and `PageAuthoredOnly`; enabling that switch does not yet start a watcher. An enabled Facebook-only Edge does not require WhatsApp settings or credentials.
+Only the Edge role binds watcher settings. A disabled Facebook watcher does not parse its detailed scope, and cloud roles ignore the Edge watcher section. Malformed active settings fail startup. When enabled for configuration inspection, Facebook scope is restricted to `PublicThirdPartyPage` and `PageAuthoredOnly`; the relay and active polling require their own explicit settings. An enabled Facebook-only Edge does not require WhatsApp settings or credentials.
 
 ## Run independent local processes
 
@@ -61,9 +69,15 @@ Only the Edge role binds watcher settings. A disabled Facebook watcher does not 
 dotnet run --project src/Intelliman.AppHost
 ```
 
-AppHost selects Edge and Dispatcher as separate processes from the same Server project, with independent dynamic endpoints and no external resources. Use `-- --include-preprocessor` to add the separate future role. These switches demonstrate composition only. AppHost orchestration needs a host that permits Aspire's local IPC sockets; the Server can also be run directly as above.
+AppHost selects Edge and Dispatcher as separate processes from the same Server project, with independent dynamic endpoints and no external resources. Use `-- --include-preprocessor` to add the separate Preprocessor process. These switches demonstrate composition only. AppHost orchestration needs a host that permits Aspire's local IPC sockets; the Server can also be run directly as above.
 
 ## Tests and coverage
+
+These are local checks. Full CI also exercises the private browser paths, compiled infrastructure contracts, isolated fixtures and Linux images. Use separate clean workspaces for ordinary and optional builds to keep outputs distinct. For the optional profile, run the same Release verification script with the three CI settings below. The script builds and tests the solution and measures coverage.
+
+```sh
+NiobiumWahaHistory=true NiobiumWahaInvitation=true NiobiumAI=true bash scripts/ci/verify.sh
+```
 
 For the [verification workflow](../../.github/workflows/verify.yml), use Python 3.11 or later for the policy tests (`unittest.TestCase.enterContext`), Node.js for the offline sender tests, and Coverlet console 10.1.1 on `PATH` alongside the pinned Aspire CLI. Run these commands from the repository root. On macOS the coverage script supports the system Bash 3.2.
 
@@ -148,6 +162,8 @@ The [image probes](../../scripts/ci/check_image.sh) run 14 configurations agains
 | Both | 503 with the reader disconnected | Same checks as reader only |
 
 All three must respond to liveness, hide the development and unauthenticated operator endpoints and omit Dapr subscriptions. A healthy Pages process does not establish a successful poll. The disconnected reader check cannot prove live capture or delivery.
+
+> **Probe reference.** The following sections retain historical test procedures. Confirm the selected feature, approved environment and current workflow before use. Never repeat an old consent, QR flow or send. For delivery evidence see the [original trials](../evidence/core-poc.md) and [current checkpoint](current-engineering-status.md).
 
 ## Isolated Dapr transport probe
 

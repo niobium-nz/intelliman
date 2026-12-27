@@ -1,15 +1,29 @@
 # IM-115 / #21: bounded source history reconciliation foundation
 
-Status: isolated Contracts/Core foundation and synthetic fixtures, not wired
-into the live source flows, not provisioned or deployed. The functional live
-pilot and durable publication work (#18/#19) remain release dependencies.
-The baseline Direct watchers retain their existing behavior. No provider
-history was requested; no actual account, source group, recipient or post was
-read or sent for this work.
+<a id="rule-source-history"></a>
+
+<!-- rule:source-history -->
+Run each bounded history command only in the owning durable Edge profile with matching environment, configured alias and authorized UTC interval. Keep the Page and WhatsApp opt-ins separate. WhatsApp requires the optional history build and verified reader. Reuse durable source identity and retain explicit coverage gaps. Do not infer completeness from an empty page or advance ordinary live progress from a partial scan.
+<!-- /rule -->
+
+**Implementation**  [PageHistoryCommand.cs](../../src/Intelliman.Server/Direct/PageHistoryCommand.cs), [WhatsAppHistoryCommand.cs](../../src/Intelliman.Server/Direct/WhatsAppHistoryCommand.cs), [HistoryReconciliation.cs](../../src/Intelliman.Core/Direct/HistoryReconciliation.cs)
+
+**Checks**  [HistoryReconciliationTests.cs](../../tests/Intelliman.Core.Tests/HistoryReconciliationTests.cs), [WhatsAppHistoryRecoveryTests.cs](../../tests/Intelliman.Core.Tests/WhatsAppHistoryRecoveryTests.cs), [PageHistoryCommandTests.cs](../../tests/Intelliman.Server.Tests/PageHistoryCommandTests.cs), [ReaderHistoryCompositionTests.cs](../../tests/Intelliman.Server.Tests/ReaderHistoryCompositionTests.cs)
+
+## Current command boundaries
+
+The [entry point](../../src/Intelliman.Server/Program.cs) runs a bounded command under a private lock and exits before opening a listener. Both parsers accept the matching hosted TEST or PROD label, a source alias, UTC start and end, one to eight pages and one to 120 seconds. The [staging script](../../scripts/direct/edge/stage_edge.py) still limits durable Edge opt-ins to TEST.
+
+| Command | Required configuration in the owning Edge | Maximum scope |
+| --- | --- | --- |
+| `--recover-page-history` | Publication outbox, Page polling and `Relay:HistoryRecovery:Enabled` | 1,000 items |
+| `--recover-whatsapp-history` | Publication outbox, active reader capture, optional history build and `Relay:HistoryRecovery:WhatsAppEnabled` | 200 items in 24 hours |
+
+The following audit records the initial synthetic foundation and a later TEST procedure. The [retained-history staging proof](whatsapp-history-staging-proof.md) covers the separate reader adapter. Neither command starts periodic polling or a listener.
 
 ## Verified capability audit (not live evidence)
 
-**Public Facebook Page.** The actually installed
+**Public Facebook Page.** The original
 Niobium.SNS.Facebook 5.0.115 nuspec pins
 [ae839114](https://github.com/niobium-nz/Niobium/blob/ae839114fbda52f938664608589fcafb6d101d24/Niobium.SNS.Facebook/IFacebookPageReader.cs).
 Its provider-neutral contract exposes `ReadByIdAsync` for the existing pinned

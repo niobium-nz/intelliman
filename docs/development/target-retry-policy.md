@@ -1,5 +1,15 @@
 # Durable ordinary target retry policy (#22 / IM-116)
 
+<a id="rule-retry"></a>
+
+<!-- rule:retry -->
+Persist each target's attempt limit and bounded exponential delay. The ordinary defaults are three attempts, 30 seconds initially and 300 seconds maximum. Retry a proven pre-submit failure only when due. Treat missing or conflicting provider evidence as unresolved. Require matching account and target proof for history reconciliation. Preserve exhaustion and uncertainty across restarts, redelivery and sweeps.
+<!-- /rule -->
+
+**Implementation**  [TargetRetryPolicy.cs](../../src/Intelliman.Core/Direct/TargetRetryPolicy.cs), [TargetDeliveryLedger.cs](../../src/Intelliman.Core/Direct/TargetDeliveryLedger.cs), [ScopedWahaTargetHistory.cs](../../src/Intelliman.Server/Direct/ScopedWahaTargetHistory.cs)
+
+**Checks**  [TargetDeliveryLedgerTests.cs](../../tests/Intelliman.Core.Tests/TargetDeliveryLedgerTests.cs), [DurableDispatchCoordinatorTests.cs](../../tests/Intelliman.Core.Tests/DurableDispatchCoordinatorTests.cs), [ScopedWahaHistoryTests.cs](../../tests/Intelliman.Server.Tests/ScopedWahaHistoryTests.cs), [test_target_retry_test_models.py](../../scripts/ci/test_target_retry_test_models.py)
+
 The prior #20 ordinary coordinator had a persisted attempt count, a hardcoded
 limit of three, and a fixed one-minute claim / five-minute uncertainty window.
 However a proven pre-submit refusal immediately returned to Ready, and its

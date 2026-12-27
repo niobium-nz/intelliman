@@ -1,5 +1,7 @@
 # Operational queue-presence reporting
 
+> **Supporting reference.** [Inspect operational health and compare inventory](operations-health-comparison.md).
+
 The [Inspect Intelliman operational metadata](https://github.com/niobium-nz/intelliman/actions/workflows/operations-health.yml) workflow is read-only. Select the existing deployment environment and whether standby is expected; the scheduled TEST report uses the same collector. It does not start workloads, contact providers or read queue messages.
 
 Queue observations now distinguish:

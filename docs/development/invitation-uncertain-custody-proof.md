@@ -1,5 +1,7 @@
 # Invitation lost-claim and terminal dedupe proof (#172)
 
+> **Historical record.** [Validate consent and deliver an existing invitation link](invitation-consent-table-projection.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Exact source base `cd50847b07dd1420899e1a3ba50415e660b14280`, prior unified application implementation `96a874c400b8fa73bfa48b38a3edc82a1ec9564b`; local isolated package-only rehearsal uses the five previously verified candidate packages recorded in the combined handoff. No version changes, actual provider, Azure, phone, group or invitation.
 
 Two independent regression failures reproduced before product change: a previously Accepted duplicate unnecessarily re-read the now unavailable independent consent service; a redelivery after the original submission and 10-second final-record budgets retained the ambiguous claim indefinitely as Submitting rather than Unknown. Reproduction with *available* consent confirms the latter state independently, not just the service exception. The local fictional provider and audit service perform no real external operation.

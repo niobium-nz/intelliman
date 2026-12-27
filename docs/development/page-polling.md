@@ -1,5 +1,15 @@
 # Public Page polling
 
+<a id="rule-page"></a>
+
+<!-- rule:page -->
+Select one backend per public Page watcher, ScrapeCreatorsPublic or LurkApiPublic. Inject only its key. Pin a verified numeric Page identity, a distinct alias and an inclusive UTC publication cutoff. Accept only Page-authored content. Keep progress across restarts. Require separate approval for provider or source changes. Reject historical TrialPostId and enabled trial profiles. Leave WAHA out of a Page-only Edge.
+<!-- /rule -->
+
+**Implementation**  [PagePolling.cs](../../src/Intelliman.Server/Direct/PagePolling.cs), [PagePoller.cs](../../src/Intelliman.Core/Direct/PagePoller.cs)
+
+**Checks**  [PagePollingTests.cs](../../tests/Intelliman.Server.Tests/PagePollingTests.cs), [PageDurableCaptureFailureTests.cs](../../tests/Intelliman.Server.Tests/PageDurableCaptureFailureTests.cs), [test_edge_page_preflight.py](../../scripts/ci/test_edge_page_preflight.py)
+
 [IM-109 (#15)](https://github.com/niobium-nz/intelliman/issues/15) adds an optional public Page watcher to the [Direct Edge profile](direct-storage.md). The watcher uses a provider-neutral Facebook Page reader. Choose one backend when preparing a new Edge image. Existing installations can keep ScrapeCreators. It needs no WhatsApp account or Facebook user login.
 
 ## Configuration
@@ -46,7 +56,7 @@ The shared reader requests only the pinned public Page and matches each returned
 
 Each poll starts at the public feed and follows temporary cursors. The configured `WatchStartUtc` is an inclusive publication cutoff. Older `StartUtc` settings remain readable during migration. Edge uses normal Table observations to avoid reposting known items. A batch containing only content before the start or previously completed observations can end the scan. An empty filtered batch with a continuation still advances. Check the read budget and interval against expected activity before enabling polling.
 
-On a normal path, Edge stores images, publishes the command, records the observation and advances the completed poll in Table. Those writes are separate. An interrupted handoff can lose or duplicate a post. An incomplete poll stops that Page for manual review. Inspect the affected source, storage, queue and downstream outcome before restarting it. No automatic replay is provided. Disable polling and redeploy to stop without deleting credentials or stored content.
+On a normal path, Edge stores images, publishes the command, records the observation and advances the completed poll in Table. Those writes are separate. An interrupted handoff can lose or duplicate a post. An incomplete poll stops that Page for manual review. Inspect the affected source, storage, queue and downstream outcome before restarting it. The base path has no automatic replay. Under [durable capture](publication-outbox.md), inspect the persisted intent and [cloud recovery](publication-recovery-runtime.md) before considering a bounded [history scan](source-history-reconciliation.md). Disable polling and redeploy to stop without deleting credentials or stored content.
 
 ## Evaluate alternative providers
 

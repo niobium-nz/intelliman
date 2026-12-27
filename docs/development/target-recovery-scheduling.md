@@ -1,5 +1,7 @@
 # Durable target recovery (#23) — isolated candidate
 
+> **Supporting reference.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md).
+
 Publication recovery only scans unacknowledged handoff intents. After Dapr has
 exhausted its own deliveries, an acknowledged publication with unfinished
 target state therefore needs independent cloud recovery. This slice scans

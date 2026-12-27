@@ -1,5 +1,7 @@
 # Group administration durable composition fixture (IM-122 / IM-123)
 
+> **Historical record.** [Authorize group membership reads and changes](group-administration-operator.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Scope: [#28](https://github.com/niobium-nz/intelliman/issues/28) and
 [#29](https://github.com/niobium-nz/intelliman/issues/29). This is
 an isolated source/fixture receipt, not live group acceptance.

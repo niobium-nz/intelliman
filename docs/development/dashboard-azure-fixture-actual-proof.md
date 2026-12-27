@@ -1,5 +1,7 @@
 # Corrected disposable dashboard TEST fixture: actual Azure acceptance
 
+> **Historical record.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 24 December 2026 UTC. Source-only fixture, no public dashboard deployment, live provider, actual recipient, original state or PROD changes.
 
 Frozen app `bd8734a3bf7c4b86c67367bb426a2930d9749986` (tree `7fdd07129a2046e0a50f7c70ea5fd9dd8fa94ea2`), runner `3111300ae0bc97ffda262104ab5e451001c0997c` (tree `ea16cdfd339813530850c27ea7dc91aba80f19ef`), framework `97a5384e5ebee254d0b79418cc7a8bad0aa54234`. See corrected hold receipt for exact Bicep and official immutable SDK graph. Prior nonce's failure was a fixture HTTP Content-Length mismatch, corrected and proven red/green offline without modifying the mapped product endpoint.

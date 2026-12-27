@@ -2,7 +2,7 @@
 
 Version 0.4 | 14 December 2026, New Zealand | Approved v0.3 design with the intelliman name and Edge authentication-storage clarification
 
-These are design templates, not a runnable release. Application JSON property names, record/table names and callback registration must be finalized against the implemented Contracts/Core/Server options and consumed Niobium packages. The YAML and WAHA variables use documented provider settings; placeholders, identities, resource composition and the WAHA lifecycle guard still require implementation and PoC evidence. No credentials are included.
+These historical design examples are illustrative. For current option names and topology check [routing configuration](../development/routing-configuration.md), [AppHost](../development/apphost.md) and [the development index](../development/README.md). Check bindings against the selected environment before operator action. Examples confer no provider access or deployment authority.
 
 ## Files and stage boundaries
 

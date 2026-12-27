@@ -1,5 +1,7 @@
 # IM-117 actual isolated UTC cron + queue recovery receipt
 
+> **Historical record.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 **Result: passed the bounded actual ACA scheduled/periodic synthetic Dispatcher
 publication fixture.** No Edge watcher, real account, provider, recipient,
 WAHA, AI processor or original application/queue data was used. Independent

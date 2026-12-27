@@ -1,5 +1,7 @@
 # Common invitation standby model (#185, source only)
 
+> **Supporting reference.** [Validate consent and deliver an existing invitation link](invitation-consent-table-projection.md).
+
 The historical `InvitationTestState.bicep` and
 `InvitationWorkerTestProjection.bicep` were TEST-only incomplete candidate
 models, not representative product deployment descriptors. Their source

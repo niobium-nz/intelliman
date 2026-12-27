@@ -1,15 +1,23 @@
 # Opt-in Dispatcher publication recovery (#23)
 
-The candidate adds a cloud-owned runtime registration, default disabled.
-Enable only with the matching TEST consuming Dispatcher configuration:
+<a id="rule-recovery"></a>
+
+<!-- rule:recovery -->
+Run publication recovery only on an explicitly consuming hosted Dispatcher. Match its recovery publisher to native app identity and the authorized Dapr component. Keep Edge and Preprocessor publishers distinct. Maintain independent checkpoints for pending publications, acknowledged jobs missing targets and due targets. Bound each sweep and wait for cancellation before restarting that loop. Verify cron activation separately from work while awake.
+<!-- /rule -->
+
+**Implementation**  [DirectComposition.cs](../../src/Intelliman.Server/Direct/DirectComposition.cs), [PublicationRecoveryHostedService.cs](../../src/Intelliman.Server/Direct/PublicationRecoveryHostedService.cs), [DurableTargetRecoveryHostedService.cs](../../src/Intelliman.Server/Direct/DurableTargetRecoveryHostedService.cs)
+
+**Checks**  [PublicationRecoveryCompositionTests.cs](../../tests/Intelliman.Server.Tests/PublicationRecoveryCompositionTests.cs), [PublicationRecoveryLoopTests.cs](../../tests/Intelliman.Core.Tests/PublicationRecoveryLoopTests.cs), [AcknowledgedPublicationRecoveryTests.cs](../../tests/Intelliman.Core.Tests/AcknowledgedPublicationRecoveryTests.cs), [TargetRecoveryTests.cs](../../tests/Intelliman.Core.Tests/TargetRecoveryTests.cs)
+
+## Hosted admission
+
+The shared role accepts the owning TEST or PROD profile. `LOCAL`, a non-consuming sender and an absent or mismatched native identity fail admission. For the exact identity checks see [DirectDispatch](../../src/Intelliman.Server/Direct/DirectDispatch.cs), [SenderRuntime](../../src/Intelliman.Server/Direct/SenderRuntime.cs) and the [relay migration](relay-parity-migration.md).
 
 - Relay:PublicationRecovery:Enabled = true, Relay:Enabled = true,
   Dispatch:Enabled = true, WhatsApp:Runtime:Enabled = true.
-- The actual Dapr app ID must be intelliman-sender-test and its existing scoped
-  component intelliman-sender-test-bus. Set Dapr:RecoveryPublisherAppId and
-  Dapr:PubSubName respectively; preserve the existing exact Edge publisher
-  pair. The queue remains dispatchpostcommand.
-- Configure Storage:ApplicationState to the reviewed TEST table endpoint,
+- Set `Dapr:RecoveryPublisherAppId` to the owning app ID and `Dapr:PubSubName` to its scoped component. The native `CONTAINER_APP_NAME` must agree. Keep the existing Edge publisher pair and `dispatchpostcommand`. Verify the separate [Preprocessor publisher](preprocessor-worker.md) if enabled.
+- Configure Storage:ApplicationState to the reviewed owning Table endpoint,
   existing Storage:Media and destination aliases/account, and the complete
   current Routes:WhatsApp and Routes:FacebookPage (where configured). Supply
   the same RoutingRevision and exact ordered source/route/destination mapping
@@ -24,15 +32,15 @@ Enable only with the matching TEST consuming Dispatcher configuration:
   Dapr publisher is used for a bounded startup/periodic sweep, with the same
   retry policy and conditional claims as Edge. No Edge wake or provider poll.
 - Existing workers with the flag absent/false use their original one-pair Dapr
-  subscription and do not register scanning/hosted recovery. Active recovery
-  is rejected outside explicitly consuming TEST Dispatcher.
+  subscription and do not register a hosted publication sweep.
 
-The additive exact publisher pair API is verified in Niobium source commit
-97c88d3c22cd6c0e27dde4d359eb9e4d7fecb024. The consuming public 5.0.96 package
-does not support it: the candidate source requires the scoped released
-Niobium.Messaging.Dapr version and matching lock update before normal builds.
-A private local assembly of that exact source was used for these tests.
-No local reference or lock change is intended for delivery.
+## Scheduling and evidence
+
+The [publication sweep](publication-recovery-scheduling.md) runs at startup and waits 30 seconds after each completed pass. Its cooperative budget is 25 seconds for up to two pages of 25. With durable dispatch, the [target worker](../../src/Intelliman.Server/Direct/DurableTargetRecoveryHostedService.cs) separately alternates [acknowledged materialization](acknowledged-publication-recovery.md) and [due targets](target-recovery-scheduling.md). Each pass has a cooperative 110-second budget and the same page limits, with 30 seconds between passes. See the [isolated UTC cron result](im117-cron-2000-actual-receipt.md) for the exact activation evidence.
+
+## Original integration test
+
+At Niobium source commit `97c88d3c22cd6c0e27dde4d359eb9e4d7fecb024`, the 5.0.96 package lacked exact publisher pairs. This test used a private assembly. The [current Server project](../../src/Intelliman.Server/Intelliman.Server.csproj) references the published Dapr adapter.
 
 The synthetic integration exercises an Edge capture with persisted due work,
 then constructs a fresh Dispatcher with the actual composition and in-memory
@@ -44,6 +52,4 @@ were used. This does not establish external exactly-once delivery.
 
 The separate durable target runtime now supplies both the acknowledged-publication
 materialization scan and unfinished-target due scan. See [runtime handoff](m2-runtime-handoff.md).
-Actual TEST activation still requires the published shared pins, #23 two state
-tables/grants and scale projection incorporation, private current route/configuration,
-and a separately verified TEST release. No PROD action follows.
+Check the selected [deployment inputs](deployment-inputs.md), installed release, state tables, grants and scale projection before any further authorized TEST operation. No PROD action follows.

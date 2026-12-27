@@ -1,5 +1,19 @@
 # intelliman deployment inputs
 
+<a id="rule-deploy"></a>
+
+<!-- rule:deploy -->
+Verify the owning environment, qualified release and actual permissions before deployment. Retain the owner-designated human TEST queue grant and check application grants independently. Use the standing isolated TEST decision within its limits. Preserve native gates, independent readback and stopped cleanup when required. The automatic TEST inventory uses protected main after qualified CI and reads metadata only. Reconcile uncertain operations before acting.
+<!-- /rule -->
+
+**Implementation**  [azure-test-feature.yml](../../.github/workflows/azure-test-feature.yml), [azure_feature.py](../../scripts/ci/azure_feature.py), [azure_test_source_admission.py](../../scripts/ci/azure_test_source_admission.py)
+
+**Checks**  [test_azure_feature.py](../../scripts/ci/test_azure_feature.py), [test_ci_inventory_receipt.py](../../scripts/ci/test_ci_inventory_receipt.py), [test_azure_test_source_admission.py](../../scripts/ci/test_azure_test_source_admission.py)
+
+## Starting a deployment review
+
+Check [the last engineering checkpoint](current-engineering-status.md) and current native inventory before using any of the dated tables below. The [original PROD standby](../evidence/prod-unbound-standby-2026-12-23.md) and later [hosted operator](hosted-operator-access.md) have different scopes. For new work follow the [checked release](workflow-release-receipts.md), [stopped promotion](hosted-operator-promotion.md) and [private revision](routing-draft-validation.md) guides. The original pending-input lists preserve the history of those deployments.
+
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Design baseline: v0.4
 
 This is a nonsecret inventory for the scaffold and the subsequent feasibility/deployment work. A confirmed design choice is not an existing Azure resource, an authenticated provider session or a verified permission. Pending values remain pending; they do not prevent an isolated scaffold build/test. On 14 December 2026 (New Zealand), the owner confirmed Azure region **West US 2 (`westus2`)** and resource prefix **`intelliman`**, and deferred operator identity and WhatsApp selection. The [16 December decision](../06_Decisions_and_Conversation_Context.md#12-test-whatsapp-roles-on-16-december-2026) assigns the two TEST accounts.
@@ -267,13 +281,15 @@ Only the approved standby installation step receives these two secrets. The prev
 
 ### Verify TEST after a feature push
 
-For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [feature verification workflow](../../.github/workflows/verify.yml) builds and tests the feature on Linux with no Azure credentials. After a successful same-repository `feature/**` push, a [separate workflow on protected main](../../.github/workflows/azure-test-feature.yml) verifies the existing TEST services.
+This inventory also covers successful current-main push CI.
 
-1. The first job rechecks the [source run attempt](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt) against GitHub. It requires the original repository, verification workflow path, event, successful conclusion and exact feature commit. It has Actions read access only. A pull request run does not qualify.
+For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17), the [feature verification workflow](../../.github/workflows/verify.yml) builds and tests the feature on Linux with no Azure credentials. After successful CI on a same-repository `feature/**` push or the exact current `main` push, a [separate workflow on protected main](../../.github/workflows/azure-test-feature.yml) verifies the existing TEST services.
+
+1. The first job rechecks the [source run attempt](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt) against GitHub. It requires the original repository, verification workflow path, event, successful conclusion and exact source commit. It has read-only Actions and contents access. The [receipt check](../../scripts/ci/ci_inventory_receipt.py) also verifies that the trusted checkout matches current protected main. A pull request run does not qualify.
 2. Only the second job uses the main-only `test` environment and OIDC. GitHub's [workflow_run event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) identifies the protected default-branch commit separately from the feature commit. The job checks out that main commit. Keep [feature code, artifacts and caches](https://docs.github.com/en/actions/reference/security/secure-use) out of this job. The [environment setting](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment) suppresses deployment records for this read-only check.
 3. The [inventory](../../scripts/ci/azure_feature.py) checks both Basic queues, dispatch lock and delivery settings, the private media container, both application tables, the sender identity and storage mount, and the scoped Dapr component. It uses Azure management reads. It does not contact the operator, data plane or live sources.
 
-Find the run titled `TEST for feature run <run ID> attempt <number>` in Actions. Match the summary's feature SHA to the push and record the trusted main SHA too. Require both jobs to pass. Skipped jobs or the main SHA alone provide no feature evidence. Record the first actual run after activation. A successful check leaves data permissions, installed image, live delivery and production promotion to their respective release checks.
+Find `TEST inventory for CI run <run ID> attempt <number>` in Actions. Match the source run, attempt, branch and commit. Record the trusted main SHA and require both jobs to pass. This is a management-plane inventory. Data permissions, installed image, live delivery and production promotion require their own evidence.
 
 ### Public Docker Hub image
 
@@ -287,7 +303,7 @@ gh workflow run server-image.yml --repo niobium-nz/intelliman --ref main -f oper
 
 The [first PoC publication and anonymous pull](../evidence/core-poc.md#published-server-image) passed on 15 December 2026. The workflow checks that [`niobiumnz/intelliman`](https://hub.docker.com/r/niobiumnz/intelliman) is public before signing in. It never creates a repository or changes its visibility.
 
-To rotate the publisher secret, create an expiring [Docker personal access token](https://docs.docker.com/security/access-tokens/personal-access-tokens/) with **Repo Read & Write**. Leave deletion and Cloud Sandboxes disabled. Docker applies personal token permissions [across accessible repositories](https://docs.docker.com/security/access-tokens/reference/#repository-permissions). Treat anyone who can change a workflow with repository secret access as trusted. Enter the token at the hidden prompt on a trusted machine.
+Credential rotation requires separate authority. For a separately authorized rotation, create an expiring [Docker personal access token](https://docs.docker.com/security/access-tokens/personal-access-tokens/) with **Repo Read & Write**. Leave deletion and Cloud Sandboxes disabled. Docker applies personal token permissions [across accessible repositories](https://docs.docker.com/security/access-tokens/reference/#repository-permissions). Treat anyone who can change a workflow with repository secret access as trusted. Enter the token at the hidden prompt on a trusted machine.
 
 ```sh
 gh secret set DOCKERHUB_TOKEN --repo niobium-nz/intelliman
@@ -295,7 +311,7 @@ gh secret set DOCKERHUB_TOKEN --repo niobium-nz/intelliman
 
 GitHub has no workflow-only secret store. This shared publisher uses a repository Actions secret. Only the push step of this workflow receives it. Keep TEST and PROD settings in their respective environments. Never put a token in a command argument, image layer, issue or log.
 
-To publish publicly, explicitly choose `publish` in [Actions](https://github.com/niobium-nz/intelliman/actions/workflows/server-image.yml) on the reviewed main revision. The run builds and checks the image again. A separate job loads that exact archive, checks its image ID and pushes one `poc-<commit>-<run>-<attempt>` tag. The job resolves the registry digest, pulls anonymously by digest and checks the resulting image ID. Use the `docker.io/niobiumnz/intelliman@sha256:…` reference from a successful summary across roles. A failed post-push check can leave a public tag. Inspect it before repeating. This workflow does not deploy the image.
+For routine publication follow the [standing approval and checked receipt process](workflow-release-receipts.md). Verify the exact first-attempt protected-main CI receipt and check for an equivalent image. Choose the intended adapter profile and `publish` in [Actions](https://github.com/niobium-nz/intelliman/actions/workflows/server-image.yml) on the reviewed main revision. The run builds and checks the image again. A separate job loads that exact archive, checks its image ID and pushes one `poc-<commit>-<run>-<attempt>` tag. The job resolves the registry digest, pulls anonymously by digest and checks the resulting image ID. Use the `docker.io/niobiumnz/intelliman@sha256:…` reference from a successful summary across roles. A failed post-push check can leave a public tag. Reconcile the original run and tag without repeating the push. This workflow does not deploy the image.
 
 - Anyone can download the image and inspect its layers, including files deleted in later layers. Publish only the release output. Keep accounts, provider data, tokens, session files and local configuration outside the build context.
 - Docker Personal includes public repositories under [Docker Hub usage and fair use limits](https://docs.docker.com/docker-hub/usage/). Anonymous pulls share an address-based quota. Throttling or a Docker Hub outage can delay a new replica. A digest identifies the intended content even if a tag moves. It does not guarantee availability.

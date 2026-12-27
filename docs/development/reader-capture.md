@@ -1,6 +1,16 @@
 # Optional WhatsApp reader
 
-[IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) extends the [Direct Edge profile](direct-storage.md) with live, inbound group capture. The same underlying WhatsApp account may be chosen for watching and sending. The reader and cloud sender retain separate runtime sessions, API keys, session stores and networks. No sender client is registered on Edge. The ordinary profile and [Page-only watcher](page-polling.md) require no reader credentials.
+<a id="rule-reader"></a>
+
+<!-- rule:reader -->
+Bind the Edge reader to one account, its own WAHA session volume and authorized source groups. Enable capture separately from watcher configuration. Preserve inbound filtering and source identity across reconnects. Keep reader credentials, session files and API keys isolated from cloud sending and other tiers. Stop and inspect unknown ownership or incomplete pairing privately. Real pairing, account changes and live capture require their own scope.
+<!-- /rule -->
+
+**Implementation**  [ReaderCapture.cs](../../src/Intelliman.Server/Direct/ReaderCapture.cs), [ReaderSources.cs](../../src/Intelliman.Server/Direct/ReaderSources.cs), [ReaderFlow.cs](../../src/Intelliman.Core/Direct/ReaderFlow.cs)
+
+**Checks**  [ReaderCaptureTests.cs](../../tests/Intelliman.Server.Tests/ReaderCaptureTests.cs), [ReaderSessionCommandTests.cs](../../tests/Intelliman.Server.Tests/ReaderSessionCommandTests.cs), [test-reader-trial-gate.cjs](../../scripts/direct/edge/test-reader-trial-gate.cjs), [test_prepare_reader.py](../../scripts/ci/test_prepare_reader.py)
+
+[IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14) extends the [Direct Edge profile](direct-storage.md) with live, inbound group capture. The TEST roles remain [Reader B and Sender A](../06_Decisions_and_Conversation_Context.md#12-test-whatsapp-roles-on-16-december-2026). Where an account is separately approved for both roles, keep the runtime owners independent. The reader and cloud sender retain separate runtime sessions, API keys, session stores and networks. No sender client is registered on Edge. The ordinary profile and [Page-only watcher](page-polling.md) require no reader credentials.
 
 ## Edge settings
 
@@ -105,9 +115,9 @@ Resume and pause are serialized within the Server container. Exit 0 means the re
 
 ## Verification and recovery
 
-The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. An existing source observation skips the event before download. Concurrent events and ambiguous writes can still produce duplicates. The shared client validates the local runtime, media URL, type and caption. Edge writes the original supported image to private Blob storage, publishes the normalized post once through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.
+The receiver accepts only a loopback JSON POST with a bounded content length and a valid SHA-512 HMAC over the original bytes. Only supported incoming events from configured groups can proceed. An existing source observation skips the event before download. Concurrent events and ambiguous writes can still produce duplicates. The shared client validates the local runtime, media URL, type and caption. On the base Direct path Edge writes supported images to private Blob storage, publishes through Dapr and then records a Table observation. A 204 can mean an ignored event. It does not prove delivery.
 
-Keep webhook retries at zero. Investigate a rejected payload (422), failed operation (503) or missing response privately. At publication the queue write can be uncertain. At observation the publisher already acknowledged the command. Inspect the queue, Blob and Table before deciding how to recover. Do not replay the event. There is no outbox, history import or local media spool.
+Keep webhook retries at zero. Investigate a rejected payload (422), failed operation (503) or missing response privately. At publication the queue write can be uncertain. Check publication state independently of the source observation under durable capture. Inspect the queue, Blob and Table before deciding how to recover. Do not replay the event. [Durable publication](publication-outbox.md) and [explicit retained history](source-history-reconciliation.md) are separate opt-ins. Neither adds a local media spool.
 
 The automated tests use synthetic events, an isolated HTTP transport and in-memory storage and queue substitutes. Live member-only capture, real queue and Blob verification and recreation with a still-linked account need separate controlled TEST evidence. Do not start a paused reader for the automated checks.
 
@@ -135,6 +145,8 @@ Verify the build is usable in its own disposable rootless store before staging a
 A host admission pass leaves the original paired session untouched. It is not authority to copy authentication, pair a second device or enable routing. If the known reader cannot be reused on its original host, use the owner's private pairing path for the new volume, leave the earlier reader paused and verify the new device before enabling the approved source. Keep the source and receiving group distinct. Treat pairing, session recreation and the two controlled TEST capture events as separate checks.
 
 ### Limit one live TEST capture to the agreed pair
+
+> **Historical live check.** The following procedure describes an earlier controlled trial. The recorded authorization cannot be reused.
 
 Use the `reader-trial` profile only for [IM-108 (#14)](https://github.com/niobium-nz/intelliman/issues/14). It keeps the released Edge image and its normal reader webhook. A separate loopback-only filter forwards the original WAHA request bytes and signing header without changing either. It permits one plain text and one supported captioned photo from one matching source and ignores unrelated posts. The ordinary reader profile is unchanged. This check does not add a production filter or promote any image.
 

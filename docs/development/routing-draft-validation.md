@@ -1,12 +1,22 @@
 # Operator logical routing draft validation (#174)
 
-First source-only slice for the workstation-independent owner configuration UI. This is not a deployed UI endpoint or a new persistent/activated routing revision. It establishes the canonical draft input and server-side preview validation before browser controls or storage are connected.
+<a id="rule-draft"></a>
+
+<!-- rule:draft -->
+Resolve draft aliases from the owning trusted catalogs. Require explicit reader catalog and rewrite capabilities when used. Reuse runtime source and route validation. Prepare the selected saved draft after checking its current bindings. Keep its immutable revision and private content in the correct environment. Share only the opaque reference. Treat validation, saving, preparation, installation and activation as separate operations.
+<!-- /rule -->
+
+**Implementation**  [RoutingDraftValidator.cs](../../src/Intelliman.Server/Onboarding/RoutingDraftValidator.cs), [RoutingDraftService.cs](../../src/Intelliman.Server/Onboarding/RoutingDraftService.cs), [RoutingRevisionService.cs](../../src/Intelliman.Server/Onboarding/RoutingRevisionService.cs)
+
+**Checks**  [RoutingDraftValidatorTests.cs](../../tests/Intelliman.Server.Tests/RoutingDraftValidatorTests.cs), [RoutingDraftServiceTests.cs](../../tests/Intelliman.Server.Tests/RoutingDraftServiceTests.cs), [RoutingRevisionServiceTests.cs](../../tests/Intelliman.Server.Tests/RoutingRevisionServiceTests.cs), [test_prepared_routing.py](../../scripts/ci/test_prepared_routing.py)
+
+The [operator endpoint](../../src/Intelliman.Server/Onboarding/OnboardingEndpoint.cs) registers drafts only on a dedicated Sender operator with `RoutingDrafts:Enabled`. Linked Reader access and rewrite profiles are separately configured. The [owner quickstart](prod-owner-quickstart.md) describes the browser path.
 
 A logical draft names one linked sender account, optional public Page backend/default polling settings, individually named sources and one route per source. A Facebook Page source contains the pinned numeric ID, optional canonical URL, WatchStartUtc and optional interval. A WhatsApp source contains its own linked reader account alias and saved group alias, with no raw provider group address. Each route chooses Destination or Queue, references scoped sender-account/group aliases, and a Queue route selects an explicitly available rewrite profile version only when the actual preprocessing deployment permits it. The same account alias may have independently linked reader/sender roles, and two reader accounts may reuse a group alias; each reader projection still belongs to one runtime account.
 
 `RoutingDraftValidator` resolves aliases only from the owning environment's trusted linked-account/catalog snapshots supplied by server code, never browser assertions. It builds private in-memory projections and calls the existing `PagePolling.ReadConfiguration`, `ReaderSources.Select`, `PreprocessRouteSettings.Read`, `EdgeRoutes` and `SenderDestinations` runtime validators. The Page polling setup calls that same pure validation before registering provider clients. It returns only normalized logical draft data, preserving selected destination order; runtime addresses are neither included nor retained. It makes no provider/queue calls, starts no account or watcher, saves no row and selects no release or activation.
 
-The next slices connect authorized saved-catalog reads and durable immutable draft storage to the existing private operator form and then workstation-independent browser authentication, separate reader catalog/Edge projection, and the opaque revised-configuration handoff to a stopped rollout workflow. No new role, ingress, provider credential, account, group, message or PROD deployment is configured here. Source, compilation and runtime regression evidence still required before acceptance.
+The validator runs before draft storage. [AzureOnboardingStore](../../src/Intelliman.Server/Onboarding/AzureOnboardingStore.cs) implements both draft and revision storage. The stopped [sender preparation](prepared-sender-standby.md) and [Edge handoff](edge-prepared-handoff.md) require separate checks.
 
 
 ## Immutable logical draft storage

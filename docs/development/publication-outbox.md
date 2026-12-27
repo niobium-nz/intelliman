@@ -1,13 +1,28 @@
 # IM-113 / #19: durable Direct publication foundation
 
-Status: staged Contracts/Core and source integration slice; **not activated, not Azure tested,
-not a claim of issue completion**. Baseline
+<a id="rule-publication"></a>
+
+<!-- rule:publication -->
+Enable Relay:PublicationOutbox:Enabled only with active capture or polling. Preserve one source and post identity, the original job and immutable payload and media references. Use create-only storage and real ETags for claims and transitions. Validate persisted bytes before republication. Distinguish durable capture, queue acknowledgement and target delivery. Keep publication retries independent of per-target retries and refuse changed routes.
+<!-- /rule -->
+
+**Implementation**  [PublicationOutbox.cs](../../src/Intelliman.Core/Direct/PublicationOutbox.cs), [SourcePublication.cs](../../src/Intelliman.Core/Direct/SourcePublication.cs), [PublicationStorage.cs](../../src/Intelliman.Server/Direct/PublicationStorage.cs)
+
+**Checks**  [PublicationOutboxTests.cs](../../tests/Intelliman.Core.Tests/PublicationOutboxTests.cs), [PublicationStorageTests.cs](../../tests/Intelliman.Server.Tests/PublicationStorageTests.cs), [DurableSourceTests.cs](../../tests/Intelliman.Server.Tests/DurableSourceTests.cs)
+
+The [Edge composition](../../src/Intelliman.Server/Direct/DirectComposition.cs) registers Table intents and Blob payloads when capture or polling and the outbox are enabled. Check the [cloud recovery loop](publication-recovery-runtime.md) and [target coordinator](durable-dispatch-coordinator.md) separately. Queue acknowledgement cannot prove a WhatsApp send.
+
+## Initial implementation record
+
+The following design notes and test evidence start at
 [`1721674ec112879a8f51e3a08a3b4cd37e3eb3d4`](https://github.com/niobium-nz/intelliman/commit/1721674ec112879a8f51e3a08a3b4cd37e3eb3d4).
 The existing Direct flow and runtime release remain unchanged. Issue #18 remains
 the dependency for live rollout. Later retry scheduling, target reconciliation,
 operator repair and retention policy must not be folded into an unbounded replay.
 
 ## Current gaps
+
+These failure modes apply to the original Direct path with the durable outbox disabled.
 
 The [reader](../../src/Intelliman.Core/Direct/ReaderFlow.cs) and
 [Page poller](../../src/Intelliman.Core/Direct/PagePoller.cs) check an existing
