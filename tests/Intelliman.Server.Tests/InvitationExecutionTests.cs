@@ -22,7 +22,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Intelliman.Server.Tests;
 [TestClass]
-public sealed class InvitationExecutionTests
+public sealed partial class InvitationExecutionTests
 {
     private static readonly DateTimeOffset Now=new(2026,12,25,0,0,0,TimeSpan.Zero);
     private const string Number="+12025550100", Code="FictionalCodeNotReal";
@@ -384,7 +384,7 @@ public sealed class InvitationExecutionTests
         internal int Observe,Prepare,Commit;
         internal bool WrongProof,Lose;
         internal Action? OnPrepare;
-        private static readonly string Ticket=new('e',64);
+        internal static readonly string Ticket=new('e',64);
         internal static readonly string Key=new('a',64);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
         {

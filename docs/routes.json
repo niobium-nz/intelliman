@@ -197,7 +197,7 @@
     "guide": "development/invitation-consent-table-projection.md",
     "terms": ["invitation", "invite", "consent", "InviteWhatsAppGroupMemberCommand", "existing link", "InvitationAudits", "#172"],
     "paths": ["*Invitation*", "*InviteWhatsApp*", "scripts/ci/*invitation*", "scripts/direct/*invitation*", "docs/development/common-invitation-standby-model.md", "docs/development/private-invitation-admission.md", "docs/development/private-invitation-runtime-handoff.md", "docs/development/invitation-uncertain-custody-proof.md"],
-    "tests": ["tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs", "tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs", "tests/Intelliman.Server.Tests/InvitationExecutionTests.cs", "tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs", "scripts/ci/test_invitation_standby_models.py"]
+    "tests": ["tests/Intelliman.Core.Tests/InvitationAdmissionTests.cs", "tests/Intelliman.Server.Tests/InvitationConsentReaderTests.cs", "tests/Intelliman.Server.Tests/InvitationExecutionTests.cs", "tests/Intelliman.Server.Tests/InvitationExecutionTests.Telemetry.cs", "tests/Intelliman.Server.Tests/InvitationAuditStorageTests.cs", "scripts/ci/test_invitation_standby_models.py"]
   },
   {
     "id": "onboarding",
