@@ -1,9 +1,9 @@
-# Proposed read-only native metadata smoke (IM-111 / #175)
+# Read-only native metadata smoke and diagnostic (IM-111 / #175)
 
-This source proposal contains an offline proof and a main-only read-only
-Actions workflow. While the source PR is unmerged it cannot run; its
-reviewed main merge is a separately authorized smoke activation, not a
-TEST intent trigger. It follows the independently reviewed
+The original source contains an offline proof and one main-only read-only
+Actions workflow. Its independently reviewed main merge was a separately
+authorized smoke activation, not a TEST intent trigger. The separate
+diagnostic proposal below does not retry that run or grant operation authority. It follows the independently reviewed
 [stopped TEST connector-intent proposal](reviewed-test-promotion-intent-proposal.md).
 The actual TEST operation is still unsubmitted. A successful metadata
 smoke would establish one necessary access capability, not a permission
@@ -51,9 +51,9 @@ tool independently confirms write eligibility; access to the raw
 repository collaborator endpoint and a complete native GraphQL
 review-thread response is a distinct native capability to verify.
 
-## Exact future activation proposal (not enabled)
+## Original exact activation and unchanged transport
 
-The separate source PR adds the narrowly scoped
+The original source PR #247 added the narrowly scoped
 [native transport](../../scripts/ci/native_intent_metadata_smoke.py) and
 [workflow](../../.github/workflows/native-intent-metadata-smoke.yml). The
 workflow is protected main **push-only**, restricted to changes to its
@@ -68,9 +68,8 @@ replacement) of this workflow. It verifies ordinary protected main
 first attempt, the initial two-commit checkout and exact local head
 before handing the token to the smoke step, then repeats the source
 check in the smoke step. If the base moves, review a new exact scope
-instead of relaxing the guard. That ordinary reviewed source merge
-would admit the fixed metadata check once on its original first
-attempt. Unrelated pushes, old workflow edits and path-filter fallback
+instead of relaxing the guard. That ordinary reviewed source merge admitted the fixed metadata check
+once on its original first attempt. Unrelated pushes, old workflow edits and path-filter fallback
 runs never enter the native metadata lane. No
 `workflow_dispatch`, `workflow_run` promotion trigger, issue command,
 action input, manual rerun as first attempt, schedule or actual TEST
@@ -146,3 +145,59 @@ shared replay/ambiguous-attempt custody, and current stopped/leaseless
 initial proof without parent cloud access remain separate prerequisites
 before any executing TEST lane; the native metadata smoke is not that
 operation, and source review alone cannot grant operation authority.
+
+## Actual original STOP and proposed narrow diagnostic
+
+[#247](https://github.com/niobium-nz/intelliman/pull/247) merged the exact
+reviewed tree at `2aaa2781b1ce77d84ede3df8a89691d3bfa475dd`. Its single
+original first-attempt [native smoke 52094723647](https://github.com/niobium-nz/intelliman/actions/runs/52094723647)
+**failed closed**. The local immutable source guard passed; GitHub's job
+reported only Actions, Contents and PullRequests read permissions. The
+native evidence step returned the fixed `historical-evidence` refusal,
+with no dispatch authorized. It did not report a specific HTTP failure;
+the original wrapper did not identify which historical proof check
+failed. This is not a demonstrated token/metadata capability, an
+accepted receipt, or a TEST deployment failure. Do not rerun it.
+
+Fresh connected source-tool readback still confirms the exact public
+#245 PR/merge/compare and original CI/job/artifact metadata against pure
+subvalidators; the distinct connector tools report reviewer Write and
+zero review threads. The same 791-byte receipt metadata remains exact
+and unexpired and its bytes were previously independently checked. This
+is not the prospective native job token's raw response. The native
+proof could differ in the review ledger, caller-specific permission or
+GraphQL response, CI metadata, or archive/inner receipt proof. Do not
+infer which from the generic refusal or relax any requirement.
+
+The **separate diagnostic-only source proposal** adds
+[one different workflow path](../../.github/workflows/native-intent-metadata-diagnostic.yml),
+reusing the same fixed endpoints, token permissions, bounded verified
+HTTPS transport, same historical sample and full proof. It is not a
+rerun of 52094723647. Admission uses the separate fixed original base
+`2aaa2781b1ce77d84ede3df8a89691d3bfa475dd`, the one direct immutable
+squash and exact five-file delta including addition of the diagnostic
+workflow, while the original workflow stays byte-identical. Both
+workflow paths have distinct exact native ref/event/parent checks and
+only original first attempts. An unrelated source push, original
+workflow edit, rerun, mixed delta or changing main refuses before use
+of the explicit native token. No new operation or endpoint is accepted.
+The proposed diagnostic does not add cloud credentials, new permissions,
+workflow dispatch, external/provider requests or TEST/PROD operations.
+It must be independently reviewed, checked and separately authorized
+for the exact one-time diagnostic source merge before any actual run.
+
+The diagnostics distinguish historical and completion phases with fixed
+redacted stages: historical PR provenance, formal review ledger, current
+reviewer eligibility, GraphQL envelope shape, reported GraphQL errors
+(including only fixed recognized `FORBIDDEN` or `NOT_FOUND` categories),
+GraphQL exact repository/PR identity, complete thread inventory, CI
+metadata, archive SHA/size, inner checked receipt, aggregate shape, and
+changed review proof at completion. No messages/scopes/headers/URLs,
+identifiers from unexpected responses or payload bodies are printed.
+An error or unconfirmed stage still stops with **no dispatch authorized**.
+The original exact review, typed GraphQL error-free response, thread,
+CI and archive/receipt validation all remain mandatory; the diagnostic
+adds only bounded classification, not recovery or fallback. It cannot
+prove an executing TEST operation or grant, even if every check passes.
+No receipt release, provider action, actual TEST trigger or further
+native retry is authorized by this proposal.

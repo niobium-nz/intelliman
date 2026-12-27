@@ -1,5 +1,6 @@
 """Actual local Git/subprocess and fictional HTTPS; no live token/network."""
 import copy
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -20,32 +21,34 @@ LOCATION = f"https://{STORAGE}/public/receipt?sig=fictional"
 TOKEN = "fictional-no-live-token"
 
 
-def environment():
+def environment(diagnostic=False):
+    workflow, base, _ = smoke.activation(diagnostic)
     return {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "github-hosted",
             "GITHUB_REPOSITORY": source.REPO, "GITHUB_REPOSITORY_ID": str(source.REPO_ID),
             "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
             "GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_WORKFLOW_REF": smoke.WORKFLOW_REF, "GITHUB_WORKFLOW_SHA": SOURCE,
+            "GITHUB_WORKFLOW_REF": source.REPO + "/" + workflow + "@refs/heads/main", "GITHUB_WORKFLOW_SHA": SOURCE,
             "GITHUB_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN), "SMOKE_READ_TOKEN": TOKEN,
-            "PUSH_BEFORE": smoke.ACTIVATION_BASE, "PUSH_AFTER": SOURCE, "PUSH_REF": "refs/heads/main",
+            "PUSH_BEFORE": base, "PUSH_AFTER": SOURCE, "PUSH_REF": "refs/heads/main",
             "PUSH_CREATED": "false", "PUSH_DELETED": "false", "PUSH_FORCED": "false"}
 
 
-def fictional_git(*args, limit):
+def fictional_git(*args, limit, diagnostic=False):
+    workflow, base, paths = smoke.activation(diagnostic)
     if args[:2] == ("cat-file", "-t"):
-        assert args[2] in (SOURCE, smoke.ACTIVATION_BASE)
+        assert args[2] in (SOURCE, base)
         return b"commit\n"
     if args[:2] == ("cat-file", "-p"):
         assert args[2] == SOURCE
-        return ("tree " + "1"*40 + "\nparent " + smoke.ACTIVATION_BASE + "\n\nfixture").encode()
+        return ("tree " + "1"*40 + "\nparent " + base + "\n\nfixture").encode()
     if args[0] == "diff-tree":
-        assert args[-2:] == (smoke.ACTIVATION_BASE, SOURCE)
+        assert args[-2:] == (base, SOURCE)
         assert "--ignore-submodules=none" in args
-        return b"\0".join(path.encode() for path in sorted(smoke.ACTIVATION_PATHS)) + b"\0"
+        return b"\0".join(path.encode() for path in sorted(paths)) + b"\0"
     if args[0] == "ls-tree":
-        assert args[-2:] == ("--", smoke.WORKFLOW)
-        return b"" if args[2] == smoke.ACTIVATION_BASE else (
-            b"100644 blob " + b"2"*40 + b"\t" + smoke.WORKFLOW.encode() + b"\0")
+        assert args[-2:] == ("--", workflow)
+        return b"" if args[2] == base else (
+            b"100644 blob " + b"2"*40 + b"\t" + workflow.encode() + b"\0")
     raise AssertionError(args)
 
 
@@ -73,7 +76,8 @@ class Response:
 
 
 class Fake:
-    def __init__(self):
+    def __init__(self, diagnostic=False):
+        self.workflow = smoke.activation(diagnostic)[0]
         self.evidence, self.expected = fixture()
         self.calls = []
         self.counts = {}
@@ -134,7 +138,7 @@ class Fake:
                     elif key == "self":
                         repo = {"id": source.REPO_ID, "full_name": source.REPO}
                         data = {"id": RUN, "repository": repo, "head_repository": dict(repo), "head_sha": SOURCE,
-                                "head_branch": "main", "event": "push", "path": smoke.WORKFLOW,
+                                "head_branch": "main", "event": "push", "path": fake.workflow,
                                 "run_attempt": 1, "status": "in_progress"}
                     else:
                         data = copy.deepcopy(fake.evidence[key])
@@ -159,9 +163,9 @@ class NativeSmokeFixture(unittest.TestCase):
     def setUp(self):
         self.env = environment()
 
-    def execute(self, fake, env=None, local_git=fictional_git):
+    def execute(self, fake, env=None, local_git=fictional_git, diagnostic=False):
         with patch.object(smoke, "HISTORICAL_RECEIPT", fake.expected):
-            return smoke.smoke(self.env if env is None else env, SOURCE, connect=fake, read=local_git)
+            return smoke.smoke(self.env if env is None else env, SOURCE, connect=fake, read=local_git, diagnostic=diagnostic)
 
     def test_exact_native_guarded_fixed_reads_fictional_transport_only(self):
         fake = Fake()
@@ -254,21 +258,21 @@ class NativeSmokeFixture(unittest.TestCase):
         self.assertEqual([], fake.responses[-1][1].reads)
 
     def test_bad_eligibility_or_artifact_metadata_refuses_before_download(self):
-        for change in (lambda f: f.evidence["permission"].update(permission="read"),
-                       lambda f: f.evidence["artifacts"]["artifacts"][0].update(expired=True)):
+        for change, stage in ((lambda f: f.evidence["permission"].update(permission="read"), "historical-reviewer-eligibility"),
+                              (lambda f: f.evidence["artifacts"]["artifacts"][0].update(expired=True), "historical-ci-metadata")):
             fake = Fake()
             change(fake)
             with self.assertRaises(smoke.Stop) as err:
                 self.execute(fake)
-            self.assertEqual("historical-evidence", err.exception.stage)
+            self.assertEqual(stage, err.exception.stage)
             self.assertNotIn("receipt", fake.counts)
 
     def test_late_objection_changed_review_body_revoked_permission_or_moving_main_holds(self):
         for key, change, stage in (
-            ("reviews", lambda x: x[0].update(state="DISMISSED"), "completion-evidence"),
-            ("reviews", lambda x: x[0].update(body=review_body(model="changed-valid-fixture")), "completion-evidence"),
-            ("permission", lambda x: x.update(permission="read"), "completion-evidence"),
-            ("threads", lambda x: x.update(errors=[{"message": "fictional"}]), "completion-evidence"),
+            ("reviews", lambda x: x[0].update(state="DISMISSED"), "completion-review-ledger"),
+            ("reviews", lambda x: x[0].update(body=review_body(model="changed-valid-fixture")), "completion-changed-review"),
+            ("permission", lambda x: x.update(permission="read"), "completion-reviewer-eligibility"),
+            ("threads", lambda x: x.update(errors=[{"message": "fictional"}]), "completion-graphql-reported-errors"),
             ("branch", lambda x: x["commit"].update(sha="8"*40), "native-current-main"),
             ("self", lambda x: x.update(run_attempt=2), "native-self-run"),
         ):
@@ -286,14 +290,59 @@ class NativeSmokeFixture(unittest.TestCase):
                 fake.evidence["threads"]["errors"] = bad
                 with self.assertRaises(smoke.Stop) as err:
                     self.execute(fake)
-                self.assertEqual("historical-evidence", err.exception.stage)
+                self.assertEqual("historical-graphql-reported-errors" if isinstance(bad, list) else
+                                 "historical-graphql-envelope", err.exception.stage)
                 self.assertNotIn("receipt", fake.counts)
         fake = Fake()
         fake.late = "threads", lambda x: x.update(errors=None)
         with self.assertRaises(smoke.Stop) as err:
             self.execute(fake)
-        self.assertEqual("completion-evidence", err.exception.stage)
+        self.assertEqual("completion-graphql-envelope", err.exception.stage)
         self.assertEqual(1, fake.counts["receipt"])
+
+    def test_diagnostic_exact_separate_source_and_fixed_read_boundary(self):
+        fake = Fake(diagnostic=True)
+        diagnostic_git = lambda *args, limit: fictional_git(*args, limit=limit, diagnostic=True)
+        result = self.execute(fake, environment(True), diagnostic_git, True)
+        self.assertTrue(result["fixtureShapeVerified"])
+        self.assertFalse(result["dispatchAuthorized"])
+        self.assertFalse(result["operationAuthorityVerified"])
+        self.assertFalse(result["installedStateVerified"])
+        self.assertEqual(set(fake.counts), set(source.GET_PATHS) | {"threads", "branch", "self", "storage"})
+        for env, mode, read in ((environment(), True, diagnostic_git), (environment(True), False, fictional_git),
+                                ({**environment(True), "GITHUB_RUN_ATTEMPT": "2"}, True, diagnostic_git),
+                                ({**environment(True), "PUSH_BEFORE": smoke.ACTIVATION_BASE}, True, diagnostic_git)):
+            blocked = Fake(diagnostic=mode)
+            with self.assertRaises(smoke.Stop) as err:
+                self.execute(blocked, env, read, mode)
+            self.assertEqual("native-source", err.exception.stage)
+            self.assertEqual([], blocked.calls)
+
+    def test_fixed_substage_diagnostics_refuse_without_response_or_authority(self):
+        cases = (
+            ("pr", lambda f: f.evidence["pr"].update(merged=False)),
+            ("review-ledger", lambda f: f.evidence["reviews"][0].update(state="DISMISSED")),
+            ("reviewer-eligibility", lambda f: f.evidence["permission"].update(permission="read")),
+            ("graphql-envelope", lambda f: f.evidence["threads"].update(errors=None)),
+            ("graphql-reported-errors", lambda f: f.evidence["threads"].update(errors=[{"message": "private-fixture"}])),
+            ("graphql-forbidden", lambda f: f.evidence["threads"].update(errors=[{"type": "FORBIDDEN", "message": "private-fixture"}])),
+            ("graphql-not-found", lambda f: f.evidence["threads"].update(errors=[{"type": "NOT_FOUND", "message": "private-fixture"}])),
+            ("graphql-identity", lambda f: f.evidence["threads"]["data"]["repository"].update(databaseId=0)),
+            ("graphql-threads", lambda f: f.evidence["threads"]["data"]["repository"]["pullRequest"]["reviewThreads"].update(totalCount=1)),
+            ("ci-metadata", lambda f: f.evidence["ci"].update(run_attempt=2)),
+            ("archive-sha", lambda f: f.evidence.update(receipt=b"x"*len(f.evidence["receipt"]))),
+            ("receipt-content", lambda f: setattr(f, "expected", replace(f.expected, receipt_sha256="sha256:"+"0"*64))),
+        )
+        for suffix, change in cases:
+            with self.subTest(suffix=suffix):
+                fake = Fake(diagnostic=True)
+                change(fake)
+                with self.assertRaises(smoke.Stop) as err:
+                    self.execute(fake, environment(True), lambda *a, limit: fictional_git(*a, limit=limit, diagnostic=True), True)
+                self.assertEqual("historical-" + suffix, err.exception.stage)
+                self.assertEqual("Historical metadata smoke unconfirmed.", str(err.exception))
+                self.assertIsNone(err.exception.status)
+                self.assertEqual(suffix in ("archive-sha", "receipt-content"), "receipt" in fake.counts)
 
     def test_unexpected_headers_body_and_paginated_metadata_fail_closed(self):
         for header in (("Link", "<https://example.invalid>; rel=next"), ("Location", LOCATION),
@@ -327,10 +376,15 @@ class NativeSmokeFixture(unittest.TestCase):
             [sys.executable, "-c", "import sys; sys.stderr.write('fictional secret'); sys.exit(1)"], env, 10))
 
     def test_workflow_has_exact_own_delta_and_separate_token_free_guard(self):
-        path = Path(__file__).resolve().parents[2] / smoke.WORKFLOW
+        for mode in (False, True):
+            self.check_workflow(mode)
+
+    def check_workflow(self, diagnostic):
+        workflow, _, _ = smoke.activation(diagnostic)
+        path = Path(__file__).resolve().parents[2] / workflow
         text = path.read_text()
         self.assertIn("branches: [main]", text)
-        self.assertIn("- '" + smoke.WORKFLOW + "'", text)
+        self.assertIn("- '" + workflow + "'", text)
         for expected in ("contents: read", "actions: read", "pull-requests: read", "github.ref_protected",
                          "github.run_attempt == 1", "persist-credentials: false", "fetch-depth: 2",
                          "PUSH_BEFORE:", "PUSH_AFTER:", "PUSH_FORCED:", "--check-push-source"):
@@ -374,17 +428,31 @@ class ActualGitDelta(unittest.TestCase):
             self.write(path)
         return self.commit("fictional one-time smoke addition")
 
-    def guard(self, head):
+    def guard(self, head, diagnostic=False):
         old = os.getcwd()
         try:
             os.chdir(self.root)
-            with patch.object(smoke, "ACTIVATION_BASE", self.base):
-                smoke.confirm_activation_delta(head)
+            with patch.object(smoke, "DIAGNOSTIC_BASE" if diagnostic else "ACTIVATION_BASE", self.base):
+                smoke.confirm_activation_delta(head, diagnostic=diagnostic)
         finally:
             os.chdir(old)
 
     def test_exact_one_time_immutable_squash_positive(self):
         self.guard(self.exact_delta())
+
+    def test_actual_distinct_diagnostic_addition_guard(self):
+        self.write(smoke.WORKFLOW)
+        self.base = self.commit("original smoke retained unchanged")
+        for path in smoke.DIAGNOSTIC_PATHS:
+            self.write(path)
+        head = self.commit("fictional separate diagnostic addition")
+        self.guard(head, True)
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(head)
+        self.write("docs/unrelated.md")
+        later = self.commit("unrelated later push")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(later, True)
 
     def test_filter_fallback_unrelated_or_mixed_push_refuses(self):
         self.write("docs/unrelated.md")
