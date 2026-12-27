@@ -94,5 +94,20 @@ custody, actual ZIP size and digest, and the strict redacted schema. Both TEST r
 had no current finding; both PROD receipts contained one current finding.
 These are historical receipt compatibility evidence, not a new cloud observation,
 current installed state, a new PROD authorization or proof of a completed issue.
-The revised historical comparison still requires its actual current protected
-native TEST qualification after normal source review. [Current evidence index](current-engineering-status.md).
+
+[Protected TEST run 52177511059](https://github.com/niobium-nz/intelliman/actions/runs/52177511059) verified the aggregate and schema-3 comparison against two earlier receipts. The history ended at an incomparable observation. The onboarding image changed. Five apps were stopped with zero observed replicas, both queues were empty and the comparison reported no findings. Private retention, repair and notification still need separate evidence.
+
+## Opt-in TEST worker topology
+
+For IM-120 [#26](https://github.com/niobium-nz/intelliman/issues/26) and [#185](https://github.com/niobium-nz/intelliman/issues/185), use the [operational metadata workflow](../../.github/workflows/operations-health.yml) on protected main. Choose `target_environment=test` and `verify_role_topology=true`. The additional job runs only on the first manual attempt with the existing TEST identity. Scheduled observations and ordinary manual runs keep this option off. Selecting the option with PROD skips the observation.
+
+The artifact `worker-topology-<run>-<attempt>` retains `worker-topology.json` for 30 days. Verify the original run, job, source, artifact size and digest before using the result.
+
+| Field | Interpretation |
+| --- | --- |
+| `configuredProductShapeObserved` | Both product roles match the catalog digest, independent identities, projected queue and Dapr settings, consumer flags and recovery scaling. A stopped app can still have consumer settings. |
+| `stoppedProductPreparationObserved` | Both product roles match the standby projection with no scale rules, stopped power and zero sampled replicas. |
+| `bothDispatchersBoundToExpectedIdentity` | Both the legacy probe and product sender report the expected Dispatcher identity. False means at least one binding differs. They might still share some other identity. Null means incomplete evidence. |
+| `directExpectedQueueAssignments` | Exact unconditional direct role assignments on the selected queues. Effective access and absence of broader grants require separate verification. |
+
+The collector starts at most one GET per fixed management path and principal within 90 seconds. It discards late responses and does not follow continuations or redirects. An unavailable or mismatched required observation prevents a positive pair result. The samples may be taken at different times. The public projection excludes private settings, secret values, queue messages and storage contents. It cannot verify runtime behavior, provider access, actual delivery or PROD equivalence. See the [worker evidence](preprocessor-worker.md#test-worker-topology).
