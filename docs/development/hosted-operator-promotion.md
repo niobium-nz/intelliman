@@ -56,6 +56,8 @@ and records qualification beside its immutable image and known child
 runs. Historical first-attempt repository-dispatch CI receipts remain
 readable; new reviewed pin merges receive ordinary main push CI.
 
+The [owner's standing isolated TEST authorization](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt) covers the exact checked stopped TEST installation/verification below, including eligible newly qualified pinned successors, without repetitive owner approval. Preserve source/CI/release, native TEST identity and preview/no-send/no-new-QR/stopped readback gates; do not replay an uncertain operation or change real accounts, recipients, external routes, native Edge, paid providers or permissions. Actual PROD operation remains separate and is not authorized by the TEST grant.
+
 The single workflow offers:
 
 - **preview-test** or **preview-prod**: existing protected read-only

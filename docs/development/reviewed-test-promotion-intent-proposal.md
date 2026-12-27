@@ -31,42 +31,43 @@ verification path rather than wire a new cloud/deployment identity.
 
 This is separate from the draft public image publication intent proposal
 [#244](https://github.com/niobium-nz/intelliman/pull/244). Publication is
-covered by the existing standing owner approval; stopped TEST installation
-and verification are **not** covered by that publication approval.
-Today's exact TEST operation approval does not itself authorize enabling a
-new execution path, an arbitrary later source or any PROD operation.
-A new active lane requires separately reviewed exact implementation and
-explicit owner activation scope. Each actual TEST operation must carry
-separate applicable action-specific owner authorization for the exact
-base/source/image, operation and bounded verification. The independent
-review of that operation's request must record the scope and identify the
-actual owner authority without publishing personal account, authorization
-secrets or private content; a code-review receipt, label or self-asserted
-request field alone cannot grant operational authority. Do not assume that
-the action-specific approval for a manual source SHA binds a later
-intent-only squash SHA. Requalify the new source and exactly equivalent
-operation under the applicable approval.
+covered by its existing standing approval, not deployment. The owner
+subsequently granted [standing isolated TEST operations approval](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt).
+Necessary isolated TEST upgrades, restarts/stops, configuration and
+synthetic operations do not require repetitive owner approval, including
+the exact scoped stopped TEST promotion below. Qualify the exact new
+source and pinned image and bind the one specific immutable request to
+the current standing grant, operation and verification bounds. This
+does not authorize an arbitrary unqualified source or any PROD operation, relax
+native or independent source PR gates, or turn general TEST approval
+into a generic Actions dispatch bridge. A new active lane still needs
+exact independently reviewed and controlled integration within the
+authorized scope.
 
-Before activation, separately define and review a machine-verifiable
-native operation-authority receipt. It must be a distinct authenticated
-decision by the owner or a specifically delegated and independently
-verified authority actor, not the PR author asserting authorization or
-the normal independent code-review vote. Record only a bounded eligible
-native decision ID, immutable actor ID, exact request PR/head, historical
-base, request/hash, optional record/image digest, fixed TEST operation,
-one-operation scope and bounded validity; recheck current eligibility,
-current decision state and any revocation or contradictory decision
-before execution. The reviewer may verify an owner's separately approved
-decision without copying private conversations or credentials into Git.
-If the intended native actor/receipt cannot be independently authenticated
-or the owner has not approved that precise delegation, the native lane
-is not enabled. No new role, grant, token, blanket operation approval
-or reliance on a free-text PR claim is proposed here.
+Before enabling the lane, separately establish a machine-verifiable
+native operation-authority record for the actual current standing owner
+grant. Bind its independently authenticated authority/attestor, durable
+owner decision reference, bounded TEST-only operation scope, version/
+digest and revocation custody. The normal independent PR code/security
+approval alone is not an operation grant; a label or self-asserted
+request field cannot establish or broaden standing authority. The
+exact immutable intent PR must bind the actual current grant/version,
+historical base, reviewed head, request hash, optional record/image
+digest, fixed TEST operation and one-operation custody. Reverify
+grant scope, authentic eligible authority evidence, current decision/
+revocation or contradictory evidence, and the exact request independently
+at admission and immediately before operation. A successor source/image
+can qualify under the unchanged standing grant only if the exact
+intent, review, native CI/preview, replay and stop gates pass. No new
+per-run owner decision is required for the in-scope isolated TEST
+operation. If authority or scope cannot be proven, refuse, not a
+free-text claim, credential workaround or widened permission.
 
-The owner authorizes no automatic PROD promotion, linked-account change,
-QR enrollment, message send, route/source/destination change, Edge install,
-native fixture deployment, paid provider call, trigger setting, permission,
-secret or credential. The proposed lane permits only
+No automatic PROD promotion, real linked-account change or QR
+enrollment, real external message/membership/source/destination/route
+change, native Edge installation or other native host operation, paid
+provider call, permission, secret or credential is authorized by the
+isolated TEST grant. The proposed lane permits only
 `test-install-and-verify` with fixed TEST environment: preview, exact stopped
 install, existing linked-account group metadata check, independent
 stopped/no-lease inspection, no-send/no-new-QR saved-link pause/restore
@@ -290,8 +291,8 @@ prove all remaining boundaries below.
 - Only after separate activation authorization and exact independent
   review/green checked source, enable the guarded lane **without an
   actual request**; prove actual native ordinary protected-main
-  non-request completion does nothing. Then, for an independently
-  authorized exact TEST operation, the fulfillment agent submits a
+  non-request completion does nothing. Then, for an exact TEST
+  operation within the independently verified current standing grant, the fulfillment agent submits a
   one-file request through the normal connected GitHub PR workflow,
   without asking the owner to log in or copy input into GitHub. Review,
   merge and verify the real supported native post-CI entrance and
