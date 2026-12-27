@@ -1,5 +1,7 @@
 # Operator dashboard read contract (IM-125 / #31)
 
+> **Historical record.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This is a fixture-tested, read-only endpoint contract. It is not a deployed
 dashboard, an authentication implementation, a new database, or a production
 health receipt. The existing private onboarding endpoint is not reused: its

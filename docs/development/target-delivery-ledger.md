@@ -1,5 +1,7 @@
 # Target delivery ledger: offline first slice (#20, IM-114)
 
+> **Historical record.** [Guard durable delivery per target and operation](durable-dispatch-coordinator.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Status: contracts, deterministic transitions and offline conditional storage; no producer/Dispatcher registration,
 Azure Table creation, runtime/history read, route, or live provider send is changed. The
 current Direct flow still has its documented at-least-once and partial fanout limitations.

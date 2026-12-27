@@ -1,5 +1,7 @@
 # intelliman: bounded public Facebook read
 
+> **Dated evidence.** Use the [current engineering guide](../development/page-polling.md) and [acceptance record](../development/current-engineering-status.md) for subsequent work. Any live action needs its own applicable authority.
+
 Version 0.4 | Observed 14 December 2026, Pacific/Auckland
 
 The [follow-up PoC record](core-poc.md) covers subsequent Page identity, pagination, repeat reads and photo retrieval. This page preserves the initial observation.

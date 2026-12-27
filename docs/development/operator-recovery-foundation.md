@@ -1,5 +1,7 @@
 # Operator recovery and session notification foundation (#24)
 
+> **Historical record.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Offline model only. No host, API, app identity, recipient, queue, Table,
 deployment setting, notification service or provider operation is enabled.
 The existing MVP and independent M2 publication/target ledger remain unchanged.

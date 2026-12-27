@@ -1,6 +1,6 @@
 # PROD: onboard an account and define your relay
 
-Intelli prepares the verified stopped PROD platform. The owner's only
+Use this guide only for separately authorized PROD onboarding after the operator verifies the stopped platform and installed features. See [release status](current-engineering-status.md) for the last recorded checks. The owner's only
 configuration choices are the WhatsApp account, source, destination(s) and
 route(s). No Azure login/CLI, development checkout, Mac helper, local JSON,
 private credential clipboard or deployment template is required for the
@@ -8,7 +8,7 @@ ordinary hosted browser path. Do not configure an active relay.
 
 ## 1. Open the private operator window
 
-Ask Intelli to open the PROD operator when you are ready, or use the existing
+Ask the deployment operator to open a PROD window when you are ready, or use the existing
 [**Open or reconcile authenticated onboarding operator** workflow](https://github.com/niobium-nz/intelliman/actions/workflows/onboarding-operator-window.yml)
 on `main` with `target_environment=prod`, `operation=open`, and
 `window_minutes=30`. The native PROD review authorizes the bounded onboarding
@@ -54,8 +54,8 @@ Open **Manage routing drafts** under **Routing drafts**, choose the linked
 - **WhatsApp group**: enter a **Source alias**, select the **Reading WhatsApp
   account**, then its saved **Source group alias**. This is the actual verified
   source group for that reader, not an arbitrary sender group address. If your
-  chosen reader/alias is not listed, tell Intelli which reader you want to
-  onboard. Intelli prepares the separate Edge setup; only the owner's account
+  chosen reader/alias is not listed, tell the operator which reader you want to
+  onboard. The deployment operator prepares the separate Edge setup; only the owner's account
   choice and any needed phone scan remain manual. Do not enter a raw group ID
   in a script or substitute an unrelated account.
 
@@ -72,16 +72,16 @@ Choose **Validate draft** to confirm the selected aliases and route are valid,
 then **Save draft**. Select that saved draft and choose **Prepare selected saved
 draft**. The page returns `Prepared revision r-…`. Preparation uses the
 selected **saved** draft, not unsaved form edits, and stores its immutable
-private revision. Tell Intelli only the opaque prepared revision ID. Do not
+private revision. Tell the operator only the opaque prepared revision ID. Do not
 send a binding file, group ID, session state or key through chat or GitHub.
 
 Pause the selected onboarding account and verify its **Stopped** state when
 finished. Lock the console and close the tab. The access window normally
-closes at its deadline. To finish sooner, ask Intelli to close that window.
+closes at its deadline. To finish sooner, ask the operator to close that window.
 You do not need to copy account details or run a script. Closing the tab or
 cancelling a GitHub run alone leaves the operator's power state unconfirmed.
 
-Intelli follows the [protected early-close procedure](onboarding-operator-window.md#finish-an-interactive-window-early)
+The operator follows the [protected early-close procedure](onboarding-operator-window.md#finish-an-interactive-window-early)
 and verifies **Stopped**, zero replicas and no remaining lease in a separate
 inspection before opening another window or proceeding with separately
 authorized staging. If closure is uncertain, keep the window on hold for

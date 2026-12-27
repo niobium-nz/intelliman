@@ -1,5 +1,7 @@
 # Isolated TEST reliability state preparation, 24 December 2026 UTC
 
+> **Historical record.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 ## Actual outcome
 
 The owner-authorized independent M2/M5 work has prepared the state-only

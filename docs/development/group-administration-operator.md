@@ -1,4 +1,15 @@
 # IM-122/123: private group administration
+
+<a id="rule-groups"></a>
+
+<!-- rule:groups -->
+Run group administration as a separate private operator. Verify the authorized actor, selected account, ordinary group, operation, current administrator rights and protected owner administrators. Require explicit scope for real membership actions. Recheck participants and permissions before one conditional submission. Preserve per-participant results and uncertain claims. Reconcile missing evidence without repeating the change.
+<!-- /rule -->
+
+**Implementation**  [GroupAdministration.cs](../../src/Intelliman.Core/Administration/GroupAdministration.cs), [GroupAdminEndpoint.cs](../../src/Intelliman.Server/Administration/GroupAdminEndpoint.cs), [TableGroupAdminAuditStore.cs](../../src/Intelliman.Server/Administration/TableGroupAdminAuditStore.cs)
+
+**Checks**  [GroupAdministrationTests.cs](../../tests/Intelliman.Core.Tests/GroupAdministrationTests.cs), [GroupAdminRuntimeTests.cs](../../tests/Intelliman.Server.Tests/GroupAdminRuntimeTests.cs), [GroupAdminDurableCompositionTests.cs](../../tests/Intelliman.Server.Tests/GroupAdminDurableCompositionTests.cs), [test-group-admin-catalog.cjs](../../scripts/direct/test-group-admin-catalog.cjs), [test_group_administration_model.py](../../scripts/ci/test_group_administration_model.py)
+
 [#28](https://github.com/niobium-nz/intelliman/issues/28) · [#29](https://github.com/niobium-nz/intelliman/issues/29) · [release #30](https://github.com/niobium-nz/intelliman/issues/30)
 
 The same Server source provides a default-off, independently hosted private Dispatcher administration role. The configured owning deployment scope selects the durable audit partition and must match the native app identity; it does not enable different TEST/PROD features. The previously verified hosting evidence is for the historical TEST candidate. This branch proposes a single common AppHost candidate; protected deployment and real membership acceptance remain [#185](https://github.com/niobium-nz/intelliman/issues/185). No Edge, AI, queue consumer, message sender, QR or session mutation API is registered by this mode. Group administration is explicitly operator initiated, not a policy for automatically approving/removing members. This implementation intentionally uses a private command API rather than a queue for initial operator identity provenance. A queue origin would require an independently authenticated command issuer and is not implicitly trusted. No group invitation feature is included.

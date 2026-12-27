@@ -1,5 +1,7 @@
 # Replay owned-custody compatibility
 
+> **Historical record.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Replay request evidence already contains the durable environment label.
 Recognizing both hosted schema labels in the pure ledger does not authorize
 a different identity, account, source, or execution. The original reader,

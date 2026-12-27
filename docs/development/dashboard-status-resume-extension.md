@@ -1,5 +1,7 @@
 # Focused dashboard status and same-job resume evidence extension (source only)
 
+> **Historical record.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Based on corrected actual dashboard fixture receipt `fd7b4e314cd0b62f2d8e250fa059ac08017de066`; frozen underlying app `bd8734a3bf7c4b86c67367bb426a2930d9749986`, framework `97a5384e5ebee254d0b79418cc7a8bad0aa54234`. Only two fixture/test source paths changed; no runtime changes, package or lock changes. This draft has not run against Azure.
 
 ## Existing verified boundary

@@ -1,5 +1,7 @@
 # Basic queue failure handling (#22 / IM-116)
 
+> **Historical record.** [Inspect the Basic dead-letter queue and admit repairs](basic-dead-letter-repair.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 ## Verified present boundary
 
 The consuming project pins Niobium.Messaging.Dapr 5.0.96, source commit

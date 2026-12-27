@@ -1,5 +1,21 @@
 # QA / PROD environment parity audit (26 December 2026)
 
+<a id="rule-parity"></a>
+
+<!-- rule:parity -->
+Use the same application implementation, role contracts, configuration schema and enabled capabilities in equivalent TEST and PROD deployments. Isolate credentials, identities, resources and data by ownership. Compare paired fictional profiles and normalized compiled models. Check installed topology and actual behavior independently. Keep legacy wrappers, inactive proposals and withdrawn fixture designs outside evidence of deployed parity.
+<!-- /rule -->
+
+**Implementation**  [HostingFoundation.bicep](../../src/Intelliman.AppHost/HostingFoundation.bicep), [check_common_hosting_foundation.py](../../scripts/ci/check_common_hosting_foundation.py), [check_common_onboarding_catalog.py](../../scripts/ci/check_common_onboarding_catalog.py)
+
+**Checks**  [test_common_hosting_foundation.py](../../scripts/ci/test_common_hosting_foundation.py), [test_common_onboarding_catalog.py](../../scripts/ci/test_common_onboarding_catalog.py), [test_common_edge_issuer.py](../../scripts/ci/test_common_edge_issuer.py)
+
+## Changes since the audit
+
+The original findings below describe the inspected commit. Follow the implemented [relay and recovery](publication-recovery-runtime.md), [onboarding](whatsapp-onboarding.md), [administration](group-administration-operator.md), [invitation](invitation-consent-table-projection.md) and [Preprocessor](preprocessor-worker.md) paths for current admission checks. Shared hosted admission and model changes leave separate [Edge staging limits](edge-pod.md) and [native acceptance work](current-engineering-status.md). Do not recreate a TEST-only runtime gate from the historical observations.
+
+## Original audit
+
 Baseline: [184dbad38bbf27fcbbab12936ff75ec674e86ab8](https://github.com/niobium-nz/intelliman/tree/184dbad38bbf27fcbbab12936ff75ec674e86ab8) (the signed exact checked-image pin). Inspected 153 application C# source files (Contracts, Core, Server), 40 AppHost C# and Bicep files, 39 workflows, configuration and associated controllers. A literal/predicate scan identified 52 application files containing TEST/PROD labels or related environment markers. That is a review set, not 52 bugs: an environment label carried in durable records and compared with an authenticated configured scope is legitimate custody metadata. Environment-based feature selection or hard-coded environment-specific runtime resources are not.
 
 ## Corrected design

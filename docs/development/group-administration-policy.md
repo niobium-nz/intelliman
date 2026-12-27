@@ -1,5 +1,7 @@
 # Scoped group administration (#29, IM-123): offline model
 
+> **Historical record.** [Authorize group membership reads and changes](group-administration-operator.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This source-only slice models an explicit operator command; it does not register
 a host, queue, Table, web endpoint, WAHA client, scheduled policy, or invitation
 automation. The deployed forwarding and onboarding paths remain unchanged.

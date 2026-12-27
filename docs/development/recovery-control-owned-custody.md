@@ -1,5 +1,7 @@
 # Recovery control owning custody
 
+> **Supporting reference.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md).
+
 The Table recovery control adapter receives the single registered sender
 scope from composition. A caller may not substitute another scope object,
 including one with the same label or account but different sources or
@@ -15,9 +17,15 @@ claim, lost-response readback and existing audit/partition/schema semantics
 remain unchanged. Environment labels identify durable ownership; the adapter
 does not choose a product capability based on their value.
 
-This is a source-only defensive prerequisite to the common recovery host
-migration. Existing separately gated actual TEST-only recovery admission,
-bootstrap, replay execution and terminal bridge remain unchanged. A paired
+The [control store](../../src/Intelliman.Server/Recovery/TableRecoveryControlStore.cs)
+and [replay registration](../../src/Intelliman.Server/Recovery/RecoveryReplayEndpoint.cs)
+accept the owning TEST or PROD scope. Replay requires the configured gated
+Dispatcher, matching ownership and independent authorization. The
+[maintenance bootstrap](../../src/Intelliman.Server/Recovery/RecoveryGateBootstrap.cs)
+and isolated TEST deployment steps remain TEST-only. See the
+[replay runbook](operator-replay-runtime.md) before any operation.
+
+A paired
 fictional Table SDK test exercises each owned label and rejects another scope,
 account, role, operator, source and invalid audit identity before requesting
 a client. It does not create actual infrastructure, grant access, send or

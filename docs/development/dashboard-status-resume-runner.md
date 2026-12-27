@@ -1,5 +1,7 @@
 # Detailed status and same-job resume native runner: exact frozen input
 
+> **Historical record.** [Read scoped status and use private recovery controls](private-dashboard-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Source-only cloud verification, no Azure resources created by this step. Application `82928a2a3a71c6b560dc000def56a84ad035dc77`, tree `fe42cd14c1507a7e061dcc09f67562387a1dcdbd`, exact independently fetched live fixture blob `1669cf06e96abe7c79909ebbc75bca9837902e6b` and ordinary action test blob `375a6d3c54f22ca205119223fe9777c38a71971a`. Framework `97a5384e5ebee254d0b79418cc7a8bad0aa54234` tree `d88e992e1f1c9898330d5f7f718196e9b58668cb` unchanged. Startup verifies exact source, both blobs, runner and tree, package/lock/downloader/build hashes. SDK immutable MCR linux/amd64 manifest `cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17`, verified official config SDK 10.0.405 / ASP.NET 10.0.16.
 
 - 141 raw official NuGet package files, 80,976,081 bytes; exact 11 lock receipts and 185 evaluated candidates (44 unused). No package graph change. Raw feed SHA receipt `2ef2390de09dd122bad87f77bac70c2f24ed3f2236ea8c86e333b8d74d3408d9`, locks `ac313bf3c2c9244b8d1f302ba48c4a23af742c84d3f18637ebea6eadd77b7c34`, downloader `b7160ca99e626e5f15597f1777c2fd6a5e7f60506ace3730aa3a14d8fe4047d1`.

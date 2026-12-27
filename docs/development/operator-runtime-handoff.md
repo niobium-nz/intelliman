@@ -1,5 +1,7 @@
 # Private reliability operator, notification and dashboard runtime
 
+> **Historical record.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Source-only extension to [the combined reliability runtime](m2-runtime-handoff.md);
 current released image/pins and stopped PROD remain unchanged. Every operation
 described here is staged and disabled by default. Exact combined framework

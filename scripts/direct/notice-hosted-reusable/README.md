@@ -1,5 +1,7 @@
 # Reusable hosted notice fixture (#178)
 
+> **Historical fixture.** See the [fixture guide](../../../docs/development/native-test-fixture-workflow.md) and [parity requirements](../../../docs/development/environment-parity-audit.md) for current scope. Preserve the original receipt and avoid replaying its operations.
+
 > **Withdrawn design, historical source only (26 December 2026).** No foundation account, identity, grant, per-run table or job was created. Its protected native workflow and command entry point are retired; only offline fictional tests remain. This deliberately different infrastructure is not acceptance evidence for ordinary QA. See [environment parity](../../../docs/development/environment-parity-audit.md) and [#178](https://github.com/niobium-nz/intelliman/issues/178). The original proposal below is retained for provenance, not deployment instructions.
 
 

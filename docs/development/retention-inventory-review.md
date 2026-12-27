@@ -1,5 +1,15 @@
 # Retention inventory review (IM-126 / #32)
 
+<a id="rule-retention"></a>
+
+<!-- rule:retention -->
+Keep retention review read-only. Separate stopped metadata readiness from private reference analysis. Preserve unresolved work, active source checkpoints, immutable payloads, shared media, replay and audit evidence, and independent session storage. Treat partial inventories and unknown references as unresolved. No age threshold or inventory result alone authorizes deletion.
+<!-- /rule -->
+
+**Implementation**  [check_retention_inventory.py](../../scripts/ci/check_retention_inventory.py), [retention_readiness.py](../../scripts/ci/retention_readiness.py), [inspect-retention-readiness.yml](../../.github/workflows/inspect-retention-readiness.yml)
+
+**Checks**  [test_retention_inventory.py](../../scripts/ci/test_retention_inventory.py), [test_retention_readiness.py](../../scripts/ci/test_retention_readiness.py), [test_retention_reference_metadata.py](../../scripts/ci/test_retention_reference_metadata.py)
+
 The existing [lifecycle and capacity runbook](lifecycle-capacity.md) has the
 retention policy: keep unresolved work, immutable references and replay
 evidence, never blanket-expire the media container or active source checkpoints,

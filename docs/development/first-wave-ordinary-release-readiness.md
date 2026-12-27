@@ -1,5 +1,7 @@
 # First-wave ordinary release readiness (source-only)
 
+> **Historical record.** [Publish a checked image and prepare its immutable pin](workflow-release-receipts.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Exact combined code `eee484a8aff87c425fb7e42f1ac492a700f3acc0`,
 tree `57247f1f0abe69f6bd49f5ff49b3c98bcc5ab93c`. The one final test-only
 explicit initializer corrects a genuine warning-as-error (CS0649) in

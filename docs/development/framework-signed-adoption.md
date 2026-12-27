@@ -1,5 +1,7 @@
 # Signed shared-framework adoption (#180)
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Source-only candidate; no application image publication, deployment, provider
 call, queue settlement, live account operation, paid request, or send.
 

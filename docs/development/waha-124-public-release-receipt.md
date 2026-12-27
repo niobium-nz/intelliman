@@ -1,5 +1,7 @@
 # WAHA optional retained-history, Reader evidence and invitation adapter package release
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 **Verified published:** only `Niobium.WhatsApp.Waha` version `5.0.124`, repository-signed by NuGet.org and registered owner Niobium. The owner expressly approved only this successor release; no application pins or real operation are included here.
 
 ## Exact source and hosted custody

@@ -1,5 +1,15 @@
 # Hosted onboarding access contract
 
+<a id="rule-access"></a>
+
+<!-- rule:access -->
+Use the verified environment-specific HTTPS address, native sign-in and protected operator workflow. Check exact release, lease, revision and UTC deadline. Restrict access to the authorized actor and purpose. Close only the owned window and verify Stopped, zero replicas and lease removal. Inspect interrupted or uncertain operations before reconciliation. Keep relay activation and any account, route or provider changes separately scoped.
+<!-- /rule -->
+
+**Implementation**  [HostedOperatorAccess.cs](../../src/Intelliman.Server/Onboarding/HostedOperatorAccess.cs), [onboarding_window.py](../../scripts/ci/onboarding_window.py), [onboarding-operator-window.yml](../../.github/workflows/onboarding-operator-window.yml)
+
+**Checks**  [HostedOperatorAccessTests.cs](../../tests/Intelliman.Server.Tests/HostedOperatorAccessTests.cs), [HostedOnboardingIntegrationTests.cs](../../tests/Intelliman.Server.Tests/HostedOnboardingIntegrationTests.cs), [test_onboarding_window.py](../../scripts/ci/test_onboarding_window.py), [test_close_completed_window.py](../../scripts/ci/test_close_completed_window.py)
+
 The ordinary hosted browser path now has verified stable TEST and PROD
 addresses and a bounded operator window. Both operators were independently
 verified stopped/zero replicas after the stable installation; authorized
@@ -16,14 +26,14 @@ addresses are unavailable.
 ## Exact hosting boundary
 
 - The native Azure authentication sidecar protects the app's **main** HTTPS ingress port. See [Container Apps authentication and authorization](https://learn.microsoft.com/azure/container-apps/authentication), [Entra configuration](https://learn.microsoft.com/azure/container-apps/authentication-entra), and the [pinned authConfigs schema](https://learn.microsoft.com/azure/templates/microsoft.app/2025-07-01/containerapps/authconfigs). External clients cannot set the principal headers when the native authentication feature is enabled. There is no trust in those headers on a generic proxy.
-- The separate `OnboardingAuth.bicep` template targets only the known stage's existing onboarding app. It requires the exact single-tenant operator web app registration, dedicated platform secret reference and exact set of authorized human principals, sets HTTPS and redirects unauthenticated requests, restricts the token audience and allowed identities, and disables durable provider token storage. It changes no ingress, replica, queue, provider or account. A future guarded installer must prove that this native policy is effective before enabling external application access. The actual app registration, principals and secret are not in the repository or GitHub inputs.
+- The separate `OnboardingAuth.bicep` template targets only the known stage's existing onboarding app. It requires the exact single-tenant operator web app registration, dedicated platform secret reference and exact set of authorized human principals, sets HTTPS and redirects unauthenticated requests, restricts the token audience and allowed identities, and disables durable provider token storage. It changes no ingress, replica, queue, provider or account. The guarded installer must prove that this native policy is effective before enabling external application access. The actual app registration, principals and secret are not in the repository or GitHub inputs.
 - Only the existing sender operator may enable `HostedAccess:Enabled` with the exact same-stage default West US 2 ACA hostname or the owner-selected permanent hostname (`test.intelliman.niobium.co.nz` for TEST, `intelliman.niobium.co.nz` for PROD) and preverified operator object IDs. The application requires exactly one injected principal from that set, HTTPS and expected host; cookie-backed writes also require the originating same-origin browser plus the existing operation header. Query strings are rejected. Unconfigured mode continues to accept only the prior loopback peer/Host and private bearer. The hosted page uses the platform sign-in session rather than transferring the operator key; hosted export of raw deployment bindings is absent.
-- The installer must preserve the onboarding file share, existing role boundaries, stopped worker apps and the single-replica custody claim. It must expose only the application's port, never the WAHA sidecar. The currently deployed Bicep still has no ingress and a loopback listener; **this source does not modify those settings**. Prepare and verify the native policy with external application access disabled, then enable the exact listener/host/HTTPS ingress together, and verify both an unauthorized request and a separately authorized TEST browser. If native policy cannot be verified, leave the existing private access unchanged.
-- The existing platform can run a bounded stopped-operator window, then independently check zero replicas. That one-operation start/close workflow and live TEST browser proof are still required. Do not operate a stopped production worker or link an account merely to verify a route draft.
+- The installer must preserve the onboarding file share, existing role boundaries, stopped worker apps and the single-replica custody claim. It must expose only the application's port, never the WAHA sidecar. The historical loopback-only template predates authenticated hosted access. Prepare and verify the native policy with external application access disabled, then enable the exact listener/host/HTTPS ingress together, and verify both an unauthorized request and a separately authorized TEST browser. If native policy cannot be verified, leave the existing private access unchanged.
+- The existing platform can run a bounded stopped-operator window, then independently check zero replicas. See the [operator window workflow](onboarding-operator-window.md) and recorded TEST sign-in above. Do not operate a stopped production worker or link an account merely to verify a route draft.
 
 A dedicated reader on Linux must retain its own native saved-session storage. The hosted sender catalog can consume only its approved same-environment logical reader aliases through the table-reader grant. Remote reader onboarding itself belongs to the host-bound management path (#176), not a transfer of session files or tokens into Actions.
 
-No actual external ingress, app registration, new role grant, account linkage, public image release or activation is authorized merely by this source change. No owner procedure is replaced until the real browser/stop/readback evidence exists.
+No actual external ingress, app registration, new role grant, account linkage, public image release or activation is authorized merely by this source change. Verify actual access and stopped readback on the selected release.
 
 
 ## One-time installation prerequisite inventory and model

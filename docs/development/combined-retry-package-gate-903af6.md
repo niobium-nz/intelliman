@@ -1,5 +1,7 @@
 # Combined retry and final route regression package-only verification
 
+> **Historical record.** [Build the solution and check role startup](build-and-run.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 **Frozen product source:** `402faab6022b6065166f34c5ad4a335f337ecd5a`, tree `d28b0dc39b197850832046eed9ab51124187e863`. Both isolated cloud worktrees were verified at those IDs. The later test-only candidate is `903af603e90e06f8a4672f4b881626c9d0412139`, tree `053ce0a964957f91178fcd5b9444d9c423e152fc`; comparison shows exactly two test files and two documentation files, no changed product, scripts, workflow or dependency files.
 
 ## Package-only 402faab authored gate

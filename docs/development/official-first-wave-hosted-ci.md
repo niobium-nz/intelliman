@@ -1,5 +1,7 @@
 # Official first-wave hosted main CI acceptance
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 25 December 2026 UTC. Exact signed package consumer commit [3db4ce845946decd38dc04a63eb9e1cd41801ebf](https://github.com/niobium-nz/intelliman/commit/3db4ce845946decd38dc04a63eb9e1cd41801ebf) is verified actual remote main, fast-forward from `d63bc91d7be40004d9172a1435fd2f5ddf8965c3`, no force/rule change. See [public signed release](official-first-wave-release.md) and [official locked/local integration](official-first-wave-integration.md). Normal package graph Dapr, Messaging.ServiceBus, Waha all 5.0.122. Reverse Platform.ServiceBus was released but not an application dependency; optional Waha history/invitation and AI remain disabled.
 
 All three expected hosted workflows on that exact main push completed successfully:

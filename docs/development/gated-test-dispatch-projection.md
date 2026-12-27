@@ -1,5 +1,7 @@
 # Optional TEST Dispatcher recovery controls (#24 / #31)
 
+> **Supporting reference.** [Export and check the Direct worker model](direct-worker.md).
+
 This is a separate source-only projection, not a change to ordinary
 Direct #23 or optional preprocessing #26 defaults. Use it when
 validating the cloud-owned Dispatcher recovery admission/dashboard.

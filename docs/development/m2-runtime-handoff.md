@@ -1,5 +1,7 @@
 # Reliability runtime integration — source-only staging
 
+> **Historical record.** [Schedule cloud recovery and materialize missing targets](publication-recovery-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This handoff preserves working application source ahead of the required shared
 package releases. It is **not** the deployed image or a replacement for main.
 The currently published pins deliberately remain unchanged here. A normal build

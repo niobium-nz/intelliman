@@ -1,5 +1,7 @@
 # IM-116 / #22 isolated application/storage repair receipt
 
+> **Historical record.** [Inspect the Basic dead-letter queue and admit repairs](basic-dead-letter-repair.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Source-only proof against Intelliman `6a05ad435c68068b1cf1e50e5bddfde38214a581` and private reliability adapters at Niobium `91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4`. The five new Server tests ran on .NET 10.0.405 in a clean source archive, Release compilation 0 warnings / 0 errors, direct MTP 5 passed / 0 failed / 0 skipped. This is the ordinary Direct build; no AI adapter was needed or exercised. No production source, routes, release allowlist, lockfiles or Phase A source changed.
 
 ## Evidence boundaries

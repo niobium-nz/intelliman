@@ -1,5 +1,7 @@
 # Proposal: reviewed no-login stopped TEST preview and reconciliation (IM-111 / #175)
 
+> **Inactive proposal.** [Qualify read-only native workflow metadata](reviewed-test-promotion-native-smoke-plan.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 **Non-operative source rehearsal.** The existing manual native promotion
 workflow still requires an authorized first-attempt dispatch. The connected
 GitHub source plugin cannot create that dispatch. The fixed read-only native

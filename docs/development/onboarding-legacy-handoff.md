@@ -1,5 +1,7 @@
 # Existing WhatsApp joins in the onboarding console (#171)
 
+> **Historical record.** [Read an existing account from its original owner](legacy-owner-inventory.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This branch is a checkpoint. The pure projection only accepts exact environment
 and owning role, historical verification time and operator-facing aliases; it
 does not fetch providers, carry session material or prove current access.

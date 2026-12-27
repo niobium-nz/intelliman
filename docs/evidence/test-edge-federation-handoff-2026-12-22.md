@@ -1,5 +1,7 @@
 # IM-111 TEST Edge federation and storage, 22 December 2026 NZDT
 
+> **Dated evidence.** Use the [current engineering guide](../development/edge-pod.md) and [acceptance record](../development/current-engineering-status.md) for subsequent work. Any live action needs its own applicable authority.
+
 This records one isolated TEST checkpoint for [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17). The source used for all Azure checks was [c1d106ead693](https://github.com/niobium-nz/intelliman/commit/c1d106ead6937b2c3c7c7a37edbc10893c77451e). No application implementation or workflow changed in this evidence commit.
 
 | Step | Verified outcome |

@@ -1,5 +1,7 @@
 # Transfer the original TEST destination
 
+> **Historical record.** [Read an existing account from its original owner](legacy-owner-inventory.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Tracking: [IM-110 (#16)](https://github.com/niobium-nz/intelliman/issues/16) and [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17). This transfer neither sends a message nor replaces a pairing. Keep destination addresses, credentials and the original selection out of GitHub and chat; only the verified address mapping belongs in the TEST environment secret.
 
 The existing selection is a proof of an original choice, not a group address. The new opt-in TEST sender route accepts only the two selection envelopes from the signed-in operator. The loopback adapter reuses the existing linked session and reads only the approved inventory. It can't pair, send, or change membership. The private Mac helper keeps the original file and unsealed result off the operator page; it can store only the confirmed mapping in the GitHub TEST environment.

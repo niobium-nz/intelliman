@@ -1,5 +1,7 @@
 # #29 exact recovered source custody
 
+> **Historical record.** [Authorize group membership reads and changes](group-administration-operator.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 After the cloud reset, the 13 previously tested source/fixture and selective merge files were reconstructed from the retained authored source and compared individually against their previous SHA256 values. All 13 match. Prior tests: private WAHA candidate Release build 0 warnings/errors; 6/6 actual SDK/provider/endpoint tests, 2/2 Node fixture tests; pinned Bicep 0.49.2 compiled; default Release build 0 warnings/errors, 95/95 Direct and audit tests. Those tests were run before reset; no claim of retesting on the reset environment. No actual deployment, group action or account operation.
 
 This is source-only WIP on an older M2 branch, not a ready integrated build. Merge ONLY intended source and fixture files into the current parent integration candidate:

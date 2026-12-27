@@ -1,5 +1,15 @@
 # Optional preprocessing runtime (IM-120)
 
+<a id="rule-preprocess"></a>
+
+<!-- rule:preprocess -->
+Keep preprocessing disabled by default. Require an explicit Queue next hop to preprocesspostcommand with a versioned profile and eventual destinations. Enable durable source and corresponding Dispatcher settings independently. Run the worker in its own hosted role with the optional AI dependency. Preserve original input, frozen output and route revision across recovery. Reject incompatible or disabled routes without sending the original as a fallback. Provider calls require separate scope.
+<!-- /rule -->
+
+**Implementation**  [PreprocessRouteSettings.cs](../../src/Intelliman.Server/Preprocessing/PreprocessRouteSettings.cs), [PreprocessorHost.cs](../../src/Intelliman.Server/Preprocessing/PreprocessorHost.cs), [VersionedRewrite.cs](../../src/Intelliman.Core/Preprocessing/VersionedRewrite.cs)
+
+**Checks**  [VersionedRewriteTests.cs](../../tests/Intelliman.Core.Tests/VersionedRewriteTests.cs), [PreprocessRuntimeCustodyTests.cs](../../tests/Intelliman.Core.Tests/PreprocessRuntimeCustodyTests.cs), [PreprocessorRuntimeTests.cs](../../tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs), [PreprocessDisabledRouteTests.cs](../../tests/Intelliman.Server.Tests/PreprocessDisabledRouteTests.cs), [test_preprocessor_test_models.py](../../scripts/ci/test_preprocessor_test_models.py)
+
 Source-only candidate. The hosted runtime and Preprocessor role model are configuration-driven and disabled by default, with the same independent authority in TEST and PROD. `PreprocessorHost.bicep` is the single typed role template; the historical TEST generator uses it with its explicit compatibility context. The remaining shared consuming Dispatcher/Edge infrastructure and actual protected deployment inputs remain tracked in #185; real provider qualification is #27. Do not translate TEST resource names into a PROD deployment or enable the capability implicitly. This does not add preprocessing, paid AI calls or new accounts to the existing Direct MVP.
 
 - The same Server image supports an independent Preprocessor role. Edge and Dispatcher remain separate. The Preprocessor has no WhatsApp account, watcher, sender or group credentials; only this role reads `OPENAI_API_KEY`.

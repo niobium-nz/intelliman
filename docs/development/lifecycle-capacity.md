@@ -1,5 +1,15 @@
 # Intelliman lifecycle and capacity (IM-126)
 
+<a id="rule-capacity"></a>
+
+<!-- rule:capacity -->
+Bind measurements to the release, runtime, route revision, sampling window and workload. Distinguish warm latency from activation and provider delay. Treat missing billing data, partial access and reporting lag as unknown. Keep metadata checks read-only and report aggregate evidence. A bounded fixture cannot establish production capacity or authorize a paid probe.
+<!-- /rule -->
+
+**Implementation**  [cost_metadata.py](../../scripts/ci/cost_metadata.py), [check_lifecycle_receipt.py](../../scripts/ci/check_lifecycle_receipt.py), [inspect-cost-metadata.yml](../../.github/workflows/inspect-cost-metadata.yml)
+
+**Checks**  [test_cost_metadata.py](../../scripts/ci/test_cost_metadata.py), [test_lifecycle_receipt.py](../../scripts/ci/test_lifecycle_receipt.py)
+
 This is the operating record for the Direct relay, not a production release or a capacity promise. Verify the deployment's immutable release, source revision, locked provider packages, runtime image and routing revision before comparing measurements. The source baseline for this inventory is `1721674ec112879a8f51e3a08a3b4cd37e3eb3d4`; deployments are not inferred from main. No personal account, address, route name or message contents belong in the shared record.
 
 ## What was observed

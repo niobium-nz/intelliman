@@ -2,7 +2,7 @@
 
 Version 0.4 | 14 December 2026, New Zealand
 
-Created and verified **32 open GitHub issues** in `niobium-nz/intelliman`: **26 development work items and six stage trackers**. The [design commit](https://github.com/niobium-nz/intelliman/commit/462fcd57358296b9e3a14564d55adb4e34c7c218) contains the accepted design. The links below use the current repository's issue numbers. The imported design predates the migration.
+The December 2026 planning snapshot recorded **32 GitHub issues** in `niobium-nz/intelliman`: **26 development work items and six stage trackers**. The [design commit](https://github.com/niobium-nz/intelliman/commit/462fcd57358296b9e3a14564d55adb4e34c7c218) contains the accepted design. The links below use the current repository's issue numbers. The imported design predates the migration.
 
 Epics use linked child checklists. Work items link their required and conditional dependencies. Logical milestones are stage metadata; no native GitHub milestone, sub-issue or dependency object is claimed.
 
@@ -15,7 +15,7 @@ Epics use linked child checklists. Work items link their required and conditiona
 | M4 - Group administration | [IM-E14 (#5)](https://github.com/niobium-nz/intelliman/issues/5) | [#28](https://github.com/niobium-nz/intelliman/issues/28), [#29](https://github.com/niobium-nz/intelliman/issues/29), [#30](https://github.com/niobium-nz/intelliman/issues/30) |
 | M5 - Operational improvements | [IM-E15 (#6)](https://github.com/niobium-nz/intelliman/issues/6) | [#31](https://github.com/niobium-nz/intelliman/issues/31), [#32](https://github.com/niobium-nz/intelliman/issues/32) |
 
-Start with **[IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7)**. Complete the mandatory PoC before the eight-item production MVP. Reliability, AI, administration and operational improvements remain separate increments.
+Use the planning key to locate each original issue. The [bounded PoC](../evidence/core-poc.md) is complete. Verify acceptance and follow-up work in the [live tracker](https://github.com/niobium-nz/intelliman/issues) and check [dated engineering evidence](../development/current-engineering-status.md) before making release claims.
 
 ## M0 - Core feasibility and inputs
 

@@ -1,5 +1,7 @@
 # Core PoC decision record
 
+> **Dated evidence.** Use the [current engineering guide](../development/im-101-scope.md) and [acceptance record](../development/current-engineering-status.md) for subsequent work. Any live action needs its own applicable authority.
+
 Initial review 14 December 2026, New Zealand · [IM-E10 #1](https://github.com/niobium-nz/intelliman/issues/1) · [IM-104 #10](https://github.com/niobium-nz/intelliman/issues/10)
 
 **All eight bounded checks passed.** On 18 December 2026 UTC the [live F05 trial](#f05-live-queue-delivery) connected one Basic queue publication to a cold Dispatcher, a successful callback, broker completion and one exact copy on a receiving phone. The [release owner approved the functional Direct MVP](#release-owner-decision).

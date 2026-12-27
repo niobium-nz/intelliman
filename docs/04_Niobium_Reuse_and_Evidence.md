@@ -25,6 +25,12 @@ Source is not a published package or deployed application. The framework project
 
 ## 2. Architectural and coding conventions to adopt
 
+<a id="rule-ownership"></a>
+
+<!-- rule:ownership -->
+R21 requires shared Niobium abstractions where they fit. Contracts own wire representations and keys. Domains own state transitions and flows coordinate. Keep provider clients in adapters. Check the actual package version and dependency graph before reusing a capability. A source checkout alone does not establish published support.
+<!-- /rule -->
+
 | Convention verified in the documentation | intelliman application |
 | --- | --- |
 | Consumer Contracts owns stable wire/storage shapes; Core owns domains and flows; Server/Host owns entry points and composition. | Keep normalized source posts and dispatch commands in Contracts, routing/capture/dispatch rules in Core, and Dapr/HTTP/configuration entry points in the host. Separate deployment roles remain separately hosted even when they use the same application image. |

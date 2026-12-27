@@ -1,5 +1,7 @@
 # Common unbound private hosting foundation
 
+> **Supporting reference.** [Compare TEST and PROD under the common model](environment-parity-audit.md).
+
 The historical `ProdHosting.bicep` and its exact protected release/ARM
 receipts remain immutable evidence of the originally installed prerequisites.
 The older synthetic TEST fixture is not a product hosting descriptor. A new

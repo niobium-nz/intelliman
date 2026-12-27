@@ -1,5 +1,7 @@
 # Group administration / session-notice test evidence
 
+> **Historical record.** [Verify session incidents and email delivery](session-notice-test-projection.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 Exact application baseline: [6a05ad4](https://github.com/niobium-nz/intelliman/commit/6a05ad435c68068b1cf1e50e5bddfde38214a581).
 Private framework source references used in this check:
 [Niobium 91c778](https://github.com/niobium-nz/Niobium/commit/91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4)

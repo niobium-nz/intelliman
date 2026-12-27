@@ -4,7 +4,7 @@ Version 0.4 | 14 December 2026, New Zealand | Smaller functional MVP after the m
 
 ## 1. Delivery decision
 
-Release original text and image forwarding to production immediately after the feasibility PoC and a small implementation stage. The first release covers the normal working path: an enabled Edge watcher captures a post, uploads images to Azure Blob, publishes through Dapr to a Service Bus Basic queue, and an Azure Dispatcher posts the original content to configured WhatsApp groups.
+The first release target is original text and image forwarding after the bounded PoC. Check [IM-111](https://github.com/niobium-nz/intelliman/issues/17) for deployment evidence and [IM-112](https://github.com/niobium-nz/intelliman/issues/18) for pilot acceptance. This historical plan grants no release authority. See [current engineering status](development/current-engineering-status.md) and the [operational guides](development/README.md) for implementation and verification.
 
 The Dispatcher owns its WAHA sending account and persisted session. An optional WhatsApp watcher owns a different Edge session; a Facebook-only Edge needs neither WAHA nor WhatsApp credentials. One C# application image supports configuration-selected roles. The vendor WAHA container is a separate image.
 

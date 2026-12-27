@@ -1,4 +1,14 @@
-# AppHost scaffold and offline Azure model
+# AppHost processes and Azure resource exports
+
+<a id="rule-apphost"></a>
+
+<!-- rule:apphost -->
+Compose independent Server processes in AppHost. Keep resource definitions, identity scopes and explicit scale rules in the exported model. Server and WAHA own session lifecycle. Use a separate empty export directory per environment and compare compiled TEST and PROD models under their own configuration. Verify the selected options in AppHostOptions and AzureModelExporter before using an older command. Record export, deployment and installed readback separately.
+<!-- /rule -->
+
+**Implementation**  [AppHostOptions.cs](../../src/Intelliman.AppHost/AppHostOptions.cs), [AzureModelExporter.cs](../../src/Intelliman.AppHost/AzureModelExporter.cs), [AppHostComposition.cs](../../src/Intelliman.AppHost/AppHostComposition.cs)
+
+**Checks**  [AppHostOptionsTests.cs](../../tests/Intelliman.AppHost.Tests/AppHostOptionsTests.cs), [AppHostModelTests.cs](../../tests/Intelliman.AppHost.Tests/AppHostModelTests.cs), [AppHostEntryPointTests.cs](../../tests/Intelliman.AppHost.Tests/AppHostEntryPointTests.cs)
 
 This implements the AppHost portion of [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7). It starts configuration-selected local Server processes or exports Azure resource definitions. [IM-103 (#9)](https://github.com/niobium-nz/intelliman/issues/9) uses the exported definitions for TEST queues and storage. Full application deployment remains [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17).
 
@@ -115,6 +125,8 @@ Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml
 | `provision-state` | On a fresh run, repeat the same checks, reject earlier deployment history under the reserved name, recheck the inventory and submit one incremental deployment. Require a successful response and read back both resources. |
 
 All three operations leave an existing complete table set alone. A partial set, case difference or unexpected change stops the workflow. After an uncertain result, use only `check-state` and inspect the existing `intelliman-test-state` deployment privately. Never repeat a write to resolve ambiguity. Keep the tables during rollback. No data-plane credential is granted here. Verify actual Edge access and [storage behavior](direct-storage.md) separately before activation.
+
+> **Historical TEST operations.** The procedures from this point describe the bounded PoC and early TEST trials. Preserve the [original results](../evidence/core-poc.md) and one-use approvals. For a current deployment use [deployment inputs](deployment-inputs.md) and the [release workflow](workflow-release-receipts.md).
 
 ## Provision TEST PoC services
 

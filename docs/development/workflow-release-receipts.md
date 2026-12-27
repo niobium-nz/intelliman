@@ -1,5 +1,15 @@
 # Checked Server release receipts and automatic record preparation (#175)
 
+<a id="rule-release"></a>
+
+<!-- rule:release -->
+Use the standing approval for ordinary or optional Server images in docker.io/niobiumnz/intelliman. Check for an equivalent publication before dispatch. Require exact protected main, successful first-attempt CI, checked image receipt and the existing immutable-tag workflow. Verify digest, profile, run and attempt. Reconcile an uncertain push without repeating it. Submit the prepared pin through independent PR review. Keep registry changes, deployment and activation separate.
+<!-- /rule -->
+
+**Implementation**  [server-image.yml](../../.github/workflows/server-image.yml), [release_receipt.py](../../scripts/ci/release_receipt.py), [prepare-server-release-record.yml](../../.github/workflows/prepare-server-release-record.yml), [pin-checked-server-release.yml](../../.github/workflows/pin-checked-server-release.yml)
+
+**Checks**  [test_ci_checked_image_receipt.py](../../scripts/ci/test_ci_checked_image_receipt.py), [test_release_receipt.py](../../scripts/ci/test_release_receipt.py), [test_checked_release_pin.py](../../scripts/ci/test_checked_release_pin.py), [test_release_freshness.py](../../scripts/ci/test_release_freshness.py)
+
 The supported release operation is still the [Intelliman Server image workflow](../../.github/workflows/server-image.yml), with `ordinary` or `optional` compile profile. The [27 December owner decision](../06_Decisions_and_Conversation_Context.md#16-standing-approval-for-public-docker-hub-images-on-27-december-2026-nzdt) provides standing approval for routine new images in the existing public `docker.io/niobiumnz/intelliman` repository through this workflow. Do not request another owner approval for this bounded publication. A successful build is evidence, not by itself a publication decision or permission to widen scope. The native publication guard now requires protected main; the temporary direct-main exception has been withdrawn. Never put a route, private credential, account or recipient in workflow inputs.
 
 ## Normal operator path

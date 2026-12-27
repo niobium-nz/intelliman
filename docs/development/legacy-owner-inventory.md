@@ -1,5 +1,15 @@
 # Legacy owner inventory checkpoint (#171)
 
+<a id="rule-legacy"></a>
+
+<!-- rule:legacy -->
+Use the original account owner and its explicit catalog-only profile with dispatch disabled. Keep saved aliases distinct from freshly verified group access. Delegate only the selected account's permitted operations and revalidate access before saving. Keep the legacy TEST wrapper within its historical scope. Never start a sender, transfer credentials or pair again to fill a missing inventory entry.
+<!-- /rule -->
+
+**Implementation**  [LegacySenderCatalogScope.cs](../../src/Intelliman.Server/Onboarding/LegacySenderCatalogScope.cs), [LegacySenderCatalogInventory.cs](../../src/Intelliman.Server/Onboarding/LegacySenderCatalogInventory.cs), [LegacyGroupManager.cs](../../src/Intelliman.Server/Onboarding/LegacyGroupManager.cs)
+
+**Checks**  [LegacySenderCatalogScopeTests.cs](../../tests/Intelliman.Server.Tests/LegacySenderCatalogScopeTests.cs), [LegacySenderCatalogInventoryTests.cs](../../tests/Intelliman.Server.Tests/LegacySenderCatalogInventoryTests.cs), [LegacyGroupManagerTests.cs](../../tests/Intelliman.Server.Tests/LegacyGroupManagerTests.cs), [verify_legacy_catalog_guard.sh](../../scripts/ci/verify_legacy_catalog_guard.sh)
+
 The existing Sender guard can answer one exact local, authenticated metadata
 request when explicitly enabled in its isolated historical catalog-only operator mode and already owning a
 running session. It never starts a session for this read and doesn't expose it

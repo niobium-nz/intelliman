@@ -1,5 +1,7 @@
 # Versioned rewrite core (#26 / IM-120, offline foundation)
 
+> **Historical record.** [Route posts through the optional Preprocessor](preprocessor-worker.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 The separate Preprocess route will publish the versioned `PreprocessPostCommand` on
 `preprocesspostcommand`. It contains the complete frozen original dispatch
 envelope (logical destinations, source identity, original post/media, revision)

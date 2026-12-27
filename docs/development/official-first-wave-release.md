@@ -1,5 +1,7 @@
 # Public first-wave adapter release
 
+> **Historical record.** [Update package versions and build profiles](dependency-baseline.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 The owner-authorized [Niobium PR #23](https://github.com/niobium-nz/niobium/pull/23) merged at [989851ed24047cb92d0024eff07394521c26af49](https://github.com/niobium-nz/niobium/commit/989851ed24047cb92d0024eff07394521c26af49). The [normal publication workflow 51705772611](https://github.com/niobium-nz/niobium/actions/runs/51705772611) succeeded: exact detector selected only the four intended projects, 255 shared tests passed, OIDC/publication succeeded, and all four actual pushes were version **5.0.122**. This receipt is not an additional package release or image publication.
 
 All four official NuGet v3 indexes subsequently listed 5.0.122. Independent downloads from the official v3 flat-container endpoints matched the previous independently verified public artifacts. `dotnet nuget verify --all` exit 0 for each; NuGet.org repository certificate SHA256 fingerprint `1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D`. Each nuspec ID, version and repository commit was checked against the exact release merge. The hashes below identify the actual signed public artifacts, **not** earlier provisional unsigned .121 or independent successor/AI preview packages.

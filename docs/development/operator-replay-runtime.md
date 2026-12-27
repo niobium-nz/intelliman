@@ -1,14 +1,17 @@
 # Audited deliberate replay and same-job resume (#24)
 
-Recovered source after cloud workspace reset. Before reset the original
-implementation passed 12/12 Core and 1/1 private HTTP/SDK tests. This branch
-reconstructs retained source-writing inputs; new verification is required.
-No actual send, broker operation, package publication or deployment occurred.
+<a id="rule-replay"></a>
 
-The existing mapped RecoveryScope, actor and WHATSAPP_SENDER_OPERATOR_KEY
-authorize loopback-only recovery POSTs with X-Intelliman-Operation: recovery.
-No new credential. Register only on the existing gated durable TEST
-Dispatcher with both actual admission gates. Routes:
+<!-- rule:replay -->
+Use the registered sender scope and authorized actor on the private gated Dispatcher. Preserve paused state and existing permits. Resume the exact original job and target only under the normal ledger checks. Treat deliberate replay as a new audited action with its own ID, reason, evidence preview, confirmation and execution record. Read status before any follow-up. Never use replay to resolve uncertainty.
+<!-- /rule -->
+
+**Implementation**  [RecoveryReplayEndpoint.cs](../../src/Intelliman.Server/Recovery/RecoveryReplayEndpoint.cs), [RecoveryAdmissionEndpoint.cs](../../src/Intelliman.Server/Recovery/RecoveryAdmissionEndpoint.cs), [OperatorJobResume.cs](../../src/Intelliman.Core/Recovery/OperatorJobResume.cs)
+
+**Checks**  [OperatorRecoveryTests.cs](../../tests/Intelliman.Core.Tests/OperatorRecoveryTests.cs), [ReplayExecutionTests.cs](../../tests/Intelliman.Core.Tests/ReplayExecutionTests.cs), [ReplayOperatorEndpointTests.cs](../../tests/Intelliman.Server.Tests/ReplayOperatorEndpointTests.cs), [RecoveryGateStorageTests.cs](../../tests/Intelliman.Server.Tests/RecoveryGateStorageTests.cs)
+
+The gated durable Dispatcher accepts its owning TEST or PROD scope. [Replay custody](replay-owned-custody.md) and the [recovery control store](../../src/Intelliman.Server/Recovery/TableRecoveryControlStore.cs) must agree on the registered actor, account and ownership. The [historical bootstrap](recovery-gate-bootstrap.md) remains limited to its original TEST profile. Use loopback-only recovery POSTs with the existing `WHATSAPP_SENDER_OPERATOR_KEY` and `X-Intelliman-Operation: recovery` header.
+
 - /operator/recovery/replay/preview: replayId (new UUID), reason, sourceKey,
   jobId, targetKey. Returns exact evidence digest and operation count.
 - /operator/recovery/replay/admit: same fields plus expectedEvidenceSha256
@@ -49,11 +52,10 @@ transport. Explicit new replay requires new UUID/current evidence.
 No queue publication or broker settlement, purge, redrive, or provider
 output from this task.
 
-Dashboard links should show methods above, not bypass confirmation or
-execute automatically. Shared candidate package release, actual replay
-gate adapter, provision scoped replay Table grants, and controlled TEST
-receipt still needed. Source branch records reconstructed WIP; no PROD.
+The [dashboard](private-dashboard-runtime.md) uses the same actions and confirmation boundaries. Verify actual installation, grants and evidence separately.
 
 ## Fresh verification after recovery
+
+> **Historical evidence.** The recovered branch initially passed 12 Core and one private HTTP/SDK check before workspace loss. The following retest predates shared package and gate registration. See the [current checkpoint](current-engineering-status.md).
 
 Recovered source was verified again with .NET 10.0.405: warning-free Core build, 13/13 targeted replay and OperatorRecovery tests passed. A fresh clone of recovered commit bc89429a75ef051dcffc16496274874008b799cc was built in a disposable Server proof checkout with exact rebuilt private 91c778f Waha/Dapr/ServiceBus adapter assemblies and public Niobium.Platform.Notification.Email.Resend 5.0.94 and Azure.Messaging.ServiceBus 7.20.2. Warning-free Server Release build and 1/1 private HTTP/Niobium Table SDK replay test passed. Product package references/locks remain unchanged. Actual parent-owned replay permit transaction integration and separately controlled TEST acceptance remain outstanding; no real provider/queue operation occurred.

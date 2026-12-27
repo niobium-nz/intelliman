@@ -1,5 +1,7 @@
 # TEST-only existing sender reliability deployment projection (#23)
 
+> **Supporting reference.** [Export and check the Direct worker model](direct-worker.md).
+
 This is an offline projection for the existing `intelliman-sender-test`
 container app, not a new app, not the no-send catalog smoke, and not PROD.
 It reuses the reviewed named-slot catalog worker supervisor and the existing

@@ -1,5 +1,7 @@
 # Local exact hosted-notice fixture proof
 
+> **Historical fixture.** See the [fixture guide](../../../docs/development/native-test-fixture-workflow.md) and [parity requirements](../../../docs/development/environment-parity-audit.md) for current scope. Preserve the original receipt and avoid replaying its operations.
+
 - Application source `903af603e90e06f8a4672f4b881626c9d0412139`, tree
   `053ce0a964957f91178fcd5b9444d9c423e152fc`; harness pin
   `877519124673b841866806610d5dc0b76f76b5df`. Actual full product hosted file

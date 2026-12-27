@@ -1,5 +1,19 @@
 # Optional TEST session notices (#24)
 
+<a id="rule-notices"></a>
+
+<!-- rule:notices -->
+Enable notices explicitly for the owning WhatsApp runtime and approved recipient. Require verified account evidence before opening or resolving a session incident. Report unavailable metadata honestly. Keep maintenance reminders distinct from observed authentication failures. Preserve conditional incident and delivery records across retries. Treat provider acceptance, mailbox receipt and operator action separately. Keep credentials, addresses and message data private.
+<!-- /rule -->
+
+**Implementation**  [SessionNoticeHostedService.cs](../../src/Intelliman.Server/Recovery/SessionNoticeHostedService.cs), [SessionNotifications.cs](../../src/Intelliman.Core/Recovery/SessionNotifications.cs), [SessionNoticeDelivery.cs](../../src/Intelliman.Core/Recovery/SessionNoticeDelivery.cs)
+
+**Checks**  [SessionNotificationsTests.cs](../../tests/Intelliman.Core.Tests/SessionNotificationsTests.cs), [SessionNoticeHostedTests.cs](../../tests/Intelliman.Server.Tests/SessionNoticeHostedTests.cs), [SessionNoticeEmailTests.cs](../../tests/Intelliman.Server.Tests/SessionNoticeEmailTests.cs), [SessionNoticeStorageTests.cs](../../tests/Intelliman.Server.Tests/SessionNoticeStorageTests.cs)
+
+## Shared runtime and TEST deployment
+
+The application admits an explicitly enabled owning Reader or durable Sender in TEST or PROD. [Reader observations](reader-notice-account-evidence.md) require verified metadata. The model below describes the TEST sender overlay only. See the [historical isolated receipt](../../scripts/direct/notice-hosted-fixture/actual-test-receipt.md) for what was exercised and the [withdrawn fixture proposal](../../scripts/direct/notice-hosted-reusable/README.md) for the retired design.
+
 The session-notice model extends only the optional gated TEST Dispatcher
 (Direct or mixed Queue). The ordinary #23, #26, gated non-notification
 models and PROD stay unchanged. It uses the existing verified private

@@ -1,5 +1,15 @@
 # Direct worker model and release checks
 
+<a id="rule-worker"></a>
+
+<!-- rule:worker -->
+Export the intended Direct worker and its access model with the pinned compiler. Compare the exact generated queue scope, identity grants, sender mount, image digest and power settings. Preserve standby until a separately authorized consumption step. Verify optional recovery, retry, history or notification overlays against the selected release. Keep model checks distinct from installed permissions and runtime readback.
+<!-- /rule -->
+
+**Implementation**  [DirectWorker.bicep](../../src/Intelliman.AppHost/DirectWorker.bicep), [check_direct_model.py](../../scripts/ci/check_direct_model.py), [azure_direct.py](../../scripts/ci/azure_direct.py)
+
+**Checks**  [test_direct_model.py](../../scripts/ci/test_direct_model.py), [test_azure_direct.py](../../scripts/ci/test_azure_direct.py), [test_azure_direct_access.py](../../scripts/ci/test_azure_direct_access.py), [test_gated_dispatch_test_models.py](../../scripts/ci/test_gated_dispatch_test_models.py)
+
 [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) adds a private [Direct Dispatcher](direct-dispatch.md) export to [AppHost](apphost.md). This is an offline model. Building it does not sign in, grant access, change Azure or activate a sender.
 
 ## Reproduce the export
@@ -45,7 +55,7 @@ The offline check compares the compiled names and mount with the production work
 
 ## Check one release image
 
-For future authorized public image publications, [the automated release-receipt path](workflow-release-receipts.md) prepares a checked deployment record automatically after the successful image workflow. It does not change an installed release or select any deployment mode. Historical pre-receipt releases retain their original validated record; the low-level instructions below remain fallback and for current stopped promotion until #175 is complete.
+Under the [standing publication approval](../06_Decisions_and_Conversation_Context.md#16-standing-approval-for-public-docker-hub-images-on-27-december-2026-nzdt), [the automated release-receipt path](workflow-release-receipts.md) prepares a checked deployment record automatically after the successful image workflow. It does not change an installed release or select any deployment mode. Historical pre-receipt releases retain their original validated record; the low-level instructions below remain fallback and for current stopped promotion until #175 is complete.
 
 Use the [local Linux image check](build-and-run.md#local-linux-image) or the protected [image workflow](../../.github/workflows/server-image.yml) with `check`. Alongside the five development and three [isolated Edge profiles](build-and-run.md#isolated-startup-checks), the script runs each Dispatcher mode with both environment names in the non-development host. It checks health, liveness and the private subscription descriptor using synthetic settings. Only worker mode may declare a subscription, and it must use its own environment's bus. The unauthenticated operator route and development scaffold must stay hidden. All probes use loopback in containers with networking disabled. The [private status command](direct-dispatch.md#check-an-existing-private-operator-replica) must reject standby and queue workers and report unavailable in an empty operator profile. These startup probes run without a supervisor, external account, Dapr process or scaler.
 

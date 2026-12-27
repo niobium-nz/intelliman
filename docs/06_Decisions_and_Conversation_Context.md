@@ -16,7 +16,7 @@ This document preserves the owner's intent and the reasons for consequential rev
 | --- | --- |
 | Initial goal: read text/images from a WhatsApp group, publish to a queue, consume and post to other groups | A configurable C# application supports source watchers and destination dispatch. Reading and sending accounts can differ. |
 | The owner selected ordinary WhatsApp groups and WAHA | Integrate with existing ordinary group chats through WAHA. NOWEB is preferred; compare WEBJS only when a demonstrated blocker justifies it. |
-| Group management was added | Member lists, join-request approval and member removal remain planned; they belong to a later administration release. |
+| Group management was added | This was a later release in the plan. Current [administration policy](development/group-administration-policy.md) distinguishes implemented commands from live authority. |
 | Independently hosted workloads and one reusable build were requested | Always-on Podman Edge, separate Preprocessor ACA when enabled, and separate Dispatcher ACA use one Server image with role configuration. |
 | Sending was previously proposed through an Edge-owned WAHA gateway | Superseded: Dispatcher owns a WAHA runtime and sender credentials in Azure and has no Edge send/pair/recovery RPC dependency. |
 | Preprocessor and Dispatcher were previously allowed to share a cloud host | Superseded: they are separate ACA resources, with independent configuration, identities, Dapr app IDs and scaling. |
@@ -25,7 +25,7 @@ This document preserves the owner's intent and the reasons for consequential rev
 | Earlier application persistence included SQLite and a local durable journal | Superseded for ordinary application data: Azure Table records and Azure Blob photos, with no local post/media/outbox spool. |
 | The initial production MVP included substantial reliability work | Superseded by four bounded PoC items followed by **eight production MVP items**. Reliability, performance, custom retry and advanced operations are later increments. |
 | Facebook source ownership was initially unspecified | Confirmed as public third-party Pages without administrator rights, Page-authored posts only, multiple configurable Pages, and a preference for no personal Facebook session in the running host. |
-| A public provider read succeeded for the supplied Page | Retain ScrapeCreatorsPublic as a candidate and MetaGraph as a conditional alternative; select one backend for MVP. The discovery read does not pass the Facebook application PoC. |
+| A public provider read succeeded for the supplied Page | Discovery alone established a candidate. The [bounded F07 trial](evidence/core-poc.md#live-page-and-local-publication) subsequently qualified ScrapeCreatorsPublic for the MVP. Access to other Pages needs separate evidence. |
 | Approved naming and final Edge storage clarification | Use intelliman throughout. WAHA's local session files/vendor SQLite are allowed on Edge, and a minimal app-local SQLite authentication helper is permitted only if actually needed. No Niobium SQLite provider feature is required. |
 
 The owner subsequently confirmed West US 2 (`westus2`) and resource prefix `intelliman`, deferred operator identity and WhatsApp account/group selection, and requested reusable Niobium container defaults. The dated decision below records those follow-ups without changing the three-role model or expanding the MVP.
@@ -58,6 +58,12 @@ One versioned `Intelliman.Server` image is deployed with distinct role configura
 
 ## 4. Authentication persistence: Edge and Azure are deliberately different
 
+<a id="rule-accounts"></a>
+
+<!-- rule:accounts -->
+R26, R27 and R29 keep WhatsApp reader authentication on Edge and sender authentication in the Azure Dispatcher. Never send through Edge or share sessions. A Facebook-only Edge needs no WAHA. Local files or minimal local SQLite on Edge are for authentication only. Keep ordinary records in Table and photos in Blob. Do not add a local message journal or media spool.
+<!-- /rule -->
+
 ### Edge Podman: approved local persistence
 
 The normal Edge choice is WAHA's own persistent session directory. A host-local directory such as `/srv/intelliman/test/waha-reader-sessions` can be bind-mounted to `/app/.sessions`; PROD and each actual account use different directories. That directory survives removing and recreating the container. Edge functional verification must prove that the reader reconnects with still-valid credentials after that operation. Provider revocation or an authentication challenge can still require a new QR scan. [WAHA storage](https://waha.devlike.pro/docs/how-to/storages/) [Podman mounts](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
@@ -80,6 +86,8 @@ The first queue callback must allow ordinary sender initialization to complete w
 
 ## 5. Facebook Page decisions and bounded evidence
 
+The selection below records the original trial. [Page polling](development/page-polling.md) also supports LurkApiPublic in current source. Verify the configured provider for each Page and keep its credentials separate.
+
 The source category is a configurable list of **public third-party Pages**, not Facebook Groups or Pages the operator administers. The supplied example is <https://www.facebook.com/CheckpointNZ/>. Read only posts authored by the configured Page, validating returned author identity rather than trusting a display name. Keep stable source identities separate from friendly URLs and provider-specific numeric identifiers.
 
 The preferred runtime direction avoids a personal Facebook login session. The selected backend still has its own credentials and access conditions:
@@ -100,13 +108,13 @@ For Graph, use the documented Page-owned `posts` edge rather than assuming the b
 
 Use Dapr's `pubsub.azure.servicebus.queues` component and normal CloudEvents. The business command is the CloudEvent data; avoid raw-payload exceptions and double wrapping. AppHost provisions queues and the component uses `disableEntityManagement=true`. Business code should not depend directly on the Service Bus SDK. Extend the appropriate shared Niobium transport boundary where a capability is missing. [Dapr queues](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/)
 
-Preserve Niobium's lowercase CLR command queue convention. MVP uses `DispatchPostCommand` on `dispatchpostcommand`. Optional preprocessing later adds `PreprocessPostCommand` on `preprocesspostcommand`. TEST and PROD use those same queue names in separate namespaces. Rename the application/configuration/component identities to intelliman without renaming these accepted command contracts merely for branding.
+Preserve Niobium's lowercase CLR command queue convention. MVP uses `DispatchPostCommand` on `dispatchpostcommand`. The optional [Preprocessor](development/preprocessor-worker.md) uses `PreprocessPostCommand` on `preprocesspostcommand`. TEST and PROD use those same queue names in separate namespaces. Rename the application/configuration/component identities to intelliman without renaming these accepted command contracts merely for branding.
 
 Service Bus Basic has no topics, broker duplicate prevention, sessions, broker transactions or native auto-forwarding. The one-queue MVP does not provision custom failure/recovery queues. Platform redelivery and dead-letter behavior still exist; deferring custom retry does not disable them. Images remain Blob references within broker envelope limits. [Service Bus tier comparison](https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-pricing-billing)
 
 The original request described sending one message to multiple channels as a transaction. The accepted practical model is one **logical dispatch operation**: successful WhatsApp sends cannot be rolled back atomically across groups. Later work records destination outcomes, checks available history where useful, and retries incomplete/uncertain destinations to pursue at-least-once delivery with best-effort duplicate reduction. Exact duplicate elimination is not required.
 
-The smaller MVP intentionally has no per-target ledger or history reconciliation. A partial fanout followed by broker redelivery can duplicate an already successful destination. No end-to-end at-least-once or outage-recovery guarantee is claimed until the corresponding later features are implemented and verified.
+The original MVP scope excluded per-target ledgers and history reconciliation. Check [durable dispatch](development/durable-dispatch-coordinator.md) and the [current verification boundary](development/current-engineering-status.md) for subsequent implementation. A partial fanout followed by broker redelivery can duplicate a destination without durable evidence. Preserve uncertainty when the outcome is unknown.
 
 Application Table, Blob and queue operations are separate commits. Removing a local journal accepts that an event not committed during an Edge/Internet/Azure outage can be lost. Later recovery can revisit cloud-saved work or provider content that still exists; it cannot reconstruct content that was never captured and is no longer accessible. The local authentication exception does not change this tradeoff.
 

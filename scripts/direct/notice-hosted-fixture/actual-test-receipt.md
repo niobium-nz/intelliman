@@ -1,5 +1,7 @@
 # Actual isolated TEST cloud-sender hosted notice receipt (#24 / IM-118)
 
+> **Historical fixture.** See the [fixture guide](../../../docs/development/native-test-fixture-workflow.md) and [parity requirements](../../../docs/development/environment-parity-audit.md) for current scope. Preserve the original receipt and avoid replaying its operations.
+
 24 December 2026 UTC. One separately authorized isolated no-provider TEST job.
 **Succeeded**, with actual same-instance startup and scheduled periodic notice
 checks, plus real scoped Azure Table persistence and direct SDK physical row

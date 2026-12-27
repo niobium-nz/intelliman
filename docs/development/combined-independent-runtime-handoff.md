@@ -1,5 +1,7 @@
 # Scoped independent work, combined source custody
 
+> **Historical record.** [Build the solution and check role startup](build-and-run.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 This branch extends the recovered IM-120 source checkpoint. It is not a release, default locked-package CI pass, or TEST deployment. All independent component histories remain on verified remote branches:
 
 - recovered IM-120 bd3eacf1cbd9b46a9de8365f46009a7f8a0cca08 (fresh 135 Core/133 selected Server, 14-resource candidate template).

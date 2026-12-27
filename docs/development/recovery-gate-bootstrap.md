@@ -1,5 +1,7 @@
 # Historical TEST recovery admission gate initialization
 
+> **Historical record.** [Pause recovery, resume a job or authorize replay](operator-replay-runtime.md). Check the [dated acceptance record](current-engineering-status.md) before relying on earlier status or running a procedure.
+
 The recovery admission adapter intentionally refuses missing, unverified or paused state. The Table setup creates the table only; previously the create-only gate initialization primitive was tested but not callable by the deployment operator. The existing Dispatcher release now has an explicit one-shot command, using its already-verified configured account/source/actor and TEST Table identity:
 
 `dotnet /app/Intelliman.Server.dll --initialize-test-recovery-gate`
