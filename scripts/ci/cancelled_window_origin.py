@@ -27,6 +27,48 @@ def identifier(value):
     return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,17}", value)
 
 
+def verify_approvals(stage, runs, fetch):
+    """Use the selected native policy, including when QA requires review."""
+    name = stage.lower()
+    path = "environments/" + name
+    target = fetch(path)
+    require(isinstance(target, dict) and target.get("name") == name and positive(target.get("id"))
+            and isinstance(target.get("deployment_branch_policy"), dict)
+            and target["deployment_branch_policy"].get("protected_branches") is False
+            and target["deployment_branch_policy"].get("custom_branch_policies") is True)
+    branches = fetch(path + "/deployment-branch-policies")
+    require(isinstance(branches, dict) and positive(branches.get("total_count")) and branches["total_count"] == 1
+            and isinstance(branches.get("branch_policies"), list) and len(branches["branch_policies"]) == 1)
+    branch = branches["branch_policies"][0]
+    require(isinstance(branch, dict) and branch.get("type") == "branch" and branch.get("name") == "main")
+    rules = target.get("protection_rules")
+    require(isinstance(rules, list) and all(isinstance(rule, dict) for rule in rules)
+            and all(isinstance(reviews, list) for _, reviews in runs))
+    kinds = [rule.get("type") for rule in rules]
+    if kinds == ["branch_policy"]:
+        # The production gate may never silently downgrade to branch-only
+        # protection. A reviewed QA environment uses the same checks below.
+        require(stage != "PROD" and all(not reviews for _, reviews in runs))
+        return
+    require(len(kinds) == 2 and "branch_policy" in kinds and "required_reviewers" in kinds
+            and target.get("can_admins_bypass") is False)
+    rule = rules[kinds.index("required_reviewers")]
+    allowed = rule.get("reviewers")
+    require(rule.get("prevent_self_review") is True and isinstance(allowed, list) and allowed
+            and all(isinstance(row, dict) and row.get("type") == "User"
+                    and isinstance(row.get("reviewer"), dict) and positive(row["reviewer"].get("id"))
+                    for row in allowed))
+    for actor_id, reviews in runs:
+        require(len(reviews) == 1)
+        review = reviews[0]
+        require(isinstance(review, dict) and review.get("state") == "approved"
+                and isinstance(review.get("user"), dict) and positive(review["user"].get("id"))
+                and review["user"]["id"] != actor_id and review["user"]["id"] in {row["reviewer"]["id"] for row in allowed})
+        targets = review.get("environments")
+        require(isinstance(targets, list) and len(targets) == 1 and isinstance(targets[0], dict)
+                and targets[0].get("name") == name and positive(targets[0].get("id")) and targets[0]["id"] == target["id"])
+
+
 def verify_origin(stage, run_id, *, env, fetch):
     """Verify the latest run, not just a superseded cancelled first attempt.
 
@@ -36,6 +78,7 @@ def verify_origin(stage, run_id, *, env, fetch):
     """
     source = env.get("GITHUB_SHA")
     require(stage in ("TEST", "PROD") and env.get("STAGE") == stage
+            and identifier(env.get("GITHUB_ACTOR_ID"))
             and identifier(run_id) and identifier(env.get("GITHUB_RUN_ID")) and run_id != env["GITHUB_RUN_ID"]
             and env.get("GITHUB_REPOSITORY") == REPO and identifier(env.get("GITHUB_REPOSITORY_ID"))
             and env.get("GITHUB_REF") == "refs/heads/main" and env.get("GITHUB_REF_PROTECTED") == "true"
@@ -63,17 +106,10 @@ def verify_origin(stage, run_id, *, env, fetch):
     trigger = run.get("triggering_actor")
     require(isinstance(actor, dict) and positive(actor.get("id")) and isinstance(trigger, dict)
             and positive(trigger.get("id")) and trigger["id"] == actor["id"])
-    # TEST uses the main-only policy. PROD also requires distinct native
-    # review. The closing job is independently gated by its own environment.
-    reviews = fetch(path + "/approvals")
-    require(isinstance(reviews, list) and len(reviews) == (1 if stage == "PROD" else 0))
-    for review in reviews:
-        require(isinstance(review, dict) and review.get("state") == "approved"
-                and isinstance(review.get("user"), dict) and positive(review["user"].get("id"))
-                and review["user"]["id"] != actor["id"])
-        targets = review.get("environments")
-        require(isinstance(targets, list) and len(targets) == 1 and isinstance(targets[0], dict)
-                and targets[0].get("name") == stage.lower() and positive(targets[0].get("id")))
+    verify_approvals(stage, (
+        (actor["id"], fetch(path + "/approvals")),
+        (int(env["GITHUB_ACTOR_ID"]), fetch("actions/runs/" + env["GITHUB_RUN_ID"] + "/approvals")),
+    ), fetch)
 
     page = fetch(path + "/attempts/1/jobs?per_page=100")
     require(isinstance(page, dict) and positive(page.get("total_count")) and page["total_count"] == 1

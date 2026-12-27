@@ -23,8 +23,8 @@ from test_hosted_release import fixture, marker_responses, ACTUAL_VENDOR
 
 
 class InterruptedWindow:
-    def __init__(self, stage):
-        self.env, self.github = origin_fixture(stage)
+    def __init__(self, stage, *, reviewed=None):
+        self.env, self.github = origin_fixture(stage, reviewed=reviewed)
         self.other, releases, image = fixture(stage)
         self.github.update(releases)
         self.github.update(marker_responses("c" * 40))
@@ -166,9 +166,9 @@ class CloseWindowTests(unittest.TestCase):
                     self.assertEqual(not change, result.returncode == 0)
 
     def test_real_controller_after_open_runner_loss_and_independent_stopped_inspection(self):
-        for stage in ("TEST", "PROD"):
-            with self.subTest(stage=stage):
-                f = InterruptedWindow(stage)
+        for stage, reviewed in (("TEST", False), ("TEST", True), ("PROD", True)):
+            with self.subTest(stage=stage, reviewed=reviewed):
+                f = InterruptedWindow(stage, reviewed=reviewed)
                 f.tags, f.clock = dict(f.other), START
                 f.power(True)
                 # The runner disappears during the owner interval. Even its
@@ -195,6 +195,29 @@ class CloseWindowTests(unittest.TestCase):
                 self.assertTrue(f.dispatch()["readOnly"])
                 self.assertEqual(["Merge", "start", "Merge", "Merge", "stop", "Delete"], f.writes)
 
+    def test_delayed_availability_cannot_race_an_unmarked_stop_in_original_finally(self):
+        for error in (TimeoutError, InterruptedError):
+            f = InterruptedWindow("TEST", reviewed=True)
+            f.tags, f.clock = dict(f.other), START
+            f.power(True)
+            pending = {}
+            def delay(action):
+                if action == "Merge" and PHASE in f.tags:
+                    # Accepted but invisible to reads until after the original
+                    # runner exits. An unmarked stop here would be replayable.
+                    pending[PHASE] = f.tags.pop(PHASE)
+                    raise error()
+            f.after_write = delay
+            with self.assertRaises((InterruptedError, ValueError)):
+                f.dispatch(OPERATION="open", GITHUB_RUN_ID="123", ORIGINATING_RUN_ID="", WINDOW_MINUTES="10")
+            self.assertEqual(["Merge", "start", "Merge"], f.writes)
+            self.assertEqual("availability-unconfirmed", json.loads(f.output.getvalue().splitlines()[-1])["status"])
+            f.clock += timedelta(minutes=3)
+            f.after_write = lambda _: None
+            f.tags.update(pending)
+            self.assertEqual("stopped", f.dispatch()["status"])
+            self.assertEqual(["Merge", "start", "Merge", "Merge", "stop", "Delete"], f.writes)
+
     def test_runner_loss_during_close_holds_instead_of_repeating_uncertain_stop_or_retirement(self):
         for termination in ("Merge", "stop"):
             f = InterruptedWindow("TEST")
@@ -207,7 +230,7 @@ class CloseWindowTests(unittest.TestCase):
             f.interrupted = False
             with self.assertRaises(ValueError):
                 f.dispatch()
-            self.assertEqual("closing/123/1", f.tags[PHASE])
+            self.assertEqual(replace(f.lease, phase="closing").tags[PHASE], f.tags[PHASE])
             self.assertEqual(["Merge"] if termination == "Merge" else ["Merge", "stop"], f.writes)
             if termination == "stop":
                 self.assertEqual("stopped-lease-retained", json.loads(f.output.getvalue().splitlines()[-1])["status"])
@@ -216,12 +239,12 @@ class CloseWindowTests(unittest.TestCase):
         for change in (
                 lambda f: f.tags.clear(), lambda f: f.tags.pop(PHASE),
                 lambda f: f.tags.update({PHASE: "available/124/1"}),
-                lambda f: f.tags.update({PHASE: "closing/123/1"}),
-                lambda f: f.tags.update({WINDOW: "123/2", PHASE: "available/123/2"}),
-                lambda f: f.tags.update({WINDOW: "125/1", PHASE: "available/125/1"}),
+                lambda f: f.tags.update(replace(f.lease, phase="closing").tags),
+                lambda f: f.tags.update(replace(f.lease, owner="123/2").tags),
+                lambda f: f.tags.update(replace(f.lease, owner="125/1").tags),
                 lambda f: f.tags.update({SOURCE: "b"*40}), lambda f: f.tags.pop(REVISION),
                 lambda f: f.tags.update({REVISION: f.lease.revision + "-other"}),
-                lambda f: f.tags.update({DEADLINE: "2026-12-25T00:08:00Z"}),
+                lambda f: f.tags.update(replace(f.lease, deadline=START + timedelta(minutes=8)).tags),
                 lambda f: setattr(f, "clock", f.lease.deadline),
                 lambda f: f.tags.update({"intelliman-hosted-install-run": "1234/2"}),
                 lambda f: f.auth["properties"]["platform"].update(enabled=False),
@@ -236,6 +259,14 @@ class CloseWindowTests(unittest.TestCase):
             with self.subTest(case=change.__code__.co_firstlineno), self.assertRaises((ValueError, RuntimeError, KeyError)):
                 f.dispatch()
             self.assertEqual([], f.writes)
+
+    def test_another_valid_duration_cannot_extend_an_expired_ten_minute_window(self):
+        f = InterruptedWindow("PROD")
+        f.clock = START + timedelta(minutes=12)
+        f.tags[DEADLINE] = "2026-12-25T00:20:00Z"
+        with self.assertRaises(ValueError):
+            f.dispatch()
+        self.assertEqual([], f.writes)
 
     def test_no_lease_needs_independently_stopped_state_and_valid_origin(self):
         f = InterruptedWindow("TEST")

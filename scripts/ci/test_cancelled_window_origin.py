@@ -1,4 +1,5 @@
 """#210. Offline GitHub evidence for an interrupted interactive operator window."""
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import unittest
 
@@ -13,12 +14,14 @@ MAIN = "git/ref/heads/main"
 START = datetime(2026, 12, 25, tzinfo=timezone.utc)
 
 
-def origin_fixture(stage):
+def origin_fixture(stage, *, reviewed=None):
+    if reviewed is None:
+        reviewed = stage == "PROD"
     repo = {"id": 42, "full_name": "niobium-nz/intelliman"}
     source = "a" * 40
     path = ".github/workflows/onboarding-operator-window.yml"
     title = f"Onboarding operator ({stage.lower()} / open)"
-    env = dict(STAGE=stage, GITHUB_RUN_ID="124", GITHUB_REPOSITORY=repo["full_name"],
+    env = dict(STAGE=stage, GITHUB_ACTOR_ID="74", GITHUB_RUN_ID="124", GITHUB_REPOSITORY=repo["full_name"],
                GITHUB_REPOSITORY_ID="42", GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
                GITHUB_WORKFLOW_REF=f"{repo['full_name']}/{path}@refs/heads/main", GITHUB_SHA=source,
                GITHUB_WORKFLOW_SHA=source, GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="workflow_dispatch")
@@ -44,10 +47,20 @@ def origin_fixture(stage):
                    step(9, "Post " + login, 120, 121),
                    step(10, "Post " + checkout, 121, 121),
                    step(11, "Complete job", 121, 121)])
-    approval = dict(state="approved", user={"id": 72, "type": "User"}, environments=[{"name": "prod", "id": 81}])
+    target = {"name": stage.lower(), "id": 81 if stage == "PROD" else 82}
+    approval = dict(state="approved", user={"id": 72, "type": "User"}, environments=[target.copy()])
+    rules = [{"type": "branch_policy"}]
+    if reviewed:
+        rules.append({"type": "required_reviewers", "prevent_self_review": True,
+                      "reviewers": [{"type": "User", "reviewer": {"id": 72}}]})
+    policy = "environments/" + stage.lower()
     return env, {
+        "actions/runs/124/approvals": [deepcopy(approval)] if reviewed else [],
+        policy: {**target, "protection_rules": rules, "can_admins_bypass": not reviewed,
+                 "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}},
+        policy + "/deployment-branch-policies": {"total_count": 1, "branch_policies": [{"type": "branch", "name": "main"}]},
         WORKFLOW: dict(id=51, path=path, state="active", name="Open or reconcile authenticated onboarding operator"),
-        RUN: run, JOBS: {"total_count": 1, "jobs": [job]}, APPROVALS: [approval] if stage == "PROD" else [],
+        RUN: run, JOBS: {"total_count": 1, "jobs": [job]}, APPROVALS: [approval] if reviewed else [],
         MAIN: {"ref": "refs/heads/main", "object": {"sha": source, "type": "commit"}}}
 
 
@@ -104,6 +117,10 @@ class CancelledWindowOriginTests(unittest.TestCase):
         for reviews in (None, [], [approval, approval]):
             self.reject_changes(self.responses, **{APPROVALS: reviews})
         self.reject_changes(approval, state="rejected", user=None, environments=approval["environments"] * 2)
+        closing, = self.responses["actions/runs/124/approvals"]
+        self.reject_changes(closing["user"], id=74)
+        self.reject_changes(self.responses, **{"actions/runs/124/approvals": []})
+        self.reject_changes(self.env, GITHUB_ACTOR_ID="72")
         self.reject_changes(approval["user"], id=71)
         self.reject_changes(approval["user"], id="72")
         self.reject_changes(approval["environments"][0], name="test", id=True)
@@ -111,6 +128,31 @@ class CancelledWindowOriginTests(unittest.TestCase):
         responses[APPROVALS] = [approval]
         with self.assertRaises(ValueError):
             verify_origin("TEST", "123", env=env, fetch=responses.__getitem__)
+
+    def test_configured_review_rule_applies_equally_and_prod_cannot_downgrade(self):
+        for stage in ("TEST", "PROD"):
+            env, responses = origin_fixture(stage, reviewed=True)
+            self.assertEqual((START, START + timedelta(minutes=2)),
+                             verify_origin(stage, "123", env=env, fetch=responses.__getitem__))
+            target = responses["environments/" + stage.lower()]
+            for field, replacement in (("can_admins_bypass", True), ("id", 12345), ("name", "other")):
+                current = target[field]
+                target[field] = replacement
+                with self.assertRaises(ValueError):
+                    verify_origin(stage, "123", env=env, fetch=responses.__getitem__)
+                target[field] = current
+            responses[APPROVALS] = []
+            with self.assertRaises(ValueError):
+                verify_origin(stage, "123", env=env, fetch=responses.__getitem__)
+        env, responses = origin_fixture("PROD", reviewed=False)
+        with self.assertRaises(ValueError):
+            verify_origin("PROD", "123", env=env, fetch=responses.__getitem__)
+        rules = self.responses["environments/prod"]["protection_rules"]
+        self.reject_changes(rules[1], prevent_self_review=False, reviewers=[], type="other")
+        self.reject_changes(rules[1]["reviewers"][0], type="Team", reviewer={"id": 73})
+        policy = self.responses["environments/prod/deployment-branch-policies"]
+        self.reject_changes(policy, total_count=2, branch_policies=[])
+        self.reject_changes(policy["branch_policies"][0], type="tag", name="other")
 
     def test_only_one_matching_cancelled_job_from_original_attempt(self):
         page = self.responses[JOBS]

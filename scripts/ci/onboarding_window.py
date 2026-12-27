@@ -6,6 +6,8 @@ same-environment app identity, and GitHub concurrency (no direct provider calls)
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import re
 
 WINDOW = "intelliman-operator-window"
@@ -54,7 +56,11 @@ class Lease:
         tags = {WINDOW: self.owner, DEADLINE: self.deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 REVISION: self.revision, SOURCE: self.source}
         if self.phase:
-            tags[PHASE] = self.phase + "/" + self.owner
+            # Bind the exact originally observed lease, including its chosen
+            # deadline. This detects inconsistent reads, not a signature or
+            # a substitute for the protected environment and native checks.
+            canonical = json.dumps(tags, sort_keys=True, separators=(",", ":")).encode()
+            tags[PHASE] = self.phase + "/" + self.owner + "/" + hashlib.sha256(canonical).hexdigest()
         return tags
 
     @classmethod
@@ -240,6 +246,7 @@ class Window:
         lease = None
         start_attempted = False
         ready_confirmed = False
+        publishing_available = False
         try:
             lease = self.claim(owner=owner, source=source, minutes=minutes, claim_guard=claim_guard,
                                interactive=maintenance is None)
@@ -259,7 +266,11 @@ class Window:
                 self.report({"status": "maintenance-ready", "deadlineUtc": lease.tags[DEADLINE], "replicas": ready.replicas})
                 maintenance(lease)
                 return  # the same finally block immediately closes the owned window
+            # A delayed successful PATCH can overtake a stale four-tag read.
+            # Never stop under that stale lease after beginning publication.
+            publishing_available = True
             lease, available = self.mark(lease, after_probe, "available")
+            publishing_available = False
             require(available.native_verified and available.power == "Running" and utc(self.now()) < lease.deadline)
             self.report({"status": "available", "deadlineUtc": lease.tags[DEADLINE], "replicas": available.replicas})
             for _ in range(121):
@@ -274,7 +285,9 @@ class Window:
             else:
                 raise ValueError("Operator window clock did not reach its bounded deadline.")
         finally:
-            if lease is not None:
+            if publishing_available:
+                self.report({"status": "availability-unconfirmed", "leaseRetained": True})
+            elif lease is not None:
                 self.close(lease, force_stop=start_attempted and not ready_confirmed)
             else:
                 # A lost claim response may have committed the exact tag.

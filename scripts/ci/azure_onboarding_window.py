@@ -164,7 +164,7 @@ class AzureOperator:
 
     def patch(self, operation, tags):
         if operation == "Merge" and set(tags) == {PHASE}:
-            require(re.fullmatch(r"(available|closing)/[1-9][0-9]{0,17}/1", tags[PHASE]))
+            require(re.fullmatch(r"(available|closing)/[1-9][0-9]{0,17}/1/[a-f0-9]{64}", tags[PHASE]))
         else:
             require(operation in ("Merge", "Delete") and (set(tags) == set(KEYS)
                     or (operation == "Delete" and set(tags) == set(ALL_KEYS)))
