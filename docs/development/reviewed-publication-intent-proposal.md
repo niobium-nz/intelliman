@@ -49,8 +49,10 @@ Illustrative schema (fictional SHA and derived request ID):
 }
 ```
 
-- Strictly parse canonical UTF-8 JSON with exact keys, duplicate-key
-  refusal, fixed small size, bounded lower-hex IDs and a literal
+- Require the exact Git tree path and mode `100644` (regular,
+  non-executable file), and a bounded regular non-symlink checkout
+  file. Strictly parse canonical UTF-8 JSON with exact keys,
+  duplicate-key refusal, fixed small size, bounded lower-hex IDs and a literal
   `ordinary` or `optional` profile; derive and verify `requestId` from
   an unambiguous versioned encoding of repository, pre-intent commit and
   profile. No registry URL, workflow command, credentials, actor,
@@ -68,15 +70,27 @@ Illustrative schema (fictional SHA and derived request ID):
   missing/unchanged request or a mixed source/intent commit, even if
   native verification passed. The implementation PR enabling this lane
   must not contain a request, and cannot itself trigger publication.
+  Before enabling a changed publication workflow or accepting the first
+  intent, independently resolve any concurrent, pending, submitted or
+  uncertain publication using the previous workflow version; it may
+  not share the new concurrency group. Hold activation if exact
+  earlier custody is incomplete. Do not infer absence from bounded,
+  expired, truncated or deleted native history.
 - Use native GitHub READ metadata to prove a unique same-repository
   merged PR into main for that squash commit. Reopen the exact PR
   comparison, verified base/merge-base, native review records and
   receipt, reviewer eligibility and reconciled objections/threads.
   Bind formal approval to the reviewed head; independently establish
-  that the squash commit tree is the tested reviewed tree. Reuse the
-  existing strict review-receipt policies; do not treat a reviewer
-  assignment, comment or protected ref alone as independent approval.
-  Missing or contradictory metadata holds the request. The current
+  that the squash commit tree is the tested reviewed tree. Recover the
+  historical comparison from the exact squash parent, approved review
+  receipt base and verified merge base; do not substitute the PR's
+  live base after merge or re-use an open-PR checker that assumes an
+  unchanged live base. Reconcile late contradictory or dismissed
+  review decisions and material prior objections; unknown provenance
+  is a refusal. Reuse the existing strict review-receipt policies;
+  do not treat a reviewer assignment, comment or protected ref alone
+  as independent approval. Missing or contradictory metadata holds
+  the request. The current
   native main rule is not a substitute for these application review
   gates. Any narrow read-only PR metadata permission needed by this job
   must be reviewed explicitly; no new mutation, identity or repository
@@ -104,27 +118,59 @@ Illustrative schema (fictional SHA and derived request ID):
    first-attempt native verification and checked-image metadata bytes;
    actual role/isolated Direct relay image and archive checks still run
    independently in the publication build. No credentials in that job.
-3. Serialize both manual and intent lanes with the same publication
-   concurrency group and `cancel-in-progress: false`. GitHub's
-   concurrency is not a durable queue or a registry transaction; a
-   cancelled/superseded pending event is not publication evidence.
-   Before admission and again before the registry write, independently
-   query complete bounded native publication/receipt/run metadata for
-   matching sources/profiles and any earlier attempt for the request.
-   A matching qualified publication means no additional push; an
-   active/ambiguous attempt, uncertain source comparison, incomplete
-   history/receipt or unknown publish outcome means hold, not fallback
-   to an older run. Verify exact native event type, unique eligible
-   first attempt and current main again.
-4. Before any registry credential use, retain and independently verify
-   a small canonical intent/custody receipt for the exact request or
-   manual run, source, profile, native run/attempt, checked archive/hash
-   and image ID. Preserve original run evidence; this is a bounded
-   write-ahead record, not a claim of successful registry write. If
-   the job is interrupted after an ambiguous step, reconcile its exact
+3. Serialize the *actual publish jobs* of both manual and intent
+   lanes with the same publication concurrency group and
+   `cancel-in-progress: false`; manual check-only work and
+   intent-admission no-ops must not occupy or replace that group.
+   GitHub's concurrency is not a durable queue or a registry transaction;
+   a cancelled/superseded pending event is not publication evidence.
+   Before admission and again inside that group immediately before the
+   write, independently query complete bounded native publication,
+   receipt and attempt metadata across both lanes, excluding the
+   current exact native run/attempt itself. Queries must cover the
+   eligible source lineage and previous attempts for the applicable
+   build-input compatibility scope; a truncated/incomplete page is
+   unconfirmed, not evidence of absence. A matching publication means
+   an ancestor whose **reviewed Server build-input comparison matches**
+   the candidate source, with independently proven same compile profile,
+   exact native attempt, verified immutable digest/config and qualifying
+   receipt. It does not mean equal source SHA or equal request ID.
+   An intent-only squash changes the commit SHA without changing the
+   Server inputs. A matching qualified compatible-ancestor publication
+   is a verified no-op, including an earlier manual publication. An
+   active/ambiguous or unresolved earlier possible publication with the
+   same or unconfirmed profile on compatible/unconfirmed source custody
+   must hold, including a fresh reviewed intent ID or distinct source SHA;
+   never bypass it via a new request, event or fallback. A proven
+   incompatible source/profile or an exact independently demonstrated
+   no-write terminal result is different from an unavailable or
+   ambiguous prior result. Verify exact native event type, unique
+   eligible first attempt and current main again.
+4. Inside the isolated publisher's own pre-push admission, before any
+   registry credential use, independently repeat the native merged-PR
+   and historical formal approval/objection ledger checks, exact
+   request bytes/hash/source/profile/base/head/tree against immutable
+   Git/PR state, current-main and origin-CI job/receipt/attempt
+   qualification, and exact publisher/build job, native archive
+   origin/size/hash and checked image identity. The earlier unprivileged
+   job outputs are claims, not sufficient proof. Never load code,
+   references or archive paths supplied by an untrusted workflow
+   result. Retain and independently verify a small canonical native
+   intent/custody artifact for the exact request or manual run, source,
+   profile, native run/attempt, checked archive/hash and image ID.
+   Bind original run/repository/source and artifact ID, bounded size,
+   SHA256 and canonical bytes. Keep a bounded explicit native retention
+   period (for example the existing 30-day receipt window); expiration
+   is not proof of no write. Preserve original run evidence; this is
+   a bounded write-ahead record, not a claim of successful registry
+   write. If the job is interrupted after an ambiguous step, reconcile its exact
    original unique public tag and native receipt, never re-run the
    publish job or presume absence. Partial/unavailable evidence remains
    held. The current first-attempt/no-rerun rules must continue to apply.
+   The final main check and registry push cannot be atomic. If main
+   advances between them, preserve and reconcile the exact original
+   source/tag result, treat it as historic or hold as needed, and do not
+   claim it qualifies the new main, republish, delete or promote it.
 5. The already-scoped public Docker Hub token remains confined to the
    existing publication job's push step. No new token, no
    `actions: write`, `contents: write`, OIDC, Azure, runtime or provider
@@ -140,16 +186,44 @@ Illustrative schema (fictional SHA and derived request ID):
    run `workflow_dispatch` or fabricate an existing schema. Historic
    manual schema-1/2 receipts remain valid under their original manual
    event checks; new semantics explicitly qualify only the supported
-   source-request native event. Scope updates to existing readers
-   including `ci_checked_image_receipt.py`, `release_receipt.py`,
-   `checked_release_pin.py`, `check_release.sh`, `hosted_release.py`
-   and **Prepare immutable Server release record**. Validate actual
-   event/run, canonical receipt, archive/digest and original request
-   provenance, not just a successful workflow or tag name.
+   source-request native event. Scope updates to image-publication
+   readers including `ci_checked_image_receipt.py`, `release_receipt.py`,
+   `checked_release_pin.py`, `check_release.sh` and **Prepare immutable
+   Server release record**. Preserve `hosted_release.py`'s separate
+   installed-operator provenance and its exact native
+   `install-hosted-operator.yml` `workflow_dispatch` check; this proposal
+   must not broaden installation, operator-window or environment events.
+   Validate actual publication event/run, canonical receipt,
+   archive/digest and original request provenance, not just a successful
+   workflow or tag name.
 7. The automatic follow-up remains read-only: independently reopen
    native receipt and public immutable image identity, then generate
-   a candidate existing five-field release-pin record. Keep the normal
-   separate independently reviewed release-record PR and application
+   a candidate existing five-field release-pin record. Candidate choice
+   and any *new pin* still require the exact unexpired original
+   publication receipt ZIP, digest and independent review; artifacts
+   currently expire after 30 days. To prevent an already-reviewed
+   intent-lane pin becoming dependent on an expiring artifact, that
+   separate pin PR must also retain a fixed, bounded canonical durable
+   provenance companion in Git (for example, an exact record under
+   `scripts/ci/release-provenance/` addressed by source and publication
+   run/attempt). It records the actual publication event, immutable
+   source request identity/file hash, exact merged request PR,
+   reviewed base/head/tree and native approval ID, original CI ID
+   and attempt, verified original publication receipt/archive hashes,
+   publication attempt and checked/anonymous-pulled image identities
+   bound to the five-field pin. Review those exact two files only for
+   the new lane and cross-check the live original receipt before its
+   expiry; no auto-generated commit or main write. Historical manual
+   pin/receipt formats and their existing one-record review and durable
+   verification remain unchanged. Later deployment verification of an
+   accepted intent-lane pin must compare the persisted proof against
+   the immutable source request, authenticated merged PR/review and
+   originating native run metadata, exact checked publisher/anonymous
+   pull result, pin and public digest, without pretending the expired
+   artifact can still be fetched. Missing or mismatched required durable
+   proof or native provenance refuses deployment; failure to preserve
+   proof is not permission to widen event admission or repeat a push.
+   Keep normal separate release-record review and application
    configuration/deployment gates. Do not deploy, pin, select a route,
    start any worker or trigger optional functionality automatically.
 
@@ -164,18 +238,40 @@ Illustrative schema (fictional SHA and derived request ID):
   event/branch/repo/head/run/attempt, rerun or expired/missing/forged
   receipt, changed current main after source selection, partial/contradictory
   PR metadata, non-author eligibility/old-head/dismissed review and
-  unresolved objections, incomplete thread comparison. No build or push
+  unresolved objections, incomplete thread comparison, late dismissed
+  approval or contradiction between admission and pre-push, post-merge
+  moving live PR base vs true historical squash-parent comparison,
+  forged outputs from a previous job. No pub credential use or push
   from any refused request.
-- Idempotence/failure tests: complete inventory with existing matching
-  digest; simultaneous manual/intent runs, duplicate completion,
-  request already known, incomplete inventory, pre-push failure, lost
-  intent receipt, push success followed by missing readback/receipt,
-  digest/image mismatch or ambiguous submission. Refusal/no-op must
+- Idempotence/failure tests: fresh intent ID and new squash SHA whose
+  build inputs/profile have an exact compatible-ancestor manual or
+  intent publication (no-op); new ID/SHA with unresolved predecessor
+  in compatible/unconfirmed scope (held), current native run correctly
+  excluded, independently proven no-write vs possibly submitted or
+  unreadable result, truncated/incomplete/expired/deleted history,
+  old-workflow concurrent/unresolved publication refusing activation,
+  check/no-op not
+  shadowing actual publisher concurrency; simultaneous manual/intent
+  runs, duplicate completion, request already known, pre-push failure,
+  lost/expired/mismatched native intent artifact/digest, main moving
+  between final check and push, push
+  success followed by missing readback/receipt, digest/image mismatch
+  or ambiguous submission. Refusal/no-op must
   not contact the registry write endpoint or deploy; no re-publish of
   an uncertain attempt.
 - Exercise ordinary/optional profiles, dependency and archive identity
   checks, versioned new receipt round-trip and strict historical manual
-  receipt compatibility across all consumers. Verify actual runner
+  receipt compatibility across all image-publication consumers; fresh
+  candidate creation vs 30-day receipt expiry, legacy durable pin
+  verification after artifact expiry, accepted new-lane pin with exact
+  persisted companion after expiry, mismatch/missing companion or
+  unavailable native proof refusing deployment. Verify installed-operator
+  provenance still rejects non-dispatch events. Before enabling,
+  run an authenticated read-only native Actions-token/API smoke of
+  the exact required metadata endpoints and scoped permission set
+  (including PR/review/thread data and artifact metadata). No registry
+  secret, login/push, cloud or deployment involved. A missing capability
+  stops the design; no wider token workaround. Verify actual runner
   permissions and job outputs; no credential in logs/artifacts, no
   extra access to secrets, no release/pin/environment mutation and no
   change to the manual route.
