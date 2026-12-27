@@ -136,6 +136,14 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
                            "status": "in_progress", "conclusion": None})
         ledger = {}
         unresolved = []
+        # A single immutable source has a single catalog record and, where
+        # applicable, one exact preview-request delta. Bind the known current
+        # source up front and reject contradictions in *either* order. These
+        # are consistency predicates over supplied normalized evidence, not
+        # a substitute for authenticating historical Git objects/receipts.
+        catalog_by_source = {current_source: (record_sha, image)}
+        request_by_source = {current_source: request_sha}
+        nonrequest_by_source = {}
         for proof in proofs:
             require(isinstance(proof, dict) and set(proof) == PROOF_FIELDS)
             rid = id(proof["run"])
@@ -166,6 +174,7 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
             # cannot be relabeled no-write/resolved, and an unresolved
             # earlier preview-intent parent/child cannot be duplicated.
             intent_parent = row["workflow"] == WORKFLOW and row["event"] == "workflow_run"
+            source = row["source"]
             if cls == "verified-nonrequest-no-dispatch":
                 # Ordinary trusted main CI completions will legitimately
                 # no-op before any request, token, or mutation. A later
@@ -178,10 +187,25 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
                         and prior_request is None and prior_record is None and prior_image is None
                         and matches(DIGEST, proof["noRequestDeltaSha256"])
                         and proof["receiptOrigin"] in ("native-nonrequest-delta-proof",
-                                                       "separately-reviewed-durable-reconciliation"))
+                                                       "separately-reviewed-durable-reconciliation")
+                        # The current exact source includes this request;
+                        # an earlier workflow_run at that identical source
+                        # cannot have a different no-request path delta.
+                        and source not in request_by_source)
+                require(nonrequest_by_source.setdefault(source, proof["noRequestDeltaSha256"])
+                        == proof["noRequestDeltaSha256"])
                 ledger[key] = proof
                 continue
             require(proof["noRequestDeltaSha256"] is None)
+            # Only catalog parent/install and request-bearing claims describe
+            # the checked catalog record. Other shared callers can report
+            # different profiles (or no catalog record) at the same source.
+            if (row["workflow"] in LEGACY_PREVIEW_PATHS or prior_request is not None) and prior_record is not None:
+                pair = (prior_record, prior_image)
+                require(catalog_by_source.setdefault(source, pair) == pair)
+            if prior_request is not None:
+                require(source not in nonrequest_by_source
+                        and request_by_source.setdefault(source, prior_request) == prior_request)
             if intent_parent or prior_request is not None:
                 require(matches(DIGEST, prior_request) and matches(DIGEST, prior_record) and matches(IMAGE, prior_image)
                         and row["attempt"] == 1
@@ -227,7 +251,7 @@ def check_history(inventory, proofs, *, current_parent, current_source, request_
 
 
 ADMISSION_FIELDS = frozenset({"schema", "classification", "parentRun", "parentAttempt", "parentEvent",
-                              "source", "pr", "review", "originCI", "requestSha256", "recordSha256",
+                              "source", "pr", "review", "originCI", "ciArtifactId", "requestSha256", "recordSha256",
                               "image", "metadataProofSha256", "historySha256", "operation",
                               "targetEnvironment", "initialState", "historicalUnresolvedSha256", "dispatchAuthorized"})
 
@@ -245,7 +269,7 @@ def admission_bytes(value):
             and value["operation"] == OPERATION and value["targetEnvironment"] == "test"
             and value["initialState"] == "historical-terminal-inventory-fixture; fresh-read-only-preview-required"
             and value["dispatchAuthorized"] is False)
-    for key in ("parentRun", "pr", "review", "originCI"):
+    for key in ("parentRun", "pr", "review", "originCI", "ciArtifactId"):
         id(value[key])
     require(value["parentRun"] != value["originCI"])
     raw = canonical(value)
@@ -259,6 +283,7 @@ def reopen_admission(raw, artifact, expected, *, uploaded_id, uploaded_archive_d
         want = admission_bytes(expected)
         require(isinstance(artifact, dict)
                 and artifact.get("expired") is False and id(artifact["id"]) == id(uploaded_id)
+                and uploaded_id != expected["ciArtifactId"]
                 and artifact.get("name") == f"stopped-test-preview-admission-{expected['parentRun']}-1"
                 and type(artifact.get("size_in_bytes")) is int and isinstance(raw, bytes)
                 and 0 < len(raw) == artifact["size_in_bytes"] <= MAX_ARCHIVE
@@ -373,6 +398,12 @@ def _check_preview_observation(evidence, *, source, child, current_parent, reque
         observed = child_run(native_run, child, source, spec)
         require(observed["status"] == "completed" and observed["conclusion"] == "success")
         job = checked_job(evidence["jobs"], child, source, spec)
+        # The shared operational helper checks equality; this fixture also
+        # rejects Python float/bool aliases of the selected original run ID
+        # and attempt rather than accepting incoherent native metadata.
+        job_rows = [r for r in evidence["jobs"]["jobs"] if r.get("name") == spec["job"]]
+        require(evidence["jobs"]["total_count"] == 1 and len(job_rows) == 1
+                and type(job_rows[0].get("run_id")) is int and type(job_rows[0].get("run_attempt")) is int)
         summary = evidence["summary"]
         require(isinstance(summary, dict) and set(summary) == {"environment", "requiresClientSecretSetup",
             "requiresNativeAuthSetup", "operatorPatchPrepared", "runtimeStarted", "activation"}
@@ -462,10 +493,13 @@ def expected_admission(shape, raw_request, raw_pin, grant, metadata, before_inve
                            current_parent=facts["parentRun"], current_source=facts["source"],
                            request_sha=facts["requestSha256"], record_sha=facts["recordSha256"],
                            image=facts["image"])
+    # GitHub run IDs identify one run, not one ID per workflow path. The
+    # qualifying Verify run cannot also be a conflicting historical run.
+    require(all(row["id"] != facts["originCI"] for page in before_inventory.values() for row in page["runs"]))
     value = {"schema": 1, "classification": "write-ahead-admission-fixture-only",
              "parentRun": facts["parentRun"], "parentAttempt": 1, "parentEvent": "workflow_run",
              "source": facts["source"], "pr": facts["pr"], "review": facts["review"], "originCI": facts["originCI"],
-             "requestSha256": facts["requestSha256"], "recordSha256": facts["recordSha256"], "image": facts["image"],
+             "ciArtifactId": facts["ciArtifactId"], "requestSha256": facts["requestSha256"], "recordSha256": facts["recordSha256"], "image": facts["image"],
              "metadataProofSha256": facts["proofSha256"], "historySha256": before["historySha256"],
              "historicalUnresolvedSha256": before["historicalUnresolvedSha256"],
              "operation": OPERATION, "targetEnvironment": "test",
@@ -520,12 +554,16 @@ def check_preview(evidence, *, shape, raw_request, raw_pin, grant, metadata,
                       before_inventory=before_inventory, before_proofs=before_proofs,
                       after_inventory=after_inventory, after_proofs=after_proofs)
         require(observation["historyBeforeSha256"] == value["historySha256"]
-                and observation["historicalUnresolvedSha256"] == value["historicalUnresolvedSha256"])
+                and observation["historicalUnresolvedSha256"] == value["historicalUnresolvedSha256"]
+                # Separate origin CI, parent admission and result child
+                # must not share a single globally assigned artifact ID.
+                and len({value["ciArtifactId"], receipt["artifactId"], observation["resultArtifactId"]}) == 3)
         fingerprint = hash_bytes(canonical({"admission": value, "admissionReceipt": receipt,
                                             "returnedChild": returned_child, "observation": observation}))
         return {"schema": 1, "classification": "no-write-preview-fixture-only",
                 "fixtureShapeVerified": True, "proofSha256": fingerprint,
-                "admissionArtifactId": receipt["artifactId"], "admissionReceiptSha256": receipt["receiptSha256"],
+                "ciArtifactId": value["ciArtifactId"], "admissionArtifactId": receipt["artifactId"],
+                "admissionReceiptSha256": receipt["receiptSha256"],
                 "admissionArchiveDigest": receipt["archiveDigest"], "child": child, "job": observation["job"],
                 "previewResultSha256": observation["previewResultSha256"], "resultArtifactId": observation["resultArtifactId"],
                 "resultArchiveDigest": observation["resultArchiveDigest"], "historyBeforeSha256": observation["historyBeforeSha256"],

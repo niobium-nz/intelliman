@@ -7,7 +7,7 @@ import zipfile
 
 import reviewed_test_preview_custody as s
 from hosted_operator_promotion import child_spec
-from test_reviewed_test_preview_metadata import fixture as metadata_fixture, MERGED as SOURCE, PARENT as CURRENT
+from test_reviewed_test_preview_metadata import fixture as metadata_fixture, MERGED as SOURCE, PARENT as CURRENT, CI, ARTIFACT
 
 SHAPE, RAW_REQUEST, RAW_PIN, GRANT, METADATA = metadata_fixture()
 OLD = "b"*40
@@ -58,7 +58,7 @@ def current_history(inv, proofs):
 def admission():
     return {"schema": 1, "classification": "write-ahead-admission-fixture-only",
             "parentRun": CURRENT, "parentAttempt": 1, "parentEvent": "workflow_run",
-            "source": SOURCE, "pr": 49, "review": 60, "originCI": 190,
+            "source": SOURCE, "pr": 49, "review": 60, "originCI": 190, "ciArtifactId": ARTIFACT,
             "requestSha256": REQUEST_SHA, "recordSha256": RECORD_SHA, "image": IMAGE,
             "metadataProofSha256": "6"*64, "historySha256": "7"*64,
             "operation": s.OPERATION, "targetEnvironment": "test",
@@ -236,6 +236,60 @@ class Custody(unittest.TestCase):
                             request=None, record=None, image=None, no_request_delta="9"*64))
         self.refused(current_history, inv, proofs)
 
+    def test_immutable_source_cannot_be_both_current_request_and_prior_nonrequest_or_distinct_record(self):
+        for old_kind in ("nonrequest", "distinct-request-record-image", "current-record-different-request"):
+            inv,proofs=fixture()
+            old=row(990,s.WORKFLOW,"workflow_run",SOURCE);add(inv,old)
+            if old_kind=="nonrequest":
+                p=proof(old,"verified-nonrequest-no-dispatch","native-nonrequest-delta-proof",
+                        request=None,record=None,image=None,no_request_delta="9"*64)
+            elif old_kind=="distinct-request-record-image":
+                p=proof(old,"verified-readonly-no-write",request="9"*64,record=OLD_RECORD,image=OLD_IMAGE)
+            else:
+                p=proof(old,"verified-readonly-no-write",request="9"*64,record=RECORD_SHA,image=IMAGE)
+            self.refused(current_history,inv,[*proofs,p])
+        inv,proofs=fixture()
+        old=row(991,INSTALL,"workflow_dispatch",SOURCE);add(inv,old)
+        self.refused(current_history,inv,[*proofs,proof(old)])
+
+    def test_known_catalog_pair_and_preview_request_consistent_per_immutable_source(self):
+        inv,proofs=fixture()
+        # The existing manual coordinator/install share one OLD catalog pair.
+        self.assertTrue(current_history(inv,proofs)["historyShapeVerified"])
+        for k,v in (("recordSha256","7"*64),("image","docker.io/niobiumnz/intelliman@sha256:"+"5"*64)):
+            conflicted=copy.deepcopy(proofs);conflicted[1][k]=v
+            self.refused(current_history,inv,conflicted)
+            self.refused(current_history,inv,list(reversed(conflicted)))
+        # Other noncatalog shared workflow profiles can have their own record.
+        noncatalog=copy.deepcopy(proofs);noncatalog[2]["recordSha256"]="7"*64
+        noncatalog[2]["image"]="docker.io/niobiumnz/intelliman@sha256:"+"5"*64
+        self.assertTrue(current_history(inv,noncatalog)["historyShapeVerified"])
+        # Two claims at one old exact preview source must identify one digest.
+        a=row(992,s.WORKFLOW,"workflow_run",OLD);b=row(993,INSTALL,"workflow_dispatch",OLD)
+        add(inv,a);add(inv,b)
+        pa=proof(a,"verified-readonly-no-write",request="9"*64)
+        pb=proof(b,"verified-readonly-no-write",request="9"*64)
+        self.assertTrue(current_history(inv,[*proofs,pa,pb])["historyShapeVerified"])
+        other=dict(pb,previewRequestSha256="4"*64)
+        self.refused(current_history,inv,[*proofs,pa,other])
+        self.refused(current_history,inv,[*proofs,other,pa])
+
+    def test_historical_nonrequest_and_request_delta_conflicts_hold_in_either_order(self):
+        inv,proofs=fixture()
+        a=row(994,s.WORKFLOW,"workflow_run",OLD);b=row(995,s.WORKFLOW,"workflow_run",OLD)
+        add(inv,a);add(inv,b)
+        def noop(r,delta):
+            return proof(r,"verified-nonrequest-no-dispatch","native-nonrequest-delta-proof",
+                         request=None,record=None,image=None,no_request_delta=delta)
+        pa=noop(a,"9"*64);pb=noop(b,"9"*64)
+        self.assertTrue(current_history(inv,[*proofs,pa,pb])["historyShapeVerified"])
+        other=noop(b,"7"*64)
+        self.refused(current_history,inv,[*proofs,pa,other])
+        self.refused(current_history,inv,[*proofs,other,pa])
+        candidate=proof(b,"verified-readonly-no-write",request="4"*64)
+        self.refused(current_history,inv,[*proofs,pa,candidate])
+        self.refused(current_history,inv,[*proofs,candidate,pa])
+
     def test_rerun_cannot_substitute_original_ambiguous_attempt(self):
         inv, proofs = fixture()
         first = inv[s.WORKFLOW]["runs"][1]
@@ -331,6 +385,30 @@ class Custody(unittest.TestCase):
             elif case=="duplicate-admission-artifact":
                 a=copy.deepcopy(args[11]["artifacts"][0]);a["id"]+=1
                 args[11]["artifacts"].append(a);args[11]["total_count"]+=1
+            self.refused(preview_check,args)
+
+    def test_distinct_native_runs_artifact_ids_and_exact_job_types(self):
+        for alias in ("admission-result", "ci-result", "ci-admission", "ci-history", "bool-attempt", "float-attempt", "float-run", "extra-job"):
+            args=preview()
+            if alias=="admission-result": args[0]["resultArtifacts"]["artifacts"][0]["id"]=args[12]
+            elif alias=="ci-result": args[0]["resultArtifacts"]["artifacts"][0]["id"]=ARTIFACT
+            elif alias=="ci-admission":
+                # Reissue internally consistent fictional upload/correlation
+                # with the same global ID as the independent CI artifact.
+                args[11]["artifacts"][0]["id"]=args[12]=ARTIFACT
+                args[14]["admissionArtifactId"]=ARTIFACT
+            elif alias=="ci-history":
+                r=row(CI,WINDOW,"schedule")
+                add(args[1],copy.deepcopy(r));add(args[3],copy.deepcopy(r))
+                args[2].append(proof(r));args[4].append(proof(r))
+                with self.assertRaises(s.Hold):
+                    s.expected_admission(args[5],args[6],args[7],args[8],args[9],args[1],args[2])
+            elif alias=="bool-attempt": args[0]["jobs"]["jobs"][0]["run_attempt"]=True
+            elif alias=="float-attempt": args[0]["jobs"]["jobs"][0]["run_attempt"]=1.0
+            elif alias=="float-run": args[0]["jobs"]["jobs"][0]["run_id"]=float(CHILD)
+            elif alias=="extra-job":
+                other=copy.deepcopy(args[0]["jobs"]["jobs"][0]);other.update(id=other["id"]+1,name="Unexpected second job")
+                args[0]["jobs"]["jobs"].append(other);args[0]["jobs"]["total_count"]=2
             self.refused(preview_check,args)
 
     def test_unique_result_artifact_and_exact_producer_step_required(self):

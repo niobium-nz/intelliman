@@ -156,8 +156,15 @@ flag in the fixture result is false.
    independently authenticated exact historical non-preview-path delta
    and successful original no-dispatch run are a distinct no-request
    classification; never invent request, record or image hashes for
-   these no-ops. Unknown/mixed source, unverified terminal no-op or
-   rerun remains held. All compatible prior preview intent attempts
+   these no-ops. The current exact request source cannot also be a prior
+   no-request source or claim a different immutable request/record/image.
+   For known catalog parent/install and request-bearing records, one exact
+   source must bind one consistent record/image pair and, where applicable,
+   one preview request digest. Contradictory historical no-request deltas
+   or request/no-request claims at the same source hold in either evidence
+   order. Other shared caller profiles are not treated as catalog records.
+   Unknown/mixed source, unverified terminal no-op or rerun remains held.
+   All compatible prior preview intent attempts
    must be independently reconciled and may not be duplicated. Terminal
    legacy uncertainty can remain explicitly unresolved only under
    bounded non-mutating reconciliation above. No current stopped claim
@@ -182,7 +189,12 @@ flag in the fixture result is false.
    caller-selected digest claims. Bind the exact typed returned child
    response to the reopened admission artifact ID, archive digest,
    canonical receipt hash and original parent/source/request/record/image.
-   The fixtures check that aggregate linkage, not actual native ordering.
+   The qualifying CI, parent admission and child result must have distinct
+   native artifact IDs; the qualifying CI run cannot also appear as an
+   unrelated historical conflict run. The current fixed child has one exact
+   job; its run and attempt fields must be typed integers, not equal
+   numeric aliases. The fixtures check this
+   aggregate linkage, not actual native ordering.
    Lost response,
    expired/deleted custody, runner interruption or uncertain state holds
    with no retry. Use exact read-only reconciliation of original run,
