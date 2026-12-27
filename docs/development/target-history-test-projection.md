@@ -11,7 +11,10 @@ Dispatcher model and its optional notice variant now take **one**
 and this one input derive both
 `Intelliman__Relay__HistoryRecovery__TargetEnabled` (Dispatcher) and
 `INTELLIMAN_TARGET_HISTORY_ENABLED` (the existing selected-account
-supervisor). Both explicit false in standby; never set by the ordinary
+supervisor). The generated TEST templates emit explicit lowercase strings for
+both switches. The Node supervisor enables history only for literal `true`.
+The [TEST worker inventory](operations-health-comparison.md#opt-in-test-worker-topology)
+compares both settings in the desired and active revisions. Both are false in standby and never set by the ordinary
 Direct model or PROD. No extra actor identity, credential, alias matrix,
 route, queue, permission, provider, app or volume is introduced.
 Preprocessor and Edge unchanged.

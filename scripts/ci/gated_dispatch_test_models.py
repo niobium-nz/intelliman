@@ -59,13 +59,14 @@ var recoveryControlEnv = consuming ? [
 ''' + source[index:]
     source = replace(source, '            ...routeEnv\n', '            ...routeEnv\n            ...recoveryControlEnv\n')
     # One typed input controls both the actual Dispatcher and its existing
-    # private supervisor proof endpoint. Neither is separately hand configured.
+    # private supervisor proof endpoint. Node compares to the exact lowercase
+    # literal. Do not rely on ARM's Boolean-to-string casing.
     source = replace(source, "            { name: 'Intelliman__Relay__DurableDispatch__Enabled', value: string(consuming) }",
                      """            { name: 'Intelliman__Relay__DurableDispatch__Enabled', value: string(consuming) }
-            { name: 'Intelliman__Relay__HistoryRecovery__TargetEnabled', value: string(targetHistoryActive) }""")
+            { name: 'Intelliman__Relay__HistoryRecovery__TargetEnabled', value: targetHistoryActive ? 'true' : 'false' }""")
     return replace(source, "            { name: 'INTELLIMAN_SENDER_MODE', value: consuming ? 'worker' : 'standby' }",
                      """            { name: 'INTELLIMAN_SENDER_MODE', value: consuming ? 'worker' : 'standby' }
-            { name: 'INTELLIMAN_TARGET_HISTORY_ENABLED', value: string(targetHistoryActive) }""")
+            { name: 'INTELLIMAN_TARGET_HISTORY_ENABLED', value: targetHistoryActive ? 'true' : 'false' }""")
 
 
 def materialize(output, preprocessing=False):
@@ -134,12 +135,12 @@ def check_compiled(gated, base):
     oldenv=old['properties']['template']['containers'][0]['env']
     newenv=new['properties']['template']['containers'][0]['env']
     check("variables('recoveryControlEnv')" in newenv, 'gate env included')
-    history = ", createObject('name', 'Intelliman__Relay__HistoryRecovery__TargetEnabled', 'value', string(variables('targetHistoryActive')))"
+    history = ", createObject('name', 'Intelliman__Relay__HistoryRecovery__TargetEnabled', 'value', if(variables('targetHistoryActive'), 'true', 'false'))"
     check(history in newenv and newenv.replace(", variables('recoveryControlEnv')", '').replace(history,'')==oldenv,
           'only gated and target-history environment added')
     oldsuper=old['properties']['template']['containers'][1]['env']
     newsuper=new['properties']['template']['containers'][1]['env']
-    supervisor_history={'name':'INTELLIMAN_TARGET_HISTORY_ENABLED','value':"[string(variables('targetHistoryActive'))]"}
+    supervisor_history={'name':'INTELLIMAN_TARGET_HISTORY_ENABLED','value':"[if(variables('targetHistoryActive'), 'true', 'false')]"}
     check(newsuper.count(supervisor_history)==1 and [v for v in newsuper if v!=supervisor_history]==oldsuper,
           'exact same supervisor history switch without other changes')
     new['properties']['template']['containers'][1]['env']=oldsuper

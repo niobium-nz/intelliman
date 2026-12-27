@@ -613,10 +613,53 @@ class WorkerTopologyTests(unittest.TestCase):
                         for model in (f.app_body(role)["properties"], f.revision(role)):
                             model["template"]["containers"][0]["env"].append(env(field, "True"))
                         result = f.result()
-                        compatible = (active and role == top.SENDER and field in top.DISPATCH_OPTIONS
-                                      and field != "Intelliman__Relay__DurableDispatch__RepairExecution__Enabled")
+                        compatible = (active and role == top.SENDER
+                                      and field == "Intelliman__Relay__RecoveryControl__Enabled")
                         self.assertEqual(compatible, result["configuredProductShapeObserved"])
                         self.assertFalse(result["stoppedProductPreparationObserved"])
+
+    def test_target_history_requires_the_paired_node_literal_and_consuming_control(self):
+        for active, control, server, supervisor, valid in (
+            (True, True, "True", "true", True),
+            (True, True, "true", None, False),
+            (True, True, None, "true", False),
+            (True, True, "true", "True", False),
+            (True, True, "true", "false", False),
+            (True, True, "false", "true", False),
+            (True, False, "true", "true", False),
+            (False, False, "false", "false", True),
+            (False, False, "False", "False", True),
+            (False, False, "true", "true", False),
+        ):
+            with self.subTest(active=active, control=control, server=server, supervisor=supervisor):
+                f = Fixture(active=active)
+                for model in (f.app_body(top.SENDER)["properties"], f.revision(top.SENDER)):
+                    worker, guard = model["template"]["containers"]
+                    if control:
+                        worker["env"].append(env("Intelliman__Relay__RecoveryControl__Enabled", "true"))
+                    if server is not None:
+                        worker["env"].append(env("Intelliman__Relay__HistoryRecovery__TargetEnabled", server))
+                    if supervisor is not None:
+                        guard["env"].append(env("INTELLIMAN_TARGET_HISTORY_ENABLED", supervisor))
+                result = f.result()
+                self.assertEqual(valid and active, result["configuredProductShapeObserved"])
+                self.assertEqual(valid and not active, result["stoppedProductPreparationObserved"])
+
+    def test_supervisor_history_participates_in_revision_agreement(self):
+        f = Fixture(active=True)
+        f.revision(top.SENDER)["template"]["containers"][1]["env"].append(
+            env("INTELLIMAN_TARGET_HISTORY_ENABLED", "true")
+        )
+        result = f.result()
+        self.assertIs(result["roles"]["productDispatcher"]["revisionProjectionMatches"], False)
+        self.assertFalse(result["configuredProductShapeObserved"])
+
+    def test_consuming_notice_overlay_with_control_remains_compatible(self):
+        f = Fixture(active=True)
+        for model in (f.app_body(top.SENDER)["properties"], f.revision(top.SENDER)):
+            for option in ("SessionNotices", "RecoveryControl"):
+                model["template"]["containers"][0]["env"].append(env("Intelliman__Relay__" + option + "__Enabled", "true"))
+        self.assertTrue(f.result()["configuredProductShapeObserved"])
 
     def test_repair_requires_recovery_control_in_both_dispatcher_views(self):
         for control in (None, "False", "True"):
@@ -653,6 +696,8 @@ class WorkerTopologyTests(unittest.TestCase):
                 model["template"]["containers"][0]["env"].extend(
                     env(field, "False") for field in (*top.COMPETING_FLAGS, *top.DISPATCH_OPTIONS)
                 )
+                if role == top.SENDER:
+                    model["template"]["containers"][1]["env"].append(env("INTELLIMAN_TARGET_HISTORY_ENABLED", "false"))
             self.assertTrue(f.result()["configuredProductShapeObserved"])
             f.revision(role)["template"]["containers"][0]["env"][-1]["value"] = "True"
             self.assertFalse(f.result()["configuredProductShapeObserved"])

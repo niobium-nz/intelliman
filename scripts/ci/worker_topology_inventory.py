@@ -338,6 +338,7 @@ def template_projection(template, scope, role, pin):
     else:
         kind = "other-public-product-role-image"
     supervisor = None
+    history = None
     script = None
     if kind == "current-pin-product-role":
         # The catalog sender owns one WAHA supervisor. The separate
@@ -363,8 +364,12 @@ def template_projection(template, scope, role, pin):
             # Compare the launch script privately across desired and active
             # projections. Never execute it or include it in the report.
             script = args[1]
-            supervisor = env_projection(sidecar, ("INTELLIMAN_SENDER_MODE",)).get("INTELLIMAN_SENDER_MODE")
+            switches = env_projection(sidecar, ("INTELLIMAN_SENDER_MODE", "INTELLIMAN_TARGET_HISTORY_ENABLED"))
+            supervisor = switches.get("INTELLIMAN_SENDER_MODE")
             require(supervisor in ("standby", "worker"))
+            # The Node guard enables its history endpoint only for literal
+            # lowercase true. Preserve the exact spelling for revision comparison.
+            history = switches.get("INTELLIMAN_TARGET_HISTORY_ENABLED")
         else:
             require(names == [role.container])
     return {
@@ -373,6 +378,7 @@ def template_projection(template, scope, role, pin):
         "scale": scale_kind(template, scope, role),
         "env": env,
         "supervisor": supervisor,
+        "supervisorHistory": history,
         "script": script,
     }
 
@@ -577,11 +583,18 @@ def matches_role(template, role):
     if role != SENDER or env.get("Intelliman__Dispatch__Enabled") != "true":
         if any(env.get(flag, "false") != "false" for flag in DISPATCH_OPTIONS):
             return False
-    # ConfiguredDeadLetterCustody.ReadExecution requires recovery control
-    # even on the otherwise eligible consuming Dispatcher.
-    if (env.get("Intelliman__Relay__DurableDispatch__RepairExecution__Enabled") == "true"
-            and env.get("Intelliman__Relay__RecoveryControl__Enabled") != "true"):
-        return False
+    # The gated TEST worker owns notice, history and explicit repair
+    # overlays. Each requires its recovery control switch. Private actor
+    # metadata and account bindings are outside this management projection.
+    if any(env.get(flag) == "true" for flag in DISPATCH_OPTIONS):
+        if env.get("Intelliman__Relay__RecoveryControl__Enabled") != "true":
+            return False
+    history = env.get("Intelliman__Relay__HistoryRecovery__TargetEnabled")
+    if role == SENDER:
+        # A legacy ARM False is off. Capitalized True cannot enable Node.
+        guard_history = template["supervisorHistory"]
+        if history != ("false" if guard_history == "False" else guard_history):
+            return False
     edge = (
         env.get("Intelliman__Dapr__PublisherAppId") == "intelliman-edge-test"
         and env.get("Intelliman__Dapr__PublisherComponent") == "intelliman-edge-queues"
