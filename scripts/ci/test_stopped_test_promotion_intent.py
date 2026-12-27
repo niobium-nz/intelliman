@@ -160,12 +160,63 @@ class GitRehearsal(unittest.TestCase):
         self.request()
         self.refused(*self.squash())
 
+    def test_source_gitlink_change_not_hidden_by_local_diff_configuration(self):
+        self.exec("git", "config", "diff.ignoreSubmodules", "all")
+        self.exec("git", "update-index", "--add", "--cacheinfo",
+                  "160000," + self.source + ",src/FictionalModule")
+        self.exec("git", "-c", "commit.gpgsign=false", "commit", "--quiet",
+                  "-m", "unexpected source gitlink")
+        self.base = self.exec("git", "rev-parse", "HEAD").stdout.decode().strip()
+        # Build a request-only reviewed squash from the changed source base.
+        # Keep the gitlink in the object tree even though no submodule exists.
+        self.request()
+        self.exec("git", "add", "--", REQUEST)
+        self.exec("git", "-c", "commit.gpgsign=false", "commit", "--quiet",
+                  "-m", "reviewed request")
+        reviewed = self.exec("git", "rev-parse", "HEAD").stdout.decode().strip()
+        tree = self.exec("git", "rev-parse", reviewed + "^{tree}").stdout.decode().strip()
+        merged = self.exec("git", "commit-tree", tree, "-p", self.base,
+                           "-m", "request squash").stdout.decode().strip()
+        self.refused(merged, reviewed)
+
+    def test_extra_gitlink_cannot_be_hidden_from_the_request_delta(self):
+        self.exec("git", "config", "diff.ignoreSubmodules", "all")
+        self.request()
+        self.exec("git", "add", "--", REQUEST)
+        self.exec("git", "update-index", "--add", "--cacheinfo",
+                  "160000," + self.source + ",docs/FictionalModule")
+        self.exec("git", "-c", "commit.gpgsign=false", "commit", "--quiet",
+                  "-m", "mixed request and gitlink")
+        reviewed = self.exec("git", "rev-parse", "HEAD").stdout.decode().strip()
+        tree = self.exec("git", "rev-parse", reviewed + "^{tree}").stdout.decode().strip()
+        merged = self.exec("git", "commit-tree", tree, "-p", self.base,
+                           "-m", "mixed squash").stdout.decode().strip()
+        self.refused(merged, reviewed)
+
     def test_noncanonical_pin_refused_even_if_request_hash_matches(self):
         self.pin += b"\n"
         self.write(PIN, self.pin)
         self.base = self.commit("noncanonical pin")
         self.request()
         self.refused(*self.squash())
+
+    def test_invalid_typed_pin_has_only_fixed_stop(self):
+        initial = self.base
+        original = json.loads(self.pin)
+        for value in (
+            {**original, "attempt": True},
+            {**original, "run": "51"},
+            {**original, "image_id": "untrusted-pin-value"},
+            {**original, "unexpected": "untrusted-pin-value"},
+            {key: val for key, val in original.items() if key != "source"},
+        ):
+            with self.subTest(value=value):
+                self.exec("git", "reset", "--hard", initial)
+                self.pin = canonical(value)
+                self.write(PIN, self.pin)
+                self.base = self.commit("invalid typed pin")
+                self.request()
+                self.refused(*self.squash())
 
     def test_review_tree_or_ancestry_unknown(self):
         self.request()
@@ -178,6 +229,12 @@ class GitRehearsal(unittest.TestCase):
         # A same-tree forged head from the wrong history is not a comparison.
         tree = self.exec("git", "rev-parse", reviewed + "^{tree}").stdout.decode().strip()
         unrelated = self.exec("git", "commit-tree", tree, "-m", "wrong ancestry").stdout.decode().strip()
+        self.refused(merged, unrelated)
+        # Legacy grafts otherwise forge ancestry even with --no-replace-objects.
+        self.write(".git/info/grafts", (unrelated + " " + self.base + "\n").encode())
+        # Independently reproduce the legacy default comparison's false base.
+        self.assertEqual(self.base, self.exec("git", "--no-replace-objects", "merge-base", "--all",
+                                             self.base, unrelated).stdout.decode().strip())
         self.refused(merged, unrelated)
 
     def test_merge_commit_or_unchanged_intent_refused(self):

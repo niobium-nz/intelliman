@@ -47,6 +47,22 @@ the action-specific approval for a manual source SHA binds a later
 intent-only squash SHA. Requalify the new source and exactly equivalent
 operation under the applicable approval.
 
+Before activation, separately define and review a machine-verifiable
+native operation-authority receipt. It must be a distinct authenticated
+decision by the owner or a specifically delegated and independently
+verified authority actor, not the PR author asserting authorization or
+the normal independent code-review vote. Record only a bounded eligible
+native decision ID, immutable actor ID, exact request PR/head, historical
+base, request/hash, optional record/image digest, fixed TEST operation,
+one-operation scope and bounded validity; recheck current eligibility,
+current decision state and any revocation or contradictory decision
+before execution. The reviewer may verify an owner's separately approved
+decision without copying private conversations or credentials into Git.
+If the intended native actor/receipt cannot be independently authenticated
+or the owner has not approved that precise delegation, the native lane
+is not enabled. No new role, grant, token, blanket operation approval
+or reliance on a free-text PR claim is proposed here.
+
 The owner authorizes no automatic PROD promotion, linked-account change,
 QR enrollment, message send, route/source/destination change, Edge install,
 native fixture deployment, paid provider call, trigger setting, permission,
@@ -106,7 +122,8 @@ commit and reviewed head), checks local full-history shape and image
 record bytes, and emits a classification with
 `dispatchAuthorized=false`, `nativeEvidenceVerified=false` and
 `installedStateVerified=false`. It reads local immutable objects with
-replace refs disabled and no Git transport or inherited credentials;
+replace refs and legacy grafts disabled, explicit submodule-diff
+comparison and no Git transport or inherited credentials;
 it does not modify the worktree or call GitHub, network services or a
 workflow. It cannot establish protected-main state, native PR identity,
 actual reviews or CI, current installed state, prior-attempt custody
@@ -190,7 +207,14 @@ prove all remaining boundaries below.
    or replace its pending queue. Native concurrency alone is neither
    a durable queue nor exactly-once protection. Before the first
    child, verify complete native history for manual and intent-lane
-   attempts sharing the same TEST operator resource. For each prior
+   attempts sharing the same TEST operator resource, including direct
+   install/window workflows outside the parent and scheduled maintenance
+   that can affect that operator. The parent concurrency group does
+   not cover every direct child or external operation; their existing
+   TEST-services native concurrency, exact stage admission and stopped
+   readbacks still apply. Before every next mutating child, recheck
+   independently observed custody and hold on an intervening or uncertain
+   conflicting operation. For each prior
    plausible execution, independently distinguish verified success
    (exact source-compatible/pin/image and still-established stopped
    custody can be a no-op), exact proven no-dispatch/no-write terminal

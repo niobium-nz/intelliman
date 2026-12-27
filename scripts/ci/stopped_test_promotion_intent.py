@@ -71,7 +71,12 @@ def parse_request(raw):
 
 def parse_pin(raw):
     require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_FILE)
-    record = publication(raw)
+    try:
+        record = publication(raw)
+    except RuntimeError:
+        # The trusted shared release validator uses RuntimeError for an
+        # invalid typed record. Normalize its refusal at this boundary.
+        raise ValueError("Local TEST intent provenance unconfirmed.") from None
     require(record["attempt"] == 1 and record["run"] < 10**18 and raw == canonical(record))
     return record
 
@@ -81,7 +86,7 @@ def parse_pin(raw):
 # No credentials inherited, and no transport/lazy fetch is permitted.
 def git(*args, limit=MAX_COMMIT):
     env = {"PATH": os.defpath, "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_GRAFT_FILE": os.devnull, "GIT_ALLOW_PROTOCOL": "",
            "GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     result = subprocess.run(["git", "--no-replace-objects", *args], env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=20)
@@ -130,7 +135,7 @@ def rehearse(merged, reviewed_head):
     require(reviewed_tree == tree)
     require(git("merge-base", "--all", parent, reviewed_head, limit=41) == (parent + "\n").encode("ascii"))
     changes = git("diff-tree", "-r", "--no-commit-id", "--no-renames", "--no-ext-diff",
-                  "--no-textconv", "--name-only", "-z", parent, merged)
+                  "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", parent, merged)
     require(changes == REQUEST.encode("ascii") + b"\0")
     raw = read_regular(merged, REQUEST)
     request = parse_request(raw)
@@ -142,7 +147,7 @@ def rehearse(merged, reviewed_head):
             and pin["image"] == request["image"])
     commit(pin["source"])
     git("merge-base", "--is-ancestor", pin["source"], parent, limit=0)
-    git("diff", "--quiet", "--no-ext-diff", "--no-textconv", pin["source"], merged, "--", *INPUTS, limit=0)
+    git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", pin["source"], merged, "--", *INPUTS, limit=0)
     return {
         "schema": 1, "classification": "local-source-shape-only",
         "merged": merged, "base": parent, "reviewedHeadClaim": reviewed_head, "tree": tree,
