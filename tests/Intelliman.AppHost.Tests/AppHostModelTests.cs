@@ -888,11 +888,11 @@ public sealed class AppHostModelTests
     }
 
     [TestMethod]
-    public async Task NoticeControlStateExportIsIsolatedAndIdenticalForBothOwningLabelsAsync()
+    [DataRow("--include-notice-control-state", "intelliman-notice-control-state.bicep")]
+    [DataRow("--include-recovery-state", "intelliman-recovery-state.bicep")]
+    public async Task CommonStateExportIsIsolatedAndIdenticalForBothOwningLabelsAsync(string option, string template)
     {
-        const string option = "--include-notice-control-state";
-        const string template = "intelliman-notice-control-state.bicep";
-        DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-notice-control-");
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-common-state-");
         try
         {
             string[] Export(string stage) => ["--export-azure-model", Path.Combine(folder.FullName, stage),
@@ -902,8 +902,9 @@ public sealed class AppHostModelTests
             foreach (string stage in new[] { "TEST", "PROD" })
             {
                 string[] args = Export(stage);
-                foreach (string extra in new[] { option, "--include-onboarding-catalog", "--include-direct-state",
-                    "--include-direct-access", "--include-direct-worker", "--include-preprocessor" })
+                foreach (string extra in new[] { "--include-notice-control-state", "--include-recovery-state",
+                    "--include-onboarding-catalog", "--include-direct-state", "--include-direct-access",
+                    "--include-direct-worker", "--include-preprocessor" })
                 {
                     Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, extra]));
                 }

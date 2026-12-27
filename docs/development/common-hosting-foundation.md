@@ -164,3 +164,40 @@ an Incremental preview limited to the selected table and its exact grants.
 Reject a mismatched or unexpectedly empty plan. Never use Complete mode or
 interpret a false condition as deprovisioning. The export creates no resources,
 starts no workload, initializes no gate and sends no notice.
+
+## Publication, replay, history and dashboard state (IM-111, #185)
+
+Use `--include-recovery-state` as the only capability in an AppHost Azure
+model export. Give each environment its own empty output directory.
+The [common template](../../src/Intelliman.AppHost/RecoveryState.bicep)
+leaves the owning resource group ID and location, storage account,
+Service Bus namespace and the two identity names unbound. All four switches
+default to false. Every capability also requires the specified group and
+location and distinct Edge and Dispatcher identity names.
+
+| Switch | Tables defined by this capability | Assignments when enabled |
+| --- | --- | --- |
+| `provisionPublication` | `PublicationIntents`, `TargetDeliveries` | Edge storage and Dispatcher can write intents. Dispatcher alone can write targets and send to the existing `dispatchpostcommand` queue. |
+| `provisionReplay` | `OperatorReplayExecutions` | Dispatcher can write replay records. |
+| `provisionHistory` | `SourceHistoryCoverage`, `SourceHistoryWatermarks` | Edge storage can write both history tables. |
+| `provisionDashboard` | None | Dispatcher receives read access to the existing `SourceObservations` and `FacebookPollProgress` tables. |
+
+Each write assignment is Storage Table Data Contributor on the named
+table. Dashboard uses Storage Table Data Reader on each table. The
+recovery publisher uses Azure Service Bus Data Sender on one queue.
+
+Both build profiles compile the TEST and PROD exports and run the
+[offline check](../../scripts/ci/check_common_reliability_state.py). It
+compares the [compiled model](../../scripts/ci/reliability-state-compiled-contract.json)
+with the [four historical preparations](reliability-test-state-preparation.md)
+after checking their compiler digests. The [inventory tests](../../scripts/ci/test_common_reliability_state.py)
+also include the three notice and control assignments. Across the two
+models each of the twelve historical grants must occur exactly once.
+
+Compilation does not evaluate live ARM expressions or confirm installed
+access. Before any separately authorized installation, verify actual
+ownership, existing resources, role assignments and data custody. Use an
+Incremental preview and check every selected resource and scope. Stop on
+unexpected additions, omissions, replacements or removals. Keep existing
+state and workers unchanged. This export provides no authority to start
+a worker, publish a message or issue a replay.

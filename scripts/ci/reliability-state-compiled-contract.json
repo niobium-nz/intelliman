@@ -1,0 +1,231 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provisionPublication": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "provisionReplay": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "provisionHistory": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "provisionDashboard": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "owningResourceGroupId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "owningResourceGroupLocation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "storageAccountName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24
+    },
+    "edgeStorageIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "dispatcherIdentityName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "serviceBusNamespaceName": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 50
+    }
+  },
+  "variables": {
+    "admitted": "[and(and(equals(resourceGroup().id, parameters('owningResourceGroupId')), equals(resourceGroup().location, parameters('owningResourceGroupLocation'))), not(equals(toLower(parameters('edgeStorageIdentityName')), toLower(parameters('dispatcherIdentityName')))))]",
+    "publicationEnabled": "[and(parameters('provisionPublication'), variables('admitted'))]",
+    "replayEnabled": "[and(parameters('provisionReplay'), variables('admitted'))]",
+    "historyEnabled": "[and(parameters('provisionHistory'), variables('admitted'))]",
+    "dashboardEnabled": "[and(parameters('provisionDashboard'), variables('admitted'))]",
+    "tableWriter": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')]",
+    "sender": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39')]",
+    "reader": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '76199698-9eea-4c19-bc75-cec21354c6b6')]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'PublicationIntents')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'TargetDeliveries')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents')]"
+      ]
+    },
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'PublicationIntents')]"
+      ]
+    },
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'TargetDeliveries')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'TargetDeliveries'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'TargetDeliveries')]"
+      ]
+    },
+    {
+      "condition": "[variables('publicationEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), 'dispatchpostcommand')]",
+      "name": "[guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), 'dispatchpostcommand'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('sender'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('sender')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "condition": "[variables('replayEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'OperatorReplayExecutions')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('replayEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'OperatorReplayExecutions')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'OperatorReplayExecutions'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'OperatorReplayExecutions')]"
+      ]
+    },
+    {
+      "condition": "[variables('historyEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'SourceHistoryCoverage')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('historyEnabled')]",
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', 'SourceHistoryWatermarks')]",
+      "properties": {}
+    },
+    {
+      "condition": "[variables('historyEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryCoverage')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryCoverage'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryCoverage')]"
+      ]
+    },
+    {
+      "condition": "[variables('historyEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryWatermarks')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryWatermarks'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), variables('tableWriter'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('tableWriter')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('edgeStorageIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceHistoryWatermarks')]"
+      ]
+    },
+    {
+      "condition": "[variables('dashboardEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceObservations')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'SourceObservations'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('reader'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('reader')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "condition": "[variables('dashboardEnabled')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'FacebookPollProgress')]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('storageAccountName'), 'default', 'FacebookPollProgress'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), variables('reader'))]",
+      "properties": {
+        "roleDefinitionId": "[variables('reader')]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dispatcherIdentityName')), '2024-11-30').principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    }
+  ]
+}

@@ -204,14 +204,24 @@ class TransportTests(unittest.TestCase):
         connect.assert_called_once_with("management.azure.com", timeout=25)
         method, path = connection.request.call_args.args
         self.assertEqual("GET", method)
-        self.assertEqual({"api-version": [m.ROLE_API], "$filter": ["principalId eq " + DEPLOY]},
+        self.assertEqual({"api-version": [m.ROLE_API], "$filter": [f"principalId eq '{DEPLOY}'"]},
                          parse_qs(urlsplit(path).query))
         connection.close.assert_called_once()
         self.assertEqual(1, connection.request.call_count)
         return value
 
+    def test_filter_rejects_invalid_principal_before_connecting(self):
+        connect = Mock()
+        reader = m.ArmReader("fictional", connect)
+        path = f"/subscriptions/{SUB}/providers/Microsoft.Authorization/roleAssignments"
+        for principal in ("", "00000000-0000-0000-0000-000000000000", f"'{DEPLOY}'"):
+            with self.subTest(principal=principal), self.assertRaises(ValueError):
+                reader.get(path, m.ROLE_API, principal=principal)
+        connect.assert_not_called()
+
     def test_one_filtered_GET_no_redirect_or_retry(self):
         self.assertEqual(("Read", {"value": []}), self.read(200, {"value": []}))
+        self.assertEqual((m.UNKNOWN, None), self.read(400, {"error": {"code": "InvalidFilter"}}))
         self.assertEqual(("ManagementAccessDenied", None), self.read(403, {"private": "do not read"}))
         self.assertEqual((m.UNKNOWN, None), self.read(302, {"url": "https://example.invalid"}))
         self.assertEqual(("NotFound", None), self.read(404, {"error": {"code": "ResourceNotFound"}}))

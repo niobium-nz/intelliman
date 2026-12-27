@@ -80,7 +80,8 @@ class ArmReader:
         parameters = {"api-version": version}
         if principal is not None:
             require(scope.endswith("/providers/Microsoft.Authorization/roleAssignments") and version == ROLE_API)
-            parameters["$filter"] = "principalId eq " + guid(principal)
+            # Azure RBAC expects an OData string literal. Validate before quoting.
+            parameters["$filter"] = f"principalId eq '{guid(principal)}'"
         connection = None
         try:
             connection = self._connect("management.azure.com", timeout=25)

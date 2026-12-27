@@ -123,3 +123,19 @@ The artifact `worker-topology-<run>-<attempt>` retains `worker-topology.json` fo
 Both workers use the Direct host pipeline, including when a route uses preprocessing. The projection checks the public role switches in both templates. The selected TEST models enable repair, session notices or [paired target history](target-history-test-projection.md) only with recovery control on a consuming Dispatcher. The inventory checks both the server and supervisor history switches. This comparison does not inspect the accompanying private actors, routes, storage configuration, provider settings, mounted state or supervisor script semantics. It does not certify that a process will start.
 
 The collector starts at most one GET per fixed management path and principal within 90 seconds. It discards late responses and does not follow continuations or redirects. An unavailable or mismatched required observation prevents a positive pair result. The samples may be taken at different times. The public projection excludes private settings, secret values, queue messages and storage contents. It cannot verify runtime behavior, provider access, actual delivery or PROD equivalence. See the [worker evidence](preprocessor-worker.md#test-worker-topology).
+
+### Interpreting assignment observations
+
+In [TEST inventory 52190971135](https://github.com/niobium-nz/intelliman/actions/runs/52190971135)
+the two legacy probes and the older sender were present. All four queue
+assignments were unconfirmed. The [notice inventory](https://github.com/niobium-nz/intelliman/actions/runs/52190941620)
+also returned `Unconfirmed`. Neither result identifies a missing grant or
+the cause of the incomplete observation.
+
+The [shared management reader](../../scripts/ci/edge_handoff_foundation_inventory.py)
+uses the [documented role assignment filter](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-list-rest)
+with one validated, quoted principal ID. The same encoding applies to
+queue, table and Edge storage assignment requests. A rejected query
+remains unconfirmed. Never broaden the query to recover a result. Check
+the returned principal, exact scope and role separately before counting
+a direct assignment.
