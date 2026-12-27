@@ -151,13 +151,13 @@ class Fixture:
             if role == top.PRE:
                 values += [
                     env("Intelliman__Dapr__AppId", role.app),
-                    env("Intelliman__Preprocessing__Enabled", str(active).lower()),
+                    env("Intelliman__Preprocessing__Enabled", str(active)),
                 ]
             else:
-                values.append(env("Intelliman__Dispatch__Enabled", str(active).lower()))
+                values.append(env("Intelliman__Dispatch__Enabled", str(active)))
                 values += [env("Intelliman__Dapr__RecoveryPublisherAppId", role.app)]
                 values += [
-                    env(name, str(active).lower())
+                    env(name, str(active))
                     for name in (
                         "Intelliman__Relay__Enabled",
                         "Intelliman__WhatsApp__Runtime__Enabled",
@@ -341,6 +341,26 @@ class WorkerTopologyTests(unittest.TestCase):
         ):
             self.assertFalse(r[key])
         self.assertEqual("queue-and-hourly-recovery", r["roles"]["preprocessor"]["scale"])
+
+    def test_arm_and_literal_switch_spellings_match_across_revision_views(self):
+        for active in (True, False):
+            fixture = Fixture(active=active)
+            for role in (top.SENDER, top.PRE):
+                entries = fixture.revision(role)["template"]["containers"][0]["env"]
+                for entry in entries:
+                    if entry["name"].endswith("__Enabled"):
+                        entry["value"] = entry["value"].lower()
+            result = fixture.result()
+            self.assertEqual(active, result["configuredProductShapeObserved"])
+            self.assertEqual(not active, result["stoppedProductPreparationObserved"])
+
+    def test_noncanonical_boolean_input_is_unconfirmed_in_both_views(self):
+        for value in (True, 1, "1", "TRUE", " true", "true "):
+            fixture = Fixture(active=True)
+            for model in (fixture.app_body(top.PRE)["properties"], fixture.revision(top.PRE)):
+                entries = model["template"]["containers"][0]["env"]
+                next(e for e in entries if e["name"] == "Intelliman__Preprocessing__Enabled")["value"] = value
+            self.assertFalse(fixture.result()["configuredProductShapeObserved"])
 
     def test_identity_and_dapr_overrides_prevent_both_pair_results(self):
         for role in (top.SENDER, top.PRE):

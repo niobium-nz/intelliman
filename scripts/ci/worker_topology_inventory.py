@@ -206,7 +206,13 @@ def env_projection(container, fields=ENV_FIELDS):
             and isinstance(entry.get("value"), str)
             and len(entry["value"]) <= 256
         )
-        selected[key] = entry["value"]
+        value = entry["value"]
+        if key.endswith("__Enabled"):
+            # ARM string(bool) and literal Bicep strings differ in case.
+            # Normalize only known switches, never names or other values.
+            require(value in ("True", "False", "true", "false"))
+            value = value.lower()
+        selected[key] = value
     return selected
 
 
