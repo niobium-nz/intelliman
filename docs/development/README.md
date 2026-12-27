@@ -8,7 +8,7 @@ This map enumerates the tracked development notes and dated evidence. Read the g
 | --- | --- |
 | Source, build and review | [Build](build-and-run.md), [verification](verification.md), [dependency baseline](dependency-baseline.md), [current status](current-engineering-status.md), [PR process](../pr-approval-handoff.md) |
 | Shared deployment and parity | [AppHost](apphost.md), [environment parity](environment-parity-audit.md), [common hosting](common-hosting-foundation.md), [deployment inputs](deployment-inputs.md) |
-| Image publication and stopped operator | [Release receipts](workflow-release-receipts.md), [hosted promotion](hosted-operator-promotion.md), [reviewed TEST intent](reviewed-test-promotion-intent-proposal.md), [native qualification](reviewed-test-promotion-native-smoke-plan.md) |
+| Image publication and stopped operator | [Release receipts](workflow-release-receipts.md), [hosted promotion](hosted-operator-promotion.md), [reviewed TEST intent](reviewed-test-promotion-intent-proposal.md), [separate read-only preview proposal](reviewed-test-preview-reconciliation.md), [native qualification](reviewed-test-promotion-native-smoke-plan.md) |
 | Edge custody and operator onboarding | [Edge deployment](edge-pod.md), [prepared handoff](edge-prepared-handoff.md), [WhatsApp onboarding](whatsapp-onboarding.md), [hosted access](hosted-operator-access.md), [owner quickstart](prod-owner-quickstart.md) |
 | Feature progress and acceptance | [Independent plan](independent-work-plan.md), [historical acceptance map](independent-work-acceptance-map.md), [operational automation](operational-automation-review.md), [live issues](https://github.com/niobium-nz/intelliman/issues) |
 
@@ -108,6 +108,7 @@ The names below remain intact so existing links and historical evidence can be l
 - [replay-owned-custody](replay-owned-custody.md) — Replay owned-custody compatibility
 - [retention-inventory-review](retention-inventory-review.md) — Retention inventory review (IM-126 / #32)
 - [reusable-fixture-proof](reusable-fixture-proof.md) — Reusable isolated fixture proof (#178)
+- [reviewed-test-preview-reconciliation](reviewed-test-preview-reconciliation.md) — Proposal: reviewed no-login stopped TEST preview and reconciliation (IM-111 / #175)
 - [reviewed-test-promotion-intent-proposal](reviewed-test-promotion-intent-proposal.md) — Proposal: connector-reviewed stopped TEST promotion intent (IM-111 / #175)
 - [reviewed-test-promotion-native-smoke-plan](reviewed-test-promotion-native-smoke-plan.md) — Read-only native metadata smoke and diagnostic (IM-111 / #175)
 - [routing-configuration](routing-configuration.md) — Configure relay routes
