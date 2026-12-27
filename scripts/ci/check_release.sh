@@ -22,9 +22,7 @@ base="repos/niobium-nz/intelliman/actions/runs/$run/attempts/$attempt"
 
 # Only the Server projects and build inputs must be unchanged. Deployment
 # checks, AppHost templates and documentation can advance independently.
-git merge-base --is-ancestor "$source_sha" HEAD
-git diff --exit-code --quiet "$source_sha" HEAD -- src ':!src/Intelliman.AppHost' \
-    ':(top,glob)*.props' ':(top,glob)*.targets' NuGet.Config global.json .gitattributes
+python3 -B -E -s scripts/ci/release_freshness.py "$source_sha" "$(git rev-parse HEAD)"
 gh api "$base" | jq -e --arg source "$source_sha" '
   .head_sha == $source and .head_branch == "main" and .event == "workflow_dispatch"
   and .path == ".github/workflows/server-image.yml" and .conclusion == "success"

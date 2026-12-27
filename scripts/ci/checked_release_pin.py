@@ -13,11 +13,20 @@ import subprocess
 import sys
 import zipfile
 
+from release_freshness import Result, compare
 from release_receipt import IMAGE, MAX_ARCHIVE, REPOSITORY, WORKFLOW, prepare_archive, selected_publication
 from standby_candidate import publication
 
 FILES = {"ordinary": "scripts/ci/direct-release.json", "optional": "scripts/ci/catalog-release.json"}
 MAX_API = 4 * 1024 * 1024
+
+
+class UnverifiedCandidateSource(ValueError):
+    """Not enough trustworthy local history to choose or skip this candidate."""
+
+
+class AllCandidateInputsStale(ValueError):
+    """All sources in the bounded successful workflow inventory differ."""
 
 
 def require(ok):
@@ -51,13 +60,11 @@ class Native:
         return value if raw else (json.loads(value) if value else None)
 
     def compatible(self, source, head):
-        if subprocess.run(["git", "merge-base", "--is-ancestor", sha(source), sha(head)],
-                          stdin=subprocess.DEVNULL, capture_output=True, timeout=15).returncode != 0:
-            return False
-        return subprocess.run(["git", "diff", "--exit-code", "--quiet", source, head, "--", "src",
-                               ":!src/Intelliman.AppHost", ":(top,glob)*.props", ":(top,glob)*.targets",
-                               "NuGet.Config", "global.json", ".gitattributes"], stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=20).returncode == 0
+        result = compare(sha(source), sha(head))
+        if result is Result.UNKNOWN:
+            # Never select another candidate from an unreadable comparison.
+            raise UnverifiedCandidateSource()
+        return result is Result.MATCH
 
     def registry(self, record):
         tag = f"{IMAGE}:poc-{record['source']}-{record['run']}-{record['attempt']}"
@@ -87,10 +94,12 @@ def choose(profile, head, native):
         require(type(row.get("id")) is int and type(row.get("run_number")) is int and type(row.get("run_attempt")) is int
                 and row["id"] not in ids and min(row["id"], row["run_number"], row["run_attempt"]) > 0)
         ids.add(row["id"])
+    matched_inputs = False
     for row in sorted(runs, key=lambda x: (x["run_number"], x["run_attempt"]), reverse=True):
         source, run, attempt = sha(row["head_sha"]), str(row["id"]), str(row["run_attempt"])
         if not native.compatible(source, head):
             continue
+        matched_inputs = True
         base = f"actions/runs/{run}"
         original = native.api(f"{base}/attempts/{attempt}")
         selected = selected_publication(original, native.api(f"{base}/attempts/{attempt}/jobs?per_page=100"),
@@ -116,6 +125,8 @@ def choose(profile, head, native):
         native.registry(candidate)
         return {"profile": profile, "path": path, "base": head, "record": candidate,
                 "recordSha256": digest(candidate), "changed": candidate != current}
+    if not matched_inputs:
+        raise AllCandidateInputsStale()
     raise ValueError("No compatible checked public receipt in the bounded recent main run inventory.")
 
 
@@ -159,5 +170,14 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except (UnverifiedCandidateSource, AllCandidateInputsStale) as error:
+        # Never interpolate a Git, API, registry or candidate-supplied message.
+        prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
+        if isinstance(error, UnverifiedCandidateSource):
+            sys.exit(prefix + "STOP: Cannot verify candidate source ancestry/build inputs. Check the exact "
+                     "source and full commit history. No older candidate was selected.")
+        sys.exit(prefix + "STOP: All candidate sources in the bounded successful main-run inventory have "
+                 "stale Server build inputs. Select an independently checked matching publication "
+                 "or obtain authorization for a successor; no release was selected.")
     except (KeyError, ValueError, TypeError, OSError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError):
         sys.exit("STOP - reconcile exact current main/publication/verification; no record merge or publication attempted. No deployment requested.")
