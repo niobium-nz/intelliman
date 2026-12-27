@@ -224,6 +224,16 @@ class InstallPlanTests(unittest.TestCase):
             "unknown-domain-field": {"customDomains": [{"name": "fixture.invalid", "bindingType": "Disabled",
                                                         "newProviderBinding": True}]},
         }
+        categories = {
+            "unknown": "unknown-fields", "tcp": "transport", "extra-port": "additional-ports",
+            "explicit-tcp-port": "exposed-port", "typed-tcp-port": "exposed-port",
+            "malformed-mtls": "client-certificate-mode", "unknown-rule-field": "ip-rule-shape",
+            "mixed-rules": "ip-rule-cohort", "unknown-cors": "cors-shape",
+            "malformed-cors": "cors-credentials", "unknown-sticky": "sticky-shape",
+            "named-traffic": "traffic-label-present", "fixed-revision": "traffic-revision-present",
+            "split-traffic": "traffic-weight", "typed-weight": "traffic-weight",
+            "unknown-domain-field": "custom-domain-entry-shape",
+        }
         for stage in ("TEST", "PROD"):
             for label, overrides in variants.items():
                 old, app, auth, revisions, env = upgrade(stage)
@@ -235,8 +245,39 @@ class InstallPlanTests(unittest.TestCase):
                 with self.subTest(stage=stage, fault=label), self.assertRaises(ValueError):
                     plan(app, auth, revisions, env, {}, target, BOOTSTRAP, reader_catalog=True,
                          current_model=old, report_phase=phases.append)
-                self.assertEqual("plan-existing-ingress-shape", phases[-1])
+                self.assertEqual("plan-ingress-" + categories[label], phases[-1])
                 self.assertEqual(original, (app,auth,revisions,env))
+
+    def test_redacted_ingress_diagnostics_do_not_change_acceptance_or_emit_values(self):
+        _, app, _, _, _ = upgrade()
+        base = app["properties"]["configuration"]["ingress"]
+        phases = []
+        self.assertEqual(ingress_identity(base), ingress_identity(base, report_phase=phases.append))
+        self.assertEqual([], phases)
+        marker = "fictional-private-revision"
+        variants = (
+            ({"external": False}, "external"),
+            ({"allowInsecure": True}, "allow-insecure"),
+            ({"targetPort": 1}, "target-port"),
+            ({"traffic": [{"latestRevision": False, "weight": 100}]}, "traffic-latest"),
+            ({"traffic": [{"latestRevision": True, "weight": 100, "label": ""}]}, "traffic-label-empty"),
+            ({"traffic": [{"latestRevision": True, "weight": 100, "revisionName": ""}]}, "traffic-revision-empty"),
+            ({"traffic": [{"latestRevision": True, "weight": 100, "revisionName": marker}]}, "traffic-revision-current"),
+            ({"traffic": [{"latestRevision": True, "weight": 100, "revisionName": "fictional-other"}]}, "traffic-revision-present"),
+            ({"corsPolicy": {"maxAge": -1}}, "cors-max-age"),
+            ({"ipSecurityRestrictions": [{"action": "Deny", "name": marker,
+                                         "ipAddressRange": "fictional-private-cidr/24"}]}, "ip-rule-cidr"),
+        )
+        for change, category in variants:
+            data = {**copy.deepcopy(base), **change}
+            original = copy.deepcopy(data)
+            phases = []
+            with self.subTest(category=category), self.assertRaises(ValueError):
+                ingress_identity(data, report_phase=phases.append, current_revision=marker)
+            self.assertEqual(["plan-ingress-" + category], phases)
+            self.assertNotIn(marker, repr(phases))
+            self.assertNotIn("fictional-private-cidr", repr(phases))
+            self.assertEqual(original, data)
 
     def test_ingress_custody_does_not_equate_security_controls_or_transport(self):
         _, app, _, _, _ = upgrade()
