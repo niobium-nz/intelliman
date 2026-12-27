@@ -174,7 +174,7 @@ class InstallPlanTests(unittest.TestCase):
 
     def test_established_ingress_preserves_exact_documented_access_controls_without_exposing_values(self):
         for stage in ("TEST", "PROD"):
-            for transport in ("http", "http2"):
+            for transport in ("http", "http2", "Auto", "HTTP", "Http2"):
                 old, app, auth, revisions, env = upgrade(stage)
                 target = replace(old, schema=COMMON, configured_stable_host=old.stable_host,
                                  server_image="docker.io/niobiumnz/intelliman@sha256:" + "e"*64)
@@ -278,6 +278,34 @@ class InstallPlanTests(unittest.TestCase):
             self.assertNotIn(marker, repr(phases))
             self.assertNotIn("fictional-private-cidr", repr(phases))
             self.assertEqual(original, data)
+
+    def test_transport_case_equivalence_does_not_admit_other_modes_or_mutate(self):
+        _, app, _, _, _ = upgrade()
+        base = app["properties"]["configuration"]["ingress"]
+        identities = set()
+        for mode in ("auto", "http", "http2"):
+            expected = ingress_identity({**base, "transport": mode})
+            identities.add(expected)
+            for observed in (mode, mode.upper(), mode.title(), mode.swapcase()):
+                data = {**copy.deepcopy(base), "transport": observed}
+                original = copy.deepcopy(data)
+                phases = []
+                with self.subTest(mode=mode, observed=observed):
+                    self.assertEqual(expected, ingress_identity(data, report_phase=phases.append))
+                self.assertEqual([], phases)
+                self.assertEqual(original, data)
+        self.assertEqual(3, len(identities))
+        for refused in ("tcp", "TCP", "http1", "https", "", " auto", "AUTO\n",
+                        "Ａuto", "hｔtp", None, False, 0, ["auto"], {"mode": "auto"}):
+            data = {**copy.deepcopy(base), "transport": refused}
+            phases = []
+            with self.subTest(refused=refused), self.assertRaises(ValueError):
+                ingress_identity(data, report_phase=phases.append)
+            self.assertEqual(["plan-ingress-transport"], phases)
+        absent = copy.deepcopy(base)
+        del absent["transport"]
+        with self.assertRaises(ValueError):
+            ingress_identity(absent)
 
     def test_ingress_custody_does_not_equate_security_controls_or_transport(self):
         _, app, _, _, _ = upgrade()
