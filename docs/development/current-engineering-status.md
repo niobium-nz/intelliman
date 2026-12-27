@@ -30,7 +30,7 @@ scope, not current implementation or permission.
 
 | Evidence | Verified result and limit |
 | --- | --- |
-| [Main verification 52105843971](https://github.com/niobium-nz/intelliman/actions/runs/52105843971) | Exact `f272a054` success, ordinary and optional profiles, 1,317 Python and 935 .NET tests; authored combined coverage above 90%, module gates passed. Source evidence only. |
+| [Main verification 52105843971](https://github.com/niobium-nz/intelliman/actions/runs/52105843971) | Exact `f272a054` success, ordinary and separately locked optional profiles passed; ordinary source job reported 1,317 Python and 935 .NET tests, authored combined coverage above 90%, module gates passed. Source evidence only. |
 | [Optional public image publication 52076110587](https://github.com/niobium-nz/intelliman/actions/runs/52076110587) and [#245](https://github.com/niobium-nz/intelliman/pull/245) | Existing public Docker Hub image from exact source `43919e2`, immutable digest `sha256:46e52bf2922a65ebfca747cacd18e3a2a20b288dd76ad5467c42873b3e89154e`; independently reviewed source catalog pin, merged `d009a79b`. Publication and pin are not installation. [Receipt details](workflow-release-receipts.md). |
 | [Native historical metadata qualification 52105843660](https://github.com/niobium-nz/intelliman/actions/runs/52105843660) | Actual original first-attempt fixed #245 metadata/review/CI receipt proof succeeded, Contents/Actions/PullRequests read only. No dispatch, operational authority or installed state proved. [Full evidence and limitations](reviewed-test-promotion-native-smoke-plan.md#actual-qualified-historical-metadata-result-28-december-2026-nzdt). |
 | [Common Edge issuer source #238](https://github.com/niobium-nz/intelliman/pull/238) | Independently reviewed exact common TEST/PROD and strict historical compiler-model compatibility, source merged at `7a7e0000`; actual merged-main [verification 52108577171](https://github.com/niobium-nz/intelliman/actions/runs/52108577171) passed, including ordinary/optional profile and checked CI receipt. No public document publication, grants, target-host staging, deployment or actual installed-state acceptance. |
@@ -42,8 +42,9 @@ scope, not current implementation or permission.
   provide standing scoped routine public image publication and isolated
   TEST operations. Do not ask again for in-scope work; retain the
   documented exact source, immutable receipt, independent review, native
-  gates and ambiguity controls. The same implementation runs in
-  TEST and PROD with explicitly isolated configuration and credentials.
+  gates and ambiguity controls. TEST and PROD must use the same implementation with explicitly isolated
+  configuration and credentials; actual configured-host equivalence
+  remains unverified.
   No authority to expand grants/credentials, perform real external
   messaging/account/QR/membership/route changes, add paid provider
   calls, stage a real Edge host or activate PROD follows from those
