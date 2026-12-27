@@ -94,7 +94,7 @@ class GatedDispatcherTests(unittest.TestCase):
             self.assertIn("var recoveryControlEnv = consuming ? [",output)
             self.assertIn("param targetHistoryEnabled bool = false",output)
             self.assertIn("var targetHistoryActive = consuming && targetHistoryEnabled",output)
-            self.assertEqual(output.count("value: string(targetHistoryActive)"),2)
+            self.assertEqual(output.count("value: targetHistoryActive ? 'true' : 'false'"),2)
             self.assertIn("Intelliman__Relay__HistoryRecovery__TargetEnabled",output)
             self.assertIn("INTELLIMAN_TARGET_HISTORY_ENABLED",output)
             self.assertNotIn("TargetHistoryEnabled",base)
