@@ -21,8 +21,8 @@ LOCATION = f"https://{STORAGE}/public/receipt?sig=fictional"
 TOKEN = "fictional-no-live-token"
 
 
-def environment(diagnostic=False):
-    workflow, base, _ = smoke.activation(diagnostic)
+def environment(diagnostic=False, qualification=False):
+    workflow, base, _ = smoke.activation(diagnostic, qualification)
     return {"GITHUB_ACTIONS": "true", "RUNNER_KIND": "github-hosted",
             "GITHUB_REPOSITORY": source.REPO, "GITHUB_REPOSITORY_ID": str(source.REPO_ID),
             "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
@@ -33,8 +33,8 @@ def environment(diagnostic=False):
             "PUSH_CREATED": "false", "PUSH_DELETED": "false", "PUSH_FORCED": "false"}
 
 
-def fictional_git(*args, limit, diagnostic=False):
-    workflow, base, paths = smoke.activation(diagnostic)
+def fictional_git(*args, limit, diagnostic=False, qualification=False):
+    workflow, base, paths = smoke.activation(diagnostic, qualification)
     if args[:2] == ("cat-file", "-t"):
         assert args[2] in (SOURCE, base)
         return b"commit\n"
@@ -76,8 +76,8 @@ class Response:
 
 
 class Fake:
-    def __init__(self, diagnostic=False):
-        self.workflow = smoke.activation(diagnostic)[0]
+    def __init__(self, diagnostic=False, qualification=False):
+        self.workflow = smoke.activation(diagnostic, qualification)[0]
         self.evidence, self.expected = fixture()
         self.calls = []
         self.counts = {}
@@ -104,7 +104,6 @@ class Fake:
                     key = "storage"
                 else:
                     assert host == smoke.API_HOST and headers["Authorization"] == "Bearer " + TOKEN
-                    assert headers["X-GitHub-Api-Version"] == smoke.API_VERSION
                     if method == "POST":
                         assert path == "/graphql" and json.loads(body) == {"query": source.THREAD_QUERY}
                         key = "threads"
@@ -118,6 +117,7 @@ class Fake:
                             exact = [k for k,v in source.GET_PATHS.items() if path == "/repos/" + source.REPO + "/" + v]
                             assert len(exact) == 1
                             key = exact[0]
+                    assert headers["X-GitHub-Api-Version"] == (smoke.PR_API_VERSION if key == "pr" else smoke.API_VERSION)
                 fake.counts[key] = fake.counts.get(key, 0) + 1
                 if key == fake.failure:
                     outcome = Response(403, value={"message": "fictional hidden denial"})
@@ -142,6 +142,9 @@ class Fake:
                                 "run_attempt": 1, "status": "in_progress"}
                     else:
                         data = copy.deepcopy(fake.evidence[key])
+                    # GitHub REST 2026-03-10 removes merge_commit_sha from pull requests.
+                    if key == "pr" and headers["X-GitHub-Api-Version"] == "2026-03-10":
+                        data.pop("merge_commit_sha", None)
                     if fake.late and fake.late[0] == key and fake.counts[key] == 2:
                         fake.late[1](data)
                     outcome = Response(value=data)
@@ -163,9 +166,9 @@ class NativeSmokeFixture(unittest.TestCase):
     def setUp(self):
         self.env = environment()
 
-    def execute(self, fake, env=None, local_git=fictional_git, diagnostic=False):
+    def execute(self, fake, env=None, local_git=fictional_git, diagnostic=False, qualification=False):
         with patch.object(smoke, "HISTORICAL_RECEIPT", fake.expected):
-            return smoke.smoke(self.env if env is None else env, SOURCE, connect=fake, read=local_git, diagnostic=diagnostic)
+            return smoke.smoke(self.env if env is None else env, SOURCE, connect=fake, read=local_git, diagnostic=diagnostic, qualification=qualification)
 
     def test_exact_native_guarded_fixed_reads_fictional_transport_only(self):
         fake = Fake()
@@ -318,6 +321,56 @@ class NativeSmokeFixture(unittest.TestCase):
             self.assertEqual("native-source", err.exception.stage)
             self.assertEqual([], blocked.calls)
 
+    def test_qualification_version_pin_preserves_required_merge_proof(self):
+        qualification_git = lambda *args, limit: fictional_git(*args, limit=limit, qualification=True)
+        fake = Fake(qualification=True)
+        result = self.execute(fake, environment(qualification=True), qualification_git, qualification=True)
+        self.assertTrue(result["fixtureShapeVerified"])
+        self.assertFalse(result["dispatchAuthorized"])
+        self.assertFalse(result["operationAuthorityVerified"])
+        pr_path = f"/repos/{source.REPO}/{source.GET_PATHS['pr']}"
+        pr_reads = [c for c in fake.calls if c[2] == pr_path]
+        self.assertEqual(2, len(pr_reads))
+        self.assertTrue(all(c[1] == "GET" and c[3]["X-GitHub-Api-Version"] == "2022-11-28" for c in pr_reads))
+        self.assertTrue(all(c[3]["X-GitHub-Api-Version"] == "2026-03-10" for c in fake.calls
+                            if c[0] == smoke.API_HOST and c[2] != pr_path))
+        # Reproduce exact previous native historical-pr refusal when the
+        # documented newer response omits the mandatory merge_commit_sha.
+        previous = Fake(qualification=True)
+        with patch.object(smoke, "PR_API_VERSION", "2026-03-10"), self.assertRaises(smoke.Stop) as err:
+            self.execute(previous, environment(qualification=True), qualification_git, qualification=True)
+        self.assertEqual("historical-pr", err.exception.stage)
+        self.assertNotIn("receipt", previous.counts)
+        for value in (None, "0"*40):
+            bad = Fake(qualification=True)
+            bad.evidence["pr"]["merge_commit_sha"] = value
+            with self.assertRaises(smoke.Stop) as err:
+                self.execute(bad, environment(qualification=True), qualification_git, qualification=True)
+            self.assertEqual("historical-pr", err.exception.stage)
+            self.assertNotIn("receipt", bad.counts)
+        bad = Fake(qualification=True)
+        bad.late = "pr", lambda row: row.pop("merge_commit_sha")
+        with self.assertRaises(smoke.Stop) as err:
+            self.execute(bad, environment(qualification=True), qualification_git, qualification=True)
+        self.assertEqual("completion-pr", err.exception.stage)
+        self.assertEqual(1, bad.counts["receipt"])
+
+    def test_qualification_source_is_separate_and_cannot_reuse_previous_attempt(self):
+        qualification_git = lambda *args, limit: fictional_git(*args, limit=limit, qualification=True)
+        for env, diagnostic, qualification, read in (
+            (environment(), False, True, qualification_git),
+            (environment(True), False, True, qualification_git),
+            (environment(qualification=True), False, False, fictional_git),
+            (environment(qualification=True), True, True, qualification_git),
+            ({**environment(qualification=True), "GITHUB_RUN_ATTEMPT": "2"}, False, True, qualification_git),
+            ({**environment(qualification=True), "PUSH_BEFORE": smoke.DIAGNOSTIC_BASE}, False, True, qualification_git),
+        ):
+            fake = Fake(qualification=True)
+            with self.assertRaises(smoke.Stop) as err:
+                self.execute(fake, env, read, diagnostic, qualification)
+            self.assertEqual("native-source", err.exception.stage)
+            self.assertEqual([], fake.calls)
+
     def test_fixed_substage_diagnostics_refuse_without_response_or_authority(self):
         cases = (
             ("pr", lambda f: f.evidence["pr"].update(merged=False)),
@@ -376,11 +429,11 @@ class NativeSmokeFixture(unittest.TestCase):
             [sys.executable, "-c", "import sys; sys.stderr.write('fictional secret'); sys.exit(1)"], env, 10))
 
     def test_workflow_has_exact_own_delta_and_separate_token_free_guard(self):
-        for mode in (False, True):
-            self.check_workflow(mode)
+        for mode in ((False, False), (True, False), (False, True)):
+            self.check_workflow(*mode)
 
-    def check_workflow(self, diagnostic):
-        workflow, _, _ = smoke.activation(diagnostic)
+    def check_workflow(self, diagnostic, qualification):
+        workflow, _, _ = smoke.activation(diagnostic, qualification)
         path = Path(__file__).resolve().parents[2] / workflow
         text = path.read_text()
         self.assertIn("branches: [main]", text)
@@ -428,12 +481,12 @@ class ActualGitDelta(unittest.TestCase):
             self.write(path)
         return self.commit("fictional one-time smoke addition")
 
-    def guard(self, head, diagnostic=False):
+    def guard(self, head, diagnostic=False, qualification=False):
         old = os.getcwd()
         try:
             os.chdir(self.root)
-            with patch.object(smoke, "DIAGNOSTIC_BASE" if diagnostic else "ACTIVATION_BASE", self.base):
-                smoke.confirm_activation_delta(head, diagnostic=diagnostic)
+            with patch.object(smoke, "QUALIFICATION_BASE" if qualification else "DIAGNOSTIC_BASE" if diagnostic else "ACTIVATION_BASE", self.base):
+                smoke.confirm_activation_delta(head, diagnostic=diagnostic, qualification=qualification)
         finally:
             os.chdir(old)
 
@@ -453,6 +506,23 @@ class ActualGitDelta(unittest.TestCase):
         later = self.commit("unrelated later push")
         with self.assertRaises(source.Unconfirmed):
             self.guard(later, True)
+
+    def test_actual_distinct_qualification_addition_guard(self):
+        self.write(smoke.WORKFLOW)
+        self.write(smoke.DIAGNOSTIC_WORKFLOW)
+        self.base = self.commit("both older workflows retained")
+        for path in smoke.QUALIFICATION_PATHS:
+            self.write(path)
+        head = self.commit("fictional separate version qualification addition")
+        self.guard(head, qualification=True)
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(head, diagnostic=True)
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(head)
+        self.write("docs/unrelated.md")
+        later = self.commit("unrelated later push")
+        with self.assertRaises(source.Unconfirmed):
+            self.guard(later, qualification=True)
 
     def test_filter_fallback_unrelated_or_mixed_push_refuses(self):
         self.write("docs/unrelated.md")

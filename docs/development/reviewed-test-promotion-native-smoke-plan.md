@@ -201,3 +201,68 @@ adds only bounded classification, not recovery or fallback. It cannot
 prove an executing TEST operation or grant, even if every check passes.
 No receipt release, provider action, actual TEST trigger or further
 native retry is authorized by this proposal.
+
+
+## Actual diagnostic result and narrow version correction
+
+[#249](https://github.com/niobium-nz/intelliman/pull/249) merged at
+`e9040df682ffe43ac480602c1db452d5a9cdab53` with exact reviewed tree
+`aaa81d9fac1a40b26f17acd987945cd1e7440085`. Its separate first-attempt
+[diagnostic 52101635406](https://github.com/niobium-nz/intelliman/actions/runs/52101635406)
+passed the token-free exact source guard and reported only Actions,
+Contents and PullRequests read permissions. The native historical proof
+failed closed with **`historical-pr`**. No archive was requested after
+this refusal; no dispatch, operation authority or native acceptance was
+established. The original smoke remains unchanged; neither run is to be
+rerun. This is a historical metadata proof failure, not a TEST failure.
+
+The cause is a concrete documented incompatible REST-version contract.
+GitHub's [2026-03-10 breaking changes](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes#version-2026-03-10)
+remove `merge_commit_sha` from REST pull-request objects, including
+`GET /repos/{owner}/{repo}/pulls/{pull_number}`. The native transport
+explicitly used that version while `check_pr()` necessarily verifies
+that exact field against the fixed historical merged commit. The
+current connected default API read still contains the expected field;
+GitHub [documents](https://docs.github.com/en/rest/about-the-rest-api/api-versions)
+that requests without an explicit version default to `2022-11-28` and
+previous versions remain supported for at least 24 months after a new
+version release. The documented removal is sufficient to explain the
+actual observed refusal; raw native payloads were deliberately not logged.
+Do not infer additional native proof success from this diagnosis.
+
+The correction confines explicit `2022-11-28` to the **one fixed REST
+GET pull request** for #245 (initial and completion reads). All other
+API/GraphQL traffic continues to use `2026-03-10`; the one credential-free
+artifact storage hop never receives an API version or credential. The
+required exact REST `merge_commit_sha`, immutable commit/compare proof,
+and separate GraphQL `mergeCommit.oid` predicate remain unchanged.
+There is no alternate endpoint, permissive missing-field fallback,
+write, credential expansion or request-supplied version. If the field is
+absent or wrong even under the explicit version, or the version is
+unavailable, stop; do not retry at a different version. Fictional HTTP
+fixtures reproduce the documented newer-version omission and exact
+`historical-pr` refusal, verify the corrected fixed endpoint/version
+selection and refusal on missing/wrong/changed merge proof. This pin is
+not a perpetual compatibility assumption: before the older API retires,
+review an evidence-preserving migration (e.g. a verified replacement
+PR-to-commit association plus independent GraphQL merge proof), not
+removal of the existing predicate.
+
+A distinct, held one-shot [qualification workflow](../../.github/workflows/native-intent-metadata-qualification.yml)
+is proposed on the exact reviewed new protected-main parent
+`e9040df682ffe43ac480602c1db452d5a9cdab53`, single immutable squash
+and exact four-path delta with its own new workflow addition. Both
+previous workflow files stay byte-identical; their original native
+attempts remain terminal failures and cannot be reused. The new flow
+has the same exact fixed #245 sample, only the original first-attempt
+unforced main push/ref, credential-free source check, unchanged read
+permissions, fixed bounded HTTPS and redacted refusal codes. No generic
+trigger, new provider/TEST/PROD operation or actual dispatch is enabled.
+The source proposal and ordinary CI do not execute the qualification;
+that exact source merge requires independent CODE and SECURITY reviews,
+current terminal native checks, genuine independent formal approval and
+separately coordinated one-time qualification scope. Inspect its actual
+native result and stop if any further capability fails; no broader
+permissions or blind retry. A result would establish only the specified
+historical metadata feasibility, not grant operation authority or
+prove current installed TEST state.

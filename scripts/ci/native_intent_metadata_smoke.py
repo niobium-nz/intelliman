@@ -45,8 +45,20 @@ DIAGNOSTIC_PATHS = frozenset({
 })
 
 
-def activation(diagnostic):
-    require(type(diagnostic) is bool)
+# One independently reviewed new qualification after the diagnostic revealed
+# a documented REST-version incompatibility, not a rerun of either prior job.
+QUALIFICATION_WORKFLOW = ".github/workflows/native-intent-metadata-qualification.yml"
+QUALIFICATION_BASE = "e9040df682ffe43ac480602c1db452d5a9cdab53"
+QUALIFICATION_PATHS = frozenset({
+    QUALIFICATION_WORKFLOW, "docs/development/reviewed-test-promotion-native-smoke-plan.md",
+    "scripts/ci/native_intent_metadata_smoke.py", "scripts/ci/test_native_intent_metadata_smoke.py",
+})
+
+
+def activation(diagnostic=False, qualification=False):
+    require(type(diagnostic) is bool and type(qualification) is bool and not (diagnostic and qualification))
+    if qualification:
+        return QUALIFICATION_WORKFLOW, QUALIFICATION_BASE, QUALIFICATION_PATHS
     return ((DIAGNOSTIC_WORKFLOW, DIAGNOSTIC_BASE, DIAGNOSTIC_PATHS) if diagnostic
             else (WORKFLOW, ACTIVATION_BASE, ACTIVATION_PATHS))
 
@@ -56,6 +68,11 @@ MAX_HEADER = 64 * 1024
 MAX_LOCATION = 8192
 API_HOST = "api.github.com"
 API_VERSION = "2026-03-10"
+# GitHub removed merge_commit_sha from REST pull-request responses in this
+# API version. Preserve our independent REST proof of the merge commit with
+# the still-supported version ONLY for the fixed GET pull request endpoint.
+# No fallback, permission expansion or GraphQL/commit predicate relaxation.
+PR_API_VERSION = "2022-11-28"
 USER_AGENT = "Intelliman-historical-metadata-smoke"
 SHA = re.compile(r"[0-9a-f]{40}")
 RUN = re.compile(r"[1-9][0-9]{0,17}")
@@ -76,10 +93,10 @@ class Stop(ValueError):
         super().__init__("Historical metadata smoke unconfirmed.")
 
 
-def source_context(env, local_head, *, diagnostic=False):
+def source_context(env, local_head, *, diagnostic=False, qualification=False):
     # All checks are before reading or using the step token. Explicit
     # before/after checks are necessary even with a native paths filter.
-    workflow, base, _ = activation(diagnostic)
+    workflow, base, _ = activation(diagnostic, qualification)
     source = env.get("GITHUB_SHA")
     run = env.get("GITHUB_RUN_ID")
     require(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_KIND") == "github-hosted"
@@ -139,10 +156,10 @@ def read_local_head():
     return data[:-1].decode("ascii")
 
 
-def confirm_activation_delta(source, read=git_read, *, diagnostic=False):
+def confirm_activation_delta(source, read=git_read, *, diagnostic=False, qualification=False):
     # Check the immutable original squash parent and exact expected tree
     # delta, not the server path filter or candidate-supplied commit list.
-    workflow, base, expected_paths = activation(diagnostic)
+    workflow, base, expected_paths = activation(diagnostic, qualification)
     require(SHA.fullmatch(source) and SHA.fullmatch(base))
     for ref in (source, base):
         require(read("cat-file", "-t", ref, limit=16) == b"commit\n")
@@ -251,7 +268,7 @@ class ReadOnlyNative:
                 and graphql == (stage == "metadata-threads"))
         common = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
         api_headers = {**common, "Authorization": "Bearer " + self.token,
-                       "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION}
+                       "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": PR_API_VERSION if stage == "metadata-pr" else API_VERSION}
         try:
             if raw:
                 host, storage_path = self.request(stage, API_HOST, "GET", path, api_headers,
@@ -290,8 +307,8 @@ class ReadOnlyNative:
         return self.call("native-self-run", "/repos/" + REPO + f"/actions/runs/{self.target_run}/attempts/1")
 
 
-def confirm_native_context(native, source, run, *, diagnostic=False):
-    workflow, _, _ = activation(diagnostic)
+def confirm_native_context(native, source, run, *, diagnostic=False, qualification=False):
+    workflow, _, _ = activation(diagnostic, qualification)
     branch = native.current_main()
     if not (isinstance(branch, dict) and branch.get("name") == "main"
             and branch.get("protected") is True and isinstance(branch.get("commit"), dict)
@@ -348,22 +365,22 @@ def collect(native, phase, original_receipt=None):
     return result
 
 
-def local_admission(env, local_head, read=git_read, *, diagnostic=False):
+def local_admission(env, local_head, read=git_read, *, diagnostic=False, qualification=False):
     try:
-        source, run = source_context(env, local_head, diagnostic=diagnostic)
-        confirm_activation_delta(source, read, diagnostic=diagnostic)
+        source, run = source_context(env, local_head, diagnostic=diagnostic, qualification=qualification)
+        confirm_activation_delta(source, read, diagnostic=diagnostic, qualification=qualification)
         return source, run
     except (Unconfirmed, ValueError, TypeError, OSError, subprocess.SubprocessError):
         raise Stop("native-source") from None
 
 
-def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read, diagnostic=False):
-    source, run = local_admission(env, local_head, read, diagnostic=diagnostic)
+def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read, diagnostic=False, qualification=False):
+    source, run = local_admission(env, local_head, read, diagnostic=diagnostic, qualification=qualification)
     token = env.get("SMOKE_READ_TOKEN")
     if not isinstance(token, str) or not token or "\r" in token or "\n" in token:
         raise Stop("native-source")
     native = ReadOnlyNative(run, token, connect)
-    confirm_native_context(native, source, run, diagnostic=diagnostic)
+    confirm_native_context(native, source, run, diagnostic=diagnostic, qualification=qualification)
     initial = collect(native, "historical")
     # Reopen all dynamic metadata. Keep just the previously authenticated
     # exact bounded archive bytes in memory for independent revalidation.
@@ -372,7 +389,7 @@ def smoke(env, local_head, *, connect=http.client.HTTPSConnection, read=git_read
     # changes its material proof. Do not silently accept the new decision.
     if final["reviews"] != initial["reviews"] or final["pr"]["merged_at"] != initial["pr"]["merged_at"]:
         raise Stop("completion-changed-review")
-    confirm_native_context(native, source, run, diagnostic=diagnostic)
+    confirm_native_context(native, source, run, diagnostic=diagnostic, qualification=qualification)
     actual = connect is http.client.HTTPSConnection and read is git_read
     return {"schema": 1, "classification": ("historical-public-native-metadata-smoke-only" if actual
                                           else "historical-native-metadata-transport-fixture-only"),
@@ -387,16 +404,17 @@ def main():
     try:
         args = sys.argv[1:]
         diagnostic = args in (["--diagnostic"], ["--diagnostic", "--check-push-source"])
-        if diagnostic:
+        qualification = args in (["--qualification"], ["--qualification", "--check-push-source"])
+        if diagnostic or qualification:
             args = args[1:]
         head = read_local_head()
         if args == ["--check-push-source"]:
             # The separate workflow step supplies no token to this path.
-            local_admission(os.environ, head, diagnostic=diagnostic)
+            local_admission(os.environ, head, diagnostic=diagnostic, qualification=qualification)
             print("Exact one-time local source admission verified; no native token or dispatch used.")
             return
         require(not args)
-        result = smoke(os.environ, head, diagnostic=diagnostic)
+        result = smoke(os.environ, head, diagnostic=diagnostic, qualification=qualification)
     except Stop as err:
         status = f" HTTP {err.status}" if err.status is not None else ""
         sys.exit(f"STOP: historical metadata smoke unconfirmed ({err.stage}{status}); no dispatch authorized.")
