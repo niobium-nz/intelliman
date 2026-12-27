@@ -267,7 +267,7 @@ prove all remaining boundaries below.
   its merge may create a request, enable a trigger or send a native
   operation. The merge remains explicitly separate from activation.
 - Before any new native mutation lane, run a narrow authenticated
-  **read-only** native Actions-token metadata smoke against the exact
+  [**read-only native Actions-token metadata smoke**](reviewed-test-promotion-native-smoke-plan.md) against the exact
   required GitHub run, artifact, merged PR, review/thread and reviewer
   eligibility endpoints. Confirm the repository permissions
   actually support them, exact origin event fields and retention
