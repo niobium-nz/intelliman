@@ -375,6 +375,18 @@ inspect/readback protocol. It does not start a relay, open an account, perform
 provider requests or require a PROD approval. No receipt before expiry is
 explicitly unreported, never a claim that the host is stopped or healthy.
 
+For [#177](https://github.com/niobium-nz/intelliman/issues/177) the
+[hosted requester](../../scripts/ci/azure_native_edge_health.py) normally
+waits 30 seconds between reads. It shortens the last wait to check once per
+second in the final five seconds. This adds at most five receipt reads with
+a steady clock. The native timer and single publication stay unchanged.
+The read must finish before the UTC expiry and within the original elapsed
+time budget, including publication. A slow read can finish after expiry,
+but its reply cannot establish timely health. A missed receipt cannot
+distinguish a disconnected host from a response that arrived between checks.
+The [clock tests](../../scripts/ci/test_native_health_workflow_context.py)
+use a fictional mailbox and perform no cloud operations.
+
 The source-only package now includes its fixed verifier/stager. After a future
 trusted release archive has been obtained and its exact SHA256/source has
 been independently verified, a host-bound controller can stage it into the

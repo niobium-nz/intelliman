@@ -102,12 +102,35 @@ def git_blob(source,name):
     return body
 
 
+def wait_for_receipt(store, request, started_utc, started_monotonic):
+    """Only count a completed read inside the original request window."""
+    expires = stamp(request["expiresUtc"])
+    deadline = started_monotonic + (expires - started_utc).total_seconds()
+
+    def remaining():
+        # A clock correction must not extend the original wait.
+        return min((expires - datetime.now(timezone.utc)).total_seconds(), deadline - time.monotonic())
+
+    while remaining() > 0:
+        result = store.get_receipt(request)
+        seconds = remaining()
+        if seconds <= 0:
+            break
+        if result is not None:
+            return result
+        # Keep the normal cadence but leave time to check the final five seconds.
+        delay = min(30, seconds - 5) if seconds > 5 else min(1, seconds)
+        time.sleep(delay)
+    return None
+
+
 def main():
     stage = checked_context(os.environ)
     require_scope(stage)
     token = azure.az("account", "get-access-token", "--resource", "https://storage.azure.com/",
                      "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
     store = Mailbox(stage, token)
+    started = time.monotonic()
     now = datetime.now(timezone.utc)
     request = store.publish(make_request(stage, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"], now), now)
     def report(value):
@@ -119,17 +142,14 @@ def main():
             "requestVerified": True, "nativeReceipt": "pending", "activation": False})
     # Host polls five-minute cadence while stopped, avoiding a Mac or inbound
     # connection. If it is disconnected there is no inference of a healthy zero.
-    expires = stamp(request["expiresUtc"])
-    while datetime.now(timezone.utc) < expires:
-        result = store.get_receipt(request)
-        if result is not None:
-            reply = read_receipt(result, request)
-            custody=verify_controller(reply,os.environ["GITHUB_SHA"],ancestor,git_blob)
-            report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"verified",
-                    "host":reply["health"], "observedUtc":reply["observedUtc"],
-                    "controller":custody, "activation":False})
-            return
-        time.sleep(30)
+    result = wait_for_receipt(store, request, now, started)
+    if result is not None:
+        reply = read_receipt(result, request)
+        custody = verify_controller(reply, os.environ["GITHUB_SHA"], ancestor, git_blob)
+        report({"environment": stage, "requestId": request["requestId"], "nativeReceipt": "verified",
+                "host": reply["health"], "observedUtc": reply["observedUtc"],
+                "controller": custody, "activation": False})
+        return
     report({"environment":stage, "requestId":request["requestId"], "nativeReceipt":"not-reported-before-expiry",
             "activation":False})
     sys.exit(2)
