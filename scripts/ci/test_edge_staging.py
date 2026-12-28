@@ -1,4 +1,5 @@
 """IM-111 (#17). Exercise staging with no Podman engine or access to secrets."""
+from contextlib import nullcontext
 import hashlib
 import importlib.util
 import json
@@ -8,6 +9,13 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from edge_handoff_store import Store, key
+from native_routing_stage_request import profile_plan, read_request
+from native_routing_stage_settings import inspect, materialize_from_store
+from test_edge_handoff_reconciliation import FakeConnection, SyntheticResponse
+from test_native_routing_stage_request import IMAGE as PREPARED_IMAGE, NOW
+from test_native_routing_stage_settings import LATER, MATCH, inputs, settings_path
 
 
 EDGE = Path(__file__).resolve().parents[1] / "direct" / "edge"
@@ -83,6 +91,9 @@ class EdgeStagingTests(unittest.TestCase):
 
     def stage(self, environment="TEST", profile="pages"):
         edge.stage(environment, profile, IMAGE, self.binary)
+        return [" ".join(c) for c in self.stage_commands(environment, IMAGE)]
+
+    def stage_commands(self, environment, image):
         commands = [c.args[0] for c in self.run.call_args_list]
         for command in commands:
             self.assertEqual(command[:2], ["podman", "--remote=false"])
@@ -94,7 +105,7 @@ class EdgeStagingTests(unittest.TestCase):
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}',
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}',
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.whatsapp-retained-history"}}'))
-                self.assertEqual(command[6:], [IMAGE])
+                self.assertEqual(command[6:], [image])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
                 self.assertIn(command[4:-1], (["--showsecret"], ["--format", "{{.ID}} {{.Spec.Name}}"]))
@@ -112,7 +123,7 @@ class EdgeStagingTests(unittest.TestCase):
             self.assertIn("--cap-drop=ALL", command)
             self.assertIn("--security-opt=no-new-privileges", command)
             self.assertIn("--http-proxy=false", command)
-        return [" ".join(c) for c in created]
+        return created
 
     def refused_routes(self, profile="both"):
         self.run.reset_mock()
@@ -122,6 +133,72 @@ class EdgeStagingTests(unittest.TestCase):
         self.assertNotIn("private-marker", str(refusal.exception))
         self.assertNotIn("private-marker", str(self.run.call_args_list))
         self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+    def test_verified_inactive_handoff_builds_only_the_selected_stopped_graph(self):
+        # IM-111 (#215). The fictional catalog, private store and engine are separate
+        # fixtures. No command outcome can certify native custody.
+        catalog = json.loads(edge.PROD_RELEASE.read_bytes())
+        edge.PROD_RELEASE.write_text(json.dumps(dict(catalog, image=PREPARED_IMAGE)))
+        for stage in ("TEST", "PROD"):
+            for kind, backend in (("pages", "ScrapeCreatorsPublic"), ("pages", "LurkApiPublic"), ("reader", None)):
+                for interrupted in (False, True):
+                    with self.subTest(stage=stage, kind=kind, backend=backend, interrupted=interrupted):
+                        self.check_prepared_graph(inputs(stage, kind, backend), interrupted)
+
+    def check_prepared_graph(self, args, interrupted):
+        payload, bundle, stage, observation = args
+        slot = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        request = read_request(payload, stage, NOW)
+        plan = profile_plan(request, bundle, stage, NOW)
+        calls = []
+        connection = FakeConnection(SyntheticResponse(200, raw=bundle), calls)
+        store = Store(stage, "fictional", lambda host, timeout: connection)
+
+        def prepare():
+            return materialize_from_store(slot, payload, stage, observation, lambda: NOW, store=store,
+                                          approved_id=request["requestId"], release=PREPARED_IMAGE)
+
+        self.assertEqual(MATCH, prepare())
+        pod = "intelliman-edge-" + stage.lower()
+        # Pass the exact inactive bytes at the secret inspection boundary.
+        self.report = json.dumps([{"ID": SETTINGS_ID, "Spec": {"Name": pod + "-settings"},
+                                   "SecretData": settings_path(slot, args).read_bytes().decode("ascii")}])
+
+        def respond(command, **kwargs):
+            if interrupted and command[2] == "create" and pod + "-server" in command:
+                raise subprocess.TimeoutExpired(command, 90)
+            return self.response(command, **kwargs)
+
+        self.run.reset_mock()
+        self.run.side_effect = respond
+        env = {"INTELLIMAN_EDGE_IDENTITY_ROOT": str(self.root), "ROUTING_REFERENCES": plan["references"].decode("ascii")}
+        outcome = self.assertRaises(subprocess.TimeoutExpired) if interrupted else nullcontext()
+        with patch.dict(os.environ, env, clear=True), outcome:
+            edge.stage(stage, plan["kind"], request["image"], self.binary)
+        created = self.stage_commands(stage, PREPARED_IMAGE)
+        self.assertEqual([pod + "-" + role for role in plan["containerRoles"]],
+                         [c[c.index("--name") + 1] for c in created])
+        for command in created:
+            self.assertEqual(pod, command[command.index("--pod") + 1])
+        if interrupted:
+            self.assertEqual(created[-1], self.run.call_args.args[0])
+        dapr, *readers, server = created
+        self.assertIn(PREPARED_IMAGE, dapr)
+        self.assertEqual(PREPARED_IMAGE, server[-1])
+        self.assertIn(f"--secret={SETTINGS_ID},type=mount,target=/app/appsettings.Production.json,"
+                      "uid=1654,gid=1654,mode=0400", server)
+        self.assertIn(f"{EDGE / stage.lower() / 'queues.yaml'}:/opt/components/queues.yaml:ro", dapr)
+        if readers:
+            reader, = readers
+            self.assertIn(edge.WAHA, reader)
+            self.assertIn(f"{pod}-reader-auth:/app/.sessions:nocreate,nocopy", reader)
+        else:
+            self.assertTrue(any(arg.startswith(f"--secret={pod}-{plan['providerReference']},") for arg in server))
+        self.assertEqual(MATCH, inspect(slot, payload, bundle, stage, LATER))
+        with self.assertRaises(ValueError):
+            prepare()
+        self.assertEqual([("GET", key(stage, request["revision"], PREPARED_IMAGE))],
+                         [(method, path) for method, path, _ in calls])
 
     def test_owner_only_queue_component_is_rejected_before_podman(self):
         component = self.root / "test" / "queues.yaml"
