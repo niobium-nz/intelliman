@@ -10,14 +10,54 @@ Use the read-only metadata workflow for scheduled TEST and protected on-demand o
 
 **Checks**  [test_operations_health.py](../../scripts/ci/test_operations_health.py), [test_operations_health_delta.py](../../scripts/ci/test_operations_health_delta.py), [test_operations_health_history.py](../../scripts/ci/test_operations_health_history.py)
 
-The [Inspect Intelliman operational metadata](../../.github/workflows/operations-health.yml)
-GitHub workflow is the normal read-only entry point. Use the existing daily
-TEST observation or choose TEST/PROD and optionally the explicit stopped-standby
-expectation in **Run workflow**. PROD remains a native protected environment
-operation. No new operator account, provider key or message-data permission
-is needed. An existing authenticated GitHub operator route may submit the
-same reviewed native workflow without asking the owner to sign in again.
-Do not expose its credentials, invent a new trigger or retry uncertain dispatches.
+## Scheduled observations and manual overrides
+
+For [#177](https://github.com/niobium-nz/intelliman/issues/177), check the
+[operational metadata workflow](../../.github/workflows/operations-health.yml)
+first. GitHub schedules it daily at **20:23 UTC** on TEST. The schedule
+leaves both optional checks off. Read the inventory result and the
+comparison summary even when the jobs succeed. An `attention` result
+can accompany a successful run.
+
+For an authorized on-demand observation, select **Actions → Inspect
+Intelliman operational metadata → Run workflow** on protected `main`.
+Verify the intended commit and use the existing environment controls.
+
+| Input | Default | When to override |
+| --- | --- | --- |
+| `target_environment` | `test` | Select `prod` only for a separately authorized protected PROD observation. There is no scheduled PROD read. |
+| `expect_standby` | `false` | Set to `true` if the known apps should be stopped and queues empty. This checks the expectation without stopping apps or draining queues. A change of mode breaks history comparison. |
+| `verify_role_topology` | `false` | Set to `true` only for a TEST management check of the Preprocessor and Dispatcher. Leave it off for PROD. |
+
+## Emergency CLI fallback for TEST
+
+If the Actions form is unavailable and an authorized TEST observation
+cannot wait, use the existing authenticated GitHub CLI to request the
+same workflow **once**. First check for an existing request and record
+the reviewed protected main commit and intended inputs privately.
+This example uses all three defaults.
+
+```sh
+gh api --method POST repos/niobium-nz/intelliman/actions/workflows/operations-health.yml/dispatches --input - <<'JSON'
+{
+  "ref": "main",
+  "inputs": {
+    "target_environment": "test",
+    "expect_standby": "false",
+    "verify_role_topology": "false"
+  },
+  "return_run_details": true
+}
+JSON
+```
+
+Record the returned `workflow_run_id` and `html_url` privately. Check
+that exact run's repository, workflow, event, source commit, environment
+and attempt before using its result. If the response is missing or
+ambiguous, keep the request on hold and inspect the existing run history.
+Never retry an uncertain dispatch or identify it by recency alone.
+Keep credentials private. This fallback grants no access to message
+data and authorizes no repair, restart or new trigger.
 
 ## What is compared
 
