@@ -1,5 +1,7 @@
 # Engineering guides and evidence
 
+**Start here for current MVP:** [independent monitor and sender design](independent-roles.md). The old combined preparation/private deployment-config Blob and shared revision are retired rather than accepted; role-specific actual release gates remain. Use the older handoff guides only as historical evidence.
+
 Start with the [task index](../README.md), [agent workflow](agent-guidance.md) and [project instructions](../../AGENTS.md). Check the [dated release and acceptance record](current-engineering-status.md), [owner decisions](../06_Decisions_and_Conversation_Context.md), [issue mapping](../backlog/ISSUE_INDEX.md) and [review process](../pr-approval-handoff.md) for the selected work.
 
 Each task links to the rule, implementation and relevant checks in one guide. Use the adjacent notes for specific design details and evidence. Recorded versions, environments and approvals apply to their original work. Confirm [current issues](https://github.com/niobium-nz/intelliman/issues), native runs and installed state before an operation.
@@ -69,9 +71,9 @@ Each task links to the rule, implementation and relevant checks in one guide. Us
 | [Check deployment inputs and environment access](deployment-inputs.md) | [TEST authority](../06_Decisions_and_Conversation_Context.md#17-standing-approval-for-isolated-test-operations-on-27-december-2026-nzdt) |
 | [Publish a checked image and prepare its immutable pin](workflow-release-receipts.md) | [First release readiness](first-wave-ordinary-release-readiness.md) |
 | [Export and check the Direct worker model](direct-worker.md) | [Reliability model](test-reliability-sender-projection.md), [Recovery control model](gated-test-dispatch-projection.md) |
-| [Prepare a stopped sender from a private revision](prepared-sender-standby.md) | [Draft preparation](routing-draft-validation.md) |
-| [Stage an isolated stopped Edge pod](edge-pod.md) | [Durable source staging](edge-durable-staging.md) |
-| [Verify a private Edge handoff and native health](edge-prepared-handoff.md) | [Stopped pod](edge-pod.md) |
+| [Prepare the independent stopped Azure sender](prepared-sender-standby.md) | [Historical combined draft evidence only](routing-draft-validation.md) |
+| [Stage an isolated stopped on-prem monitor](edge-pod.md) | [Historical durable source staging](edge-durable-staging.md) |
+| [Historical deployment-config transfer and independent native health evidence](edge-prepared-handoff.md) | [Independent stopped monitor](edge-pod.md) |
 | [Promote and verify a stopped hosted operator](hosted-operator-promotion.md) | [Release receipts](workflow-release-receipts.md) |
 | [Qualify read-only native workflow metadata](reviewed-test-promotion-native-smoke-plan.md) | [Read-only preview proposal](reviewed-test-preview-reconciliation.md), [Connector intent proposal](reviewed-test-promotion-intent-proposal.md) |
 | [Prepare a stopped PROD pilot under separate authority](prod-self-service.md) | [Unbound standby record](../evidence/prod-unbound-standby-2026-12-23.md) |

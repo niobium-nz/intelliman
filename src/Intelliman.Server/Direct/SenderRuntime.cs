@@ -91,7 +91,10 @@ internal static class SenderRuntime
             else
             {
                 services.AddScoped<DispatchFlow>();
-                services.AddScoped<IMessageHandler<DispatchPostCommand>, DirectDispatch>();
+                if (IndependentQueueSettings.Enabled(root))
+                    services.AddScoped<IMessageHandler<RelayQueueEnvelope>, IndependentDispatch>();
+                else
+                    services.AddScoped<IMessageHandler<DispatchPostCommand>, DirectDispatch>();
             }
         }
     }

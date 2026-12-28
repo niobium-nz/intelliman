@@ -1,5 +1,7 @@
 # intelliman: Feature Development Plan
 
+**Current owner decision (29 December 2026 NZDT):** [independent monitor and sender design](development/independent-roles.md) supersedes any shared deployment-configuration or shared routing-version prerequisite below. The on-prem message monitor publishes neutral source messages into Service Bus; the Azure WhatsApp sender owns receiving groups, account and release. Existing media references remain; the queue-count alert is deferred. Historical v1/v2 and later durable contracts remain explicitly separate. No new deployment acceptance is implied.
+
 Version 0.4 | 14 December 2026, New Zealand | Small functional Production MVP and created GitHub development backlog
 
 Read the [issue index](backlog/ISSUE_INDEX.md) and the exact issue for acceptance. Historical checklists, particularly IM-111 deployment triggers, describe a target. Verify [workflow receipts](development/workflow-release-receipts.md) and [review gates](pr-approval-handoff.md) before acting.

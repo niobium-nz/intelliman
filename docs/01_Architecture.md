@@ -1,5 +1,7 @@
 # intelliman: Architecture
 
+**Current owner decision (29 December 2026 NZDT):** [independent monitor and sender design](development/independent-roles.md) supersedes any shared deployment-configuration or shared routing-version prerequisite below. The on-prem message monitor publishes neutral source messages into Service Bus; the Azure WhatsApp sender owns receiving groups, account and release. Existing media references remain; the queue-count alert is deferred. Historical v1/v2 and later durable contracts remain explicitly separate. No new deployment acceptance is implied.
+
 Version 0.4 | 14 December 2026, New Zealand | Historical accepted design with clarified Edge authentication persistence
 
 The original [IM-101 scaffold and verification](development/verification.md) established local role/configuration hosting. This document preserves the accepted architecture and original release scope. For subsequent completed PoC checks, implemented work and remaining live acceptance, check the [current engineering status](development/current-engineering-status.md), the [development document index](development/README.md) and live issue evidence.
@@ -42,7 +44,7 @@ Existing identifiers remain traceable; implementation responses are revised by t
 | R08 | Cloud may scale to zero | Independent queue scalers; Dispatcher persists its own WAHA authentication |
 | R09 | Service Bus queues and consumption billing | Basic; no topics, sessions, broker transactions, deduplication or native forwarding |
 | R10 | Prefer Dapr | Actual queues through a bounded shared Niobium adapter |
-| R11 | One job can target multiple groups | One command contains destinations; MVP has no target checkpoints |
+| R11 | One job can target multiple groups | Neutral source publication; independent sender maps its own recipients; MVP has no durable target checkpoints |
 | R12 | At least once and duplicate reduction | Later hardening outcome; no end-to-end MVP guarantee |
 | R13 | No ordering requirement | No FIFO/session/source-order barrier |
 | R14 | No loop prevention | No loop detection or route-cycle feature |
@@ -69,7 +71,7 @@ Deferral retains the future requirement. It does not make the MVP recoverable me
 <a id="rule-design"></a>
 
 <!-- rule:design -->
-R26 and R28 give Edge, Preprocessor and Dispatcher distinct responsibilities in one configurable Server image. Keep cloud roles separately deployable. Use Service Bus Basic queues through Dapr. Direct dispatch uses dispatchpostcommand. Optional preprocessing uses preprocesspostcommand. Preserve independent activation. A cron window can wake a role. The hosted due-work scan performs recovery.
+R26 gives independently deployed on-prem monitor and Azure WhatsApp sender distinct roles in one configurable Server image. Use the existing Service Bus Basic queue through Dapr. Neutral direct publications use dispatchpostcommand; the monitor owns its sources and the sender owns its recipient policy, account and deployment. Preserve independent activation. Optional preprocessing and producer-side publication recovery remain independently reviewed later capabilities; a normal sender must not require monitor intent or deployment state.
 <!-- /rule -->
 
 ### Diagram A: Independent deployment roles

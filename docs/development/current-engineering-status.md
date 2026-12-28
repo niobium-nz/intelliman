@@ -1,9 +1,6 @@
 # Current engineering status (28 December 2026 UTC)
 
-**Hold the TEST operator upgrade and PROD Edge handoff.** The latest
-TEST installation failed after template submission. The original PROD
-handoff object remains unverified. Keep the sender stopped and preserve
-the original handoff evidence.
+**Current priority: independent monitor and sender (owner correction 29 December 2026 NZDT).** See the [independent monitor and sender design](independent-roles.md). The private deployment-config Blob prerequisite is retired ([#220](https://github.com/niobium-nz/intelliman/issues/220), not planned, not completed). The monitor publishes neutral content to Service Bus without sender settings; the Azure WhatsApp sender owns recipient policy/account/release. Role-specific actual staging, compatibility, release, and receiving evidence remain open; no new actual acceptance is claimed by the source proposal. The former coupled operation failure and all historical evidence below remain unchanged. The previous TEST operator inspection failure is still historical evidence, not a monitor startup prerequisite.
 
 This checkpoint covers protected main [`bf30c7bd`](https://github.com/niobium-nz/intelliman/commit/bf30c7bd4f168042f65bd60baa6fe0d8df8e85f3)
 and the subsequent offline fixture tests in [#285](https://github.com/niobium-nz/intelliman/pull/285).
@@ -89,21 +86,13 @@ still ran cleanup. [#285](https://github.com/niobium-nz/intelliman/pull/285)
 exercises abrupt writer exit and recovery offline. Hosted runner
 cancellation, QA access and deployed baseline checks remain open.
 
-### PROD Edge handoff
+### Historical retired PROD private deployment-config transfer
 
 For [#220](https://github.com/niobium-nz/intelliman/issues/220), the
 [read-only reconciliation](https://github.com/niobium-nz/intelliman/actions/runs/52207677736/job/161443938850#step:5:1)
 matched the private catalog to the [original preparation](https://github.com/niobium-nz/intelliman/actions/runs/51952360826).
-The Blob read returned `StorageAccessDenied`. The object may exist.
-Review existing storage diagnostics for 28 December 2026,
-04:12:12–04:12:17 UTC and the effective access of the original
-deployment identity before the original plan expires on **9 January
-2027 at 13:12 UTC**. Keep diagnostic details private. Preserve the
-original plan, image and journal. Do not repeat preparation or infer
-recipient acceptance from the catalog match. Even if access is restored,
-the [original recipient evidence](https://github.com/niobium-nz/intelliman/issues/220#issuecomment-8119618981)
-still needs independent verification. [#215](https://github.com/niobium-nz/intelliman/issues/215)
-still needs verified stopped Edge installation and recipient evidence.
+The Blob read returned `StorageAccessDenied`. Object presence/absence and provider cause were not established. Historical observation: 28 December 2026,
+04:12:12–04:12:17 UTC, with the former original plan expiry 9 January 2027 at 13:12 UTC. No action is now needed on that expiry: the owner explicitly rejected the deployment-config transfer, #220 was closed not planned, and the original plan/image/journal and unsuccessful evidence remain historical. Do not repeat or investigate that old read or preparation as a current prerequisite. [#215](https://github.com/niobium-nz/intelliman/issues/215) now requires independently staged and verified stopped on-prem monitor, without requiring sender install or its recipient evidence.
 
 ## Exact source, image and native proof
 

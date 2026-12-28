@@ -1,5 +1,7 @@
 # intelliman development backlog
 
+**Current owner correction:** [independent monitor and sender](../development/independent-roles.md). Live #17/#18/#215/#175 now track independent-source and sender-specific acceptance. #220 was superseded/not planned (not accepted). Original generated catalogue and issue body records below remain historical; later neutral durable recovery stays separately owned and tested.
+
 <a id="rule-planning"></a>
 
 <!-- rule:planning -->

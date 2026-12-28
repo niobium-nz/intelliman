@@ -39,29 +39,56 @@ public sealed class DispatchFlow(SenderDestinations destinations, ImageReader im
         }
 
         IReadOnlyList<string> groups = destinations.Resolve(message);
-        SocialFeatures needed = message.Post.Media.Count == 0 ? SocialFeatures.SendText : SocialFeatures.SendImage;
+        await SendAuthorizedAsync(message.Post, groups, cancellationToken);
+    }
+
+    public async Task<int> SendNeutralAsync(SourcePostPublication publication, SenderOwnedRouting routing,
+        CancellationToken cancellationToken)
+    {
+        Stage = DispatchStage.Routing;
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<string> groups = routing.Resolve(publication);
+        await SendAuthorizedAsync(publication.Post, groups, cancellationToken);
+        return groups.Count;
+    }
+
+    public async Task<int> SendRetainedLegacyAsync(DispatchPostCommand command, LegacyDispatchBinding binding,
+        CancellationToken cancellationToken)
+    {
+        Stage = DispatchStage.Routing;
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<string> groups = binding.Resolve(command);
+        await SendAuthorizedAsync(command.Post, groups, cancellationToken);
+        return groups.Count;
+    }
+
+    // Only the sender's approved routing paths above supply complete selected
+    // groups. Neutral messages cannot call this with a destination address.
+    private async Task SendAuthorizedAsync(RelayPost post, IReadOnlyList<string> groups, CancellationToken cancellationToken)
+    {
+        SocialFeatures needed = post.Media.Count == 0 ? SocialFeatures.SendText : SocialFeatures.SendImage;
         if (sender.Channel != SocialChannel.WhatsApp || !sender.Features.HasFlag(needed))
             throw new InvalidOperationException("Selected sender does not support the requested operation.");
         Stage = DispatchStage.Startup;
         await WaitAsync(cancellationToken);
         foreach (string group in groups)
         {
-            if (message.Post.Media.Count == 0)
+            if (post.Media.Count == 0)
             {
                 Stage = DispatchStage.Text;
                 await RequireWorkingAsync(cancellationToken);
-                await sender.SendTextAsync(new(SocialChannel.WhatsApp, group), message.Post.Text, cancellationToken);
+                await sender.SendTextAsync(new(SocialChannel.WhatsApp, group), post.Text, cancellationToken);
             }
 
-            for (int i = 0; i < message.Post.Media.Count; i++)
+            for (int i = 0; i < post.Media.Count; i++)
             {
                 Stage = DispatchStage.Media;
-                MediaReference reference = message.Post.Media[i];
+                MediaReference reference = post.Media[i];
                 byte[] bytes = await images.ReadAsync(reference, cancellationToken);
                 SocialMediaContent image = new(reference.ContentType, bytes);
                 Stage = DispatchStage.Photo;
                 await RequireWorkingAsync(cancellationToken);
-                await sender.SendImageAsync(new(SocialChannel.WhatsApp, group), image, i == 0 ? message.Post.Text : "", cancellationToken);
+                await sender.SendImageAsync(new(SocialChannel.WhatsApp, group), image, i == 0 ? post.Text : "", cancellationToken);
             }
         }
 

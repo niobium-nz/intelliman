@@ -12,6 +12,8 @@ Verify the owning environment, qualified release and actual permissions before d
 
 ## Starting a deployment review
 
+For the current plain MVP, first follow the [independent monitor and sender design](independent-roles.md). The monitor owns source settings and native publisher/reader scope; sender owns recipient policy and account/release. Neither needs the other’s private prepared revision or deployment Blob. Older dependency and input tables below record legacy evidence rather than new startup requirements.
+
 Check [the last engineering checkpoint](current-engineering-status.md) and current native inventory before using any of the dated tables below. The [original PROD standby](../evidence/prod-unbound-standby-2026-12-23.md) and later [hosted operator](hosted-operator-access.md) have different scopes. For new work follow the [checked release](workflow-release-receipts.md), [stopped promotion](hosted-operator-promotion.md) and [private revision](routing-draft-validation.md) guides. The original pending-input lists preserve the history of those deployments.
 
 Tracking: [IM-101 (#7)](https://github.com/niobium-nz/intelliman/issues/7) | Design baseline: v0.4

@@ -25,6 +25,7 @@
     <ContainerLabel Include="nz.co.niobium.intelliman.page-provider-selection" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.edge-identity-check" Value="1" />
     <ContainerLabel Include="nz.co.niobium.intelliman.durable-source" Value="1" />
+    <ContainerLabel Include="nz.co.niobium.intelliman.independent-source-publication" Value="3" />
     <!-- Match the optional INTELLIMAN_WAHA_HISTORY compile condition in Directory.Build.props.
          Generic durable-source support does not prove the typed retained-history adapter. -->
     <ContainerLabel Include="nz.co.niobium.intelliman.whatsapp-retained-history" Value="1"

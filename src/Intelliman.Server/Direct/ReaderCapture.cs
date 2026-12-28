@@ -28,18 +28,28 @@ internal sealed class ReaderCapture
     }
 
     public static void Register(WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
+        => RegisterSources(builder, routes.Select(route => route.Source).ToArray(), independent: false);
+
+    internal static void RegisterMonitor(WebApplicationBuilder builder, IReadOnlyList<SourceIdentity> sources)
+        => RegisterSources(builder, sources, independent: true);
+
+    private static void RegisterSources(WebApplicationBuilder builder, IReadOnlyList<SourceIdentity> sources, bool independent)
     {
         IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:WhatsApp");
         string apiKey = builder.Configuration["WHATSAPP_READER_WAHA_API_KEY"] ?? "";
         string operatorKey = builder.Configuration["WHATSAPP_READER_OPERATOR_KEY"] ?? "";
-        ReaderSources selection = ReaderSources.Select(watcher, routes);
+        ReaderSources selection = ReaderSources.SelectOwnSources(watcher, sources);
         builder.Services.AddSingleton(new SessionOperator(selection.AccountAlias, operatorKey));
         builder.Services.AddTransient<IWahaSession>(sp => sp.GetRequiredService<IWahaReader>());
         ReaderCapture settings = new(selection, apiKey,
             builder.Configuration["WHATSAPP_READER_WEBHOOK_KEY"] ?? "",
             operatorKey);
         builder.Services.AddSingleton(settings);
-        builder.Services.AddTransient<ReaderFlow>();
+        if (independent)
+            builder.Services.AddTransient(sp => new ReaderFlow(sp.GetRequiredService<MonitorPublication>(),
+                sp.GetRequiredService<ImageWriter>(), sp.GetRequiredService<SourceTracking>(), sp.GetRequiredService<TimeProvider>()));
+        else
+            builder.Services.AddTransient<ReaderFlow>();
         builder.Services.AddHealthChecks().AddCheck<ReaderReadiness>("reader");
         builder.Services.AddWahaSocialReader(apiKey, watcher.GetValue("Waha:Port", 3000));
 #if INTELLIMAN_WAHA_HISTORY

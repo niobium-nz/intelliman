@@ -1,5 +1,7 @@
 # Find the decision for an intelliman change
 
+**Current MVP:** [Independent on-prem monitor and Azure WhatsApp sender](development/independent-roles.md). The Service Bus queue is their message boundary. The obsolete shared deployment configuration and private deployment Blob are historical, not an ordinary setup path.
+
 Start with [agent instructions](../AGENTS.md) and [automatic guidance](development/agent-guidance.md).
 Run `python3 scripts/doc_context.py --task "recover a partial dispatch"` or pass intended file paths. Each task links to its current rule and a first check.
 
@@ -8,6 +10,7 @@ Run `python3 scripts/doc_context.py --task "recover a partial dispatch"` or pass
 <!-- tasks -->
 | Task | Rule | First check |
 | --- | --- | --- |
+| [Configure the independent on-prem monitor and Azure WhatsApp sender](development/independent-roles.md#rule-independent-roles) | `independent-roles` | [IndependentQueueContractTests.cs](../tests/Intelliman.Core.Tests/IndependentQueueContractTests.cs) |
 | [Choose roles and queue boundaries](01_Architecture.md#rule-design) | `design` | [AppHostModelTests.cs](../tests/Intelliman.AppHost.Tests/AppHostModelTests.cs) |
 | [Separate reader and sender accounts](06_Decisions_and_Conversation_Context.md#rule-accounts) | `accounts` | [HostProfileTests.cs](../tests/Intelliman.Core.Tests/HostProfileTests.cs) |
 | [Choose framework or application ownership](04_Niobium_Reuse_and_Evidence.md#rule-ownership) | `ownership` | [DirectTests.cs](../tests/Intelliman.Core.Tests/DirectTests.cs) |
@@ -36,10 +39,10 @@ Run `python3 scripts/doc_context.py --task "recover a partial dispatch"` or pass
 | [Link WhatsApp accounts and save verified group aliases](development/whatsapp-onboarding.md#rule-onboarding) | `onboarding` | [WhatsAppOnboardingTests.cs](../tests/Intelliman.Server.Tests/WhatsAppOnboardingTests.cs) |
 | [Open and close a protected operator window](development/hosted-operator-access.md#rule-access) | `access` | [HostedOperatorAccessTests.cs](../tests/Intelliman.Server.Tests/HostedOperatorAccessTests.cs) |
 | [Read an existing account from its original owner](development/legacy-owner-inventory.md#rule-legacy) | `legacy` | [LegacySenderCatalogScopeTests.cs](../tests/Intelliman.Server.Tests/LegacySenderCatalogScopeTests.cs) |
-| [Validate and prepare a private routing draft](development/routing-draft-validation.md#rule-draft) | `draft` | [RoutingDraftValidatorTests.cs](../tests/Intelliman.Server.Tests/RoutingDraftValidatorTests.cs) |
-| [Prepare a stopped sender from a private revision](development/prepared-sender-standby.md#rule-standby) | `standby` | [test_prepared_sender_standby.py](../scripts/ci/test_prepared_sender_standby.py) |
+| [Historical combined routing draft validation](development/routing-draft-validation.md#rule-draft) | `draft` | [RoutingDraftValidatorTests.cs](../tests/Intelliman.Server.Tests/RoutingDraftValidatorTests.cs) |
+| [Prepare the independent stopped Azure sender](development/prepared-sender-standby.md#rule-standby) | `standby` | [test_prepared_sender_standby.py](../scripts/ci/test_prepared_sender_standby.py) |
 | [Stage an isolated stopped Edge pod](development/edge-pod.md#rule-edge) | `edge` | [test_edge_staging.py](../scripts/ci/test_edge_staging.py) |
-| [Verify a private Edge handoff and native health](development/edge-prepared-handoff.md#rule-edge-handoff) | `edge-handoff` | [test_edge_handoff.py](../scripts/ci/test_edge_handoff.py) |
+| [Historical retired deployment-config transfer and native health evidence](development/edge-prepared-handoff.md#rule-edge-handoff) | `edge-handoff` | [test_edge_handoff.py](../scripts/ci/test_edge_handoff.py) |
 | [Export and check the Direct worker model](development/direct-worker.md#rule-worker) | `worker` | [test_direct_model.py](../scripts/ci/test_direct_model.py) |
 | [Check deployment inputs and environment access](development/deployment-inputs.md#rule-deploy) | `deploy` | [test_azure_feature.py](../scripts/ci/test_azure_feature.py) |
 | [Prepare a stopped PROD pilot under separate authority](development/prod-self-service.md#rule-prod) | `prod` | [test_prod_package.py](../scripts/ci/test_prod_package.py) |

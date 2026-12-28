@@ -3,8 +3,11 @@
 <a id="rule-edge-handoff"></a>
 
 <!-- rule:edge-handoff -->
-Bind the private handoff to its exact environment, release, revision, profile and intended recipient. Reopen the private record and verify independent recipient custody before any authorized native operation. Preserve the original request, journal, identity and health evidence. Reconcile uncertain outcomes without replaying a handoff. A package, workflow receipt or local model cannot establish installed state. Native installation and activation require separate authority.
+The private deployment-configuration Blob and combined preparation are retired (owner decision 29 December 2026 NZDT, #220 not planned). Preserve historical evidence; do not repeat, recover, materialize, reconcile or deploy it as the independent monitor's prerequisite. Native health evidence unrelated to the deployment-config transfer remains historical/independent within its own reviewed scope.
 <!-- /rule -->
+
+**Historical record.** The private deployment-config transfer and combined preparation instructions below are superseded and no longer an ordinary execution path. See the [independent monitor and sender design](independent-roles.md) and [independent monitor staging](edge-pod.md). The later native health sections are retained for their separate evidence; no new health/role acceptance is implied. Do not perform the old deployment Blob operations.
+
 
 **Implementation**  [edge_handoff.py](../../scripts/ci/edge_handoff.py), [edge_handoff_store.py](../../scripts/ci/edge_handoff_store.py), [native_routing_stage_journal.py](../../scripts/ci/native_routing_stage_journal.py)
 
@@ -62,7 +65,7 @@ of that Blob. Keep the original journal intact. Do not repeat either write.
 
 The Blob key includes the image digest. After a release change the active
 catalog cannot identify that historical object. For a separately authorized
-read, the existing [protected reconciliation workflow](../../.github/workflows/reconcile-private-edge-handoff.yml)
+read, the existing [protected reconciliation workflow](https://github.com/niobium-nz/intelliman/blob/b1aa3e3d6d398678cb5ea672539c39d1e8a6c631/.github/workflows/reconcile-private-edge-handoff.yml)
 takes the owning environment and the original run number. Its
 [GitHub evidence check](../../scripts/ci/edge_handoff_evidence.py) runs
 before Azure sign-in. It keeps the current release check, verifies the exact
@@ -93,7 +96,7 @@ and any future write need their own independent evidence and authorization.
 
 ### Distinct management-only foundation observation
 
-The existing [foundation inventory](../../.github/workflows/inspect-edge-handoff-foundation.yml)
+The existing [foundation inventory](https://github.com/niobium-nz/intelliman/blob/b1aa3e3d6d398678cb5ea672539c39d1e8a6c631/.github/workflows/inspect-edge-handoff-foundation.yml)
 can inspect the owning stage's existing storage account, two private
 containers and the four intended direct role-assignment shapes using
 filtered management reads. It does not GET the historical Blob, repeat a

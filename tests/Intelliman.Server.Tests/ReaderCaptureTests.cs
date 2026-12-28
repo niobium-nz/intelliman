@@ -99,7 +99,8 @@ public sealed partial class ReaderCaptureTests
     }
 
     private static WebApplicationFactory<Program> Start(ScaffoldServerFactory factory, LocalReader reader,
-        DirectHostTests.TableTransport table, MemoryFiles files, Sink? sink, bool local = true)
+        DirectHostTests.TableTransport table, MemoryFiles files, Sink? sink, bool local = true,
+        Action<IServiceCollection>? configure = null)
         => factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddHttpClient(typeof(IWahaReader).FullName!).AddHttpMessageHandler(() => reader);
@@ -111,6 +112,7 @@ public sealed partial class ReaderCaptureTests
             }
 
             services.AddSingleton<IStartupFilter>(new PeerAddress(local ? IPAddress.Loopback : IPAddress.Parse("192.0.2.7")));
+            configure?.Invoke(services);
         }));
 
     private static HttpRequestMessage Event(bool photo = false, string group = "111@g.us",
@@ -145,15 +147,30 @@ public sealed partial class ReaderCaptureTests
     }
 
     // Leave the real queue publisher installed. Only the test sidecar listens on this port.
-    internal static async Task PublishForRelayAsync(MemoryFiles files, string port)
+    internal static async Task PublishForRelayAsync(MemoryFiles files, string port, bool independent = false)
     {
         var settings = Settings();
+        if (independent)
+        {
+            settings.Remove("Intelliman:ConfigurationVersion");
+            foreach (string key in settings.Keys.Where(key => key.StartsWith("Intelliman:Routes:", StringComparison.Ordinal)).ToArray())
+                settings.Remove(key);
+            settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        }
         settings["DAPR_HTTP_PORT"] = port;
         settings["Intelliman:Dapr:PubSubName"] = "intelliman-edge-queues";
         using DirectHostTests.TableTransport tables = new();
         await using ScaffoldServerFactory factory = new("Staging", settings);
         using LocalReader reader = new();
         await using var app = Start(factory, reader, tables, files, sink: null);
+        if (independent)
+        {
+            Assert.IsNull(app.Services.GetService<EdgeRoutes>());
+            Assert.IsNull(app.Services.GetService<SenderDestinations>());
+            Assert.IsNull(app.Services.GetService<PublicationOutbox>());
+            Assert.IsNull(app.Services.GetService<IMessagePublisher<DispatchPostCommand>>());
+            Assert.IsNotNull(app.Services.GetRequiredService<IMessagePublisher<RelayQueueEnvelope>>());
+        }
         using HttpClient client = app.CreateClient();
         Assert.IsNull(app.Services.GetService<IWahaSender>());
         foreach (bool photo in new[] { false, true, true })
@@ -282,6 +299,29 @@ public sealed partial class ReaderCaptureTests
         Assert.IsNull(factory.Services.GetService<IMessagePublisher<DispatchPostCommand>>());
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(Control + "status")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.SendAsync(Event())).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task IndependentReaderDoesNotRecordAnUnconfirmedQueuePublication()
+    {
+        var settings = Settings();
+        settings.Remove("Intelliman:ConfigurationVersion");
+        foreach (string key in settings.Keys.Where(key => key.StartsWith("Intelliman:Routes:", StringComparison.Ordinal)).ToArray())
+            settings.Remove(key);
+        settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        using LocalReader reader = new();
+        using DirectHostTests.TableTransport tables = new();
+        RefusingIndependentPublisher publisher = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, reader, tables, new MemoryFiles(), sink: null,
+            configure: services => services.AddSingleton<IMessagePublisher<RelayQueueEnvelope>>(publisher));
+        using var client = app.CreateClient();
+        using var response = await client.SendAsync(Event());
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.HasCount(1, publisher.Observed);
+        Assert.IsNotNull(publisher.Observed[0].Neutral);
+        Assert.IsNull(publisher.Observed[0].Legacy);
+        Assert.AreEqual(0, tables.Count);
     }
 
     [TestMethod]

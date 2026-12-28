@@ -392,6 +392,119 @@ public sealed partial class DirectDispatchTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task MonitorPublishesNeutralThroughThePinnedQueueBeforeSenderExists(bool pages)
+    {
+        MemoryFiles files = new();
+        var queued = new ConcurrentQueue<JsonElement>();
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using (WebApplication sidecar = builder.Build())
+        {
+            sidecar.MapPost("/v1.0/publish/intelliman-edge-queues/dispatchpostcommand", (JsonElement body) =>
+            {
+                queued.Enqueue(body.Clone());
+                return Results.NoContent();
+            });
+            await sidecar.StartAsync();
+            string port = new Uri(sidecar.Urls.Single()).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (pages) await PagePollingTests.PublishForRelayAsync(files, port, independent: true);
+            else await ReaderCaptureTests.PublishForRelayAsync(files, port, independent: true);
+        }
+        // The monitor's runtime and config are now gone. The simulated broker
+        // retains only publications and the separate media store retains media.
+        Assert.AreEqual(pages ? 1 : 2, queued.Count);
+        var settings = Settings();
+        settings.Remove("Intelliman:ConfigurationVersion");
+        settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        settings["Intelliman:SenderRoutingRevision"] = "selected-by-sender";
+        settings[$"Intelliman:SenderRoutes:{(pages ? "FacebookPage:page" : "WhatsApp:group")}:Destinations:0"] = "south";
+        settings["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues";
+        settings["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test";
+        using Supervisor guard = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard, files);
+        using HttpClient client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<SourceTracking>());
+        Assert.IsNull(app.Services.GetService<PublicationOutbox>());
+        foreach (JsonElement body in queued)
+        {
+            CollectionAssert.AreEquivalent(new[] { "schemaVersion", "publicationId", "post" },
+                body.EnumerateObject().Select(field => field.Name).ToArray());
+            Assert.AreEqual(3, body.GetProperty("schemaVersion").GetInt32());
+            Assert.DoesNotContain("@g.us", body.GetRawText());
+            Assert.AreEqual("SUCCESS", await DeliverEnvelope(client, "intelliman-edge-test",
+                body.GetProperty("publicationId").GetString()!, "intelliman-edge-queues", "dispatchpostcommand", body));
+        }
+        Assert.HasCount(2, guard.Sends);
+        Assert.IsTrue(guard.Sends.All(send => send.GetProperty("chatId").GetString() == "222@g.us"));
+    }
+
+    [TestMethod]
+    public async Task IndependentReceiverUsesExistingQueueAndPinnedLegacyGrammarWithoutMonitor()
+    {
+        var settings = Settings();
+        settings.Remove("Intelliman:ConfigurationVersion");
+        settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        settings["Intelliman:SenderRoutingRevision"] = "own";
+        settings["Intelliman:SenderRoutes:WhatsApp:source:Destinations:0"] = "south";
+        settings["Intelliman:LegacyDispatch:RoutingRevision"] = "synthetic";
+        settings["Intelliman:LegacyDispatch:AccountAlias"] = "sender";
+        settings["Intelliman:LegacyDispatch:Destinations:north:GroupId"] = "333@g.us";
+        settings["Intelliman:LegacyDispatch:Destinations:south:GroupId"] = "444@g.us";
+        using Supervisor guard = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Start(factory, guard);
+        using var client = app.CreateClient();
+        Assert.IsNull(app.Services.GetService<IWahaReader>());
+        Assert.IsNull(app.Services.GetService<SourceTracking>());
+        Assert.IsNull(app.Services.GetService<PublicationOutbox>());
+        var subs = await client.GetFromJsonAsync<JsonElement>("/dapr/subscribe");
+        Assert.AreEqual(1, subs.GetArrayLength());
+        Assert.AreEqual("receiver", subs[0].GetProperty("pubsubname").GetString());
+        Assert.AreEqual("dispatchpostcommand", subs[0].GetProperty("topic").GetString());
+        var old = Command();
+        var publication = SourcePostPublication.Create(old.Post);
+        Assert.AreEqual("RETRY", await DeliverEnvelope(client, "foreign", publication.PublicationId,
+            "publisher", "dispatchpostcommand", publication));
+        Assert.AreEqual("RETRY", await DeliverEnvelope(client, "edge", publication.PublicationId,
+            "foreign", "dispatchpostcommand", publication));
+        Assert.AreEqual("RETRY", await DeliverEnvelope(client, "edge", publication.PublicationId,
+            "publisher", "foreign", publication));
+        Assert.AreEqual(0, guard.Requests);
+        Assert.AreEqual("SUCCESS", await DeliverEnvelope(client, "edge", publication.PublicationId,
+            "publisher", "dispatchpostcommand", publication));
+        Assert.AreEqual("222@g.us", guard.Sends.Single().GetProperty("chatId").GetString());
+        // Test the *actual pinned Dapr receiver* old decoder, not only Web BCL.
+        // Extra legacy fields and its accepted string-number representation
+        // must remain old input, not be interpreted as a neutral publication.
+        Assert.AreEqual("SUCCESS", await Deliver(client, old));
+        var scoped = DispatchPostCommand.Create(old.RouteId, old.ConfigurationVersion, old.Post,
+            [new("north", "sender"), new("south", "sender")]);
+        Assert.AreEqual("SUCCESS", await Deliver(client, scoped));
+        using Supervisor historicalGuard = new();
+        await using ScaffoldServerFactory historicalFactory = new("Staging", Settings());
+        await using var historical = Start(historicalFactory, historicalGuard);
+        using var historicalClient = historical.CreateClient();
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(old, new JsonSerializerOptions(JsonSerializerDefaults.Web)))!.AsObject();
+        legacy["schemaVersion"] = "1";
+        legacy["publicationId"] = "ignored-by-legacy";
+        string? prior = await DeliverEnvelope(historicalClient, "edge", old.JobId, "publisher", "dispatchpostcommand", legacy);
+        Assert.AreEqual(prior, await DeliverEnvelope(client, "edge", old.JobId, "publisher", "dispatchpostcommand", legacy));
+        var expected = new List<string> { "222@g.us", "333@g.us", "444@g.us", "333@g.us", "444@g.us" };
+        if (prior == "SUCCESS") expected.AddRange(["333@g.us", "444@g.us"]);
+        CollectionAssert.AreEqual(expected.ToArray(), guard.Sends.Select(s => s.GetProperty("chatId").GetString()).ToArray());
+        var wrong = Command(version: "unknown");
+        Assert.AreEqual("RETRY", await Deliver(client, wrong));
+        var mixed = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(publication, new JsonSerializerOptions(JsonSerializerDefaults.Web)))!.AsObject();
+        mixed["destinations"] = new System.Text.Json.Nodes.JsonArray("north");
+        Assert.AreEqual("RETRY", await DeliverEnvelope(client, "edge", publication.PublicationId, "publisher", "dispatchpostcommand", mixed));
+        Assert.HasCount(expected.Count, guard.Sends);
+    }
+
+    [TestMethod]
     [DataRow(null)]
     [DataRow("modified")]
     [DataRow("missing")]
