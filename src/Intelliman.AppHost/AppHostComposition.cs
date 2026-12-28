@@ -81,6 +81,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludeRecoveryState)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("RecoveryState.bicep")!);
+            builder.AddBicepTemplateString("intelliman-recovery-state", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeNoticeControlState)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("NoticeControlState.bicep")!);
