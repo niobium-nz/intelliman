@@ -112,6 +112,16 @@ require a tag map with no unknown reserved operator keys before reporting
 lease absence. A failure label is diagnostic only. It gives no permission
 to replay installation, write a recovery receipt or operate the app.
 
+The [28 December 2026 TEST read](https://github.com/niobium-nz/intelliman/actions/runs/52274653498/job/161659827668#step:5:1)
+failed during `page-envelope`. That label could describe an empty first
+page with a continuation or an invalid later response. It cannot identify
+the cause retrospectively. Ordinary TEST inspection now distinguishes
+malformed lists, error markers, oversized pages and empty pages. For an
+empty page without a continuation, `page-empty-after-full` means every
+earlier page filled the advertised page size. `page-empty-after-short`
+means at least one did not. Both outcomes still block acceptance. Keep
+page contents, resource identifiers, page sizes and continuation values private.
+
 ## Permanent hosted addresses
 
 The default app FQDN is derived from the managed environment's DNS suffix, not a

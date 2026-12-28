@@ -46,7 +46,18 @@ class AzureWindowTests(unittest.TestCase):
             ([dict(first, nextLink=link.lower())], {}, "continuation-case"),
             ([dict(first, nextLink=link + "?")], {}, "continuation-format"),
             ([first, RuntimeError("private")], {}, "continuation-read"),
-            ([first, {"value": rows, "error": "private"}], {}, "page-envelope"),
+            ([first, {"value": rows, "error": "private"}], {}, "page-error"),
+            ([first, {"value": [dict(rows[0], error="private")]}], {}, "page-row-error"),
+            ([first, {"error": "private"}], {}, "page-error"),
+            ([first, "private"], {}, "page-not-object"),
+            ([first, {"private": 1}], {}, "page-missing-list"),
+            ([first, {"value": "private"}], {}, "page-invalid-list"),
+            ([first, {"value": rows * 2}], {}, "page-oversized"),
+            ([dict(first, value=[])], {}, "page-empty-first"),
+            ([first, {"value": [], "nextLink": "private"}], {}, "page-empty-continuing"),
+            ([first, {"value": []}], {}, "page-empty-after-full"),
+            ([dict(first, nextLink=link.replace("pageSize=1", "pageSize=2")), {"value": [], "nextLink": None}],
+             {}, "page-empty-after-short"),
             ([first, {"value": rows}], {}, "revision-identity"),
             ([{"value": [dict(rows[0], properties={})]}], {}, "revision-status"),
             ([{"value": [dict(rows[0], properties={"active": False, "replicas": 0})]}], {}, "active-revision-and-replicas"),
@@ -75,6 +86,32 @@ class AzureWindowTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     native.inspect_status(stage, operation)
                 self.assertEqual("", errors.getvalue())
+
+    def test_rejected_terminal_page_preserves_every_scoped_row_and_any_short_page(self):
+        model = expect()
+        path = model.app_id + "/revisions"
+        base = "https://management.azure.com" + path + "?api-version=" + native.APP_API + "&pageSize=2&skipToken="
+        active, = meta(model)[2]
+        def prior(i):
+            name = model.name + "--old" + str(i)
+            return {"id": path + "/" + name, "name": name, "properties": {"active": False, "replicas": 0}}
+
+        for first, last, label in [
+            ([active], {"value": []}, "page-empty-after-short"),
+            ([active, prior(0)], {"value": [], "nextLink": None}, "page-empty-after-full"),
+            ([active], {"value": [], "error": None}, "page-error"),
+            ([active], {"value": [dict(prior(3), error={})]}, "page-row-error"),
+        ]:
+            phases, partial = [], []
+            second = [prior(1), prior(2)]
+            pages = [{"value": first, "nextLink": base + "one"},
+                     {"value": second, "nextLink": base + "two"}, last]
+            with self.subTest(label=label), patch.object(native.azure, "az", side_effect=pages) as get, \
+                    self.assertRaisesRegex(RuntimeError, "^Invalid TEST revision page[.]$"):
+                native.azure.get_list(path, observe_incomplete=partial.append, phase=phases.append)
+            self.assertEqual(3, get.call_count)
+            self.assertEqual(label, phases[-1])
+            self.assertEqual([first + second + last["value"]], partial)
 
     def test_successful_test_inspection_distinguishes_present_and_absent_window(self):
         model = expect()
