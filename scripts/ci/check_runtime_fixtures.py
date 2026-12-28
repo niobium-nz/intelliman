@@ -1,8 +1,8 @@
 """Check the #178 cases in this build's Server TRX, without exporting test output."""
 
+import argparse
 import hashlib
 import re
-import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -35,9 +35,24 @@ EXPECTED = {
     **{f'{ADMIN} ("{stage}")': "GroupAdminDurableCompositionTests" for stage in ("TEST", "PROD")},
     **{f"{PREPROCESS} ({cancel})": "PreprocessorRuntimeTests" for cancel in (False, True)},
 }
+READER = {name: "ReaderReadbackChecks" for name in (
+    "PublicPagePreflightUsesThePinnedReaderAndOnlyTheExactOriginalPhoto",
+    "PublicPagePreflightRefusesWrongIdentityOrTimeBeforeFetchingMedia",
+    "CheckUsesTwoPointKeysAndTheExpectedContentReference",
+    "ReadbackAllowsTheFullPostingWindowAndAnInFlightObservation",
+    "CheckRejectsBadCriteriaBeforeAnyRead",
+    "CheckRejectsMissingSkippedStaleAndMismatchedObservations",
+    "CheckRejectsDifferentImageBytes",
+    "TransportWillNotForwardAnyDataWrite",
+    "CheckReadsTheRealSdkPointKeysAndPinnedBlobWithoutNetwork",
+    "PageUsesOnePageObservationAndVersionPinnedBlobReadsInTheRealSdk",
+    "PageRejectsInvalidScopeAndExtraOrDuplicateFields",
+    "PageWillNotReadPhotosWithoutTheExactFreshPageObservation",
+    "PageRejectsMismatchedBytesOnTheSecondImage",
+)}
 
 
-def check(directory):
+def _verified_digest(directory, expected, *, exact=False):
     reports = list(directory.glob("Intelliman.Server.Tests_*.trx"))
     if len(reports) != 1:
         raise ValueError("Expected one current Server test report")
@@ -48,7 +63,15 @@ def check(directory):
         raise ValueError("Incomplete Server run")
     definitions = root.findall("TestDefinitions/UnitTest", NS)
     results = root.findall("Results/UnitTestResult", NS)
-    for name, suite in EXPECTED.items():
+    if exact:
+        # The standalone reader invocation selects just this one class.
+        counters = summaries[0].findall("Counters", NS)
+        if (len(definitions) != len(expected) or len(results) != len(expected) or len(counters) != 1
+                or any(counters[0].get(key) != str(len(expected)) for key in ("total", "executed", "passed"))
+                or any(value != "0" for key, value in counters[0].items()
+                       if key not in ("total", "executed", "passed"))):
+            raise ValueError("Unexpected standalone reader test counts")
+    for name, suite in expected.items():
         cases = [item for item in definitions if item.get("name") == name]
         runs = [item for item in results if item.get("testName") == name]
         if len(cases) != 1 or len(runs) != 1:
@@ -73,12 +96,28 @@ def check(directory):
             if (lines.count("PASS notice-periodic real-clock TEST PROD") != 1
                     or not re.fullmatch(r"00:(?:00:59|01:[0-5][0-9])(?:\.[0-9]{1,7})?", run.get("duration", ""))):
                 raise ValueError("Missing real-clock notice sweep proof")
+    return hashlib.sha256(data).hexdigest()
+
+
+def check(directory):
+    digest = _verified_digest(directory, EXPECTED)
     return (f"{len(EXPECTED)} fictional runtime cases passed for #178, including a real one-minute timer, "
             "scoped notice queries, interrupted repair, overlapping queue and recovery claims, "
             "outbox recovery, delayed retry, dashboard access, replay, group administration and "
             "scripted preprocessing. No native or provider evidence.\n\n"
-            f"Server TRX SHA-256 `{hashlib.sha256(data).hexdigest()}`")
+            f"Server TRX SHA-256 `{digest}`")
+
+
+def check_reader(directory):
+    digest = _verified_digest(directory, READER, exact=True)
+    return (f"{len(READER)} standalone reader checks passed for #178 with fictional Page, Table and Blob "
+            "responses. No native or provider evidence.\n\n"
+            f"Reader TRX SHA-256 `{digest}`")
 
 
 if __name__ == "__main__":
-    print(check(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reader", action="store_true", help="Verify only the isolated reader report")
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    print(check_reader(args.directory) if args.reader else check(args.directory))

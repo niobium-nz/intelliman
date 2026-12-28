@@ -68,6 +68,14 @@ and duration. Each verification artifact keeps `runtime-fixtures.md` with the
 TRX digest alongside the existing source revision and report. A missing,
 duplicate, skipped or accelerated result cannot qualify this check.
 
+Both jobs also build the [standalone reader checks](../../scripts/direct/local/ReaderReadbackChecks.cs)
+separately after coverage. These 13 cases use fictional Page responses,
+Table observations and versioned Blob reads. The same receipt checker
+requires the exact reader methods and passing results in a fresh, separate
+TRX. The job keeps only the aggregate and TRX digest in `reader-fixtures.md`
+beside the revision and removes the temporary reader report on exit. These
+cases do not count toward the 21 runtime cases or authored coverage.
+
 These checks use in-process transports. Installed worker identities, grants,
 normal application events and provider outcomes still need separate evidence.
 The ordinary notice store supports scoped queries, additions and conditional

@@ -41,7 +41,9 @@ dotnet restore "$reader_tests" --locked-mode --artifacts-path "$reader_workspace
 dotnet build "$reader_tests" -c Release --no-restore --artifacts-path "$reader_workspace" \
     -p:DirectRelayLab=true -p:StorageCheckAssembly="$reader_assembly"
 dotnet "$reader_workspace/bin/Intelliman.Server.Tests/release/Intelliman.Server.Tests.dll" \
-    --filter 'FullyQualifiedName~ReaderReadbackChecks'
+    --filter 'FullyQualifiedName~ReaderReadbackChecks' --minimum-expected-tests 13 \
+    --report-trx --results-directory "$reader_workspace/trx"
+python3 -B scripts/ci/check_runtime_fixtures.py --reader "$reader_workspace/trx" | tee "$results/reader-fixtures.md"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
@@ -49,5 +51,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         cat "$results/coverage.md"
         printf '\n'
         cat "$results/runtime-fixtures.md"
+        printf '\n'
+        cat "$results/reader-fixtures.md"
     } >> "$GITHUB_STEP_SUMMARY"
 fi

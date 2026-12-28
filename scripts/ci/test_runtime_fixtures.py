@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from check_runtime_fixtures import EXPECTED, NS, PERIODIC, check
+from check_runtime_fixtures import EXPECTED, NS, PERIODIC, READER, check, check_reader
 
 
 class RuntimeFixturesTests(unittest.TestCase):
@@ -12,11 +12,14 @@ class RuntimeFixturesTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "Intelliman.Server.Tests_net10.0_x64.trx"
+        self.report(EXPECTED)
+
+    def report(self, expected):
         self.root = ET.Element("TestRun", xmlns=NS[""])
         self.summary = ET.SubElement(self.root, "ResultSummary", outcome="Completed")
         self.definitions = ET.SubElement(self.root, "TestDefinitions")
         self.results = ET.SubElement(self.root, "Results")
-        for index, (name, suite) in enumerate(EXPECTED.items()):
+        for index, (name, suite) in enumerate(expected.items()):
             case = ET.SubElement(self.definitions, "UnitTest", name=name, id=str(index))
             ET.SubElement(case, "Execution", id=f"execution-{index}")
             ET.SubElement(case, "TestMethod", className="Intelliman.Server.Tests." + suite,
@@ -28,9 +31,57 @@ class RuntimeFixturesTests(unittest.TestCase):
                 self.output = ET.SubElement(ET.SubElement(result, "Output"), "StdOut")
                 self.output.text = "fictional private output\nPASS notice-periodic real-clock TEST PROD\n"
 
-    def verify(self):
+    def verify(self, checker=check):
         ET.ElementTree(self.root).write(self.path)
-        return check(self.path.parent)
+        return checker(self.path.parent)
+
+    def reader_report(self):
+        self.report(READER)
+        self.counters = ET.SubElement(self.summary, "Counters", total="13", executed="13", passed="13",
+                                      failed="0", notExecuted="0")
+        ET.SubElement(ET.SubElement(self.results[0], "Output"), "StdOut").text = "private fixture output"
+
+    def test_standalone_reader_receipt_is_separate_and_redacted(self):
+        with self.assertRaises(ValueError):
+            self.verify(check_reader)
+        self.reader_report()
+        summary = self.verify(check_reader)
+        self.assertTrue(summary.startswith("13 standalone reader checks passed for #178"))
+        self.assertIn("No native or provider evidence.", summary)
+        self.assertIn(hashlib.sha256(self.path.read_bytes()).hexdigest(), summary)
+        self.assertNotIn("private", summary)
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_every_standalone_reader_result_must_be_present_and_pass(self):
+        self.reader_report()
+        for result in list(self.results):
+            result.set("outcome", "NotExecuted")
+            with self.subTest(name=result.get("testName"), state="skipped"), self.assertRaises(ValueError):
+                self.verify(check_reader)
+            result.set("outcome", "Passed")
+            self.results.remove(result)
+            with self.subTest(name=result.get("testName"), state="missing"), self.assertRaises(ValueError):
+                self.verify(check_reader)
+            self.results.append(result)
+
+    def test_reader_rejects_extra_cases_and_inconsistent_counts_or_identities(self):
+        self.reader_report()
+        for item, key, bad in (
+                (self.counters, "passed", "12"),
+                (self.counters, "total", "14"),
+                (self.counters, "notExecuted", "1"),
+                (self.results[0], "testName", self.results[1].get("testName")),
+                (self.results[0], "executionId", self.results[1].get("executionId")),
+                (self.definitions[0].find("TestMethod"), "className", "Other")):
+            previous = item.get(key)
+            item.set(key, bad)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify(check_reader)
+            item.set(key, previous)
+        ET.SubElement(self.results, "UnitTestResult", testName="Other", outcome="Passed")
+        with self.assertRaises(ValueError):
+            self.verify(check_reader)
 
     def test_aggregate_identifies_exact_report_and_excludes_raw_output(self):
         summary = self.verify()
