@@ -60,30 +60,52 @@ not any original media, queue, saved account or runtime. It creates only
 prepared Page + reader revision and synthetic logical routing references.
 No real account, contact/group, provider, model, QR, or WhatsApp action.
 
-For a normal run the path must be absent, then exactly one conditional Blob
-creation is attempted, exact bytes independently read and validated with
-the ordinary private projection contract, and in a finally block only that
-verified fixture is deleted using its fresh ETag. A fresh absence readback
-is required before the aggregate receipt is called complete. A foreign or
-preexisting record is never overwritten/deleted; uncertain responses are
-reconciled by readback, never retried blindly.
+For a normal run the path must be absent. The fixture attempts one
+create-only Blob write and reopens the exact bytes under the ordinary
+private projection contract. A known create conflict or an invalid creation
+ETag blocks cleanup. An accepted creation must keep the same ETag through
+both readbacks. A replacement with identical bytes is still a different
+version. If a response is lost, the existing cleanup path can only use
+freshly verified, exact synthetic data at the unique run path. No uncertain
+write is repeated.
+
+### Interpreting the Edge fixture receipt
+
+The writer reports `conditionalCreate`, `exactFixtureReadback`,
+`conditionalDelete` and `finalAbsent` separately. Both writer modes
+require accepted creation and deletion, exact readback and independent
+final absence to pass. An inconclusive response can leave a redacted
+observation even when the job fails. Preserve it and inspect the original
+run before doing anything else.
+
+| Conditional delete | Evidence |
+| --- | --- |
+| `Accepted` | The service accepted the one version-bound DELETE with HTTP 202. The final GET must independently establish absence. |
+| `AlreadyAbsent` | The cleanup check found no Blob. No DELETE was sent. |
+| `NotFound` or `PreconditionFailed` | The service returned 404 or 412. A subsequent absence cannot establish who removed the Blob. |
+| `Unconfirmed` | The response was lost. The fixture does not repeat the request. |
+| `NotRequested` | The operation was a read-only inspection. |
 
 The same workflow has **inspect** and **reconcile** for an interrupted
 originating run. Enter the exact terminal run ID (the output workflow link).
 The controller derives its original source from authenticated GitHub run
 metadata, proves repository/workflow/attempt/branch and compatible fixture
 source, and independently verifies the expected synthetic body. Inspect
-does not delete; reconcile deletes only that precise closed verified
-fixture and independently verifies absence. Normal operation needs no
+does not delete. Reconcile can conditionally delete only the exact verified
+fixture. An already absent object is a successful no-op. Only an accepted
+delete with independently observed absence sets `reconciled` to true.
+Normal operation needs no
 manual file, credentials, host or development checkout. No other resource,
 provider or payload is affected.
 
-Six fictional regressions prove the exact path and body, lost-create/delete
+Fictional regressions check the exact path and body, lost-create/delete
 readback and cleanup, untouched foreign/preexisting records, exact terminal
 fixture reconciliation and interruption handling. Actual hosted
 [normal fixture 51766059915](https://github.com/niobium-nz/intelliman/actions/runs/51766059915)
-created one synthetic two-profile Blob, reopened exact bytes and verified
-conditional cleanup/final absence. The `interrupt-after-readback` mode
+reported exact synthetic two-profile readback and final absence. The old
+`createdReopenedAndDeleted` field could not distinguish accepted deletion
+from an already absent fixture or a lost reply. It has been retired.
+The `interrupt-after-readback` mode
 deliberately enters the same cleanup after a checked create and readback:
 [51784250949](https://github.com/niobium-nz/intelliman/actions/runs/51784250949)
 passed, with separate read-only terminal-run

@@ -1,20 +1,29 @@
+import http.client
+import io
+import json
+import os
+import tempfile
 import unittest
-from copy import deepcopy
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from edge_fixture import fixture_body, fixture_path, run_fixture, reconcile_fixture, validate
+import azure_edge_fixture as hosted
+from edge_fixture import FixtureStore, fixture_body, fixture_path, run_fixture, reconcile_fixture, validate
 
 SOURCE="a"*40
 RUN="12345"
 
 
 class Store:
-    def __init__(self, lost=False, foreign=False, lost_delete=False):
+    def __init__(self, lost=False, foreign=False, lost_delete=False, status=202):
         self.data=None
         self.puts=0
         self.deletes=[]
         self.lost=lost
         self.foreign=foreign
         self.lost_delete=lost_delete
+        self.status=status
 
     def read_fixture(self, run):
         self.path=fixture_path(run,"1")
@@ -22,14 +31,16 @@ class Store:
 
     def create_fixture(self,run,data):
         self.puts+=1
-        self.data=(b"foreign" if self.foreign else data,'"fixture-etag"')
+        self.data=(b"foreign" if self.foreign else data,'"fixtureetag"')
         if self.lost:raise OSError("simulated lost create reply")
+        return 201,self.data[1]
 
     def delete_fixture(self,run,etag):
         self.deletes.append((run,etag))
         if etag!=self.data[1]:raise ValueError("wrong etag")
         self.data=None
         if self.lost_delete:raise OSError("simulated lost delete reply")
+        return self.status
 
 
 class NativeFixtureTests(unittest.TestCase):
@@ -49,23 +60,29 @@ class NativeFixtureTests(unittest.TestCase):
             store=Store(lost=lost,lost_delete=lost_delete)
             out=run_fixture(store,RUN,SOURCE)
             self.assertTrue(out["finalAbsent"])
+            self.assertTrue(out["exactFixtureReadback"])
+            self.assertEqual("Unconfirmed" if lost else "Accepted",out["conditionalCreate"])
+            self.assertEqual("Unconfirmed" if lost_delete else "Accepted", out["conditionalDelete"])
+            self.assertNotIn("createdReopenedAndDeleted",out)
             self.assertFalse(out["providerCall"])
             self.assertFalse(out["runtimeStarted"])
             self.assertEqual(1,store.puts)
-            self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
+            self.assertEqual([(RUN,'"fixtureetag"')],store.deletes)
             self.assertIsNone(store.data)
 
     def test_planned_interruption_uses_actual_cleanup_and_refuses_uncertain_absence(self):
         store=Store(lost_delete=True)
         out=run_fixture(store,RUN,SOURCE,interrupt_after_readback=True)
         self.assertTrue(out["plannedInterruptionAfterReadback"])
+        self.assertEqual("Unconfirmed",out["conditionalDelete"])
         self.assertTrue(out["finalAbsent"])
         self.assertEqual(1,store.puts)
-        self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
+        self.assertEqual([(RUN,'"fixtureetag"')],store.deletes)
         self.assertIsNone(store.data)
         class RefusedDelete(Store):
             def delete_fixture(self,run,etag):
                 self.deletes.append((run,etag)) # deletion did not occur
+                return 202
         retained=RefusedDelete()
         with self.assertRaises(ValueError):
             run_fixture(retained,RUN,SOURCE,interrupt_after_readback=True)
@@ -83,23 +100,161 @@ class NativeFixtureTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             run_fixture(store,RUN,SOURCE)
         self.assertEqual(1,store.puts)
-        self.assertEqual([(RUN,'"fixture-etag"')],store.deletes)
+        self.assertEqual([(RUN,'"fixtureetag"')],store.deletes)
         self.assertIsNone(store.data)
 
     def test_reconcile_exact_retained_fixture_and_refuse_foreign(self):
         store=Store()
         store.data=(fixture_body(RUN,SOURCE),'"old"')
         result=reconcile_fixture(store,RUN,SOURCE,apply=False)
+        self.assertEqual("NotRequested",result["conditionalDelete"])
         self.assertTrue(result["retainedFixtureVerified"])
         self.assertFalse(result["finalAbsent"])
         self.assertEqual([],store.deletes)
         result=reconcile_fixture(store,RUN,SOURCE,apply=True)
+        self.assertEqual("Accepted",result["conditionalDelete"])
+        self.assertTrue(result["reconciled"])
         self.assertTrue(result["finalAbsent"])
         self.assertEqual([(RUN,'"old"')],store.deletes)
         store.data=(b"foreign",'"other"')
         with self.assertRaises(ValueError):
             reconcile_fixture(store,RUN,SOURCE,apply=True)
         self.assertEqual(b"foreign",store.data[0])
+
+    def test_no_delete_claim_when_already_absent_before_cleanup(self):
+        class Vanished(Store):
+            def read_fixture(self,run):
+                record=super().read_fixture(run)
+                self.data=None
+                return record
+        for interrupt in (False,True):
+            store=Vanished()
+            out=run_fixture(store,RUN,SOURCE,interrupt_after_readback=interrupt)
+            self.assertTrue(out["exactFixtureReadback"])
+            self.assertTrue(out["finalAbsent"])
+            self.assertEqual("AlreadyAbsent",out["conditionalDelete"])
+            self.assertNotIn("createdReopenedAndDeleted",out)
+            for apply in (False,True):
+                out=reconcile_fixture(store,RUN,SOURCE,apply=apply)
+                self.assertEqual("AlreadyAbsent" if apply else "NotRequested",out["conditionalDelete"])
+                self.assertTrue(out["finalAbsent"])
+                self.assertFalse(out["reconciled"])
+            self.assertEqual([],store.deletes)
+
+    def test_replaced_version_with_identical_bytes_is_preserved(self):
+        class Changed(Store):
+            def read_fixture(self,run):
+                record=super().read_fixture(run)
+                if record is not None:
+                    self.data=(record[0],'"replacement"')
+                return record
+        for interrupt in (False,True):
+            store=Changed()
+            with self.assertRaises(ValueError):
+                run_fixture(store,RUN,SOURCE,interrupt_after_readback=interrupt)
+            self.assertEqual([],store.deletes)
+            self.assertEqual((fixture_body(RUN,SOURCE),'"replacement"'),store.data)
+
+    def test_delete_response_and_absence_are_independent(self):
+        for status,label in ((202,"Accepted"),(404,"NotFound"),(412,"PreconditionFailed"),(None,"Unconfirmed")):
+            for mode in ("run","interrupt","reconcile"):
+                with self.subTest(status=status,mode=mode):
+                    store=Store(status=status,lost_delete=status is None)
+                    if mode=="reconcile":
+                        store.data=(fixture_body(RUN,SOURCE),'"version"')
+                        out=reconcile_fixture(store,RUN,SOURCE,apply=True)
+                        self.assertIs(status==202,out["reconciled"])
+                    else:
+                        out=run_fixture(store,RUN,SOURCE,interrupt_after_readback=mode=="interrupt")
+                    self.assertTrue(out["finalAbsent"])
+                    self.assertEqual(label,out["conditionalDelete"])
+                    self.assertEqual(1,len(store.deletes))
+
+    def test_transport_returns_only_allowed_delete_status_for_one_conditional_request(self):
+        for status in (202,404,412,403,500):
+            transport=Mock()
+            transport.makefile.return_value=io.BytesIO(
+                f"HTTP/1.1 {status} test\r\nContent-Length: 0\r\n\r\n".encode())
+            response=http.client.HTTPResponse(transport)
+            response.begin()
+            connection=Mock()
+            connection.getresponse.return_value=response
+            connect=Mock(return_value=connection)
+            store=FixtureStore("fictional",connect)
+            if status in (202,404,412):
+                self.assertEqual(status,store.delete_fixture(RUN,'"version"'))
+            else:
+                with self.assertRaises(ValueError):
+                    store.delete_fixture(RUN,'"version"')
+            connect.assert_called_once_with("intellimanstdtest.blob.core.windows.net",timeout=20)
+            connection.request.assert_called_once()
+            self.assertEqual(("DELETE",fixture_path(RUN,"1")),connection.request.call_args.args)
+            self.assertEqual('"version"',connection.request.call_args.kwargs["headers"]["If-Match"])
+            connection.close.assert_called_once()
+
+    def test_put_response_conflict_or_changed_version_never_authorizes_cleanup(self):
+        for status,etag in ((201,None),(201,'"other"'),(409,None),(412,None),(403,None)):
+            with self.subTest(status=status,etag=etag):
+                store=Store()
+                def conflict(run,data):
+                    store.data=(data,'"fixtureetag"')
+                    if status==403:
+                        raise ValueError("denied")
+                    return status,etag
+                store.create_fixture=conflict
+                with self.assertRaises(ValueError):
+                    run_fixture(store,RUN,SOURCE)
+                self.assertEqual([],store.deletes)
+                self.assertEqual(fixture_body(RUN,SOURCE),store.data[0])
+
+    def test_put_is_create_only_and_reads_the_accepted_etag(self):
+        for status in (201,409,412):
+            transport=Mock()
+            transport.makefile.return_value=io.BytesIO(
+                f'HTTP/1.1 {status} test\r\nETag: "version"\r\nContent-Length: 0\r\n\r\n'.encode())
+            response=http.client.HTTPResponse(transport)
+            response.begin()
+            connection=Mock()
+            connection.getresponse.return_value=response
+            store=FixtureStore("fictional",Mock(return_value=connection))
+            self.assertEqual((status,'"version"' if status==201 else None),
+                             store.create_fixture(RUN,fixture_body(RUN,SOURCE)))
+            connection.request.assert_called_once()
+            self.assertEqual(("PUT",fixture_path(RUN,"1")),connection.request.call_args.args)
+            self.assertEqual("*",connection.request.call_args.kwargs["headers"]["If-None-Match"])
+            connection.close.assert_called_once()
+
+    def test_hosted_summary_preserves_absence_but_cannot_turn_uncertainty_into_a_pass(self):
+        for mode in ("run","interrupt-after-readback","reconcile","inspect"):
+            for status,lost in ((202,False),(412,False),(404,False),(None,False),(202,True)):
+                with self.subTest(mode=mode,status=status,lost=lost), tempfile.TemporaryDirectory() as folder:
+                    store=Store(lost=lost,status=status,lost_delete=status is None)
+                    writer=mode in ("run","interrupt-after-readback")
+                    if not writer:
+                        store.data=(fixture_body(RUN,SOURCE),'"version"')
+                    summary=Path(folder)/"summary.md"
+                    settings=dict(GITHUB_REPOSITORY=hosted.REPO,GITHUB_REF="refs/heads/main",
+                                  GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",
+                                  GITHUB_RUN_ID=RUN,GITHUB_SHA=SOURCE,GITHUB_STEP_SUMMARY=str(summary),
+                                  SCENARIO="edge-handoff-storage",OPERATION=mode,FIXTURE_RUN="" if writer else RUN,
+                                  EXPECTED_SUBSCRIPTION="fictional")
+                    with (patch.dict(os.environ,settings,clear=True),patch.object(hosted,"require_scope"),
+                          patch.object(hosted,"originating",return_value=SOURCE),
+                          patch.object(hosted.azure,"az",return_value="fictional"),
+                          patch.object(hosted,"FixtureStore",return_value=store),
+                          patch.object(hosted.signal,"signal"),redirect_stdout(io.StringIO()) as output):
+                        if mode=="inspect" or (status==202 and not (writer and lost)):
+                            hosted.main()
+                        else:
+                            with self.assertRaises(ValueError):
+                                hosted.main()
+                    text=output.getvalue().strip()
+                    self.assertIn(text,summary.read_text())
+                    self.assertIs(json.loads(text)["finalAbsent"],mode!="inspect")
+                    self.assertEqual(int(writer),store.puts)
+                    self.assertEqual(int(mode!="inspect"),len(store.deletes))
+                    for private in ("fixtureetag","version","fictional","createdReopenedAndDeleted"):
+                        self.assertNotIn(private,text)
 
     def test_preexisting_or_foreign_response_preserved(self):
         existing=Store();existing.data=(b"foreign",'"existing"')
