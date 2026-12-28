@@ -98,23 +98,33 @@ public sealed class OnboardingEndpointTests
         Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(client, account + "/refresh", "{}")).StatusCode);
         runtime.Groups[slot] = [new("123456789@g.us", "Example group", 3, null)];
         runtime.Accounts[slot] = new(RuntimeState.Stopped, "fixture-identity");
-        runtime.ExistingStartingReads = 10000;
+        // Observe Starting once, then Working on the next status read. Hold the
+        // inventory until the browser has observed the pending group check.
+        runtime.ExistingStartingReads = 1;
+        runtime.SlowGroupRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using HttpResponseMessage connecting = await PostAsync(client, account + "/groups/check", "{}");
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, connecting.StatusCode);
         using JsonDocument connectingBody = JsonDocument.Parse(await connecting.Content.ReadAsStringAsync());
         Assert.AreEqual("groups-loading", connectingBody.RootElement.GetProperty("code").GetString());
         Assert.AreEqual(1, runtime.ExistingStarts);
-        runtime.ExistingStartingReads = 0;
-        HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}");
-        for (int i=0;inventory.StatusCode==HttpStatusCode.ServiceUnavailable && i<40;i++)
+        runtime.SlowGroupRead.SetResult(runtime.Groups[slot]);
+
+        // The saved-session status read itself waits two seconds between attempts.
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
+        HttpResponseMessage inventory = await PostAsync(client, account + "/groups/check", "{}", token: deadline.Token);
+        while (inventory.StatusCode == HttpStatusCode.ServiceUnavailable)
         {
-            using JsonDocument pending=JsonDocument.Parse(await inventory.Content.ReadAsStringAsync());
-            Assert.AreEqual("groups-loading",pending.RootElement.GetProperty("code").GetString());
-            inventory.Dispose();await Task.Delay(50);
-            inventory=await PostAsync(client, account + "/groups/check", "{}");
+            using (inventory)
+            {
+                using JsonDocument pending = JsonDocument.Parse(await inventory.Content.ReadAsStringAsync(deadline.Token));
+                Assert.AreEqual("groups-loading", pending.RootElement.GetProperty("code").GetString());
+            }
+            await Task.Delay(50, deadline.Token);
+            inventory = await PostAsync(client, account + "/groups/check", "{}", token: deadline.Token);
         }
-        Assert.AreEqual(HttpStatusCode.OK,inventory.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, inventory.StatusCode);
         Assert.AreEqual(1, runtime.ExistingStarts);
+        Assert.AreEqual(1, runtime.SlowGroupReads);
         string choices = await inventory.Content.ReadAsStringAsync();
         inventory.Dispose();
         Assert.IsFalse(choices.Contains("@g.us", StringComparison.Ordinal));
@@ -336,7 +346,8 @@ public sealed class OnboardingEndpointTests
             services.AddSingleton<IOnboardingRuntime>(runtime);
         }));
 
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, string json, bool operation = true)
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, string json,
+        bool operation = true, CancellationToken token = default)
     {
         using HttpRequestMessage request = new(HttpMethod.Post, path) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
         request.Content.Headers.ContentLength = Encoding.UTF8.GetByteCount(json);
@@ -345,6 +356,6 @@ public sealed class OnboardingEndpointTests
             request.Headers.Add("X-Intelliman-Operation", "onboarding");
         }
 
-        return await client.SendAsync(request);
+        return await client.SendAsync(request, token);
     }
 }
