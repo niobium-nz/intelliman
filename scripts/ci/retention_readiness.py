@@ -36,11 +36,13 @@ def require(ok):
 
 
 def cloud_stopped(report):
-    if report.get("otherAppCount") != 0 or not isinstance(report.get("apps"), dict):
+    if (type(report.get("otherAppCount")) is not int or report["otherAppCount"] != 0
+            or not isinstance(report.get("apps"), dict)):
         return False
     apps = list(report["apps"].values())
     return bool(apps) and all(app.get("state") == "not-installed" or (
-        app.get("power") == "Stopped" and app.get("replicas") == 0 and app.get("provisioning") == "Succeeded")
+        app.get("power") == "Stopped" and type(app.get("replicas")) is int
+        and app["replicas"] == 0 and app.get("provisioning") == "Succeeded")
         for app in apps) and report["apps"].get("sender", {}).get("power") == "Stopped"
 
 

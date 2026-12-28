@@ -166,6 +166,10 @@ HTTP chunk framing. Ambiguous Table continuations, duplicate fields and
 incomplete Blob pages leave the affected inventory unconfirmed. A flat
 Blob listing ends only with one explicit empty `NextMarker`.
 
+The hosted and role-local collectors compare field types as well as values.
+A change from an integer to a Boolean or decimal invalidates the snapshot.
+Cloud standby requires integer replica and additional app counts.
+
 Two identical partial scans can still produce `stableMetadataReadback=true`.
 Check `knownReferenceMetadata.certainty` before interpreting the counts.
 If either projection or the Blob listing is incomplete, the snapshots

@@ -52,6 +52,21 @@ class Reader:
         h=h or health()
         return collect_reference_metadata(h,list(QUEUES),self.presence,self.projection,self.blob_list,recheck or (lambda:(deepcopy(h),list(QUEUES))))
 
+class ChangingReader(Reader):
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+        self.reads = 0
+
+    def projection(self, name, marker):
+        status, body, continuation = super().projection(name, marker)
+        if name == "PublicationIntents":
+            self.reads += 1
+            if self.reads == 2:
+                body["value"][0]["SchemaVersion"] = self.value
+        return status, body, continuation
+
+
 class ReferenceMetadataTests(unittest.TestCase):
     def test_shared_address_retains_every_possible_version_aggregate_only(self):
         r=Reader();data=r.collect()
@@ -81,6 +96,29 @@ class ReferenceMetadataTests(unittest.TestCase):
         for changed in ({"Version":"02"},{"Version":2**63},{"PayloadLength":0},{"JobId":"foreign"},{"State":9},
                         {"AcknowledgedAt":"2026-12-24T00:00:00Z"},{"ProviderCaption":"never requested"},{"ClaimId":"unexpected"}):
             with self.assertRaises(ValueError):validated_reference("PublicationIntents",pub(**changed))
+    def test_numeric_type_change_is_drift_even_when_python_values_compare_equal(self):
+        for changed in (True, 1.0):
+            with self.subTest(changed=changed):
+                result = ChangingReader(changed).collect()
+                self.assertFalse(result["stableMetadataReadback"])
+                counts = result["knownReferenceMetadata"]
+                self.assertEqual("unavailable", counts["certainty"])
+                self.assertEqual((0, 0), (counts["matchedRootRecords"], counts["missingAddressRecords"]))
+
+    def test_cloud_counts_must_be_integers_on_both_observations(self):
+        for value in (False, 0.0):
+            for field in ("replicas", "otherAppCount"):
+                with self.subTest(value=value, field=field):
+                    altered = health()
+                    scope = altered if field == "otherAppCount" else altered["apps"]["sender"]
+                    scope[field] = value
+                    reader = Reader()
+                    self.assertFalse(reader.collect(h=altered)["cloudStopped"])
+                    self.assertEqual([], reader.calls)
+                    result = reader.collect(recheck=lambda: (altered, list(QUEUES)))
+                    self.assertFalse(result["stableCloudStandbyAndEmptyBroker"])
+                    self.assertEqual("unavailable", result["knownReferenceMetadata"]["certainty"])
+
     def test_drift_between_metadata_observations_never_reports_mixed_reference_set(self):
         r=Reader()
         original=r.projection;calls=0

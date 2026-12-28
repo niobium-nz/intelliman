@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import datetime,timedelta
 import re
 import hashlib
+import json
 import secrets
 import xml.etree.ElementTree as ET
 
@@ -154,6 +155,18 @@ def snapshot(read_table,read_projection,list_blobs,salt):
     return {"rows":rows,"states":states,"objects":objects,"addresses":addresses,"listed":listed,"privateMetadata":metadata}
 
 
+def same_metadata(first, second):
+    # Python equates 1, 1.0 and True. A changed field type invalidates the
+    # observation even when the values compare equal. Never emit either scan.
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    try:
+        return first == second and canonical(first) == canonical(second)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        return False
+
+
 def collect_reference_metadata(report,names,read_table,read_projection,list_blobs,recheck):
     coverage={family:"unavailable" for family in FAMILIES};roots=[];stopped=cloud_stopped(report)
     first=None;stable=False;cloud_stable=False;summary_counts={};matched=missing=length_conflict=ambiguous=invalid=0
@@ -162,10 +175,11 @@ def collect_reference_metadata(report,names,read_table,read_projection,list_blob
         salt=secrets.token_bytes(32)
         first=snapshot(read_table,read_projection,list_blobs,salt)
         second=snapshot(read_table,read_projection,list_blobs,salt)
-        stable=first==second
+        stable = same_metadata(first, second)
         try:
             latest,latest_names=recheck()
-            cloud_stable=cloud_stopped(latest) and latest==report and broker_empty(report,names) and broker_empty(latest,latest_names)
+            cloud_stable = (cloud_stopped(latest) and same_metadata(latest, report)
+                            and broker_empty(report, names) and broker_empty(latest, latest_names))
         except (ValueError,TypeError,KeyError,RuntimeError,OSError):cloud_stable=False
         for family,group in TABLES.items():
             table_states=[first["states"][name] for name in group]

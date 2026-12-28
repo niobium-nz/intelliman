@@ -9,7 +9,7 @@ from operations_health import ROLES,QUEUES
 from owner_retention_split import (Binding,AuthenticatedCandidate,AuthenticatedCustody,NATIVE_PROTOCOL,
                                   collect_candidate,checked_candidate,qualify,encode,text_time,MAX_BYTES)
 from test_owner_retention_metadata import StorageFixture
-from test_retention_reference_metadata import health,ADDRESS,JOB,ROW,OTHER
+from test_retention_reference_metadata import ChangingReader,health,ADDRESS,JOB,ROW,OTHER
 
 NOW=datetime(2026,12,25,12,0,0,tzinfo=timezone.utc)
 BEFORE=NOW-timedelta(seconds=30)
@@ -168,6 +168,19 @@ class SplitTests(unittest.TestCase):
         out,_=finish(items=receipts(raw=raw))
         self.assertEqual("local-metadata-drift",out["reason"])
         self.assertIsNone(out["blobInventory"])
+
+    def test_equal_numeric_values_with_different_types_cannot_qualify(self):
+        for changed in (True, 1.0):
+            with self.subTest(changed=changed):
+                store = StorageFixture()
+                store.reader = ChangingReader(changed)
+                raw = candidate(B, store)
+                data = checked_candidate(raw, B)
+                self.assertFalse(data["localSnapshotStable"])
+                self.assertIsNone(data["knownReferenceMetadata"])
+                out, _ = finish(items=receipts(raw=raw))
+                self.assertEqual("local-metadata-drift", out["reason"])
+                self.assertIsNone(out["blobInventory"])
 
     def test_partial_denied_no_join_or_zero_inventory_inference(self):
         class Denied(StorageFixture):
