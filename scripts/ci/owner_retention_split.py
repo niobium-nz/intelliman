@@ -19,7 +19,7 @@ from operations_health import ROLES, QUEUES
 from owner_retention_metadata import OWNERS
 from prepared_routing import unique
 from retention_readiness import TABLES, MAX_OBJECTS, broker_empty, cloud_stopped
-from retention_reference_metadata import ROW_LIMIT, snapshot, validated_reference
+from retention_reference_metadata import ROW_LIMIT, same_metadata, snapshot, validated_reference
 
 MAX_BYTES=16*1024
 MAX_BLOB_BYTES=MAX_OBJECTS*(10**19-1)
@@ -170,7 +170,7 @@ def collect_candidate(binding,storage,*,clock=lambda:datetime.now(timezone.utc),
     end=utc(clock())
     require(0<=monotonic()-begin<=MAX_SECONDS[role] and
             start<=end<=start+timedelta(seconds=MAX_SECONDS[role]))
-    stable=first==second
+    stable = same_metadata(first, second)
     listed=bool(owner.blob_metadata and stable and first["listed"])
     linked=bool(listed and all(first["rows"][name][1] for name in owner.projection))
     inventory=({"count":len(first["objects"]),"bytes":sum(o["bytes"] for o in first["objects"])} if listed else None)
@@ -347,7 +347,7 @@ def qualify(binding,candidate_evidence,before_evidence,after_evidence,authentica
         ids=(candidate.evidence_id,before.cloud_receipt_id,before.native_receipt_id,after.cloud_receipt_id,after.native_receipt_id)
         require(len(set(ids))==len(ids) and before.native_custody_digest not in ids and after.native_custody_digest not in ids
                 and max(b)-min(a)<=timedelta(seconds=DURATION_LIMIT)
-                and before.cloud_report==after.cloud_report and set(before.queues)==set(after.queues)
+                and same_metadata(before.cloud_report, after.cloud_report) and set(before.queues)==set(after.queues)
                 and before.native_custody_digest==after.native_custody_digest
                 and before.native_controller_source==after.native_controller_source
                 and before.native_controller_manifest==after.native_controller_manifest)

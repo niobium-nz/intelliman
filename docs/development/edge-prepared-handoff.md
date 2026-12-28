@@ -160,6 +160,23 @@ exercise the real staging settings parser against fictional TEST and PROD
 profiles without contacting an engine or provider. This code adds no hosted
 command, installation, credential setup or account operation.
 
+### Checking a retained candidate after completion
+
+For a completed slot, use `inspect_retained` offline. The trusted controller
+supplies the original authenticated request, private bundle, stage, current
+UTC time, approved request ID and original release. Supply the exact canonical
+terminal record from independent, authenticated custody. Never select that
+record from the slot being checked. Under the directory lock the reader
+validates the intent, historical stopped observation and exact local settings
+against the selected profile, even after the request expires. Missing,
+changed or additional entries leave the slot on hold. Interrupted-stage
+readers still refuse completed slots.
+
+A match records historical agreement only. The reader performs no storage
+request, repair, staging or rollback. It cannot confirm what is mounted or
+running now. Verify current host state separately before any operational
+decision. Both `nativeStagingVerified` and `activation` remain false.
+
 ## Stopped Direct preparation and optional queue inventory
 
 The combined protected stopped-route preparation binds the exact optional
@@ -374,6 +391,18 @@ available; both use the same fixed TEST-only protected OIDC and the bounded
 inspect/readback protocol. It does not start a relay, open an account, perform
 provider requests or require a PROD approval. No receipt before expiry is
 explicitly unreported, never a claim that the host is stopped or healthy.
+
+For [#177](https://github.com/niobium-nz/intelliman/issues/177) the
+[hosted requester](../../scripts/ci/azure_native_edge_health.py) normally
+waits 30 seconds between reads. It shortens the last wait to check once per
+second in the final five seconds. This adds at most five receipt reads with
+a steady clock. The native timer and single publication stay unchanged.
+The read must finish before the UTC expiry and within the original elapsed
+time budget, including publication. A slow read can finish after expiry,
+but its reply cannot establish timely health. A missed receipt cannot
+distinguish a disconnected host from a response that arrived between checks.
+The [clock tests](../../scripts/ci/test_native_health_workflow_context.py)
+use a fictional mailbox and perform no cloud operations.
 
 The source-only package now includes its fixed verifier/stager. After a future
 trusted release archive has been obtained and its exact SHA256/source has

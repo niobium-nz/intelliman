@@ -160,6 +160,23 @@ address versions, missing addresses, invalid metadata, conflicting
 lengths and held reasons) are returned. No raw key, object path, provider
 ID or message is emitted.
 
+For IM-126 [#177](https://github.com/niobium-nz/intelliman/issues/177),
+the collector checks each bounded response against its declared length or
+HTTP chunk framing. Ambiguous Table continuations, duplicate fields and
+incomplete Blob pages leave the affected inventory unconfirmed. A flat
+Blob listing ends only with one explicit empty `NextMarker`.
+
+The hosted and role-local collectors compare field types as well as values.
+A change from an integer to a Boolean or decimal invalidates the snapshot.
+Cloud standby requires integer replica and additional app counts.
+
+Two identical partial scans can still produce `stableMetadataReadback=true`.
+Check `knownReferenceMetadata.certainty` before interpreting the counts.
+If either projection or the Blob listing is incomplete, the snapshots
+differ or the cloud standby and broker checks fail, the result is
+`unavailable`. Zero counts then mean the collector made no matches or
+missing-address determinations. They cannot establish absence.
+
 These observations cannot independently prove actual payload bytes,
 outgoing attachment/evidence references, every frozen downstream
 target or retained native/evidence custody. Therefore nonempty

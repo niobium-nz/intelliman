@@ -1,4 +1,5 @@
 from copy import deepcopy
+from http.client import HTTPMessage
 import json
 from urllib.parse import urlsplit,parse_qs
 import unittest
@@ -51,9 +52,25 @@ class Reader:
         h=h or health()
         return collect_reference_metadata(h,list(QUEUES),self.presence,self.projection,self.blob_list,recheck or (lambda:(deepcopy(h),list(QUEUES))))
 
+class ChangingReader(Reader):
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+        self.reads = 0
+
+    def projection(self, name, marker):
+        status, body, continuation = super().projection(name, marker)
+        if name == "PublicationIntents":
+            self.reads += 1
+            if self.reads == 2:
+                body["value"][0]["SchemaVersion"] = self.value
+        return status, body, continuation
+
+
 class ReferenceMetadataTests(unittest.TestCase):
     def test_shared_address_retains_every_possible_version_aggregate_only(self):
         r=Reader();data=r.collect()
+        self.assertEqual("possible-content-address-versions-only", data["knownReferenceMetadata"]["certainty"])
         self.assertTrue(data["stableMetadataReadback"] and data["stableCloudStandbyAndEmptyBroker"])
         self.assertEqual({"count":2,"bytes":41},data["retentionReview"]["known_referenced"])
         self.assertEqual(3,data["retentionReview"]["reported_inventory"]["count"])
@@ -79,6 +96,29 @@ class ReferenceMetadataTests(unittest.TestCase):
         for changed in ({"Version":"02"},{"Version":2**63},{"PayloadLength":0},{"JobId":"foreign"},{"State":9},
                         {"AcknowledgedAt":"2026-12-24T00:00:00Z"},{"ProviderCaption":"never requested"},{"ClaimId":"unexpected"}):
             with self.assertRaises(ValueError):validated_reference("PublicationIntents",pub(**changed))
+    def test_numeric_type_change_is_drift_even_when_python_values_compare_equal(self):
+        for changed in (True, 1.0):
+            with self.subTest(changed=changed):
+                result = ChangingReader(changed).collect()
+                self.assertFalse(result["stableMetadataReadback"])
+                counts = result["knownReferenceMetadata"]
+                self.assertEqual("unavailable", counts["certainty"])
+                self.assertEqual((0, 0), (counts["matchedRootRecords"], counts["missingAddressRecords"]))
+
+    def test_cloud_counts_must_be_integers_on_both_observations(self):
+        for value in (False, 0.0):
+            for field in ("replicas", "otherAppCount"):
+                with self.subTest(value=value, field=field):
+                    altered = health()
+                    scope = altered if field == "otherAppCount" else altered["apps"]["sender"]
+                    scope[field] = value
+                    reader = Reader()
+                    self.assertFalse(reader.collect(h=altered)["cloudStopped"])
+                    self.assertEqual([], reader.calls)
+                    result = reader.collect(recheck=lambda: (altered, list(QUEUES)))
+                    self.assertFalse(result["stableCloudStandbyAndEmptyBroker"])
+                    self.assertEqual("unavailable", result["knownReferenceMetadata"]["certainty"])
+
     def test_drift_between_metadata_observations_never_reports_mixed_reference_set(self):
         r=Reader()
         original=r.projection;calls=0
@@ -115,10 +155,35 @@ class ReferenceMetadataTests(unittest.TestCase):
         r.blob_list=list_blob;data=r.collect()
         self.assertFalse(data["stableMetadataReadback"]);self.assertEqual(0,data["knownReferenceMetadata"]["matchedRootRecords"])
 
+    def test_identical_partial_scans_cannot_report_matches_or_missing_addresses(self):
+        for partial in ("empty page", "possible match", *PROJECTIONS):
+            with self.subTest(partial=partial):
+                reader = Reader()
+                if partial in PROJECTIONS:
+                    def projection(name, marker):
+                        if marker:
+                            return 403, None, None
+                        return 200, {"value": reader.rows[name]}, (None, "more") if name == partial else None
+                    reader.projection = projection
+                else:
+                    entries = [] if partial == "empty page" else reader.blobs[:1]
+                    reader.blob_list = lambda marker: (403, None) if marker else (200, xml(entries, "more"))
+                report = reader.collect()
+                self.assertTrue(report["stableMetadataReadback"])
+                self.assertEqual("unavailable", report["knownReferenceMetadata"]["certainty"])
+                for field in ("matchedRootRecords", "missingAddressRecords", "multiplePossibleVersionRecords",
+                              "conflictingLengthRecords", "invalidProjectionRecords"):
+                    self.assertEqual(0, report["knownReferenceMetadata"][field])
+                self.assertEqual(0, report["retentionReview"]["known_referenced"]["count"])
+                self.assertIsNone(report["retentionReview"]["review_only_unreferenced"])
+
 class WireResponse:
     status=200
+    headers = HTTPMessage()
+    headers["Content-Length"] = "12"
+    headers["x-ms-continuation-NextPartitionKey"] = "opaque +/?&"
     def getheader(self,name):
-        return "opaque +/?&" if name=="x-ms-continuation-NextPartitionKey" else None
+        return self.headers.get(name)
     def read(self,limit):return b'{"value":[]}'
     def __enter__(self):return self
     def __exit__(self,*_):pass
