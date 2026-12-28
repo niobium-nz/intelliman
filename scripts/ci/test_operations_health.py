@@ -205,7 +205,14 @@ class OperationalHealthTests(unittest.TestCase):
             self.ready_sender(stage)
             row, = self.versions["sender"]
             for case, rows in (("empty", []), ("wrong type", [dict(row, type="Microsoft.App/containerApps")]),
-                               ("mixed error", [dict(row, error={})])):
+                               ("mixed error", [dict(row, error={})]),
+                               ("type alias", [dict(row, Type="Microsoft.App/containerApps")]),
+                               ("error alias", [dict(row, Error={"code": "private-alias"})]),
+                               ("id alias", [dict(row, Id="private-alias")]),
+                               ("name alias", [dict(row, Name="private-alias")]),
+                               ("properties alias", [dict(row, Properties={"replicas": 9})]),
+                               ("active field alias", [dict(row, properties=dict(row["properties"], Active=False))]),
+                               ("replica field alias", [dict(row, properties=dict(row["properties"], Replicas=9))])):
                 with self.subTest(stage=stage, case=case):
                     self.versions["sender"] = rows
                     report = self.report(True)
@@ -221,6 +228,223 @@ class OperationalHealthTests(unittest.TestCase):
                     self.assertFalse(result["cloudStopped"])
                     self.assertFalse(result["completeBlobMetadata"])
                     self.assertEqual({}, result["tablePresence"])
+
+    def test_app_power_and_provisioning_aliases_cannot_establish_stopped_retention(self):
+        from retention_readiness import collect as readiness
+
+        def unexpected(*_):
+            self.fail("Storage read with unconfirmed app state")
+
+        for stage in ("TEST", "PROD"):
+            for canonical, alias, alternate, field, unaffected, value in (
+                ("runningStatus", "RunningStatus", "Running", "power", "provisioning", "Succeeded"),
+                ("provisioningState", "ProvisioningState", "Failed", "provisioning", "power", "Stopped"),
+            ):
+                for competing in (False, True):
+                    with self.subTest(stage=stage, field=field, competing=competing):
+                        self.setUp()
+                        props, _ = self.ready_sender(stage)
+                        if not competing:
+                            del props[canonical]
+                        props[alias] = alternate
+                        reported = self.report(True)
+                        gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                        for report in (reported, gate):
+                            self.assertIn("app.sender.metadata-unconfirmed", report["findings"])
+                            sender = report["apps"]["sender"]
+                            self.assertIsNone(sender[field])
+                            self.assertEqual(value, sender[unaffected])
+                            self.assertEqual(0, sender["replicas"])
+                            self.assertEqual(1, sender["maximumReplicas"])
+                        self.assertIsNone(reported["apps"]["sender"]["activeRevisionImageDigest"])
+                        result = readiness(gate, list(self.queues), unexpected, unexpected)
+                        self.assertFalse(result["cloudStopped"])
+                        self.assertFalse(result["completeBlobMetadata"])
+                        self.assertEqual({}, result["tablePresence"])
+
+    def test_app_nested_interpreted_aliases_leave_only_affected_evidence_unknown(self):
+        cases = (
+            ("app", ("template",), "maximum-and-images", True),
+            ("app", ("template", "scale"), "maximum", True),
+            ("app", ("template", "scale", "maxReplicas"), "maximum", True),
+            ("app", ("template", "containers"), "images", True),
+            ("app", ("template", "containers", 0, "image"), "images", True),
+            ("app", ("template", "containers", 0, "name"), "active-image", False),
+            ("app", ("configuration",), "mode", True),
+            ("app", ("configuration", "activeRevisionsMode"), "mode", True),
+            ("app", ("latestRevisionName",), "active-image", False),
+            ("app", ("latestReadyRevisionName",), "active-image", False),
+            ("revision", ("template",), "active-image", False),
+            ("revision", ("template", "containers"), "active-image", False),
+            ("revision", ("template", "containers", 1, "image"), "active-image", False),
+            ("revision", ("template", "containers", 1, "name"), "active-image", False),
+        )
+        digest = "sha256:" + "a"*64
+        for stage in ("TEST", "PROD"):
+            for owner, path, affected, legacy_finding in cases:
+                for competing in (False, True):
+                    with self.subTest(stage=stage, owner=owner, path=path, competing=competing):
+                        self.setUp()
+                        props, _ = self.ready_sender(stage)
+                        revision = self.versions["sender"][0]["properties"]
+                        target = props if owner == "app" else revision
+                        for segment in path[:-1]:
+                            target = target[segment]
+                        key = path[-1]
+                        if not competing:
+                            del target[key]
+                        target[key[0].upper() + key[1:]] = "private-alias"
+                        report = self.report(True)
+                        sender = report["apps"]["sender"]
+                        self.assertIn("app.sender.metadata-unconfirmed", report["findings"])
+                        self.assertEqual("Stopped", sender["power"])
+                        self.assertEqual("Succeeded", sender["provisioning"])
+                        self.assertEqual(1, sender["activeRevisions"])
+                        self.assertEqual(0, sender["replicas"])
+                        self.assertEqual(None if affected in ("maximum", "maximum-and-images") else 1,
+                                         sender["maximumReplicas"])
+                        self.assertEqual([] if affected in ("images", "maximum-and-images") else [digest],
+                                         sender["observedPublicImageDigests"])
+                        self.assertEqual(digest if affected == "maximum" else None,
+                                         sender["activeRevisionImageDigest"])
+                        self.assertNotIn("app.sender.revision-image-drift", report["findings"])
+                        self.assertNotIn("private-alias", json.dumps(report))
+                        gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                        self.assertEqual(legacy_finding, "app.sender.metadata-unconfirmed" in gate["findings"])
+                        self.assertNotIn("activeRevisionImageDigest", gate["apps"]["sender"])
+                        from retention_readiness import cloud_stopped
+                        self.assertTrue(cloud_stopped(gate))
+                        self.assertFalse(any(call[0] == "RAW" for call in self.calls))
+
+    def test_app_aliases_keep_independent_positive_findings_and_legacy_omission(self):
+        for stage in ("TEST", "PROD"):
+            with self.subTest(stage=stage):
+                self.setUp()
+                props, active = self.ready_sender(stage)
+                props["ExtraMetadata"] = "private-alias"
+                props["template"]["ExtraMetadata"] = "private-alias"
+                active["ExtraMetadata"] = "private-alias"
+                self.assertEqual([], self.report(True)["findings"])
+                # An independently known positive provisioning failure remains
+                # visible even when the power value is ambiguous.
+                props["RunningStatus"] = "private-alias"
+                props["provisioningState"] = "Failed"
+                report = self.report(True)
+                self.assertEqual("Failed", report["apps"]["sender"]["provisioning"])
+                self.assertIn("app.sender.provisioning-failed", report["findings"])
+                self.assertIn("app.sender.metadata-unconfirmed", report["findings"])
+                del props["RunningStatus"]
+                props["provisioningState"] = "Succeeded"
+                self.versions["sender"][0]["properties"]["replicas"] = 2
+                props["configuration"]["ActiveRevisionsMode"] = "Multiple"
+                report = self.report(True)
+                self.assertIn("app.sender.stopped-with-replicas", report["findings"])
+                self.assertIn("app.sender.standby-unconfirmed", report["findings"])
+                self.assertNotIn("app.sender.replicas-over-limit", report["findings"])
+                self.assertEqual(1, report["apps"]["sender"]["maximumReplicas"])
+                self.assertEqual(2, report["apps"]["sender"]["replicas"])
+                del props["configuration"]["ActiveRevisionsMode"]
+                props.pop("latestRevisionName")
+                props.pop("latestReadyRevisionName")
+                self.assertIn("app.sender.replicas-over-limit", self.report(True)["findings"])
+                # Historically omitted comparison-only fields never implied
+                # drift or a structural alias warning.
+                self.assertNotIn("app.sender.metadata-unconfirmed", self.report(True)["findings"])
+
+    def test_queue_point_structure_cannot_prove_empty_broker_from_ambiguous_fields(self):
+        from retention_readiness import broker_empty, cloud_stopped
+
+        cases = (
+            {"Type": "Microsoft.App/containerApps"}, {"Error": {"code": "private-alias"}},
+            {"Properties": {"messageCount": 9}}, {"Id": "private-alias"}, {"Name": "private-alias"},
+            {"type": "Microsoft.App/containerApps"}, {"error": {"code": "private-alias"}},
+            {"id": "private-alias"}, {"name": "private-alias"},
+        )
+        for stage in ("TEST", "PROD"):
+            for extra in cases:
+                with self.subTest(stage=stage, key=tuple(extra)):
+                    self.setUp()
+                    self.ready_sender(stage)
+                    self.queues["dispatchpostcommand"].update(extra)
+                    report = self.report(True)
+                    gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                    for value in (report, gate):
+                        self.assertIn("queue.dispatchpostcommand.metadata-unconfirmed", value["findings"])
+                        queue = value["queues"]["dispatchpostcommand"]
+                        self.assertIsNone(queue["status"])
+                        self.assertIsNone(queue["messageCount"])
+                        self.assertTrue(all(count is None for count in queue["countDetails"].values()))
+                        self.assertNotIn("private-alias", json.dumps(value))
+                    self.assertEqual("Unknown", report["queues"]["dispatchpostcommand"]["presence"])
+                    self.assertFalse(broker_empty(gate, list(self.queues)))
+                    # Queue metadata does not erase independent stopped-app evidence.
+                    self.assertTrue(cloud_stopped(gate))
+                    self.assertFalse(any(call[0] == "RAW" for call in self.calls))
+
+    def test_queue_counter_alias_is_unknown_without_erasing_unaffected_positive_evidence(self):
+        from retention_readiness import broker_empty, cloud_stopped
+
+        cases = (
+            ("Status", "Disabled", "status"),
+            ("MessageCount", 9, "messageCount"),
+            ("CountDetails", {"deadLetterMessageCount": 9}, "countDetails"),
+            *((name[0].upper() + name[1:], 9, name) for name in COUNT_FIELDS),
+        )
+        for stage in ("TEST", "PROD"):
+            for alias, value, affected in cases:
+                with self.subTest(stage=stage, alias=alias):
+                    self.setUp()
+                    self.ready_sender(stage)
+                    props = self.queues["dispatchpostcommand"]["properties"]
+                    target = props["countDetails"] if affected in COUNT_FIELDS else props
+                    target[alias] = value
+                    reported = self.report(True)
+                    gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                    for report in (reported, gate):
+                        queue = report["queues"]["dispatchpostcommand"]
+                        self.assertIn("queue.dispatchpostcommand.metadata-unconfirmed", report["findings"])
+                        self.assertEqual(None if affected == "status" else "Active", queue["status"])
+                        self.assertEqual(None if affected == "messageCount" else 0, queue["messageCount"])
+                        for field, count in queue["countDetails"].items():
+                            self.assertEqual(None if affected in ("countDetails", field) else 0, count)
+                    self.assertEqual("Present", reported["queues"]["dispatchpostcommand"]["presence"])
+                    self.assertTrue(cloud_stopped(gate))
+                    self.assertFalse(broker_empty(gate, list(self.queues)))
+                    # A separate unambiguous positive count is still reported.
+                    if affected == "messageCount":
+                        props["countDetails"]["deadLetterMessageCount"] = 3
+                        expected = "queue.dispatchpostcommand.dead-letter"
+                    else:
+                        props["messageCount"] = 3
+                        expected = "queue.dispatchpostcommand.standby-not-empty"
+                    self.assertIn(expected, self.report(True)["findings"])
+
+    def test_legacy_point_projection_keeps_valid_omitted_identity_and_type_value_casing(self):
+        from retention_readiness import broker_empty
+
+        for stage in ("TEST", "PROD"):
+            self.setUp()
+            self.ready_sender(stage)
+            self.queues["dispatchpostcommand"].update(type="microsoft.servicebus/NAMESPACES/QUEUES",
+                                                     ExtraMetadata="private-alias")
+            reported = self.report(True)
+            self.assertEqual("observed", reported["status"])
+
+            def projection(path, version):
+                # This legacy adapter already scoped the point; no ID or type
+                # is necessary in the projected local fixture.
+                return {"properties": self.read(path, version)["properties"]}
+
+            gate = collect(self.scope, stage, True, read=projection, listing=self.listing)
+            self.assertEqual("observed", gate["status"])
+            self.assertTrue(broker_empty(gate, list(self.queues)))
+            self.assertNotIn("private-alias", json.dumps(reported))
+            self.assertNotIn("presence", gate["queues"]["dispatchpostcommand"])
+            # The ordinary raw point reader still requires actual exact ID.
+            strict = collect(self.scope, stage, True, read=projection, listing=self.listing,
+                             raw_collection=self.raw_collection)
+            self.assertEqual("Unknown", strict["queues"]["dispatchpostcommand"]["presence"])
+            self.assertIn("queue.dispatchpostcommand.metadata-unconfirmed", strict["findings"])
 
     def test_running_zero_replica_is_observation_unless_standby_requested(self):
         self.apps[0]["properties"]["runningStatus"] = "Running"
@@ -417,6 +641,44 @@ class OperationalHealthTests(unittest.TestCase):
                 result=self.report(True)
                 self.assertEqual("Unknown",result["queues"]["preprocesspostcommand"]["presence"])
                 self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed",result["findings"])
+
+    def test_optional_absence_rejects_ambiguous_collection_child_structure(self):
+        for stage in ("TEST", "PROD"):
+            for extra in ({"Type": "Microsoft.App/containerApps"}, {"Error": {"code": "private-alias"}},
+                          {"Id": "private-alias"}, {"Name": "private-alias"},
+                          {"Properties": {"messageCount": 9}}):
+                with self.subTest(stage=stage, key=tuple(extra)):
+                    self.setUp()
+                    self.ready_sender(stage)
+                    self.queues["preprocesspostcommand"] = None
+                    path = self.scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{stage.lower()}/queues"
+                    raw = self.raw_collection(path, QUEUE_API)
+                    raw["value"][0].update(extra)
+                    self.queue_collection_override = raw
+                    self.calls.clear()
+                    result = self.report(True)
+                    self.assertEqual("Unknown", result["queues"]["preprocesspostcommand"]["presence"])
+                    self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed", result["findings"])
+                    self.assertNotIn("private-alias", json.dumps(result))
+
+    def test_optional_absence_cannot_use_alias_of_interpreted_dispatch_counter(self):
+        for stage in ("TEST", "PROD"):
+            for alias, value in (("Status", "Disabled"), ("MessageCount", 9),
+                                 ("CountDetails", {"deadLetterMessageCount": 9}),
+                                 ("DeadLetterMessageCount", 9)):
+                with self.subTest(stage=stage, alias=alias):
+                    self.setUp()
+                    self.ready_sender(stage)
+                    self.queues["preprocesspostcommand"] = None
+                    path = self.scope + f"Microsoft.ServiceBus/namespaces/intelliman-sb-{stage.lower()}/queues"
+                    raw = deepcopy(self.raw_collection(path, QUEUE_API))
+                    props = raw["value"][0]["properties"]
+                    target = props["countDetails"] if alias == "DeadLetterMessageCount" else props
+                    target[alias] = value
+                    self.queue_collection_override = raw
+                    result = self.report(True)
+                    self.assertEqual("Unknown", result["queues"]["preprocesspostcommand"]["presence"])
+                    self.assertIn("queue.preprocesspostcommand.metadata-unconfirmed", result["findings"])
 
     def test_foreign_successful_optional_point_never_uses_absence_fallback(self):
         self.queues["preprocesspostcommand"]["id"]="/wrong"

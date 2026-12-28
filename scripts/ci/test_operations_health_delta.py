@@ -128,6 +128,57 @@ class HealthDeltaTests(unittest.TestCase):
             self.assertIn(f"| `{QUEUE}` | Unavailable (counts conflict with findings) |",
                           queue_age_summary(validated_report(value)))
 
+    def test_app_interpreted_aliases_cannot_clear_prior_conditions_or_manufacture_image_comparison(self):
+        from test_operations_health import OperationalHealthTests
+
+        for stage in ("TEST", "PROD"):
+            with self.subTest(stage=stage):
+                fixture = OperationalHealthTests()
+                fixture.setUp()
+                props, active = fixture.ready_sender(stage)
+                revision = fixture.versions["sender"][0]["properties"]
+                active["image"] = "docker.io/niobiumnz/intelliman@sha256:" + "b"*64
+                revision["replicas"] = 2
+                before = fixture.report(True)
+                drift = "app.sender.revision-image-drift"
+                stopped = "app.sender.stopped-with-replicas"
+                standby = "app.sender.standby-unconfirmed"
+                limit = "app.sender.replicas-over-limit"
+                self.assertTrue({drift, stopped, standby, limit}.issubset(before["findings"]))
+                active["image"] = "docker.io/niobiumnz/intelliman@sha256:" + "a"*64
+                revision["replicas"] = 0
+                props["RunningStatus"] = "Running"
+                unknown = compare(fixture.report(True), before, 9)
+                self.assertTrue({drift, stopped, standby}.issubset(unknown["unconfirmedPriorFindings"]))
+                self.assertIn(limit, unknown["resolvedFindings"])  # independently known 0 <= 1
+                del props["RunningStatus"]
+                props["template"]["scale"]["MaxReplicas"] = 9
+                unknown = compare(fixture.report(True), before, 9)
+                self.assertIn(limit, unknown["unconfirmedPriorFindings"])
+                self.assertTrue({stopped, standby, drift}.issubset(unknown["resolvedFindings"]))
+                del props["template"]["scale"]["MaxReplicas"]
+                props["template"]["containers"][0]["Image"] = "private-alias"
+                unknown = compare(fixture.report(True), before, 9)
+                self.assertIn(drift, unknown["unconfirmedPriorFindings"])
+                self.assertNotIn(drift, unknown["resolvedFindings"])
+                self.assertEqual([], unknown["observedImageChanges"])
+                del props["template"]["containers"][0]["Image"]
+                revision["replicas"] = 2
+                props["configuration"]["ActiveRevisionsMode"] = "Multiple"
+                unknown = compare(fixture.report(True), before, 9)
+                self.assertIn(limit, unknown["unconfirmedPriorFindings"])
+                self.assertTrue({stopped, standby}.issubset(unknown["persistentFindings"]))
+                del props["configuration"]["ActiveRevisionsMode"]
+                props["provisioningState"] = "Failed"
+                failed = fixture.report(True)
+                provision = "app.sender.provisioning-failed"
+                self.assertIn(provision, failed["findings"])
+                props["provisioningState"] = "Succeeded"
+                props["ProvisioningState"] = "Failed"
+                unknown = compare(fixture.report(True), failed, 9)
+                self.assertIn(provision, unknown["unconfirmedPriorFindings"])
+                self.assertNotIn(provision, unknown["resolvedFindings"])
+
     def test_revision_digest_and_finding_must_agree_in_all_receipt_formats(self):
         drift = "app.sender.revision-image-drift"
         original = report([drift])
@@ -232,6 +283,38 @@ class HealthDeltaTests(unittest.TestCase):
                 recovered = compare(fixture.report(True), broken, 9)
                 self.assertTrue(relevant.issubset(recovered["resolvedFindings"]))
                 self.assertEqual([], recovered["unconfirmedPriorFindings"])
+                for extra in ({"Type": "Microsoft.App/containerApps"}, {"Error": {"code": "private-alias"}},
+                              {"Properties": {"replicas": 9}}):
+                    row = fixture.versions["sender"][0]
+                    row.update(extra)
+                    conflict = compare(fixture.report(True), broken, 9)
+                    self.assertTrue(app_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                    self.assertTrue(app_warnings.isdisjoint(conflict["resolvedFindings"]))
+                    for key in extra:
+                        del row[key]
+                for alias, value in (("Active", False), ("Replicas", 9)):
+                    props = fixture.versions["sender"][0]["properties"]
+                    props[alias] = value
+                    conflict = compare(fixture.report(True), broken, 9)
+                    self.assertTrue(app_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                    self.assertTrue(app_warnings.isdisjoint(conflict["resolvedFindings"]))
+                    del props[alias]
+                queue_warnings = relevant - app_warnings
+                for extra in ({"Type": "Microsoft.App/containerApps"}, {"Error": {"code": "private-alias"}},
+                              {"Properties": {"messageCount": 9}}):
+                    row = fixture.queues["dispatchpostcommand"]
+                    row.update(extra)
+                    conflict = compare(fixture.report(True), broken, 9)
+                    self.assertTrue(queue_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                    self.assertTrue(queue_warnings.isdisjoint(conflict["resolvedFindings"]))
+                    for key in extra:
+                        del row[key]
+                counts = fixture.queues["dispatchpostcommand"]["properties"]["countDetails"]
+                counts["DeadLetterMessageCount"] = 9
+                conflict = compare(fixture.report(True), broken, 9)
+                self.assertTrue(queue_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                self.assertTrue(queue_warnings.isdisjoint(conflict["resolvedFindings"]))
+                del counts["DeadLetterMessageCount"]
 
     def test_each_missing_dead_letter_count_keeps_the_prior_finding_unconfirmed(self):
         old = report([ATTENTION], dead=3)

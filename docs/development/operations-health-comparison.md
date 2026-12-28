@@ -136,22 +136,56 @@ supplies this evidence without another request.
 
 The collector first checks the app list. A row with an error or a
 resource type that conflicts with `Microsoft.App/containerApps` makes
-the inventory unconfirmed even if its ID matches. Noncanonical spellings of
-interpreted app keys (`id`, `name`, `type`, `error`, `properties`), including
-competing aliases, also make the inventory unconfirmed. The report then marks
-all app states unknown and skips revision lookups. Prior replica warnings
-remain unconfirmed and retention storage scans stay blocked. A genuinely
-absent type field is allowed when the scoped ID and name match, and case
-variants of a valid type value remain compatible. Unrelated metadata is not
-interpreted by this structural-key check.
+the inventory unconfirmed even if its ID matches. The fixed app, revision
+and queue resource rows use the same structural check for interpreted
+keys (`id`, `name`, `type`, `error`, `properties`); noncanonical spellings,
+including competing aliases, are unconfirmed. In the app list the entire
+app inventory becomes unknown before revision lookups. Prior replica
+warnings remain unconfirmed and retention storage scans stay blocked.
+A genuinely absent type field is allowed when the scoped ID and name match,
+and case variants of a valid type value remain compatible. Unrelated
+metadata is not interpreted by this structural-key check.
 
-For a listed app, an empty revision list leaves the active revision count,
-replica count and active image unknown. A row with an error or a conflicting
-resource type also prevents a complete count. The app can still report
-`Stopped`. The collector records `app.<role>.metadata-unconfirmed`, keeps
-earlier replica warnings unconfirmed and blocks the [retention storage
-scan](retention-inventory-review.md) until the stopped fleet is verified.
-A valid revision can explicitly report zero replicas.
+Within a scoped app, noncanonical spellings of the interpreted
+`runningStatus` and `provisioningState` fields leave only the affected
+value unknown and cannot establish a stopped fleet. The same check applies
+to `template.scale.maxReplicas`, the interpreted revision mode at
+`configuration.activeRevisionsMode`, and the desired container image
+projection. A conflicting template, containers or image key leaves the
+configured digest set unconfirmed (an empty digest list), not a positive
+image change. Unaffected power, provisioning, replica and limit values
+remain independently reportable. A missing optional image-comparison field
+alone retains its historical meaning.
+
+For the single-active-revision image comparison, the latest and latest-ready
+revision names, both interpreted templates' containers and their selected
+name/image fields must have no competing key spelling. Ambiguous image
+comparison input leaves the comparison unconfirmed; it cannot manufacture
+or clear drift. This does not invalidate independently known replica limits
+or stopped-app state merely because image comparison is unavailable. In the
+field-level ambiguity cases the existing metadata-unconfirmed finding
+identifies the affected app; unrelated metadata is still ignored.
+
+For a listed app, an empty or structurally ambiguous revision list leaves
+the active revision count, replica count and active image unknown. A
+noncanonical spelling of either interpreted revision count field (`active`
+or `replicas`) also makes their complete-list counts unavailable. The app can
+still independently report `Stopped`. The collector records
+`app.<role>.metadata-unconfirmed`, keeps earlier replica warnings unconfirmed
+and blocks the [retention storage scan](retention-inventory-review.md)
+until the stopped fleet is verified. A valid revision can explicitly report
+zero replicas.
+
+Queue point observations likewise treat ambiguous structural rows as unknown;
+the existing scope-checked legacy point adapter may genuinely omit identity
+fields but any supplied identity and type must agree and an error is not
+accepted. For an otherwise scoped queue, aliases of interpreted `status`,
+`messageCount`, `countDetails` or its five known counters leave the affected
+fields unknown, retaining independently observed unaffected values and
+positive findings. The optional-absence collection cannot use an ambiguous
+dispatch counter as agreement. Unknown queue counts cannot attest an empty
+broker or clear prior conditions that depend on them. This does not erase
+separate stopped-app evidence or change the existing retention read scope.
 
 Comparison requires a provisioned, stable app in single-revision mode.
 The sole active revision must be both latest and latest ready, with no
