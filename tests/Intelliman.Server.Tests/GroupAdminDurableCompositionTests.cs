@@ -52,7 +52,10 @@ public sealed class GroupAdminDurableCompositionTests
         internal readonly ManualClock Clock = new();
         internal Loss LossMode;
         internal bool LoseProvider, RevokeOnReserve, RaceFinalOnExpiry;
-        internal int ProviderCalls, InventoryCalls, Creates, Replaces;
+        internal int ProviderCalls, InventoryCalls, Creates, Replaces, PendingReads;
+        internal Func<int, string>? Pending;
+        internal CancellationTokenSource? AbortApproval;
+        internal (AdminAudit? Claim, string? Body) Approval;
         internal string Command(string reason = "fictional reason") => JsonSerializer.Serialize(new {
             commandId = Id, operation = "remove", reason, participantIds = new[] {"901@lid", "902@lid", "903@lid", "999@lid"}
         });
@@ -174,7 +177,15 @@ public sealed class GroupAdminDurableCompositionTests
                     : """[{"id":"900@c.us","role":"admin"},{"id":"901@lid","role":"superadmin"},{"id":"902@lid","role":"participant"},{"id":"903@lid","role":"participant"}]""";
             }
             else if (path.EndsWith("/participants/join-requests", StringComparison.Ordinal))
-                data = """[]""";
+                data = fixture.Pending?.Invoke(++fixture.PendingReads) ?? "[]";
+            else if (path == "/api/default/groups/100-10@g.us/participants/join-requests/approve" && req.Method == HttpMethod.Post)
+            {
+                fixture.ProviderCalls++;
+                fixture.Approval = (fixture.Saved(), await req.Content!.ReadAsStringAsync(token));
+                fixture.AbortApproval?.Cancel();
+                token.ThrowIfCancellationRequested();
+                data = """[{"requesterId":"904@lid","success":true}]""";
+            }
             else if (path.EndsWith("/participants/remove", StringComparison.Ordinal) && req.Method == HttpMethod.Post)
             {
                 Assert.IsTrue(path.Contains("100-10@g.us", StringComparison.Ordinal));
@@ -259,10 +270,12 @@ public sealed class GroupAdminDurableCompositionTests
             return new(app,http,route,fixture.ScopeName);
         }
 
-        internal async Task<(int Code,string Body)> CommandAsync(string body, string key=OperatorKey,string group="fixture-group")
+        internal async Task<(int Code,string Body)> CommandAsync(string body, string key=OperatorKey,string group="fixture-group",
+            CancellationToken caller = default)
         {
             await using var scope=app.Services.CreateAsyncScope();
             DefaultHttpContext ctx=new(){RequestServices=scope.ServiceProvider};
+            ctx.RequestAborted = caller;
             ctx.Connection.RemoteIpAddress=IPAddress.Loopback;
             ctx.Request.Host=new HostString("localhost");
             ctx.Request.Method="POST";ctx.Request.ContentType="application/json";
@@ -321,6 +334,74 @@ public sealed class GroupAdminDurableCompositionTests
             Assert.AreEqual(409,(await other.CommandAsync(f.Command())).Code);
         Assert.AreEqual(before,f.InventoryCalls);Assert.AreEqual(1,f.ProviderCalls);
         Assert.AreEqual(1,f.Creates);Assert.AreEqual(2,f.Replaces);
+    }
+
+    [TestMethod]
+    [DataRow("TEST", false)]
+    [DataRow("PROD", false)]
+    [DataRow("TEST", true)]
+    [DataRow("PROD", true)]
+    public async Task ApprovalRechecksPendingAndRetainsResultsAfterRestart(string scopeName, bool interrupt)
+    {
+        using var caller = new CancellationTokenSource();
+        using var f = new Fixture
+        {
+            ScopeName = scopeName,
+            AbortApproval = interrupt ? caller : null,
+            // One request disappears, another arrives, and an unselected requester stays pending.
+            Pending = read => JsonSerializer.Serialize(new[] { "904@lid", "905@lid", read == 1 ? "906@lid" : "907@lid", "908@lid" }
+                .Select(id => new { requesterId = id, timestamp = 1 }))
+        };
+        var body = JsonSerializer.Serialize(new {
+            commandId = f.Id, operation = "approve", reason = "fictional approval",
+            participantIds = new[] { "904@lid", "905@lid", "906@lid", "907@lid", "902@lid" }
+        });
+        await using (var host = Host.Create(f))
+        {
+            try
+            {
+                var first = await host.CommandAsync(body, caller: caller.Token);
+                if (!interrupt) Assert.AreEqual(200, first.Code);
+            }
+            catch (OperationCanceledException) when (caller.IsCancellationRequested) { }
+        }
+        Assert.AreEqual(interrupt, caller.IsCancellationRequested);
+        var (claim, sent) = f.Approval;
+        Assert.IsNotNull(claim);
+        Assert.AreEqual(AdminOperation.Approve, claim.Command.Operation);
+        Assert.AreEqual(AdminAuditPhase.Submitting, claim.Phase);
+        Assert.AreEqual(1L, claim.Version);
+        CollectionAssert.AreEqual(new[] { "904@lid", "905@lid" }, GroupAdministration.SubmissionIds(claim, f.Clock.Now).ToArray());
+        Assert.IsNotNull(sent);
+        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"participants":[{"id":"904@lid"},{"id":"905@lid"}]}"""), JsonNode.Parse(sent)));
+
+        var expected = new AdminTargetResult[] {
+            interrupt ? new("904@lid", AdminDecision.Unknown) : new("904@lid", AdminDecision.Accepted, "904@lid", 200),
+            new("905@lid", AdminDecision.Unknown), new("906@lid", AdminDecision.NotPending),
+            new("907@lid", AdminDecision.NotPending), new("902@lid", AdminDecision.AlreadyCompleted)
+        };
+        var saved = f.Saved();
+        Assert.IsNotNull(saved);
+        Assert.AreEqual(AdminAuditPhase.Recorded, saved.Phase);
+        Assert.AreEqual(2L, saved.Version);
+        CollectionAssert.AreEqual(expected, saved.Targets.ToArray());
+        f.Clock.Now = claim.SubmitUntil!.Value.AddMinutes(1);
+        await using (var host = Host.Create(f))
+        {
+            var repeat = await host.CommandAsync(body);
+            Assert.AreEqual(200, repeat.Code);
+            var receipt = JsonNode.Parse(repeat.Body)!;
+            Assert.AreEqual("Recorded", receipt["phase"]!.GetValue<string>());
+            CollectionAssert.AreEqual(expected.Select(x => x.Decision.ToString()).ToArray(),
+                receipt["targets"]!.AsArray().Select(x => x!["decision"]!.GetValue<string>()).ToArray());
+            CollectionAssert.AreEqual(expected, (await host.ReadAsync(f.Id))!.Targets.ToArray());
+            Assert.AreEqual(409, (await host.CommandAsync(body.Replace("approve", "remove"))).Code);
+        }
+        Assert.AreEqual(2, f.InventoryCalls);
+        Assert.AreEqual(2, f.PendingReads);
+        Assert.AreEqual(1, f.ProviderCalls);
+        Assert.AreEqual(1, f.Creates);
+        Assert.AreEqual(2, f.Replaces);
     }
 
     [TestMethod]

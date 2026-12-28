@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Azure.Core.Pipeline;
 using Azure.Data.Tables;
@@ -7,6 +8,7 @@ using Azure.Storage;
 using Azure.Storage.Blobs;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Intelliman.Server.Direct;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -15,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Niobium;
 using Niobium.Database.StorageTable;
 using Niobium.File;
+using Niobium.SNS;
 
 namespace Intelliman.Server.Tests;
 
@@ -35,7 +38,8 @@ public sealed partial class PagePollingTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions,string table,
             string? partition=null,CancellationToken cancellationToken=default)
         {
-            Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress" or "PublicationIntents");
+            Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress" or "PublicationIntents"
+                or SourceHistoryWatermark.Table or SourceHistoryCoverage.Table);
             return Task.FromResult(new TableServiceClient(new Uri("https://page-fixture.table.invalid"),
                 new TableSharedKeyCredential("fixture",Convert.ToBase64String(new byte[32])),
                 new TableClientOptions{Transport=new HttpClientTransport(new HttpClient(this,false)),Retry={MaxRetries=0}}));
@@ -57,7 +61,8 @@ public sealed partial class PagePollingTests
             Assert.AreEqual("page-fixture.table.invalid",request.RequestUri!.Host);
             string path=Uri.UnescapeDataString(request.RequestUri.AbsolutePath);
             string table=path.TrimStart('/').Split('(',2)[0];
-            Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress" or "PublicationIntents");
+            Assert.IsTrue(table is "SourceObservations" or "FacebookPollProgress" or "PublicationIntents"
+                or SourceHistoryWatermark.Table or SourceHistoryCoverage.Table);
             if(request.Method==HttpMethod.Get)
             {
                 StringAssert.StartsWith(path,"/"+table+"(PartitionKey=");
@@ -244,6 +249,152 @@ public sealed partial class PagePollingTests
             Assert.AreEqual(1,result.Published);Assert.AreEqual(0,result.Known);
             Assert.HasCount(1,recovered.Messages);Assert.AreEqual(1,restartedProvider.PhotoReads);
         }
+    }
+
+    private sealed class OutageFeed : DelegatingHandler
+    {
+        internal enum Phase { Before, Unavailable, After, History, Replay }
+        internal Phase Current;
+        internal int PhotoReads;
+        internal int FeedReads;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var uri = request.RequestUri!;
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            if (uri.Host == "photos.fbcdn.net")
+            {
+                PhotoReads++;
+                Assert.IsFalse(request.Headers.Contains("x-api-key"));
+                if (uri.AbsolutePath == "/993")
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                Assert.AreEqual("/992", uri.AbsolutePath);
+                ByteArrayContent image = new([255, 216, 255, 8]);
+                image.Headers.ContentType = new("image/jpeg");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
+            }
+
+            FeedReads++;
+            Assert.AreEqual("api.scrapecreators.com", uri.Host);
+            const string feed = "/v1/facebook/profile/posts?pageId=125";
+            bool second = uri.PathAndQuery == feed + "&cursor=next";
+            if (second) Assert.AreEqual(Phase.History, Current);
+            else Assert.AreEqual(feed, uri.PathAndQuery);
+            if (Current == Phase.Unavailable)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+            object Post(int id) => new
+            {
+                author = new { id = "125" }, id = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                parent_publication_time = Selection.WatchStartUtc.AddMinutes(id - 991),
+                url = $"https://www.facebook.com/125/posts/{id}", text = $"fixture {id}",
+                image = id is 992 or 993 ? $"https://photos.fbcdn.net/{id}" : null
+            };
+            object payload = Current switch
+            {
+                Phase.Before => new { success = true, posts = new[] { Post(991) } },
+                Phase.After => new { success = true, posts = new[] { Post(994) } },
+                Phase.History when !second => new { success = true, cursor = "next", posts = new[] { Post(995), Post(994), Post(993) } },
+                Phase.History => new { success = true, posts = new[] { Post(992), Post(991), Post(990) } },
+                _ => new { success = true, posts = new[] { Post(994), Post(992), Post(991) } }
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(payload) });
+        }
+    }
+
+    [TestMethod]
+    public async Task PageOutageRecoversOnlyRetainedOriginalAndRetriesSameJobAfterLostAcknowledgement()
+    {
+        var settings = DurablePageSettings();
+        settings["Intelliman:Relay:HistoryRecovery:Enabled"] = "true";
+        using var cloud = new PageCloudFailureFixture("");
+        using var unused = new DirectHostTests.TableTransport();
+        // Poll at minute 0, fail at 2 and resume at 4. Posts 990 and 995 bracket [0, 4).
+        cloud.Clock.Now = Selection.WatchStartUtc.AddMinutes(-2);
+        Sink live = new();
+        using (var provider = new OutageFeed())
+        {
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, provider, unused, cloud.Files, live, configure: cloud.Configure);
+            async Task<PagePollResult> Poll(OutageFeed.Phase phase)
+            {
+                provider.Current = phase;
+                cloud.Clock.Now += TimeSpan.FromMinutes(2);
+                await using var scope = app.Services.CreateAsyncScope();
+                return await scope.ServiceProvider.GetRequiredService<PagePoller>().PollAsync(Selection, 2, default);
+            }
+            Assert.AreEqual(1, (await Poll(OutageFeed.Phase.Before)).Published);
+            await Assert.ThrowsAsync<SocialException>(() => Poll(OutageFeed.Phase.Unavailable));
+            Assert.AreEqual(1, cloud.Table.ProgressWrites);
+            Assert.AreEqual(1, cloud.Table.IntentCount);
+            Assert.AreEqual(1, (await Poll(OutageFeed.Phase.After)).Published);
+            CollectionAssert.AreEqual(new[] { "991", "994" }, live.Messages.Select(m => m.Post.ProviderPostId).ToArray());
+        }
+
+        var key = SourceObservation.Identity(Selection.Source, "992");
+        Task<bool> Publish(IServiceProvider services) => services.GetRequiredService<PublicationOutbox>()
+            .TryPublishAsync(key.Source, key.Post, TimeSpan.FromMinutes(2), default, services.GetRequiredService<EdgeRoutes>().Admits);
+        async Task<PublicationIntent> Read(IServiceProvider services) =>
+            (await services.GetRequiredService<IPublicationIntentStore>().ReadAsync(key.Source, key.Post, default))!.Intent;
+        Sink uncertain = new(fail: true);
+        PublicationIntent original;
+        string attempt;
+        using (var provider = new OutageFeed { Current = OutageFeed.Phase.History })
+        {
+            await using ScaffoldServerFactory factory = new("Staging", settings);
+            await using var app = Create(factory, provider, unused, cloud.Files, uncertain, configure: cloud.Configure);
+            using StringWriter output = new();
+            string lease = Path.GetTempFileName();
+            var command = PageHistoryCommand.Parse(RecoveryArgs(through: "2025-01-01T00:04:00Z"))!;
+            try { Assert.AreEqual(4, await command.RunAsync(app.Services, output, lease, default)); }
+            finally { File.Delete(lease); }
+            attempt = JsonNode.Parse(output.ToString())!["Attempt"]!.GetValue<string>();
+            Assert.AreEqual(2, provider.FeedReads);
+            Assert.AreEqual(2, provider.PhotoReads);
+            Assert.AreEqual(2, cloud.Table.ProgressWrites);
+            Assert.AreEqual(3, cloud.Table.IntentCount);
+            Assert.AreEqual(3, cloud.Blob.PayloadCount);
+            Assert.AreEqual(1, cloud.Blob.MediaCount);
+            Assert.IsEmpty(uncertain.Messages);
+            await using var scope = app.Services.CreateAsyncScope();
+            original = await Read(scope.ServiceProvider);
+            Assert.AreEqual(PublicationIntent.Ready, original.State);
+            // Exercise the outbox directly. An accepted signal can lose its acknowledgement.
+            await Assert.ThrowsAsync<IOException>(() => Publish(scope.ServiceProvider));
+            Assert.AreEqual(PublicationIntent.Publishing, (await Read(scope.ServiceProvider)).State);
+            Assert.AreEqual(original.JobId, uncertain.Messages.Single().JobId);
+        }
+
+        cloud.Clock.Now += TimeSpan.FromMinutes(3);
+        using var replay = new OutageFeed { Current = OutageFeed.Phase.Replay };
+        Sink recovered = new();
+        await using ScaffoldServerFactory restarted = new("Staging", settings);
+        await using var next = Create(restarted, replay, unused, cloud.Files, recovered, configure: cloud.Configure);
+        await using var current = next.Services.CreateAsyncScope();
+        var services = current.ServiceProvider;
+        var history = services.GetRequiredService<IHistoryCoverageStore>();
+        var evidence = await history.ReadCoverageAsync(key.Source, attempt, default);
+        Assert.IsNotNull(evidence);
+        Assert.AreEqual(Selection.WatchStartUtc, evidence.WindowStartUtc);
+        Assert.AreEqual(Selection.WatchStartUtc.AddMinutes(4), evidence.WindowEndUtc);
+        Assert.AreEqual((2, 2, 1, 1), (evidence.Pages, evidence.AlreadyKnown, evidence.Captured, evidence.UnresolvedItems));
+        Assert.AreEqual(HistoryGap.MissingMedia | HistoryGap.ProviderCoverageUnknown, (HistoryGap)evidence.GapFlags);
+        Assert.IsFalse(evidence.VerifiedRetainedWindow);
+        Assert.AreEqual(Selection.WatchStartUtc, (await history.ReadWatermarkAsync(key.Source, default))!.CoveredThroughUtc);
+        var repeated = await services.GetRequiredService<PagePoller>().PollAsync(Selection, 2, default);
+        Assert.AreEqual(3, repeated.Known);
+        Assert.AreEqual(0, replay.PhotoReads);
+        Assert.IsEmpty(recovered.Messages);
+        Assert.IsTrue(await Publish(services));
+        Assert.IsFalse(await Publish(services));
+        var final = await Read(services);
+        Assert.AreEqual((PublicationIntent.Acknowledged, 2), (final.State, final.Attempts));
+        Assert.AreEqual(PublicationIntent.CurrentSchema, final.SchemaVersion);
+        Assert.AreEqual(original.PayloadSha256, final.PayloadSha256);
+        var message = recovered.Messages.Single();
+        Assert.AreEqual(original.JobId, message.JobId);
+        Assert.AreEqual("992", message.Post.ProviderPostId);
+        Assert.AreEqual("fixture 992", message.Post.Text);
+        Assert.HasCount(1, message.Post.Media);
     }
 
     private sealed class PageLossLogger : ILoggerProvider
