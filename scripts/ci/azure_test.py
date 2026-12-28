@@ -109,7 +109,7 @@ def read_resource(resource_id, version):
     return item
 
 
-def get_list(path, version=APP_VERSION):
+def get_list(path, version=APP_VERSION, observe_incomplete=None):
     url = f"https://management.azure.com{path}?api-version={version}"
     response = az("rest", "--method", "get", "--url", url)
     require(isinstance(response, dict) and isinstance(response.get("value"), list), "Unexpected TEST inventory.")
@@ -117,15 +117,22 @@ def get_list(path, version=APP_VERSION):
         return response["value"]
     # Only the reviewed Container Apps revision list can span multiple pages.
     app = re.fullmatch(r"/subscriptions/[A-Za-z0-9-]+/resourceGroups/" + re.escape(GROUP)
-                       + r"/providers/Microsoft\.App/containerApps/(intelliman-(?:sender|dispatcher|preprocessor)-test)/revisions",
+                       + r"/providers/Microsoft\.App/containerApps/(intelliman-(?:sender|dispatcher|preprocessor|onboarding)-test)/revisions",
                        path)
     require(app and version == APP_VERSION, "Unexpected paged inventory.")
-    return revision_pages(url, path, app[1], response)
-
-
-def revision_pages(url, path, app, page):
-    """Keep the original resource and API version. Never pass an arbitrary nextLink to az."""
     rows = []
+    try:
+        return revision_pages(url, path, app[1], response, rows)
+    except (Exception, KeyboardInterrupt, SystemExit):
+        # A later failure cannot erase positive observations. Only the installer
+        # consumes incomplete rows and it must independently scope each one.
+        if observe_incomplete is not None:
+            observe_incomplete(rows)
+        raise
+
+
+def revision_pages(url, path, app, page, rows):
+    """Keep the original resource and API version. Never pass an arbitrary nextLink to az."""
     names = set()
     seen = set()
     size = None
@@ -133,6 +140,10 @@ def revision_pages(url, path, app, page):
                               r"((?:[A-Za-z0-9_=+/-]|%2[BbFf]|%3[Dd]){1,2048})")
     while True:
         values = page.get("value") if isinstance(page, dict) else None
+        if isinstance(values, list):
+            # Preserve even a valid sibling after a malformed row. Never
+            # return the accumulated inventory until every page passes.
+            rows.extend(values)
         require(isinstance(values, list) and values and (size is None or len(values) <= size),
                 "Invalid TEST revision page.")
         for item in values:
@@ -142,7 +153,6 @@ def revision_pages(url, path, app, page):
                     and item["id"].lower() == (path + "/" + name).lower(),
                     "Invalid or repeated TEST revision.")
             names.add(name)
-            rows.append(item)
         link = page.get("nextLink")
         if link is None:
             return rows

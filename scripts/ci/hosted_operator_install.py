@@ -1065,7 +1065,9 @@ class Native:
         self.report_phase("read-native-auth")
         auth = optional_auth(self.model.app_id)
         self.report_phase("read-native-revisions")
-        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API)
+        def observe_incomplete(rows):
+            observe_revisions(app, rows)
+        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API, observe_incomplete)
         observe_revisions(app, revisions)  # preserve each positively scoped active row now
         self.report_phase("read-native-environment")
         environment = azure.read_resource(self.model.environment_id, APP_API)

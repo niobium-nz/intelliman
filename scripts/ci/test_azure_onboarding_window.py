@@ -16,6 +16,53 @@ from test_onboarding_window import START, REV, SOURCE
 
 
 class AzureWindowTests(unittest.TestCase):
+    def test_operator_inventory_requires_every_test_revision_page(self):
+        model = expect()
+        app, auth, revisions = meta(model)
+        path = model.app_id + "/revisions"
+        url = "https://management.azure.com" + path + "?api-version=" + native.APP_API
+        more = url + "&pageSize=20&skipToken=fictional%2Bcursor"
+        prior = []
+        for i in range(20):
+            name = model.name + "--retired" + str(i)
+            prior.append({"name": name, "id": path + "/" + name, "properties": {"active": False, "replicas": 0}})
+        tags = {"properties": {"tags": {}}}
+        for active_first in (True, False):
+            rows = revisions + prior if active_first else prior + revisions
+            pages = [{"value": rows[:20], "nextLink": more}, {"value": rows[20:]}]
+            with self.subTest(active_first=active_first), patch.object(native.azure, "az", side_effect=pages) as get, \
+                    patch.object(native.azure, "read_resource", side_effect=[app, tags, auth]), \
+                    patch.object(native, "once") as write:
+                observed = native.AzureOperator(model).inspect()
+                self.assertEqual(("Stopped", 0, revisions[0]["name"]),
+                                 (observed.power, observed.replicas, observed.active_revision))
+                self.assertTrue(observed.native_verified)
+                self.assertEqual([c.args for c in get.call_args_list],
+                                 [("rest", "--method", "get", "--url", u) for u in (url, more)])
+                write.assert_not_called()
+
+        prior[-1]["properties"]["replicas"] = 1
+        for last in ({"value": prior[-1:]}, {"value": revisions}, RuntimeError("missing page")):
+            with self.subTest(last=type(last)), patch.object(native.azure, "az", side_effect=[
+                    {"value": revisions + prior[:-1], "nextLink": more}, last]) as get, \
+                    patch.object(native.azure, "read_resource", return_value=app), patch.object(native, "once") as write:
+                with self.assertRaises((ValueError, RuntimeError)):
+                    native.AzureOperator(model).inspect()
+                self.assertEqual(2, get.call_count)
+                write.assert_not_called()
+
+    def test_operator_continuation_cannot_change_application_or_environment(self):
+        path = expect().app_id + "/revisions"
+        prod = expect("PROD").app_id + "/revisions"
+        for original, destination in ((path, prod), (path, path.replace("onboarding", "sender")), (prod, prod)):
+            row = meta(expect("PROD" if original == prod else "TEST"))[2][0]
+            link = "https://management.azure.com" + destination + "?api-version=" + native.APP_API + "&pageSize=1&skipToken=fictional"
+            with self.subTest(path=original, link=link), patch.object(native.azure, "az", return_value={
+                    "value": [row], "nextLink": link}) as get:
+                with self.assertRaises(RuntimeError):
+                    native.azure.get_list(original, native.APP_API)
+                self.assertEqual(1, get.call_count)
+
     def test_power_readback_proves_own_revision_even_if_auth_closed(self):
         model = expect()
         app, _, revisions = meta(model)
