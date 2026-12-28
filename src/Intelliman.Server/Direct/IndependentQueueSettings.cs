@@ -38,15 +38,16 @@ internal static class IndependentQueueSettings
         List<SourceIdentity> sources = [];
         foreach (SourceKind kind in enabled)
         {
-            IConfigurationSection[] configured = root.GetSection($"Watchers:{kind}:Sources").GetChildren().ToArray();
-            if (configured.Length == 0)
+            IConfigurationSection table = root.GetSection($"Watchers:{kind}:Sources");
+            IConfigurationSection[] configured = table.GetChildren().ToArray();
+            if (HasObjectScalar(table) || configured.Length == 0)
                 throw new InvalidOperationException("Configure owned monitored sources.");
             foreach (IConfigurationSection source in configured)
             {
                 string[] fields = kind == SourceKind.FacebookPage
                     ? ["PageId", "Url", "WatchStartUtc", "StartUtc", "IntervalSeconds"]
                     : ["AccountAlias", "GroupId", "WatchStartUtc"];
-                if (source.Value is not null || source.GetChildren().Any(field => !fields.Contains(field.Key, StringComparer.OrdinalIgnoreCase)
+                if (HasObjectScalar(source) || source.GetChildren().Any(field => !fields.Contains(field.Key, StringComparer.OrdinalIgnoreCase)
                         || field.GetChildren().Any()))
                     throw new InvalidOperationException("Configure only the selected monitor's own source properties.");
                 sources.Add(new SourceIdentity(kind, source.Key));
@@ -65,7 +66,7 @@ internal static class IndependentQueueSettings
         // The shared image has disabled scaffold Watchers defaults. They are
         // not monitor settings; only the exact inactive defaults are allowed.
         IConfigurationSection watchers = root.GetSection("Watchers");
-        if (watchers.Value is not null || watchers.GetChildren().Any(kind => kind.Value is not null
+        if (HasObjectScalar(watchers) || watchers.GetChildren().Any(kind => HasObjectScalar(kind)
                 || (kind.Key switch
                 {
                     "WhatsApp" => kind.GetChildren().Any(field => !InactiveWatcherField(field, false)),
@@ -74,6 +75,14 @@ internal static class IndependentQueueSettings
                 })))
             throw new InvalidOperationException("Independent sender cannot adopt monitor configuration.");
     }
+
+    // Configuration providers may materialize an intermediate path as an
+    // empty string (e.g. ASP.NET's deferred test host projects a valid
+    // hierarchy through command-line arguments). That carries no scalar
+    // meaning only when actual children exist and the caller validates them.
+    // Do not accept whitespace/nonempty values or empty standalone nodes.
+    private static bool HasObjectScalar(IConfigurationSection section)
+        => section.Value is { } value && (value.Length != 0 || !section.GetChildren().Any());
 
     private static bool InactiveWatcherField(IConfigurationSection field, bool page)
         => !field.GetChildren().Any() && (field.Key switch
@@ -87,12 +96,12 @@ internal static class IndependentQueueSettings
     internal static KeyValuePair<string, string>[] ReadOwnDestinations(IConfiguration root)
     {
         IConfigurationSection table = root.GetSection("Destinations");
-        if (table.Value is not null)
+        if (HasObjectScalar(table))
             throw new InvalidOperationException("Expected sender-owned destination map.");
         return table.GetChildren().Select(destination =>
         {
             IConfigurationSection group = destination.GetSection("GroupId");
-            if (destination.Value is not null || !destination.GetChildren().Select(field => field.Key)
+            if (HasObjectScalar(destination) || !destination.GetChildren().Select(field => field.Key)
                     .SequenceEqual(["GroupId"], StringComparer.Ordinal)
                 || group.GetChildren().Any() || group.Value is null)
                 throw new InvalidOperationException("Expected only the sender's approved group mapping.");
@@ -104,7 +113,7 @@ internal static class IndependentQueueSettings
     {
         List<SenderSourceRoute> routes = [];
         IConfigurationSection table = root.GetSection("SenderRoutes");
-        if (table.Value is not null)
+        if (HasObjectScalar(table))
             throw new InvalidOperationException("Expected configured sender source routes.");
         foreach (IConfigurationSection provider in table.GetChildren())
         {
@@ -114,15 +123,15 @@ internal static class IndependentQueueSettings
                 "FacebookPage" => SourceKind.FacebookPage,
                 _ => throw new InvalidOperationException("Unsupported sender source kind.")
             };
-            if (provider.Value is not null || !provider.GetChildren().Any())
+            if (HasObjectScalar(provider) || !provider.GetChildren().Any())
                 throw new InvalidOperationException("Expected configured routes for the source kind.");
             foreach (IConfigurationSection source in provider.GetChildren())
             {
                 IConfigurationSection list = source.GetSection("Destinations");
                 IConfigurationSection[] entries = list.GetChildren().ToArray();
-                if (source.Value is not null || !source.GetChildren().Select(child => child.Key)
+                if (HasObjectScalar(source) || !source.GetChildren().Select(child => child.Key)
                         .SequenceEqual(["Destinations"], StringComparer.Ordinal)
-                    || list.Value is not null || entries.Length == 0
+                    || HasObjectScalar(list) || entries.Length == 0
                     || entries.Where((entry, index) => entry.Key != index.ToString(System.Globalization.CultureInfo.InvariantCulture)
                         || entry.Value is null || entry.GetChildren().Any()).Any())
                     throw new InvalidOperationException("Expected only ordered sender-owned destination aliases.");
@@ -139,20 +148,20 @@ internal static class IndependentQueueSettings
     {
         IConfigurationSection retained = root.GetSection("LegacyDispatch");
         if (!retained.Exists()) return null;
-        if (retained.Value is not null || !retained.GetChildren().Select(s => s.Key).ToHashSet(StringComparer.Ordinal)
+        if (HasObjectScalar(retained) || !retained.GetChildren().Select(s => s.Key).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(["AccountAlias", "Destinations", "RoutingRevision"]))
             throw new InvalidOperationException("Expected an explicit retained legacy binding.");
         IConfigurationSection revision = retained.GetSection("RoutingRevision");
         IConfigurationSection account = retained.GetSection("AccountAlias");
         IConfigurationSection bindings = retained.GetSection("Destinations");
         if (account.GetChildren().Any() || account.Value != ownAccountAlias || string.IsNullOrEmpty(account.Value)
-            || revision.GetChildren().Any() || bindings.Value is not null)
+            || revision.GetChildren().Any() || HasObjectScalar(bindings))
             throw new InvalidOperationException("Malformed retained legacy binding.");
         List<KeyValuePair<string, string>> groups = [];
         foreach (IConfigurationSection destination in bindings.GetChildren())
         {
             IConfigurationSection group = destination.GetSection("GroupId");
-            if (destination.Value is not null || !destination.GetChildren().Select(s => s.Key)
+            if (HasObjectScalar(destination) || !destination.GetChildren().Select(s => s.Key)
                     .SequenceEqual(["GroupId"], StringComparer.Ordinal)
                 || group.GetChildren().Any() || group.Value is null)
                 throw new InvalidOperationException("Expected retained sender-owned group mapping.");
