@@ -13,11 +13,12 @@ import azure_test as azure
 from azure_onboarding_window import require_scope
 from edge_fixture import NUM, SHA, FixtureStore, fixture_body, reconcile_fixture, run_fixture, validate
 from edge_handoff import compact
+from native_edge_fixture_loss import LOSS, LOSS_EXIT, LossBoundaryStore, loss_marker
 from prepared_routing import require, unique
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/native-test-fixture.yml"
-WRITERS = ("run", "interrupt-after-readback")
+WRITERS = ("run", "interrupt-after-readback", LOSS)
 DELETE_RESULTS = ("Accepted", "NotFound", "PreconditionFailed", "Unconfirmed")
 
 
@@ -49,6 +50,13 @@ class Observation:
         require(isinstance(raw, bytes) and 0 < len(raw) <= 2048)
         record = json.loads(raw, object_pairs_hook=unique)
         require(type(record) is dict)
+        if self.operation == LOSS:
+            # This artifact is a bounded pre-exit marker, not a terminal
+            # receipt, absence observation, or evidence of cleanup.
+            expected = {**self.header(), **loss_marker(self.run, self.source,
+                                                      fixture_body(self.run, self.source))}
+            require(raw == compact(expected))
+            return record
         deleted = record.get("conditionalDelete")
         expected = dict(self.header(), run=self.run, source=self.source, synthetic=True,
                         providerCall=False, runtimeStarted=False, conditionalDelete=deleted)
@@ -103,7 +111,8 @@ def originating(run):
             and value.get("status")=="completed" and value.get("conclusion") in ("success","failure","cancelled","timed_out")
             and value.get("head_branch")=="main" and value.get("event")=="workflow_dispatch" and value.get("path")==WORKFLOW
             and value.get("display_title") in ("TEST fixture (edge-handoff-storage / run)",
-                                               "TEST fixture (edge-handoff-storage / interrupt-after-readback)"))
+                                               "TEST fixture (edge-handoff-storage / interrupt-after-readback)",
+                                               f"TEST fixture (edge-handoff-storage / {LOSS})"))
     source=value["head_sha"]
     require(re.fullmatch(r"[a-f0-9]{40}",source))
     for args in (["git","merge-base","--is-ancestor",source,"HEAD"],
@@ -112,6 +121,13 @@ def originating(run):
                   "scripts/ci/prepared_routing.py","scripts/ci/prepared_route_plan.py","scripts/ci/catalog_worker_inputs.py",
                   "scripts/ci/check_worker_parameters.py","scripts/ci/test_prepared_routing.py"]):
         require(subprocess.run(args,capture_output=True,check=False,timeout=15).returncode==0)
+    if value["display_title"] == f"TEST fixture (edge-handoff-storage / {LOSS})":
+        # Only the new loss mode depends on this additional source file.
+        # The existing fixture-body sources remain compatible for the older
+        # writer modes. The partial marker never supplies cleanup authority.
+        require(subprocess.run(["git", "diff", "--exit-code", "--quiet", source, "HEAD", "--",
+                                "scripts/ci/native_edge_fixture_loss.py"], capture_output=True,
+                               check=False, timeout=15).returncode == 0)
     return source
 
 
@@ -142,7 +158,17 @@ def main():
             raise InterruptedError("Fixture interrupted.")
         signal.signal(signal.SIGTERM,cancel)
         signal.signal(signal.SIGINT,cancel)
+        if operation == LOSS:
+            def stop_at_verified_boundary(partial):
+                publish(path, observation, partial)
+                # A fixed exit of this own synthetic fixture process bypasses
+                # its finally block. Never signal a runner or another process.
+                os._exit(LOSS_EXIT)
+            store = LossBoundaryStore(store, run, source, stop_at_verified_boundary)
         result=run_fixture(store,run,source,interrupt_after_readback=operation=="interrupt-after-readback")
+        # If the deliberate loss was not reached (e.g. lost create reply),
+        # ordinary scoped cleanup may have succeeded; do not claim the test.
+        require(operation != LOSS)
     else:
         result=reconcile_fixture(store,run,source,apply=operation=="reconcile")
     publish(path, observation, result)
