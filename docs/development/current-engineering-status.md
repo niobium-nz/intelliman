@@ -153,9 +153,9 @@ for the subsequent upgrade and handoff decisions.
   policy. Configured TEST and PROD parity remains unverified.
 - Preserve the [#220 tracker correction](https://github.com/niobium-nz/intelliman/issues/220#issuecomment-8120497545)
   and the review objections on #224 and #236. The stacked migration
-  draft #237 was untested and had no independent review. All three
-  PRs remain closed unmerged. A new timestamp cannot establish missing historical
-  identity custody. This record authorizes no new read, grant, secret,
+  draft #237 had no independent review. All three PRs remain closed
+  unmerged. A new timestamp cannot establish missing historical identity
+  custody. This record authorizes no new read, grant, secret,
   installation or handoff attempt.
 - Production activation remains out of scope. The deployment and pilot
   require actual acceptance under explicit authority.
