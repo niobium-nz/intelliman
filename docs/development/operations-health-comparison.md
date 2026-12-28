@@ -94,6 +94,14 @@ images configured in the app template. `activeRevisionImageDigest` identifies
 the public image in its single active revision. The existing revision list
 supplies this evidence without another request.
 
+For a listed app, an empty revision list leaves the active revision count,
+replica count and active image unknown. A row with an error or a conflicting
+resource type also prevents a complete count. The app can still report
+`Stopped`. The collector records `app.<role>.metadata-unconfirmed`, keeps
+earlier replica warnings unconfirmed and blocks the [retention storage
+scan](retention-inventory-review.md) until the stopped fleet is verified.
+A valid revision can explicitly report zero replicas.
+
 Comparison requires a provisioned, stable app in single-revision mode.
 The sole active revision must be both latest and latest ready, with no
 replicas on inactive revisions. Each template must have one public Intelliman

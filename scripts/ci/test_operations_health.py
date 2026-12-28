@@ -195,6 +195,33 @@ class OperationalHealthTests(unittest.TestCase):
         for private in ("fixture-subscription", "private-value", "never-report", "private.example"):
             self.assertNotIn(private, report)
 
+    def test_installed_app_needs_revision_evidence_before_reporting_zero_or_scanning_storage(self):
+        from retention_readiness import collect as readiness
+
+        def unexpected(*_):
+            self.fail("Storage read without a verified stopped fleet")
+
+        for stage in ("TEST", "PROD"):
+            self.ready_sender(stage)
+            row, = self.versions["sender"]
+            for case, rows in (("empty", []), ("wrong type", [dict(row, type="Microsoft.App/containerApps")]),
+                               ("mixed error", [dict(row, error={})])):
+                with self.subTest(stage=stage, case=case):
+                    self.versions["sender"] = rows
+                    report = self.report(True)
+                    self.assertEqual("attention", report["status"])
+                    self.assertEqual(["app.sender.metadata-unconfirmed"], report["findings"])
+                    sender = report["apps"]["sender"]
+                    self.assertEqual("Stopped", sender["power"])
+                    for field in ("activeRevisions", "replicas", "activeRevisionImageDigest"):
+                        self.assertIsNone(sender[field])
+
+                    gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                    result = readiness(gate, list(self.queues), unexpected, unexpected)
+                    self.assertFalse(result["cloudStopped"])
+                    self.assertFalse(result["completeBlobMetadata"])
+                    self.assertEqual({}, result["tablePresence"])
+
     def test_running_zero_replica_is_observation_unless_standby_requested(self):
         self.apps[0]["properties"]["runningStatus"] = "Running"
         self.assertEqual([], self.report()["findings"])
