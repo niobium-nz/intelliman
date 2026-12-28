@@ -16,10 +16,43 @@ public enum CaptureStage
 }
 
 // One flow per request. Native ingress and account authority remain at the host edge.
-public sealed class ReaderFlow(EdgeRoutes routes, ImageWriter images,
-    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
-    PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
+public sealed class ReaderFlow
 {
+    private readonly EdgeRoutes? routes;
+    private readonly ImageWriter images;
+    private readonly SourceTracking tracking;
+    private readonly Func<DispatchPostCommand, CancellationToken, Task>? publish;
+    private readonly TimeProvider clock;
+    private readonly PublicationOutbox? durable;
+    private readonly PreprocessRoutes? selection;
+    private readonly PreprocessSourceOutbox? preprocess;
+    private readonly MonitorPublication? monitor;
+
+    private ReaderFlow(ImageWriter images, SourceTracking tracking, TimeProvider clock)
+    {
+        this.images = images;
+        this.tracking = tracking;
+        this.clock = clock;
+    }
+
+    public ReaderFlow(EdgeRoutes routes, ImageWriter images, SourceTracking tracking,
+        Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
+        PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
+        : this(images, tracking, clock)
+    {
+        this.routes = routes;
+        this.publish = publish;
+        this.durable = durable;
+        this.selection = selection;
+        this.preprocess = preprocess;
+    }
+
+    public ReaderFlow(MonitorPublication monitor, ImageWriter images, SourceTracking tracking, TimeProvider clock)
+        : this(images, tracking, clock)
+    {
+        this.monitor = monitor;
+    }
+
     public CaptureStage Stage { get; private set; }
     public bool PublicationPending { get; private set; }
 
@@ -32,6 +65,7 @@ public sealed class ReaderFlow(EdgeRoutes routes, ImageWriter images,
             || source.Provider != SourceKind.WhatsApp || publication.UnsupportedMedia)
             throw new InvalidDataException("Unexpected or unsupported selected inbound publication.");
 
+        monitor?.RequireSource(source);
         Stage = CaptureStage.Lookup;
         bool observed = await tracking.WasObservedAsync(source, publication.Id, token);
         if (observed)
@@ -51,18 +85,27 @@ public sealed class ReaderFlow(EdgeRoutes routes, ImageWriter images,
 
         Stage = CaptureStage.Route;
         RelayPost post = new(source, publication.Id, publication.PublishedAt, clock.GetUtcNow(), publication.Text, media);
-        DispatchPostCommand command = routes.Route(post);
+        if (monitor is not null)
+        {
+            SourcePostPublication publicationToQueue = monitor.Prepare(post);
+            Stage = CaptureStage.Publication;
+            await monitor.PublishAsync(publicationToQueue, token);
+            Stage = CaptureStage.Observation;
+            await tracking.RecordAsync(post, token);
+            return;
+        }
+        DispatchPostCommand command = routes!.Route(post);
         Stage = CaptureStage.Publication;
         if (durable is null && selection?.IsSelected(command) != true)
         {
-            await publish(command, token);
+            await publish!(command, token);
             Stage = CaptureStage.Observation;
             await tracking.RecordAsync(post, token);
         }
         else
         {
-            PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes,
-                durable, publish, token, selection, preprocess) == SourcePublicationOutcome.PersistedPending;
+            PublicationPending = await SourcePublication.ForwardAsync(command, tracking, routes!,
+                durable, publish!, token, selection, preprocess) == SourcePublicationOutcome.PersistedPending;
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Intelliman.Contracts.Configuration;
 using Intelliman.Contracts.Direct;
 using Intelliman.Core.Direct;
+using Niobium.SNS;
 using Niobium.SNS.Facebook;
 
 namespace Intelliman.Server.Direct;
@@ -10,13 +11,24 @@ namespace Intelliman.Server.Direct;
 internal static class PagePolling
 {
     public static void AddPagePolling(this WebApplicationBuilder builder, IReadOnlyList<DirectRoute> routes)
+        => RegisterSources(builder, routes.Select(route => route.Source).ToArray(), independent: false);
+
+    internal static void AddMonitorPagePolling(this WebApplicationBuilder builder, IReadOnlyList<SourceIdentity> sources)
+        => RegisterSources(builder, sources, independent: true);
+
+    private static void RegisterSources(WebApplicationBuilder builder, IReadOnlyList<SourceIdentity> sources, bool independent)
     {
         IConfigurationSection watcher = builder.Configuration.GetSection("Intelliman:Watchers:FacebookPage");
-        var (schedule, provider, keyName) = ReadConfiguration(watcher, routes);
+        var (schedule, provider, keyName) = ReadOwnConfiguration(watcher, sources);
         IServiceCollection services = builder.Services;
         services.AddSingleton(schedule);
         services.AddFacebookSocialFeed(provider, builder.Configuration[keyName] ?? "");
-        services.AddTransient<PagePoller>();
+        if (independent)
+            services.AddTransient(sp => new PagePoller(sp.GetRequiredService<ISocialFeedReader>(),
+                sp.GetRequiredService<MonitorPublication>(), sp.GetRequiredService<ImageWriter>(),
+                sp.GetRequiredService<SourceTracking>(), sp.GetRequiredService<TimeProvider>()));
+        else
+            services.AddTransient<PagePoller>();
         services.AddHostedService<PageWatcher>();
     }
 
@@ -24,6 +36,10 @@ internal static class PagePolling
     // This validates settings without creating a provider client or starting a watcher.
     internal static (PageSchedule Schedule, FacebookPageProvider Provider, string KeyName) ReadConfiguration(
         IConfigurationSection watcher, IReadOnlyList<DirectRoute> routes)
+        => ReadOwnConfiguration(watcher, routes.Select(route => route.Source).ToArray());
+
+    internal static (PageSchedule Schedule, FacebookPageProvider Provider, string KeyName) ReadOwnConfiguration(
+        IConfigurationSection watcher, IReadOnlyList<SourceIdentity> sources)
     {
         IConfigurationSection poll = watcher.GetSection("Polling");
         TimeSpan interval = ReadInterval(poll.GetSection("IntervalSeconds"), TimeSpan.FromMinutes(30));
@@ -54,8 +70,8 @@ internal static class PagePolling
         }
 
         List<ScheduledPage> pages = [];
-        HashSet<string> configured = routes.Where(route => route.Source.Provider == SourceKind.FacebookPage)
-            .Select(route => route.Source.SourceId).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> configured = sources.Where(source => source.Provider == SourceKind.FacebookPage)
+            .Select(source => source.SourceId).ToHashSet(StringComparer.Ordinal);
         foreach (IConfigurationSection source in watcher.GetSection("Sources").GetChildren())
         {
             bool matched = configured.Remove(source.Key);
@@ -64,7 +80,7 @@ internal static class PagePolling
                 || !DateTimeOffset.TryParseExact(RelaySettings.RenamedValue(source, "WatchStartUtc", "StartUtc"), "yyyy-MM-dd'T'HH:mm:ss'Z'",
                     CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset start))
             {
-                throw new InvalidOperationException("A routed Page and explicit WatchStartUtc are required.");
+                throw new InvalidOperationException("An owned Page and explicit WatchStartUtc are required.");
             }
 
             var selection = new PageSelection(source.Key, source["PageId"] ?? "", url, start);
@@ -135,7 +151,7 @@ internal sealed class PageWatcher(PageSchedule schedule, IServiceScopeFactory sc
             {
                 // Never log provider bodies, signed locations or post contents. A failed
                 // publish may already have succeeded. Stop this source for manual review.
-                logger.LogError("Page {Source} stopped after an incomplete poll. Check the handoff before restarting.",
+                logger.LogError("Page {Source} stopped after an incomplete poll. Check the publication and source checkpoint before restarting.",
                     page.Source.SourceId);
                 return;
             }

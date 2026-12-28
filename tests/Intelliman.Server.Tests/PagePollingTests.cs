@@ -237,15 +237,30 @@ public sealed partial class PagePollingTests
     }
 
     // Leave the real queue publisher installed. Only the test sidecar listens on this port.
-    internal static async Task PublishForRelayAsync(MemoryFiles files, string port)
+    internal static async Task PublishForRelayAsync(MemoryFiles files, string port, bool independent = false)
     {
         var settings = Settings();
+        if (independent)
+        {
+            settings.Remove("Intelliman:ConfigurationVersion");
+            foreach (string key in settings.Keys.Where(key => key.StartsWith("Intelliman:Routes:", StringComparison.Ordinal)).ToArray())
+                settings.Remove(key);
+            settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        }
         settings["DAPR_HTTP_PORT"] = port;
         settings["Intelliman:Dapr:PubSubName"] = "intelliman-edge-queues";
         using DirectHostTests.TableTransport tables = new();
         await using ScaffoldServerFactory factory = new("Staging", settings);
         using Provider provider = new();
         await using var app = Create(factory, provider, tables, files, sink: null);
+        if (independent)
+        {
+            Assert.IsNull(app.Services.GetService<EdgeRoutes>());
+            Assert.IsNull(app.Services.GetService<SenderDestinations>());
+            Assert.IsNull(app.Services.GetService<PublicationOutbox>());
+            Assert.IsNull(app.Services.GetService<IMessagePublisher<DispatchPostCommand>>());
+            Assert.IsNotNull(app.Services.GetRequiredService<IMessagePublisher<RelayQueueEnvelope>>());
+        }
         Assert.IsNull(app.Services.GetService<Niobium.WhatsApp.Waha.IWahaReader>());
         for (int i = 0; i < 2; i++)
         {
@@ -255,6 +270,28 @@ public sealed partial class PagePollingTests
 
         Assert.AreEqual(2, provider.Photos);
         Assert.AreEqual(3, tables.Count);
+    }
+
+    [TestMethod]
+    public async Task IndependentPageDoesNotAdvanceCheckpointAfterUnconfirmedQueuePublication()
+    {
+        var settings = Settings();
+        settings.Remove("Intelliman:ConfigurationVersion");
+        foreach (string key in settings.Keys.Where(key => key.StartsWith("Intelliman:Routes:", StringComparison.Ordinal)).ToArray())
+            settings.Remove(key);
+        settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
+        using Provider provider = new();
+        using DirectHostTests.TableTransport tables = new();
+        RefusingIndependentPublisher publisher = new();
+        await using ScaffoldServerFactory factory = new("Staging", settings);
+        await using var app = Create(factory, provider, tables, new MemoryFiles(), sink: null,
+            configure: services => services.AddSingleton<IMessagePublisher<RelayQueueEnvelope>>(publisher));
+        var poller = app.Services.GetRequiredService<PagePoller>();
+        await Assert.ThrowsAsync<IOException>(() => poller.PollAsync(Selection, 2, default));
+        Assert.HasCount(1, publisher.Observed);
+        Assert.IsNotNull(publisher.Observed[0].Neutral);
+        Assert.IsNull(publisher.Observed[0].Legacy);
+        Assert.AreEqual(0, tables.Count);
     }
 
     [TestMethod]

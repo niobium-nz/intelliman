@@ -42,6 +42,11 @@ class EdgeStagingTests(unittest.TestCase):
                                                 image=IMAGE, image_id="sha256:" + SERVER_ID)))
         self.enterContext(patch.object(edge, "PROD_RELEASE", self.root / "catalog-release.json"))
         edge.PROD_RELEASE.write_text(edge.RELEASE.read_text())
+        own_releases = {stage: self.root / f"monitor-release-{stage.lower()}.json" for stage in ("TEST", "PROD")}
+        self.enterContext(patch.object(edge, "MONITOR_RELEASES", own_releases))
+        for stage, path in own_releases.items():
+            path.write_text(json.dumps(dict(json.loads(edge.RELEASE.read_text()), role="monitor", environment=stage,
+                                            queueContract=edge.INDEPENDENT_CONTRACT)))
         self.enterContext(patch.dict(os.environ, INTELLIMAN_EDGE_IDENTITY_ROOT=str(self.root),
                                      DIRECT_CONFIGURATION_VERSION="r1",
                                      DIRECT_DESTINATION_ALIASES='["north","south","west"]'))
@@ -55,6 +60,7 @@ class EdgeStagingTests(unittest.TestCase):
         self.facebook_provider_label = "1"
         self.durable_source_label = "1"
         self.whatsapp_history_label = "1"
+        self.independent_label = "3"
         for stage in ("test", "prod"):
             parent = self.root / ("intelliman-edge-" + stage)
             parent.mkdir(mode=0o700)
@@ -76,6 +82,8 @@ class EdgeStagingTests(unittest.TestCase):
                 output = self.durable_source_label
             elif 'Labels "nz.co.niobium.intelliman.whatsapp-retained-history"' in command[5]:
                 output = self.whatsapp_history_label
+            elif command[5] == edge.INDEPENDENT_IMAGE_LABEL:
+                output = self.independent_label
             else:
                 output = SERVER_ID + " linux amd64"
         if command[2:5] == ["secret", "inspect", "--format"]:
@@ -89,8 +97,9 @@ class EdgeStagingTests(unittest.TestCase):
                 "ID": SETTINGS_ID, "Spec": {"Name": command[-1]}, "SecretData": json.dumps(self.settings)}])
         return subprocess.CompletedProcess(command, 0, stdout=output)
 
-    def stage(self, environment="TEST", profile="pages"):
-        edge.stage(environment, profile, IMAGE, self.binary)
+    def stage(self, environment="TEST", profile="pages", *, independent=False):
+        edge.stage(environment, profile, IMAGE, self.binary,
+                   queue_contract=edge.INDEPENDENT_CONTRACT if independent else None)
         return [" ".join(c) for c in self.stage_commands(environment, IMAGE)]
 
     def stage_commands(self, environment, image):
@@ -104,7 +113,8 @@ class EdgeStagingTests(unittest.TestCase):
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-trial"}}',
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.page-provider-selection"}}',
                                           '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}',
-                                          '{{index .Config.Labels "nz.co.niobium.intelliman.whatsapp-retained-history"}}'))
+                                          '{{index .Config.Labels "nz.co.niobium.intelliman.whatsapp-retained-history"}}',
+                                          edge.INDEPENDENT_IMAGE_LABEL))
                 self.assertEqual(command[6:], [image])
             elif command[2:4] == ["secret", "inspect"]:
                 self.assertEqual(command[-1], "intelliman-edge-" + environment.lower() + "-settings")
@@ -133,6 +143,117 @@ class EdgeStagingTests(unittest.TestCase):
         self.assertNotIn("private-marker", str(refusal.exception))
         self.assertNotIn("private-marker", str(self.run.call_args_list))
         self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
+
+    def independent_settings(self):
+        self.settings = {"Intelliman": {"Relay": {"QueueContract": edge.INDEPENDENT_CONTRACT},
+            "Watchers": {"FacebookPage": {"Backend": "ScrapeCreatorsPublic", "Sources": {
+                "Page-A": {"PageId": "123", "WatchStartUtc": "2026-12-01T00:00:00Z"}}},
+                "WhatsApp": {"Sources": {"Reader-A": {"AccountAlias": "reader", "GroupId": "456@g.us"}}}}}}
+        return self.settings["Intelliman"]
+
+    def test_independent_monitor_stages_without_sender_reference_even_if_environment_is_poisoned(self):
+        self.independent_settings()
+        with patch.dict(os.environ, {"ROUTING_REFERENCES": "invalid-historical-reference"}), \
+                patch.object(edge.bindings, "route_settings", side_effect=AssertionError("sender reference read")), \
+                patch.object(edge.bindings, "route_sender_account", side_effect=AssertionError("sender reference read")):
+            for stage in ("TEST", "PROD"):
+                for profile in ("pages", "reader", "both"):
+                    with self.subTest(stage=stage, profile=profile):
+                        self.run.reset_mock()
+                        created = self.stage(stage, profile, independent=True)
+                        self.assertEqual(3 if profile in ("reader", "both") else 2, len(created))
+                        calls = self.run.call_args_list
+                        self.assertTrue(any(edge.INDEPENDENT_IMAGE_LABEL in call.args[0] for call in calls))
+                        self.assertFalse(any("invalid-historical-reference" in str(call) for call in calls))
+                        self.assertFalse(any("Page-A" in str(call) or "Reader-A" in str(call) for call in calls))
+
+    def test_independent_monitor_refuses_sender_fields_and_malformed_own_sources_before_create(self):
+        cases = (
+            ("root", "RoutingRevision", "private-marker"), ("root", "ConfigurationVersion", "private-marker"),
+            ("root", "Destinations", {}), ("root", "SenderRoutes", {}), ("root", "LegacyDispatch", {}),
+            ("root", "WhatsApp", {"AccountAlias": "private-marker"}),
+            ("root", "Dapr", {"PublisherAppId": "private-marker"}),
+            ("page", "PageId", "bad"), ("page", "Destinations", ["private-marker"]),
+            ("page", "WatchStartUtc", "bad"), ("reader", "GroupId", "bad"),
+            ("reader", "Destinations", ["private-marker"]),
+            ("relay", "QueueContract", "unrecognized"), ("relay", "Enabled", False),
+            ("relay", "PublicationOutbox", {"Enabled": True}),
+            ("relay", "DurableDispatch", {"Enabled": True}))
+        for scope, key, value in cases:
+            with self.subTest(scope=scope, key=key):
+                root = self.independent_settings()
+                selected = {"root": root, "relay": root["Relay"],
+                    "page": root["Watchers"]["FacebookPage"]["Sources"]["Page-A"],
+                    "reader": root["Watchers"]["WhatsApp"]["Sources"]["Reader-A"]}[scope]
+                selected[key] = value
+                self.run.reset_mock()
+                with self.assertRaisesRegex(edge.RouteCheckError, "^Monitor source check failed") as error:
+                    self.stage(profile="both", independent=True)
+                self.assertNotIn("private-marker", str(error.exception))
+                self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
+
+    def test_independent_monitor_requires_new_reviewed_image_capability_and_disallows_old_trial(self):
+        self.independent_settings()
+        self.independent_label = ""
+        with self.assertRaisesRegex(ValueError, "does not implement independent queue publications"):
+            self.stage(independent=True)
+        self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
+        self.run.reset_mock()
+        self.independent_label = "3"
+        with self.assertRaisesRegex(edge.RouteCheckError, "^Monitor source check failed"):
+            self.stage(profile="reader-trial", independent=True)
+        self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
+
+    def test_independent_monitor_uses_own_release_even_when_sender_catalog_and_legacy_records_change(self):
+        self.independent_settings()
+        different = "docker.io/niobiumnz/intelliman@sha256:" + "9" * 64
+        edge.PROD_RELEASE.write_text(json.dumps(dict(json.loads(edge.PROD_RELEASE.read_text()), image=different)))
+        edge.RELEASE.unlink()
+        with patch.object(edge, "select_release", side_effect=AssertionError("historical sender release selected")):
+            for stage in ("TEST", "PROD"):
+                self.run.reset_mock()
+                self.assertEqual(edge.select_monitor_release(stage, IMAGE), (IMAGE, SERVER_ID))
+                self.stage(stage, "pages", independent=True)
+            edge.PROD_RELEASE.unlink()
+            self.run.reset_mock()
+            self.stage("PROD", "pages", independent=True)
+
+    def test_independent_monitor_refuses_missing_wrong_role_stage_contract_or_digest_pin_before_host(self):
+        self.independent_settings()
+        for stage, path in edge.MONITOR_RELEASES.items():
+            valid = path.read_text()
+            for change in (dict(role="sender"), dict(environment="PROD" if stage == "TEST" else "TEST"),
+                           dict(queueContract="legacy"), dict(image="docker.io/niobiumnz/intelliman@sha256:" + "9" * 64),
+                           dict(run=True), dict(image_id="sha256:invalid"), dict(unexpected="field")):
+                with self.subTest(stage=stage, change=change):
+                    self.run.reset_mock()
+                    path.write_text(json.dumps(dict(json.loads(valid), **change)))
+                    with self.assertRaises(ValueError): self.stage(stage, independent=True)
+                    self.run.assert_not_called()
+            path.unlink()
+            self.run.reset_mock()
+            with self.assertRaisesRegex(ValueError, "monitor release record"): self.stage(stage, independent=True)
+            self.run.assert_not_called()
+            other = self.root / (stage + "-other-pin.json")
+            other.write_text(valid)
+            path.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "monitor release record"): self.stage(stage, independent=True)
+            self.run.assert_not_called()
+            path.unlink()
+            path.write_text(valid)
+
+    def test_release_mode_and_private_monitor_settings_must_match_before_create_or_reference_reads(self):
+        with patch.object(edge.bindings, "route_settings", side_effect=AssertionError("sender references read")):
+            # An explicit v3 selection must not adopt historical private settings.
+            with self.assertRaisesRegex(edge.RouteCheckError, "^Monitor source check failed"):
+                self.stage(independent=True)
+            self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
+            self.run.reset_mock()
+            self.independent_settings()
+            # Explicitly selecting the old staging mode must not let new private
+            # settings enter historical route processing or silently select v3.
+            with self.assertRaises(edge.RouteCheckError): self.stage()
+            self.assertFalse(any(call.args[0][2] in ("pod", "create") for call in self.run.call_args_list))
 
     def test_verified_inactive_handoff_builds_only_the_selected_stopped_graph(self):
         # IM-111 (#215). The fictional catalog, private store and engine are separate
@@ -326,6 +447,7 @@ class EdgeStagingTests(unittest.TestCase):
                 self.stage(profile="reader")
             self.assertFalse(any(c.args[0][2] in ("pod", "create") for c in self.run.call_args_list))
         self.whatsapp_history_label = "1"
+        self.independent_label = "3"
         self.run.reset_mock()
         self.stage(profile="reader")
         self.assertTrue(any("whatsapp-retained-history" in " ".join(c.args[0]) for c in self.run.call_args_list))

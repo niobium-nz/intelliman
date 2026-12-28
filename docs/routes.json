@@ -1,5 +1,39 @@
 [
   {
+    "id": "independent-roles",
+    "title": "Configure the independent on-prem monitor and Azure WhatsApp sender",
+    "guide": "development/independent-roles.md",
+    "terms": [
+      "independent monitor",
+      "on-prem message monitor",
+      "Azure WhatsApp sender",
+      "SourcePublicationV3",
+      "neutral queue publication",
+      "role-local configuration",
+      "sender-owned policy",
+      "legacy queue compatibility",
+      "private routing draft",
+      "prepared revision",
+      "routing draft"
+    ],
+    "paths": [
+      "src/Intelliman.Contracts/Direct/SourcePostPublication.cs",
+      "src/Intelliman.Core/Direct/MonitorPublication.cs",
+      "src/Intelliman.Core/Direct/SenderOwnedRouting.cs",
+      "src/Intelliman.Server/Direct/IndependentQueueSettings.cs",
+      "scripts/ci/independent_sender_policy.py",
+      "scripts/ci/compile_independent_sender_model.py",
+      "scripts/direct/edge/stage_edge.py"
+    ],
+    "tests": [
+      "tests/Intelliman.Core.Tests/IndependentQueueContractTests.cs",
+      "tests/Intelliman.Server.Tests/IndependentQueueSettingsTests.cs",
+      "tests/Intelliman.Server.Tests/DirectDispatchTests.cs",
+      "scripts/ci/test_independent_sender_policy.py",
+      "scripts/ci/test_edge_staging.py"
+    ]
+  },
+  {
     "id": "design",
     "title": "Choose roles and queue boundaries",
     "guide": "01_Architecture.md",
@@ -225,7 +259,7 @@
   },
   {
     "id": "draft",
-    "title": "Validate and prepare a private routing draft",
+    "title": "Historical combined routing draft validation",
     "guide": "development/routing-draft-validation.md",
     "terms": ["routing draft", "routing revision", "RoutingDraft", "RoutingRevisionService", "prepared revision", "prepare selected saved draft", "#174"],
     "paths": ["src/Intelliman.Server/Onboarding/Routing*", "tests/Intelliman.Server.Tests/Routing*", "tests/Intelliman.Server.Tests/HostedRouting*", "scripts/ci/*prepared_route*", "scripts/ci/*prepared_routing*", "scripts/ci/*stopped_routing*", "scripts/ci/*routing_storage*", ".github/workflows/*routing*"],
@@ -233,7 +267,7 @@
   },
   {
     "id": "standby",
-    "title": "Prepare a stopped sender from a private revision",
+    "title": "Prepare the independent stopped Azure sender",
     "guide": "development/prepared-sender-standby.md",
     "terms": ["stopped sender", "prepared sender", "sender standby", "standby candidate", "prepared-sender-standby", "standby projection"],
     "paths": ["*prepared-sender*", "scripts/ci/*prepared_sender*", "scripts/ci/*standby_candidate*", "scripts/ci/*direct_standby*", "scripts/ci/*catalog_worker*", "scripts/ci/bundle_catalog_runtime.py", "src/Intelliman.AppHost/CatalogWorkerProd.bicep"],
@@ -249,10 +283,10 @@
   },
   {
     "id": "edge-handoff",
-    "title": "Verify a private Edge handoff and native health",
+    "title": "Historical retired deployment-config transfer and native health evidence",
     "guide": "development/edge-prepared-handoff.md",
     "terms": ["Edge handoff", "Edge installation", "native Edge", "native health", "guardian", "private handoff", "native routing stage", "Edge recipient", "#176", "#215", "#220"],
-    "paths": ["*EdgeRoutingHandoff*", "scripts/ci/*edge_handoff*", "scripts/ci/*native_edge*", "scripts/ci/*native_health*", "scripts/ci/*native_routing*", "scripts/ci/*edge_control*", "scripts/direct/edge/*native*", "scripts/direct/edge/*control*", "scripts/direct/edge/systemd/*", ".github/workflows/*edge-handoff*", ".github/workflows/*native-health*", ".github/workflows/native-edge-health.yml"],
+    "paths": ["*EdgeRoutingHandoff*", "scripts/ci/*edge_handoff*", "scripts/ci/*native_edge*", "scripts/ci/*native_health*", "scripts/ci/*native_routing*", "scripts/ci/*edge_control*", "scripts/direct/edge/*native*", "scripts/direct/edge/*control*", "scripts/direct/edge/systemd/*", ".github/workflows/*native-health*", ".github/workflows/native-edge-health.yml"],
     "tests": ["scripts/ci/test_edge_handoff.py", "scripts/ci/test_edge_handoff_reconciliation.py", "scripts/ci/test_edge_handoff_evidence.py", "scripts/ci/test_native_routing_stage_settings.py", "scripts/ci/test_native_routing_stage_journal.py", "scripts/ci/test_native_health_transition_guard.py"]
   },
   {

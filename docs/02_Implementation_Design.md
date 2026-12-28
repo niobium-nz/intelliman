@@ -1,5 +1,7 @@
 # intelliman: Detailed Implementation Design
 
+**Current owner decision (29 December 2026 NZDT):** [independent monitor and sender design](development/independent-roles.md) supersedes any shared deployment-configuration or shared routing-version prerequisite below. The on-prem message monitor publishes neutral source messages into Service Bus; the Azure WhatsApp sender owns receiving groups, account and release. Existing media references remain; the queue-count alert is deferred. Historical v1/v2 and later durable contracts remain explicitly separate. No new deployment acceptance is implied.
+
 Version 0.4 | 14 December 2026, New Zealand | Historical accepted implementation design
 
 Read the [current engineering status](development/current-engineering-status.md) and [development document index](development/README.md) for subsequent implementation and current verification boundaries; this document retains the originally approved design.
@@ -61,7 +63,7 @@ classDiagram
     DispatchPostCommand "1" *-- "1..*" DestinationReference
 ```
 
-The command carries logical destination IDs, matching the Edge route configuration. Dispatcher resolves each ID against its own configured destination allowlist, account alias and group ID. Edge does not require sender-account/group configuration. The command configurationVersion identifies the producer route configuration; later M2 delivery state also freezes the resolved destination configuration before resumable sends.
+Historical v1/v2 commands carry logical destination IDs from the old route configuration. This is not the new neutral format. The sender retains explicitly approved historical version/account bindings for those messages; new v3 carries only the source post and its identity, with recipient selection owned by the sender. Edge does not require sender-account/group configuration. The command configurationVersion identifies the producer route configuration; later M2 delivery state also freezes the resolved destination configuration before resumable sends.
 
 Use opaque provider IDs without extracting account semantics from their formatting. A source identity includes provider, configured source/account identity and provider post ID. A stable business ID is useful for tracing and later duplicate reduction; it is not a Basic-tier broker deduplication guarantee.
 

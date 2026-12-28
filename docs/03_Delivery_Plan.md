@@ -1,5 +1,7 @@
 # intelliman: Delivery Plan and Production MVP
 
+**Current owner decision (29 December 2026 NZDT):** [independent monitor and sender design](development/independent-roles.md) supersedes any shared deployment-configuration or shared routing-version prerequisite below. The on-prem message monitor publishes neutral source messages into Service Bus; the Azure WhatsApp sender owns receiving groups, account and release. Existing media references remain; the queue-count alert is deferred. Historical v1/v2 and later durable contracts remain explicitly separate. No new deployment acceptance is implied.
+
 Version 0.4 | 14 December 2026, New Zealand | Smaller functional MVP after the mandatory PoC
 
 ## 1. Delivery decision

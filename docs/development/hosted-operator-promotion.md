@@ -1,5 +1,7 @@
 # One-operation checked stopped hosted operator promotion (#175)
 
+**Current design:** see the [independent monitor and sender design](independent-roles.md). The old combined deployment/route-version preparation recorded below is historical, not the ordinary independent monitor/sender release. Existing isolated sender/hosted operator account, image, resource-scope and lifecycle guards remain separately applicable; no private deployment Blob or shared startup prerequisite.
+
 <a id="rule-promotion"></a>
 
 <!-- rule:promotion -->

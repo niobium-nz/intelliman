@@ -23,17 +23,17 @@ COMMON = ["--pull=never", "--log-driver=none", "--http-proxy=false", "--read-onl
 CI = Path(__file__).resolve().parents[2] / "ci"
 RELEASE = CI / "direct-release.json"
 PROD_RELEASE = CI / "catalog-release.json"
+# New monitor releases are role-local checked-image pins. There is no
+# fallback to a sender-owned or generic legacy release record.
+MONITOR_RELEASES = {stage: CI / f"monitor-release-{stage.lower()}.json" for stage in ("TEST", "PROD")}
 # Load from this checkout even when the operator runs Python in isolated mode.
 SPEC = importlib.util.spec_from_file_location("check_worker_parameters", CI / "check_worker_parameters.py")
 bindings = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bindings)
 
 
-def release(environment="TEST", *, catalog=False):
-    """Select the immutable release for this environment. Never fall back to legacy TEST."""
-    if environment not in ("TEST", "PROD"):
-        raise ValueError("Invalid release environment.")
-    path = PROD_RELEASE if environment == "PROD" or catalog else RELEASE
+def release_record(path, fields, *, missing, malformed):
+    """Check the same exact immutable image and build identity for either role contract."""
     def unique(items):
         values = dict(items)
         if len(values) != len(items):
@@ -41,15 +41,41 @@ def release(environment="TEST", *, catalog=False):
         return values
 
     if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Expected the published {environment} release record.")
+        raise ValueError(missing)
     record = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    if (not isinstance(record, dict) or set(record) != {"source", "run", "attempt", "image", "image_id"}
+    if (not isinstance(record, dict) or set(record) != fields
             or not all(type(record[k]) is int and 1 <= record[k] < 10**15 for k in ("run", "attempt"))
             or not all(isinstance(record[k], str) for k in ("source", "image", "image_id"))
             or not re.fullmatch("[0-9a-f]{40}", record["source"])
             or not re.fullmatch(r"docker\.io/niobiumnz/intelliman@sha256:[0-9a-f]{64}", record["image"])
             or not re.fullmatch("sha256:[0-9a-f]{64}", record["image_id"])):
-        raise ValueError("Invalid Direct release record.")
+        raise ValueError(malformed)
+    return record
+
+
+RELEASE_FIELDS = {"source", "run", "attempt", "image", "image_id"}
+
+
+def release(environment="TEST", *, catalog=False):
+    """Select the exact historical release. Never fall back to legacy TEST."""
+    if environment not in ("TEST", "PROD"):
+        raise ValueError("Invalid release environment.")
+    path = PROD_RELEASE if environment == "PROD" or catalog else RELEASE
+    record = release_record(path, RELEASE_FIELDS, missing=f"Expected the published {environment} release record.",
+                            malformed="Invalid Direct release record.")
+    return record["image"], record["image_id"].removeprefix("sha256:")
+
+
+def select_monitor_release(environment, image):
+    """Admit only a separately reviewed immutable monitor release for this stage."""
+    if environment not in MONITOR_RELEASES:
+        raise ValueError("Invalid monitor environment.")
+    record = release_record(MONITOR_RELEASES[environment], RELEASE_FIELDS | {"role", "environment", "queueContract"},
+                            missing=f"Expected the independently qualified {environment} monitor release record.",
+                            malformed="Invalid independent monitor release record.")
+    if (record["role"] != "monitor" or record["environment"] != environment
+            or record["queueContract"] != INDEPENDENT_CONTRACT or record["image"] != image):
+        raise ValueError("Use only the selected independently reviewed monitor release.")
     return record["image"], record["image_id"].removeprefix("sha256:")
 
 
@@ -316,11 +342,97 @@ def checked_whatsapp_history(private_settings):
         raise ValueError("No explicitly enabled history source belongs to this reader.")
 
 
-def checked_settings(pod, pages, reader, reader_trial=False):
-    """Compare the local settings with the approved Dispatcher references before any create."""
+INDEPENDENT_CONTRACT = "SourcePublicationV3"
+INDEPENDENT_IMAGE_LABEL = '{{index .Config.Labels "nz.co.niobium.intelliman.independent-source-publication"}}'
+
+
+def independent_monitor_sources(raw, pages, reader):
+    """Check only the selected monitor sources; never open sender references.
+
+    The previous recursive parse already refused ambiguous .NET paths. Here
+    retain the original spelling of logical source identifiers, as the runtime
+    does, while reading configuration property names case-insensitively.
+    """
+    def section(value):
+        if not isinstance(value, dict):
+            raise ValueError("Expected monitor configuration object.")
+        return configuration_object(value.items())
+
+    def logical(value):
+        if not bindings.matches(r"[0-9A-Za-z_.-]{1,128}", value):
+            raise ValueError("Expected monitor source identity.")
+        return value
+
+    root = section(section(raw)["intelliman"])
+    forbidden = {"routes", "routingrevision", "configurationversion", "senderroutingrevision",
+                 "senderroutes", "legacydispatch", "destinations", "whatsapp", "dispatch"}
+    if set(root) & forbidden or set(section(root.get("dapr", {}))) & {
+            "publisherappid", "publishercomponent", "recoverypublisherappid",
+            "preprocessorpublisherappid", "preprocessorpublishercomponent"}:
+        raise ValueError("Monitor settings must not contain sender settings.")
+    relay = section(root.get("relay", {}))
+    for name in ("publicationrecovery", "preprocessordispatch", "recoverycontrol", "durabledispatch"):
+        if section(relay.get(name, {})).get("enabled", False) is not False:
+            raise ValueError("Legacy durable capability is not available for the independent monitor.")
+    if section(section(relay.get("durabledispatch", {})).get("repairexecution", {})).get("enabled", False) is not False:
+        raise ValueError("Legacy repair capability is not available for the independent monitor.")
+    watchers = section(root.get("watchers", {}))
+    for kind, enabled in (("facebookpage", pages), ("whatsapp", reader)):
+        if not enabled:
+            continue
+        watcher = section(watchers[kind])
+        sources = watcher.get("sources")
+        if not isinstance(sources, dict) or not sources:
+            raise ValueError("Configure the selected monitor sources.")
+        accounts = {}  # independently owned reader accounts only
+        page_ids = set()
+        for source_id, record in sources.items():
+            logical(source_id)
+            source = section(record)
+            if kind == "facebookpage":
+                # The existing product also checks Page-specific polling
+                # intervals and supported provider at composition.
+                if set(source) - {"pageid", "url", "watchstartutc", "startutc", "intervalseconds"}:
+                    raise ValueError("Expected only Page source settings.")
+                page_id = source.get("pageid")
+                if not bindings.matches(r"[0-9]{1,32}", page_id) or page_id in page_ids:
+                    raise ValueError("Expected a unique Page identity.")
+                page_ids.add(page_id)
+                url = source.get("url")
+                if url is not None and not bindings.matches(r"https://www\.facebook\.com/[A-Za-z0-9._-]{1,128}/?", url):
+                    raise ValueError("Invalid Page URL.")
+                start = source.get("watchstartutc", source.get("startutc"))
+                if ("watchstartutc" in source and "startutc" in source and source["watchstartutc"] != source["startutc"]
+                        or not bindings.matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", start)
+                        or datetime.fromisoformat(start.replace("Z", "+00:00")) == datetime.min.replace(tzinfo=timezone.utc)):
+                    raise ValueError("Expected explicit Page watch start.")
+            else:
+                if set(source) - {"accountalias", "groupid", "watchstartutc"}:
+                    raise ValueError("Expected only WhatsApp reader source settings.")
+                account = logical(source.get("accountalias", watcher.get("accountalias")))
+                group = source.get("groupid")
+                if not bindings.matches(r"[0-9]{1,32}(-[0-9]{1,32})?@g\.us", group):
+                    raise ValueError("Expected an owned reader group.")
+                groups = accounts.setdefault(account, set())
+                if group in groups:
+                    raise ValueError("Duplicate group for reader account.")
+                groups.add(group)
+        if kind == "facebookpage" and watcher.get("backend") not in PAGE_CREDENTIALS:
+            raise ValueError("Select the supported Page backend.")
+        if kind == "whatsapp":
+            selected = section(watcher.get("runtime", {})).get("accountalias", watcher.get("accountalias"))
+            if selected is None and len(accounts) == 1:
+                selected = next(iter(accounts))
+            if selected not in accounts:
+                raise ValueError("Select the owning reader account.")
+
+
+def checked_settings(pod, pages, reader, reader_trial=False, *, queue_contract=None):
+    """Inspect only the selected local settings; legacy retains its old reference check."""
+    independent = queue_contract == INDEPENDENT_CONTRACT
     try:
-        version, aliases = bindings.route_settings()
-        sender_account = bindings.route_sender_account()
+        if queue_contract is not None and not independent:
+            raise ValueError("Unknown monitor queue contract.")
         name = pod + "-settings"
         raw = podman("secret", "inspect", "--showsecret", name)
         report, = json.loads(raw, object_pairs_hook=bindings.unique)
@@ -328,16 +440,34 @@ def checked_settings(pod, pages, reader, reader_trial=False):
         if report["Spec"]["Name"] != name or not bindings.matches("[a-z0-9]{25}", settings_id):
             raise ValueError("Unexpected settings identity.")
         root = json.loads(report["SecretData"], object_pairs_hook=configuration_object)["intelliman"]
-        configured = root.get("routingrevision", root.get("configurationversion"))
-        if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
-            raise ValueError("Incorrect route version.")
+        relay = root.get("relay", {})
+        if not isinstance(relay, dict):
+            raise ValueError("Expected Relay configuration.")
+        # Do not infer role/release policy from a private settings payload.
+        # The caller selected a release before secret inspection, and the
+        # settings must agree. A v3 payload never enters the legacy route check.
+        if independent != ("queuecontract" in relay):
+            raise ValueError("Monitor queue contract and selected release mode disagree.")
         features = source_features(root, pod, pages, reader, reader_trial)
+        if independent:
+            if (relay["queuecontract"] != INDEPENDENT_CONTRACT or relay.get("enabled", True) is not True
+                    or any(features.values()) or reader_trial):
+                raise ValueError("Expected independent normal monitor capability.")
+            independent_monitor_sources(json.loads(report["SecretData"], object_pairs_hook=bindings.unique), pages, reader)
+            features["independent"] = True
+        else:
+            # Historical v1/v2 staging remains separate. Only it consults
+            # prior shared route references; never use them in neutral mode.
+            version, aliases = bindings.route_settings()
+            sender_account = bindings.route_sender_account()
+            configured = root.get("routingrevision", root.get("configurationversion"))
+            if configured != version or ("configurationversion" in root and root["configurationversion"] != version):
+                raise ValueError("Incorrect route version.")
         if features["whatsapphistory"]:
             # The .NET source keys retain their original spelling; the
             # ordinary staging parser folded it only for property lookups.
             checked_whatsapp_history(json.loads(report["SecretData"], object_pairs_hook=bindings.unique))
         preprocessing = features["preprocesssource"]
-        allowed = set(aliases)
         page_credential = None
         if pages:
             settings = root.get("watchers", {}).get("facebookpage", {})
@@ -348,6 +478,9 @@ def checked_settings(pod, pages, reader, reader_trial=False):
             explicit_off = prior_trial is False or (isinstance(prior_trial, str) and prior_trial.strip().lower() == "false")
             if "trialpostid" in settings or not explicit_off:
                 raise ValueError("Historical Page trial settings are not supported by the current product.")
+        if independent:
+            return settings_id, page_credential, None, features
+        allowed = set(aliases)
         for kind, enabled in (("facebookpage", pages), ("whatsapp", reader)):
             if not enabled:
                 continue
@@ -372,6 +505,8 @@ def checked_settings(pod, pages, reader, reader_trial=False):
             return settings_id, page_credential, checked_reader_trial(pod, group["groupid"]), features
         return settings_id, page_credential, None, features
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError, subprocess.SubprocessError):
+        if independent:
+            raise RouteCheckError("Monitor source check failed. Verify only its private source settings.") from None
         raise RouteCheckError("Edge route check failed. Verify the settings and Dispatcher references privately.") from None
 
 
@@ -440,7 +575,7 @@ def azure(pod, purpose):
             "-e", "AZURE_FEDERATED_TOKEN_FILE=" + TOKEN_PATH]
 
 
-def stage(environment, profile, image, daprd, *, offline=False):
+def stage(environment, profile, image, daprd, *, offline=False, queue_contract=None):
     if profile == "pages-trial":
         raise ValueError("Historical Page trial profile is retired; current product staging is continuous and never substitutes for a bounded trial.")
     reader_trial = profile == "reader-trial"
@@ -448,7 +583,11 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Offline rehearsals and trial profiles require TEST.")
     if environment not in ("TEST", "PROD") or profile not in ("pages", "reader", "reader-trial", "both"):
         raise ValueError("Choose one environment and watcher profile.")
-    approved, server_id = select_release(environment, image)
+    if queue_contract not in (None, INDEPENDENT_CONTRACT):
+        raise ValueError("Unknown selected queue contract.")
+    independent = queue_contract == INDEPENDENT_CONTRACT
+    approved, server_id = (select_monitor_release(environment, image) if independent
+                           else select_release(environment, image))
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
     binary = checked_binary(daprd)
@@ -456,13 +595,18 @@ def stage(environment, profile, image, daprd, *, offline=False):
         raise ValueError("Invalid daprd mount path.")
     component = checked_queue_component(Path(__file__).resolve().parent / suffix / "queues.yaml")
     check_local_image(image, server_id)
+    if independent and podman("image", "inspect", "--format", INDEPENDENT_IMAGE_LABEL, image) != "3":
+        raise ValueError("The reviewed monitor image does not implement independent queue publications.")
     pages = profile in ("pages", "both")
     reader = profile in ("reader", "reader-trial", "both")
     volume = pod + "-reader-auth"
     check_identities(pod)
     names = ["settings", "storage-tenant", "storage-client", "bus-tenant", "bus-client"]
-    settings_id, page_credential, reader_trial_id, features = checked_settings(pod, pages, reader, reader_trial)
-    if any(features.values()):
+    settings_id, page_credential, reader_trial_id, features = checked_settings(pod, pages, reader, reader_trial,
+                                                                                queue_contract=queue_contract)
+    if features.get("independent", False) != independent:
+        raise ValueError("Monitor settings did not match the selected release mode.")
+    if any(value for name, value in features.items() if name != "independent"):
         if podman("image", "inspect", "--format",
                   '{{index .Config.Labels "nz.co.niobium.intelliman.durable-source"}}', image) != "1":
             raise ValueError("The reviewed image does not implement the durable source features.")
@@ -557,9 +701,11 @@ if __name__ == "__main__":
     parser.add_argument("profile", choices=("pages", "pages-trial", "reader", "reader-trial", "both"))
     parser.add_argument("image")
     parser.add_argument("daprd", type=Path)
+    parser.add_argument("--queue-contract", choices=(INDEPENDENT_CONTRACT,),
+                        help="Explicit independent monitor staging; omit only for historical legacy compatibility.")
     args = parser.parse_args()
     try:
-        stage(args.environment, args.profile, args.image, args.daprd)
+        stage(args.environment, args.profile, args.image, args.daprd, queue_contract=args.queue_contract)
     except (ComponentCheckError, RouteCheckError) as error:
         sys.exit(str(error))
     except (ValueError, OSError, subprocess.SubprocessError):

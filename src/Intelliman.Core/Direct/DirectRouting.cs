@@ -96,6 +96,16 @@ public sealed class SenderDestinations
 
     public string AccountAlias { get; }
 
+    // Called only for sender-owned configuration, never for a neutral payload.
+    internal IReadOnlyList<string> ResolveOwnedAliases(IReadOnlyList<string> aliases)
+    {
+        string[] selected = aliases.Select(alias => groups.TryGetValue(alias, out string? group)
+            ? group : throw new InvalidOperationException("Configured destination is not allowed for this sender.")).ToArray();
+        if (selected.Length == 0 || selected.Distinct(StringComparer.Ordinal).Count() != selected.Length)
+            throw new InvalidOperationException("Expected unique sender-owned targets.");
+        return Array.AsReadOnly(selected);
+    }
+
     // Resolve the complete fanout before a caller can start the first send.
     public IReadOnlyList<string> Resolve(DispatchPostCommand command)
     {

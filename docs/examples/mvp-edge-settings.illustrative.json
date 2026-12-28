@@ -3,9 +3,9 @@
     "Environment": "TEST",
     "Role": "Edge",
     "Relay": {
-      "Enabled": true
+      "Enabled": true,
+      "QueueContract": "SourcePublicationV3"
     },
-    "RoutingRevision": "r1",
     "Dapr": {
       "PubSubName": "intelliman-edge-queues"
     },
@@ -39,31 +39,6 @@
           "example": {
             "PageId": "125",
             "WatchStartUtc": "2026-12-23T00:00:00Z"
-          }
-        }
-      }
-    },
-    "Routes": {
-      "WhatsApp": {
-        "chat": {
-          "SourceId": "inbox",
-          "NextHop": {
-            "Kind": "Destination",
-            "Destinations": [
-              "north"
-            ]
-          }
-        }
-      },
-      "FacebookPage": {
-        "page": {
-          "SourceId": "example",
-          "NextHop": {
-            "Kind": "Destination",
-            "Destinations": [
-              "south",
-              "north"
-            ]
           }
         }
       }

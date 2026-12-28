@@ -34,16 +34,54 @@ public sealed class PageSelection
 public sealed record PagePollResult(int Batches, int Published, int Known, int Unsupported, int UnverifiedTimes,
     int PersistedPending = 0);
 
-public sealed class PagePoller(ISocialFeedReader reader, EdgeRoutes routes, ImageWriter images,
-    SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
-    PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
+public sealed class PagePoller
 {
+    private readonly ISocialFeedReader reader;
+    private readonly EdgeRoutes? routes;
+    private readonly ImageWriter images;
+    private readonly SourceTracking tracking;
+    private readonly Func<DispatchPostCommand, CancellationToken, Task>? publish;
+    private readonly TimeProvider clock;
+    private readonly PublicationOutbox? durable;
+    private readonly PreprocessRoutes? selection;
+    private readonly PreprocessSourceOutbox? preprocess;
+    private readonly MonitorPublication? monitor;
+
+    private PagePoller(ISocialFeedReader reader, ImageWriter images, SourceTracking tracking, TimeProvider clock)
+    {
+        this.reader = reader;
+        this.images = images;
+        this.tracking = tracking;
+        this.clock = clock;
+    }
+
+    // Existing queued/persisted legacy contract remains unchanged.
+    public PagePoller(ISocialFeedReader reader, EdgeRoutes routes, ImageWriter images,
+        SourceTracking tracking, Func<DispatchPostCommand, CancellationToken, Task> publish, TimeProvider clock,
+        PublicationOutbox? durable = null, PreprocessRoutes? selection = null, PreprocessSourceOutbox? preprocess = null)
+        : this(reader, images, tracking, clock)
+    {
+        this.routes = routes;
+        this.publish = publish;
+        this.durable = durable;
+        this.selection = selection;
+        this.preprocess = preprocess;
+    }
+
+    public PagePoller(ISocialFeedReader reader, MonitorPublication monitor, ImageWriter images,
+        SourceTracking tracking, TimeProvider clock) : this(reader, images, tracking, clock)
+    {
+        this.monitor = monitor;
+    }
+
     public async Task<PagePollResult> PollAsync(PageSelection page, int batchLimit, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchLimit);
+        monitor?.RequireSource(page.Source);
         RequirePageCapability();
         if (page.TrialPostId is not null)
         {
+            if (monitor is not null) throw new InvalidOperationException("Historical trial is not an independent monitor capability.");
             return await PollTrialAsync(page, batchLimit, token);
         }
 
@@ -193,7 +231,14 @@ public sealed class PagePoller(ISocialFeedReader reader, EdgeRoutes routes, Imag
 
         RelayPost post = new(page.Source, entry.Id, entry.PublishedAt, clock.GetUtcNow(),
             entry.Text, media, entry.Permalink);
-        DispatchPostCommand command = routes.Route(post);
-        return await SourcePublication.ForwardAsync(command, tracking, routes, durable, publish, token, selection, preprocess);
+        if (monitor is not null)
+        {
+            await monitor.PublishAsync(monitor.Prepare(post), token);
+            // Ordinary MVP acknowledgment precedes the source checkpoint.
+            await tracking.RecordAsync(post, token);
+            return SourcePublicationOutcome.Published;
+        }
+        DispatchPostCommand command = routes!.Route(post);
+        return await SourcePublication.ForwardAsync(command, tracking, routes!, durable, publish!, token, selection, preprocess);
     }
 }

@@ -26,6 +26,14 @@ internal static class DirectComposition
     public static bool AddDirect(this WebApplicationBuilder builder, HostProfile profile, Func<string?>? nativeAppName = null)
     {
         IConfigurationSection root = builder.Configuration.GetSection(IntellimanOptions.SectionName);
+        bool independentQueue = IndependentQueueSettings.Enabled(root);
+        if (independentQueue && (DurableDispatchRegistration.Enabled(root)
+                || new[] { "Relay:PublicationOutbox:Enabled", "Relay:PublicationRecovery:Enabled",
+                    "Relay:PreprocessSource:Enabled", "Relay:PreprocessorDispatch:Enabled",
+                    "Relay:HistoryRecovery:Enabled", "Relay:HistoryRecovery:WhatsAppEnabled",
+                    "Relay:HistoryRecovery:TargetEnabled", "Relay:RecoveryControl:Enabled",
+                    "Relay:DurableDispatch:RepairExecution:Enabled" }.Any(key => root.GetValue<bool>(key))))
+            throw new InvalidOperationException("Independent queue MVP does not silently enable legacy durable or preprocessing capabilities.");
         if (root.GetValue<bool>("WhatsApp:LegacyCatalog:Enabled"))
             LegacySenderCatalogScope.RequireCompatibleRole(root, profile, root.GetValue<bool>("Dispatch:Enabled"));
         ConfiguredDeadLetterCustody? repairCustody = root.GetValue<bool>("Relay:DurableDispatch:RepairExecution:Enabled")
@@ -95,8 +103,9 @@ internal static class DirectComposition
         if (profile.Role == HostRole.Dispatcher)
         {
             services.Configure<StorageBlobOptions>(o => o.MaximumDownloadBytes = MediaReference.MaximumBytes);
-            KeyValuePair<string, string>[] destinations = root.GetSection("Destinations").GetChildren()
-                .Select(d => KeyValuePair.Create(d.Key, d["GroupId"] ?? "")).ToArray();
+            KeyValuePair<string, string>[] destinations = independentQueue
+                ? IndependentQueueSettings.ReadOwnDestinations(root)
+                : root.GetSection("Destinations").GetChildren().Select(d => KeyValuePair.Create(d.Key, d["GroupId"] ?? "")).ToArray();
             bool dispatchEnabled = root.GetValue<bool>("Dispatch:Enabled");
             if (dispatchEnabled && destinations.Length == 0)
             {
@@ -105,9 +114,21 @@ internal static class DirectComposition
 
             // Pair a new account before its groups are known. Only an operator-only
             // profile may be unbound; an enabled consumer still requires the full map.
-            if (destinations.Length != 0)
+            SenderDestinations? configuredDestinations = destinations.Length == 0 ? null
+                : new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "", destinations);
+            if (configuredDestinations is not null)
+                services.AddSingleton(configuredDestinations);
+            if (independentQueue)
             {
-                services.AddSingleton(new SenderDestinations(root["WhatsApp:AccountAlias"] ?? "", destinations));
+                IndependentQueueSettings.RequireSenderOnly(root);
+                if (dispatchEnabled || root.GetSection("SenderRoutes").Exists())
+                {
+                    if (configuredDestinations is null)
+                        throw new InvalidOperationException("Configure the sender-owned destination allowlist.");
+                    services.AddSingleton(IndependentQueueSettings.ReadSenderRouting(root, configuredDestinations));
+                }
+                if (IndependentQueueSettings.ReadRetainedLegacy(root, root["WhatsApp:AccountAlias"] ?? "") is { } retained)
+                    services.AddSingleton(retained);
             }
 
             services.AddTransient<ImageReader>();
@@ -146,18 +167,14 @@ internal static class DirectComposition
         List<SourceKind> enabledSources=[];
         if(profile.FacebookPageWatcherConfigured) enabledSources.Add(SourceKind.FacebookPage);
         if(profile.WhatsAppWatcherConfigured) enabledSources.Add(SourceKind.WhatsApp);
+        if (independentQueue)
+            return AddIndependentMonitor(builder, root, profile, enabledSources);
         if(enabledSources.Any(kind=>!root.GetSection($"Routes:{kind}").GetChildren().Any()))
             throw new InvalidOperationException("Missing routes for enabled source.");
         RuntimeRoutes routeSelection=PreprocessRouteSettings.Read(root,enabledSources,preprocessSource);
         IReadOnlyList<DirectRoute> routes=routeSelection.Projection;
         services.AddSingleton(routeSelection.Edge);
-        services.AddTransient<ImageWriter>();
-        RegisterTable(services, root);
-        services.AddRepository<SourceObservation>(SourceObservation.Table);
-        services.AddDomain<ObservationDomain, SourceObservation>();
-        services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
-        services.AddDomain<PollDomain, FacebookPollProgress>();
-        services.AddTransient<SourceTracking>();
+        RegisterMonitorStorage(services, root);
 
         bool capture = profile.WhatsAppWatcherConfigured && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled");
         bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
@@ -199,6 +216,39 @@ internal static class DirectComposition
         }
 
         return true;
+    }
+
+    private static bool AddIndependentMonitor(WebApplicationBuilder builder, IConfiguration root,
+        HostProfile profile, IReadOnlyList<SourceKind> enabled)
+    {
+        IServiceCollection services = builder.Services;
+        IReadOnlyList<SourceIdentity> sources = IndependentQueueSettings.ReadMonitorSources(root, enabled);
+        RegisterMonitorStorage(services, root);
+        bool capture = profile.WhatsAppWatcherConfigured && root.GetValue<bool>("Watchers:WhatsApp:Capture:Enabled");
+        bool poll = profile.FacebookPageWatcherConfigured && root.GetValue<bool>("Watchers:FacebookPage:Polling:Enabled");
+        if (capture || poll)
+        {
+            services.AddDaprQueuePublisher(new DaprQueue<RelayQueueEnvelope>(root["Dapr:PubSubName"] ?? "",
+                IndependentQueueSettings.QueueName), builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
+            services.AddSingleton(TimeProvider.System);
+            services.AddTransient(sp => new MonitorPublication(sources, (post, token) =>
+                sp.GetRequiredService<IMessagePublisher<RelayQueueEnvelope>>().PublishAsync(
+                    RelayQueueEnvelope.FromNeutral(post), token)));
+        }
+        if (capture) ReaderCapture.RegisterMonitor(builder, sources);
+        if (poll) builder.AddMonitorPagePolling(sources);
+        return true;
+    }
+
+    private static void RegisterMonitorStorage(IServiceCollection services, IConfiguration root)
+    {
+        services.AddTransient<ImageWriter>();
+        RegisterTable(services, root);
+        services.AddRepository<SourceObservation>(SourceObservation.Table);
+        services.AddDomain<ObservationDomain, SourceObservation>();
+        services.AddRepository<FacebookPollProgress>(FacebookPollProgress.Table);
+        services.AddDomain<PollDomain, FacebookPollProgress>();
+        services.AddTransient<SourceTracking>();
     }
 
     internal static void RegisterPreprocessorStorageAndDispatch(WebApplicationBuilder builder,IConfiguration root)

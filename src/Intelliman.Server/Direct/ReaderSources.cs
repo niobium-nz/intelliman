@@ -7,11 +7,14 @@ namespace Intelliman.Server.Direct;
 internal sealed record ReaderSources(string AccountAlias, IReadOnlyDictionary<string, SourceIdentity> Groups)
 {
     internal static ReaderSources Select(IConfiguration watcher, IReadOnlyList<DirectRoute> routes)
+    => SelectOwnSources(watcher, routes.Select(route => route.Source).ToArray());
+
+    internal static ReaderSources SelectOwnSources(IConfiguration watcher, IReadOnlyList<SourceIdentity> sources)
     {
         string? legacyAccount = watcher["AccountAlias"];
-        Dictionary<string, SourceIdentity> expected = routes
-            .Where(r => r.Source.Provider == SourceKind.WhatsApp)
-            .ToDictionary(r => r.Source.SourceId, r => r.Source, StringComparer.Ordinal);
+        Dictionary<string, SourceIdentity> expected = sources
+            .Where(source => source.Provider == SourceKind.WhatsApp)
+            .ToDictionary(source => source.SourceId, StringComparer.Ordinal);
         Dictionary<string, Dictionary<string, SourceIdentity>> accounts = new(StringComparer.Ordinal);
 
         foreach (IConfigurationSection item in watcher.GetSection("Sources").GetChildren())
@@ -21,7 +24,7 @@ internal sealed record ReaderSources(string AccountAlias, IReadOnlyDictionary<st
             bool matched = expected.Remove(item.Key, out SourceIdentity? source);
             if (!matched || !Regex.IsMatch(group, @"\A[0-9]{1,32}(-[0-9]{1,32})?@g\.us\z"))
             {
-                throw new InvalidOperationException("Expected a routed WhatsApp reader group.");
+                throw new InvalidOperationException("Expected an owned WhatsApp reader group.");
             }
 
             if (!accounts.TryGetValue(account, out var accountGroups))

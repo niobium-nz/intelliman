@@ -9,7 +9,9 @@ namespace Intelliman.Server.Direct;
 
 internal sealed class DispatchSubscription
 {
-    private readonly DaprQueue<DispatchPostCommand> queue;
+    private readonly DaprQueue<DispatchPostCommand>? queue;
+    private readonly DaprQueue<RelayQueueEnvelope>? independentQueue;
+    private readonly string? routingRevision;
     private readonly string publisher;
     private readonly string component;
     private readonly DaprPublisherSource? recoveryPublisher;
@@ -18,12 +20,22 @@ internal sealed class DispatchSubscription
     private readonly DaprPublisherSource? preprocessPublisher;
     private readonly string? verifiedPreprocessApp;
     private readonly string? verifiedPreprocessComponent;
-    public string RoutingRevision { get; }
+    public string RoutingRevision => routingRevision ?? throw new InvalidOperationException("No legacy routing revision for the independent queue.");
 
     public DispatchSubscription(IConfiguration root, string? nativeAppName)
     {
-        RoutingRevision = RelaySettings.RoutingRevision(root);
-        queue = new(root["Dapr:PubSubName"] ?? "");
+        if (IndependentQueueSettings.Enabled(root))
+        {
+            if (root.GetValue<bool>("Relay:PublicationRecovery:Enabled") || root.GetValue<bool>("Relay:PreprocessorDispatch:Enabled")
+                || DurableDispatchRegistration.Enabled(root))
+                throw new InvalidOperationException("Independent queue does not enable legacy recovery publishers.");
+            independentQueue = new(root["Dapr:PubSubName"] ?? "", IndependentQueueSettings.QueueName);
+        }
+        else
+        {
+            routingRevision = RelaySettings.RoutingRevision(root);
+            queue = new(root["Dapr:PubSubName"] ?? "");
+        }
         publisher = SourceIdentity.RequireAlias(root["Dapr:PublisherAppId"] ?? "");
         component = root["Dapr:PublisherComponent"] ?? "";
         if (root.GetValue<bool>("Relay:PublicationRecovery:Enabled"))
@@ -83,12 +95,17 @@ internal sealed class DispatchSubscription
 
             return next(context);
         });
+        if (independentQueue is not null)
+        {
+            local.MapDaprQueue(independentQueue, publisher, component);
+            return;
+        }
         if (recoveryPublisher is null)
-            local.MapDaprQueue(queue, publisher, component);
+            local.MapDaprQueue(queue!, publisher, component);
         else if(preprocessPublisher is null)
-            local.MapDaprQueue(queue, [new(publisher, component), recoveryPublisher]);
+            local.MapDaprQueue(queue!, [new(publisher, component), recoveryPublisher]);
         else
-            local.MapDaprQueue(queue, [new(publisher, component), recoveryPublisher,preprocessPublisher]);
+            local.MapDaprQueue(queue!, [new(publisher, component), recoveryPublisher,preprocessPublisher]);
     }
 }
 
@@ -131,6 +148,28 @@ internal sealed class DirectDispatch(DispatchSubscription subscription, Dispatch
         {
             await flow.SendAsync(message, subscription.RoutingRevision, cancellationToken);
             logger.LogInformation("Sender accepted all requested operations for {Count} destinations.", message.Destinations.Count);
+        }
+        catch (Exception)
+        {
+            logger.LogError("Dispatcher stopped at {Stage}. Some operations may have succeeded.", flow.Stage);
+            throw;
+        }
+    }
+}
+
+internal sealed class IndependentDispatch(DispatchFlow flow, SenderOwnedRouting routing,
+    ILogger<IndependentDispatch> logger, LegacyDispatchBinding? retained = null) : IMessageHandler<RelayQueueEnvelope>
+{
+    public async Task HandleAsync(RelayQueueEnvelope message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            int count = message.Neutral is { } publication
+                ? await flow.SendNeutralAsync(publication, routing, cancellationToken)
+                : message.Legacy is { } legacy && retained is not null
+                    ? await flow.SendRetainedLegacyAsync(legacy, retained, cancellationToken)
+                    : throw new InvalidOperationException("No retained binding for this legacy queue message.");
+            logger.LogInformation("Sender accepted all requested operations for {Count} destinations.", count);
         }
         catch (Exception)
         {
