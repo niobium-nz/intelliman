@@ -7,7 +7,7 @@ sequence. It neither authenticates acquisition nor observes current storage.
 """
 import base64
 import binascii
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import io
 import json
@@ -19,7 +19,8 @@ import zlib
 
 from azure_edge_fixture import Observation, REPO, WORKFLOW
 from edge_handoff import compact
-from native_edge_fixture_cancel import CANCEL_STEPS
+from native_edge_fixture_cancel import (CANCEL, CANCEL_STEPS, CANCEL_WRITER_STEP, CANCEL_READY_STEP,
+                                        CANCEL_ARTIFACT_STEP, CANCEL_WINDOW_STEP, HOLD_SECONDS)
 from prepared_routing import require, unique
 
 WORKFLOW_ID = 467883529
@@ -35,10 +36,22 @@ SEQUENCES = {
     "planned-interruption": ("interrupt-after-readback", "inspect"),
     "own-process-loss": ("abrupt-after-readback", "inspect", "reconcile", "inspect"),
 }
+NATIVE_CANCELLATION_SEQUENCE = "native-cancellation"
+WAIT_ALL_STEP = "Wait for all background steps"
 SOURCE_STEP = "Confirm trusted exact source"
 LOGIN_STEP = "Run azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906"
 OBSERVE_STEP = "Prove or reconcile the isolated synthetic fixture"
 PRESERVE_STEP = "Preserve the redacted TEST observation"
+# The demonstrated managed-background native job envelope. A different
+# native runner/workflow step shape is separate evidence, not a match.
+CHECKOUT_STEP = "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
+NATIVE_CANCEL_JOB_STEPS = (
+    (1, "Set up job"), (2, CHECKOUT_STEP), (3, SOURCE_STEP), (4, LOGIN_STEP),
+    (5, OBSERVE_STEP), (6, PRESERVE_STEP), (7, CANCEL_WRITER_STEP),
+    (8, CANCEL_READY_STEP), (9, CANCEL_ARTIFACT_STEP), (10, CANCEL_WINDOW_STEP),
+    (11, WAIT_ALL_STEP), (21, "Post " + LOGIN_STEP), (22, "Post " + CHECKOUT_STEP),
+    (23, "Complete job"),
+)
 
 
 def exact(obj, name, expected):
@@ -118,6 +131,14 @@ def archive_receipt(artifact, encoded):
     return raw, digest
 
 
+def verify_cancel_job_envelope(steps):
+    require(type(steps) is list and len(steps) == len(NATIVE_CANCEL_JOB_STEPS))
+    for step, (number, name) in zip(steps, NATIVE_CANCEL_JOB_STEPS):
+        fields(step, ("number", "name"))
+        exact(step, "number", number)
+        exact(step, "name", name)
+
+
 def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
     fields(row, ("run", "jobs", "artifacts", "archiveBase64", "nativeLogReceipt", "exit86Count"), closed=True)
     run = row["run"]
@@ -125,7 +146,8 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
                  "workflow_id", "run_attempt", "actor", "triggering_actor", "repository", "head_repository",
                  "created_at", "run_started_at", "updated_at"))
     run_id = identity(run["id"])
-    conclusion = "failure" if operation == "abrupt-after-readback" else "success"
+    conclusion = ("cancelled" if operation == CANCEL else
+                  "failure" if operation == "abrupt-after-readback" else "success")
     for key, expected in (("head_branch", "main"), ("head_sha", source), ("path", WORKFLOW),
                           ("display_title", f"TEST fixture (edge-handoff-storage / {operation})"),
                           ("event", "workflow_dispatch"), ("status", "completed"), ("conclusion", conclusion),
@@ -159,9 +181,17 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
         name = step["name"]
         require(type(name) is str and 0 < len(name) <= 256 and name not in names)
         exact(step, "status", "completed")
-        # Existing three sequences may predate the cancel-only steps.
-        # If present, every named cancel-only step must be skipped.
-        expected = "skipped" if name in CANCEL_STEPS else (conclusion if name == OBSERVE_STEP else "success")
+        if operation == CANCEL:
+            # Native cancellation differs from the old own-process exit:
+            # the two active steps and explicit runner wait-all are cancelled.
+            expected = ("cancelled" if name in (CANCEL_WRITER_STEP, CANCEL_WINDOW_STEP, WAIT_ALL_STEP)
+                        else "skipped" if name in (OBSERVE_STEP, PRESERVE_STEP) else "success")
+            fields(step, ("started_at", "completed_at"))
+            require(began <= instant(step["started_at"]) <= instant(step["completed_at"]) <= ended)
+        else:
+            # Existing three sequences may predate the cancel-only steps.
+            # If present, every named cancel-only step must be skipped.
+            expected = "skipped" if name in CANCEL_STEPS else (conclusion if name == OBSERVE_STEP else "success")
         exact(step, "conclusion", expected)
         names[name] = len(names)
     require(all(key in names for key in (SOURCE_STEP, LOGIN_STEP, OBSERVE_STEP, PRESERVE_STEP)))
@@ -169,6 +199,10 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
     require(not present_cancel_steps or present_cancel_steps == list(CANCEL_STEPS))
     require(not present_cancel_steps or [names[name] for name in CANCEL_STEPS] == sorted(names[name] for name in CANCEL_STEPS))
     require(not present_cancel_steps or names[PRESERVE_STEP] < names[CANCEL_STEPS[0]])
+    if operation == CANCEL:
+        require(present_cancel_steps == list(CANCEL_STEPS) and WAIT_ALL_STEP in names
+                and names[CANCEL_WINDOW_STEP] < names[WAIT_ALL_STEP])
+        verify_cancel_job_envelope(steps)
     require(names[SOURCE_STEP] < names[LOGIN_STEP] < names[OBSERVE_STEP] < names[PRESERVE_STEP])
     exact(row, "exit86Count", 1 if operation == "abrupt-after-readback" else 0)
 
@@ -180,6 +214,8 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
     exact(artifact, "expired", False)
     born, changed, expires = (instant(artifact[key]) for key in ("created_at", "updated_at", "expires_at"))
     require(began <= born <= ended and born <= changed <= checked_at < expires)
+    if operation == CANCEL:
+        require(changed <= ended)
     assoc = artifact["workflow_run"]
     fields(assoc, ("id", "repository_id", "head_repository_id", "head_branch", "head_sha"))
     for key, expected in (("id", run_id), ("repository_id", repo_id), ("head_repository_id", repo_id),
@@ -195,10 +231,174 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
     }
 
 
+
+def same_fields(observed, expected, names):
+    fields(observed, names)
+    fields(expected, names)
+    for name in names:
+        exact(observed, name, expected[name])
+
+
+def verify_cancellation(details, origin, marker):
+    """Verify supplied live-to-terminal custody and one normal cancellation receipt.
+
+    Native metadata is independently acquired by the caller. A recorded
+    whole-second remaining-time floor bounds, but is not an exact timestamp.
+    This function neither authenticates the request nor grants action authority.
+    """
+    fields(details, ("live", "request"), closed=True)
+    live, request = details["live"], details["request"]
+    fields(live, ("run", "jobs", "artifacts", "remainingSecondsFloor"), closed=True)
+    fields(request, ("run", "job", "artifact", "source", "repositoryId", "actorId", "workflowId",
+                     "runAttempt", "httpStatus", "accepted", "force", "requestCount",
+                     "startedUtc", "completedUtc", "remainingSecondsFloor"), closed=True)
+    terminal_run = origin["run"]
+    terminal_job = sole(origin["jobs"], "jobs")
+    terminal_artifact = sole(origin["artifacts"], "artifacts")
+    ready, expiry = instant(marker["boundaryReadyUtc"]), instant(marker["boundaryExpiresUtc"])
+    exact(marker, "nativeCancellationPending", True)
+    require(expiry - ready == timedelta(seconds=HOLD_SECONDS))
+    remaining = live["remainingSecondsFloor"]
+    require(type(remaining) is int and 60 <= remaining <= HOLD_SECONDS)
+    latest_checked = expiry - timedelta(seconds=remaining)
+
+    run = live["run"]
+    same_fields(run, terminal_run, ("id", "head_branch", "head_sha", "path", "display_title", "event",
+                                     "workflow_id", "run_attempt", "created_at", "run_started_at"))
+    fields(run, ("status", "conclusion", "updated_at", "actor", "triggering_actor", "repository", "head_repository"))
+    exact(run, "status", "in_progress")
+    exact(run, "conclusion", None)
+    require(instant(run["run_started_at"]) <= instant(run["updated_at"]) <= latest_checked)
+    for key in ("actor", "triggering_actor"):
+        same_fields(run[key], terminal_run[key], ("id",))
+    for key in ("repository", "head_repository"):
+        same_fields(run[key], terminal_run[key], ("id", "full_name"))
+
+    job = sole(live["jobs"], "jobs")
+    same_fields(job, terminal_job, ("id", "run_id", "run_attempt", "head_branch", "head_sha", "name", "started_at"))
+    fields(job, ("status", "conclusion", "completed_at", "steps"))
+    exact(job, "status", "in_progress")
+    exact(job, "conclusion", None)
+    exact(job, "completed_at", None)
+    began, ended = instant(terminal_job["started_at"]), instant(terminal_job["completed_at"])
+    require(began <= ready <= latest_checked)
+    terminal_steps = {step["name"]: step for step in terminal_job["steps"]}
+    live_steps = job["steps"]
+    require(type(live_steps) is list and 1 <= len(live_steps) <= 30)
+    actual_names = []
+    for step in live_steps:
+        fields(step, ("name", "number", "status", "conclusion", "started_at", "completed_at"))
+        name = step["name"]
+        require(type(name) is str and name in terminal_steps and name not in actual_names)
+        exact(step, "number", terminal_steps[name]["number"])
+        actual_names.append(name)
+    # The native completion-only synthetic step can first appear at terminal.
+    terminal_names = list(terminal_steps)
+    require(actual_names == terminal_names or
+            (terminal_names[-1] == "Complete job" and actual_names == terminal_names[:-1]))
+    require(all(name in actual_names for name in (*CANCEL_STEPS, WAIT_ALL_STEP)))
+    live_by_name = {step["name"]: step for step in live_steps}
+    for name in actual_names:
+        step, final = live_by_name[name], terminal_steps[name]
+        if name in (CANCEL_WRITER_STEP, CANCEL_WINDOW_STEP):
+            exact(step, "status", "in_progress")
+            exact(step, "conclusion", None)
+            exact(step, "completed_at", None)
+            exact(step, "started_at", final["started_at"])
+            require(began <= instant(step["started_at"]) <= latest_checked)
+        elif terminal_names.index(name) > terminal_names.index(CANCEL_WINDOW_STEP):
+            exact(step, "status", "pending")
+            exact(step, "conclusion", None)
+            exact(step, "started_at", None)
+            exact(step, "completed_at", None)
+        else:
+            same_fields(step, final, ("status", "conclusion", "started_at", "completed_at"))
+            require(instant(step["completed_at"]) <= latest_checked)
+
+    artifact = sole(live["artifacts"], "artifacts")
+    same_fields(artifact, terminal_artifact, ("id", "name", "size_in_bytes", "digest", "expired",
+                                              "created_at", "updated_at", "expires_at"))
+    fields(artifact, ("workflow_run",))
+    same_fields(artifact["workflow_run"], terminal_artifact["workflow_run"],
+                ("id", "repository_id", "head_repository_id", "head_branch", "head_sha"))
+    writer, readiness = terminal_steps[CANCEL_WRITER_STEP], terminal_steps[CANCEL_READY_STEP]
+    upload, hold, wait_all = (terminal_steps[name] for name in (CANCEL_ARTIFACT_STEP, CANCEL_WINDOW_STEP, WAIT_ALL_STEP))
+    prior = began
+    for _, name in NATIVE_CANCEL_JOB_STEPS[:6]:
+        step = terminal_steps[name]
+        require(prior <= instant(step["started_at"]))
+        prior = instant(step["completed_at"])
+    require(prior <= instant(writer["started_at"]) <= instant(readiness["started_at"])
+            <= instant(readiness["completed_at"]))
+    require(began <= instant(writer["started_at"]) <= ready
+            <= instant(readiness["completed_at"]) <= instant(upload["started_at"])
+            <= instant(artifact["created_at"]) <= instant(artifact["updated_at"])
+            <= instant(upload["completed_at"]) <= instant(hold["started_at"]) <= latest_checked)
+
+    for name, expected in (("run", terminal_run["id"]), ("job", terminal_job["id"]),
+                           ("artifact", terminal_artifact["id"]), ("source", terminal_run["head_sha"]),
+                           ("repositoryId", terminal_run["repository"]["id"]), ("actorId", terminal_run["actor"]["id"]),
+                           ("workflowId", terminal_run["workflow_id"]), ("runAttempt", terminal_run["run_attempt"]),
+                           ("httpStatus", 202), ("accepted", True), ("force", False), ("requestCount", 1)):
+        exact(request, name, expected)
+    started, completed = instant(request["startedUtc"]), instant(request["completedUtc"])
+    request_floor = int((expiry - started).total_seconds())
+    claimed = request["remainingSecondsFloor"]
+    # The preceding guard's reported integer floor may differ by at most
+    # one from the invocation-time floor; it is not a precise elapsed time.
+    # Do not infer precise native subsecond ordering.
+    require(type(claimed) is int and 60 <= request_floor <= claimed <= request_floor + 1
+            and claimed <= remaining <= HOLD_SECONDS)
+    require(latest_checked <= started <= completed <= ended < expiry
+            and instant(terminal_run["updated_at"]) < expiry)
+    native_second = started.replace(microsecond=0)
+    require(native_second <= instant(hold["completed_at"]) <= instant(wait_all["started_at"])
+            <= instant(wait_all["completed_at"]) <= ended
+            and native_second <= instant(writer["completed_at"]) <= instant(wait_all["completed_at"]))
+    prior = instant(wait_all["completed_at"])
+    for _, name in NATIVE_CANCEL_JOB_STEPS[-3:]:
+        step = terminal_steps[name]
+        require(prior <= instant(step["started_at"]))
+        prior = instant(step["completed_at"])
+    require(prior <= ended)
+    return {"boundaryReadyUtc": marker["boundaryReadyUtc"], "boundaryExpiresUtc": marker["boundaryExpiresUtc"],
+            "suppliedLiveRemainingSecondsFloor": remaining, "suppliedRequestRemainingSecondsFloor": claimed,
+            "requestStartedUtc": request["startedUtc"], "requestCompletedUtc": request["completedUtc"],
+            "suppliedNormalCancellationRequestAccepted": True}
+
+
+def verify_cancel_inspection(row):
+    # The demonstrated same-source ordinary observer never launches the
+    # cancellation-only writer. Native metadata gives that skipped
+    # background row a completion time, but no start time.
+    job = sole(row["jobs"], "jobs")
+    steps = job["steps"]
+    verify_cancel_job_envelope(steps)
+    previous, ended = instant(job["started_at"]), instant(job["completed_at"])
+    for step in steps:
+        fields(step, ("started_at", "completed_at"))
+        completed = instant(step["completed_at"])
+        if step["name"] == CANCEL_WRITER_STEP:
+            exact(step, "started_at", None)
+            require(previous <= completed <= ended)
+        else:
+            require(previous <= instant(step["started_at"]) <= completed <= ended)
+        previous = completed
+    observed, preserved = steps[4], steps[5]
+    artifact = sole(row["artifacts"], "artifacts")
+    require(instant(observed["completed_at"]) <= instant(preserved["started_at"])
+            <= instant(artifact["created_at"]) <= instant(artifact["updated_at"])
+            <= instant(preserved["completed_at"]))
+
+
 def verify_sequence(document, *, checked_at):
     """Validate the supplied evidence; independent source/native acquisition is required."""
-    fields(document, ("schema", "source", "tree", "sourceCommit", "repositoryId", "expectedActorId", "sequence", "observations"),
-           closed=True)
+    fields(document, ("sequence",))
+    mode = document["sequence"]
+    require(type(mode) is str and (mode in SEQUENCES or mode == NATIVE_CANCELLATION_SEQUENCE))
+    cancellation = mode == NATIVE_CANCELLATION_SEQUENCE
+    fields(document, ("schema", "source", "tree", "sourceCommit", "repositoryId", "expectedActorId", "sequence", "observations")
+           + (("nativeCancellation",) if cancellation else ()), closed=True)
     exact(document, "schema", 1)
     require(type(checked_at) is datetime and checked_at.tzinfo is not None
             and checked_at.utcoffset() == timezone.utc.utcoffset(None))
@@ -209,9 +409,7 @@ def verify_sequence(document, *, checked_at):
     fields(commit["tree"], ("sha",))
     exact(commit["tree"], "sha", tree)
     repo_id, actor_id = identity(document["repositoryId"]), identity(document["expectedActorId"])
-    mode = document["sequence"]
-    require(type(mode) is str and mode in SEQUENCES)
-    ops = SEQUENCES[mode]
+    ops = (CANCEL, "inspect") if cancellation else SEQUENCES[mode]
     rows = document["observations"]
     require(type(rows) is list and len(rows) == len(ops))
     ids, jobs, artifacts = set(), set(), set()
@@ -219,6 +417,7 @@ def verify_sequence(document, *, checked_at):
     previous_terminal = None
     origin = None
     evidence = []
+    cancellation_evidence = None
     for index, (op, row) in enumerate(zip(ops, rows)):
         run, job, artifact, began, terminal, raw, receipt = verify_native(
             row, operation=op, source=source, repo_id=repo_id, actor_id=actor_id, checked_at=checked_at)
@@ -231,11 +430,13 @@ def verify_sequence(document, *, checked_at):
         if origin is None:
             origin = run
         value = Observation(op, str(origin), source, str(run), source).verify(raw)
-        if index == 0 and mode == "own-process-loss":
+        if index == 0 and (mode == "own-process-loss" or cancellation):
             exact(value, "conditionalCreate", "Accepted")
             exact(value, "exactFixtureReadback", True)
             exact(value, "terminalResult", False)
             exact(value, "cleanupRequested", False)
+            if cancellation:
+                cancellation_evidence = verify_cancellation(document["nativeCancellation"], row, value)
         elif index == 0:
             for key, expected in (("conditionalCreate", "Accepted"), ("exactFixtureReadback", True),
                                   ("conditionalDelete", "Accepted"), ("finalAbsent", True)):
@@ -255,20 +456,27 @@ def verify_sequence(document, *, checked_at):
             for key, expected in (("retainedFixtureVerified", False), ("conditionalDelete", "NotRequested"),
                                   ("reconciled", False), ("finalAbsent", True)):
                 exact(value, key, expected)
+            if cancellation:
+                verify_cancel_inspection(row)
         evidence.append(receipt)
-    return {
+    result = {
         "schema": 1, "observation": "isolated-edge-handoff-storage-receipt-sequence",
         "sequence": mode, "source": source, "tree": tree, "originRun": origin, "observations": evidence,
         "suppliedNativeReceiptChainVerified": True, "nativeAcquisitionIndependentlyVerified": False,
         "receiptShowsControlledOwnProcessLoss": mode == "own-process-loss",
         "receiptShowsPlannedInterruption": mode == "planned-interruption",
         "separateRetainedBodyObservation": retained,
-        "receiptShowsConditionalCurrentVersionDeleteAccepted": True,
+        "receiptShowsConditionalCurrentVersionDeleteAccepted": not cancellation,
         "receiptShowsSeparateFinalAbsence": True, "currentStorageStateVerified": False,
         "originalVersionContinuityVerified": False, "trueRunnerCancellationVerified": False,
         "deployedQABaselineVerified": False, "unrelatedResourceBaselineVerified": False,
         "providerOrApplicationRuntimeAcceptance": False, "overallIssueAccepted": False,
     }
+    if cancellation:
+        require(cancellation_evidence is not None)
+        result["receiptShowsNativeRunnerCancellation"] = True
+        result["nativeCancellationEvidence"] = cancellation_evidence
+    return result
 
 
 def reject_constant(_):
