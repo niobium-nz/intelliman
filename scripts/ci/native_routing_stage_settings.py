@@ -180,12 +180,45 @@ def inspect(root, request_bytes, bundle, stage, now):
         return _readback(path, fd, request, begun, plan["settings"], now)
 
 
-def _versions(fd, child, request):
+def _versions(fd, child, request, *, completed=False):
     """Keep the exact original slot across the blocking read, even for equal bytes."""
-    intent, _ = journal.names(request)
-    return tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-                 for s in (os.fstat(fd), journal.file_info(fd, intent),
-                           os.fstat(child), journal.file_info(child, SETTINGS)))
+    intent, verified = journal.names(request)
+    entries = [os.fstat(fd), journal.file_info(fd, intent),
+               os.fstat(child), journal.file_info(child, SETTINGS)]
+    if completed:
+        entries.append(journal.file_info(fd, verified))
+    return tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in entries)
+
+
+def inspect_retained(root, request_bytes, bundle, stage, now, *, approved_id, release, terminal_bytes):
+    """Compare a completed, retained slot with independently selected historical evidence.
+
+    This never obtains a fresh stopped observation, completes an interrupted
+    candidate, or changes the selected settings. No network or engine access.
+    """
+    with _exclusive(root) as (path, fd):
+        utc_stamp(now)
+        request = read_request(request_bytes, stage)
+        require(type(approved_id) is str and approved_id == request["requestId"]
+                and type(release) is str and release == request["image"]
+                and type(terminal_bytes) is bytes and 0 < len(terminal_bytes) <= journal.MAX)
+        intent, verified = journal.names(request)
+        _inventory(fd, intent, verified, approved_id)
+        with _candidate(path, fd, request) as (_, child):
+            original = _versions(fd, child, request, completed=True)
+            _inventory(child, SETTINGS)
+            begun = journal.checked_intent(journal.read_local(fd, intent), request, now)
+            require(stamp(request["createdUtc"]) <= stamp(begun["intentUtc"]))
+            # A valid local terminal alone cannot select the version to retain.
+            prior = journal.checked_terminal(journal.read_local(fd, verified), request, begun, now)
+            require(compact(prior) == terminal_bytes)
+            plan = profile_plan(request, bundle, stage, now=None)
+            require(journal.read_private(child, SETTINGS, limit=MAX_PROFILE_BYTES) == plan["settings"])
+            _inventory(child, SETTINGS)
+            _inventory(fd, intent, verified, approved_id)
+            require(_versions(fd, child, request, completed=True) == original)
+        return {"retainedSettingsMatch": True, "historicalProofMatch": True,
+                "nativeStagingVerified": False, "activation": False}
 
 
 def inspect_from_store(root, request_bytes, stage, clock, *, store, approved_id, release, read_until):

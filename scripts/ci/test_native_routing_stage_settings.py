@@ -17,7 +17,8 @@ from edge_handoff_store import MAX_BUNDLE, Store, key
 from test_edge_handoff_reconciliation import FakeConnection, SyntheticResponse
 from native_routing_stage_request import make_request, profile_plan, read_request
 import native_routing_stage_journal as journal
-from native_routing_stage_settings import SETTINGS, inspect, inspect_from_store, materialize, materialize_from_store
+from native_routing_stage_settings import (SETTINGS, inspect, inspect_from_store, inspect_retained,
+                                           materialize, materialize_from_store)
 from test_edge_control import health
 from test_native_routing_stage_request import fixture, NOW
 from test_prepared_routing import Fixture
@@ -52,6 +53,11 @@ def inputs(stage="TEST", kind="pages", backend="ScrapeCreatorsPublic", run="456"
 
 def settings_path(root, args):
     return root / read_request(args[0], args[2])["requestId"] / SETTINGS
+
+
+def snapshot(root):
+    return {p: (p.stat().st_ino, p.stat().st_ctime_ns, p.read_bytes() if p.is_file() else None)
+            for p in root.rglob("*")}
 
 
 def inspection(args, response=None, *, fail=False):
@@ -332,13 +338,9 @@ class NativeSettingsTests(unittest.TestCase):
                     request = read_request(args[0], stage)
                     options, connection, calls = inspection(args)
 
-                    def snapshot():
-                        return {p: (p.stat().st_ino, p.stat().st_ctime_ns, p.read_bytes() if p.is_file() else None)
-                                for p in root.rglob("*")}
-
-                    before = snapshot()
+                    before = snapshot(root)
                     self.assertEqual(MATCH, inspect_from_store(root, **options))
-                    self.assertEqual(before, snapshot())
+                    self.assertEqual(before, snapshot(root))
                     self.assertEqual([("GET", key(stage, request["revision"], request["image"]))],
                                      [(method, path) for method, path, _ in calls])
                     self.assertTrue(connection.closed)
@@ -443,6 +445,112 @@ class NativeSettingsTests(unittest.TestCase):
                 self.assertEqual(["GET"], [method for method, _, _ in calls])
                 self.assertEqual(before, path.read_bytes())
                 self.refuse(materialize, root, *args, lambda: NOW)
+
+    def retained(self, stage="TEST", kind="pages"):
+        root, args = self.slot(), inputs(stage, kind)
+        request = read_request(args[0], stage)
+        materialize(root, *args, lambda: NOW)
+        proof = {key: request[key] for key in ("requestId", "revision", "image", "handoffDigest",
+                                               "profileId", "profileDigest")}
+        proof.update(observedUtc=utc_stamp(NOW), ownedPodCount=1, containerRoles=journal.expected_roles(request),
+                     runningCount=0, unknownCount=0, additionalPodCount=0, settingsVerified=True,
+                     identityVerified=True, localImageVerified=True, allOwnedPodsStopped=True,
+                     providerContact=False, activated=False, freeBytes=journal.MIN_FREE_BYTES)
+        terminal = journal.reconcile(root, request, stage, NOW, proof)
+        return root, args, dict(approved_id=request["requestId"], release=request["image"],
+                                terminal_bytes=compact(terminal))
+
+    def test_retained_settings_match_is_historical_only_and_never_retries(self):
+        expected = dict(retainedSettingsMatch=True, historicalProofMatch=True,
+                        nativeStagingVerified=False, activation=False)
+        for stage in ("TEST", "PROD"):
+            for kind in ("pages", "reader"):
+                with self.subTest(stage=stage, kind=kind):
+                    root, args, pins = self.retained(stage, kind)
+                    options, _, calls = inspection(args)
+                    before = snapshot(root)
+                    with (patch.object(journal, "reconcile", side_effect=AssertionError),
+                          patch.object(journal, "create_private_once", side_effect=AssertionError)):
+                        result = inspect_retained(root, *args[:3], LATER, **pins)
+                        self.assertEqual(compact(expected), compact(result))
+                        self.refuse(inspect, root, *args[:3], LATER)
+                        self.refuse(lambda: inspect_from_store(root, **options))
+                        self.refuse(materialize, root, *args, lambda: NOW)
+                    self.assertEqual([], calls)
+                    self.assertEqual(before, snapshot(root))
+
+    def test_retained_proof_must_match_independent_selection_and_original_bytes(self):
+        root, args, pins = self.retained()
+        terminal = json.loads(pins["terminal_bytes"])
+        other = dict(terminal, proof=dict(terminal["proof"], freeBytes=journal.MIN_FREE_BYTES + 1))
+        # Even an otherwise valid second observation cannot substitute for the first.
+        before = snapshot(root)
+        for change in (dict(approved_id="rstage-" + "0" * 64), dict(release=pins["release"].replace("c" * 64, "d" * 64)),
+                       dict(terminal_bytes=compact(other)), dict(terminal_bytes=pins["terminal_bytes"] + b" "),
+                       dict(terminal_bytes=b"{}")):
+            with self.subTest(field=next(iter(change))):
+                self.refuse(lambda: inspect_retained(root, *args[:3], LATER, **{**pins, **change}))
+        for payload, bundle, stage in (inputs(run="457")[:3], (args[0], inputs(kind="reader")[1], args[2]),
+                                       (args[0], args[1], "PROD")):
+            self.refuse(lambda: inspect_retained(root, payload, bundle, stage, LATER, **pins))
+        with journal.root_scope(root) as (_, fd):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.refuse(lambda: inspect_retained(root, *args[:3], LATER, **pins))
+        self.assertEqual(before, snapshot(root))
+
+    def test_matching_copies_cannot_qualify_an_invalid_historical_proof(self):
+        root, args, pins = self.retained("PROD", "reader")
+        request = read_request(args[0], args[2])
+        path = root / journal.names(request)[1]
+        original = json.loads(pins["terminal_bytes"])
+        for change in (dict(observedUtc=utc_stamp(NOW - timedelta(seconds=1))),
+                       dict(observedUtc=utc_stamp(LATER + timedelta(seconds=1))),
+                       dict(requestId="rstage-" + "0" * 64), dict(containerRoles=["dapr", "server"]),
+                       dict(settingsVerified=1), dict(runningCount=False), dict(activated=True)):
+            with self.subTest(field=next(iter(change))):
+                raw = compact(dict(original, proof=dict(original["proof"], **change)))
+                path.write_bytes(raw)
+                self.refuse(lambda: inspect_retained(root, *args[:3], LATER, **{**pins, "terminal_bytes": raw}))
+                self.assertEqual(raw, path.read_bytes())
+
+    def test_retained_inventory_is_never_repaired(self):
+        for case in ("missing intent", "missing proof", "missing settings", "extra", "changed", "linked"):
+            with self.subTest(case=case):
+                root, args, pins = self.retained()
+                intent, proof = (root / name for name in journal.names(read_request(args[0], args[2])))
+                settings = settings_path(root, args)
+                if case.startswith("missing"):
+                    {"missing intent": intent, "missing proof": proof, "missing settings": settings}[case].unlink()
+                elif case == "extra":
+                    (root / "unknown").touch()
+                elif case == "changed":
+                    settings.write_bytes(settings.read_bytes().replace(b'"Enabled":true', b'"Enabled":false'))
+                else:
+                    os.link(proof, self.slot() / "link")
+                before = snapshot(root)
+                with patch.object(journal, "create_private_once", side_effect=AssertionError):
+                    self.refuse(lambda: inspect_retained(root, *args[:3], LATER, **pins))
+                self.assertEqual(before, snapshot(root))
+
+    def test_retained_same_byte_replacement_during_comparison_stays_unconfirmed(self):
+        root, args, pins = self.retained()
+        intent, proof = (root / name for name in journal.names(read_request(args[0], args[2])))
+        read = journal.read_private
+        for target in (intent, proof, settings_path(root, args)):
+            with self.subTest(target=target.name):
+                copy = self.slot() / "copy"
+                copy.write_bytes(target.read_bytes())
+                copy.chmod(0o600)
+
+                def replace(fd, name, *, limit):
+                    data = read(fd, name, limit=limit)
+                    if name == target.name and copy.exists():
+                        copy.replace(target)
+                    return data
+
+                with patch.object(journal, "read_private", side_effect=replace):
+                    self.refuse(lambda: inspect_retained(root, *args[:3], LATER, **pins))
+                self.assertFalse(copy.exists())
 
     def test_expiry_after_intent_holds_without_settings_or_second_attempt(self):
         root, args = self.slot(), inputs()
