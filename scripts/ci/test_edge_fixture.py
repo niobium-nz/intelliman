@@ -16,16 +16,25 @@ RUN="12345"
 
 
 def wire(status, body=b"", *, extra="", length=None, close_error=None, response_error=None):
-    stream = Mock()
     size = len(body) if length is None else length
     headers = f"HTTP/1.1 {status} test\r\nContent-Length: {size}\r\n{extra}\r\n".encode()
-    stream.makefile.return_value = io.BytesIO(headers + body)
-    response = http.client.HTTPResponse(stream)
-    response.begin()
-    if response_error:
-        response.close = Mock(side_effect=response_error)
+
+    def getresponse():
+        # Unused scripted requests must not leave an open response behind.
+        stream = Mock()
+        stream.makefile.return_value = io.BytesIO(headers + body)
+        response = http.client.HTTPResponse(stream)
+        response.begin()
+        if response_error:
+            def fail_close():
+                del response.close
+                response.close()
+                raise response_error
+            response.close = fail_close
+        return response
+
     connection = Mock()
-    connection.getresponse.return_value = response
+    connection.getresponse.side_effect = getresponse
     connection.close.side_effect = close_error
     return connection
 
