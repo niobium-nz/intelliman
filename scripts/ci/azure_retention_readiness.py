@@ -36,6 +36,25 @@ def read_status(status):
     return "other-http"
 
 
+def read_chunks(stream, limit):
+    # HTTPResponse.read accepts EOF instead of the final empty line and
+    # discards trailers. These single-use connections need a complete,
+    # unambiguous page. Accept plain hex chunk sizes and no extensions.
+    data = bytearray()
+    while True:
+        line = stream.readline(19)
+        require(re.fullmatch(rb"[0-9a-fA-F]{1,16}\r\n", line))
+        size = int(line, 16)
+        if size == 0:
+            require(data and stream.read(2) == b"\r\n")
+            return bytes(data)
+        # Each iteration consumes at least one byte of the page budget.
+        require(size <= limit - len(data))
+        chunk = stream.read(size + 2)
+        require(len(chunk) == size + 2 and chunk.endswith(b"\r\n"))
+        data.extend(chunk[:-2])
+
+
 def read_page(response, limit):
     # HTTPResponse.read(n) can return a parseable prefix on premature EOF.
     # Azure may frame a metadata listing by length or by HTTP chunks.
@@ -43,13 +62,13 @@ def read_page(response, limit):
         "Content-Range", "Content-Encoding", "Trailer")))
     length = response.getheader("Content-Length")
     transfer = response.getheader("Transfer-Encoding")
-    if transfer is None:
-        require(length is not None and re.fullmatch(r"[0-9]{1,19}", length)
-                and 0 < int(length) <= limit)
-    else:
+    if transfer is not None:
         require(length is None and transfer.lower() == "chunked" and response.chunked)
+        return read_chunks(response.fp, limit)
+    require(length is not None and re.fullmatch(r"[0-9]{1,19}", length)
+            and 0 < int(length) <= limit)
     data = response.read(limit + 1)
-    require(0 < len(data) <= limit and (length is None or len(data) == int(length)))
+    require(len(data) == int(length))
     return data
 
 

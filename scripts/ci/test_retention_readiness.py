@@ -127,15 +127,17 @@ class ReadinessTests(unittest.TestCase):
             for headers, raw in (("", body), (f"Content-Length: {len(body)+7}\r\n", body),
                                  (length * 2, body), (transfer + length, chunks),
                                  (length + "Content-Range: bytes 0-11/42\r\n", body),
-                                 (transfer, chunks[:-5])):
-                with self.subTest(headers=headers):
+                                 *((transfer, chunks[:-cut]) for cut in range(1, 6)),
+                                 (transfer, chunks[:-7] + b"XX0\r\n\r\n"),
+                                 (transfer, chunks[:-2] + b"X-Trailer: unknown\r\n\r\n")):
+                with self.subTest(headers=headers, size=len(raw)):
                     connection.getresponse.return_value = response(raw, headers)
                     with self.assertRaises((ValueError, RuntimeError)):
                         read()
             connection.getresponse.return_value = response(chunks, transfer)
             self.assertEqual(200, read()[0])
         for summary in storage.read_observations.values():
-            self.assertEqual({"transport-error": 6, "ok": 1}, summary["statusCounts"])
+            self.assertEqual({"transport-error": 12, "ok": 1}, summary["statusCounts"])
 
     def test_unknown_or_repeated_table_fields_and_continuations_do_not_establish_absence(self):
         connection = Mock()

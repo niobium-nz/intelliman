@@ -91,7 +91,9 @@ class CostMetadataTests(unittest.TestCase):
     def test_complete_query_supports_fixed_length_and_chunked_replies(self):
         url, body = query(SCOPE, "TEST", NOW)
         raw = json.dumps(fixture([[12.345, 20261220, "NZD"]])).encode()
-        for headers, data in ((length(raw), raw), ("Transfer-Encoding: chunked\r\n", chunked(raw))):
+        transfer = "Transfer-Encoding: chunked\r\n"
+        split = b"1\r\n" + raw[:1] + b"\r\n" + chunked(raw[1:])
+        for headers, data in ((length(raw), raw), (transfer, chunked(raw)), (transfer, split)):
             with self.subTest(headers=headers):
                 channel = Mock()
                 channel.getresponse.return_value = wire(headers, data)
@@ -124,7 +126,10 @@ class CostMetadataTests(unittest.TestCase):
                "EXPECTED_SUBSCRIPTION": "fictional", "GITHUB_STEP_SUMMARY": "fixture"}
         for headers, data in (("", raw), (length(raw + b" "), raw), (size * 2, raw),
                               (size + "Content-Range: bytes 0-10/42\r\n", raw),
-                              (size + transfer, chunked(raw)), (transfer, chunked(raw)[:-5]),
+                              (size + transfer, chunked(raw)),
+                              *((transfer, chunked(raw)[:-cut]) for cut in range(1, 6)),
+                              (transfer, chunked(raw)[:-7] + b"XX0\r\n\r\n"),
+                              (transfer, chunked(raw)[:-2] + b"X-Trailer: unknown\r\n\r\n"),
                               (length(oversize), oversize), (transfer, chunked(oversize)),
                               (length(duplicate), duplicate), (length(invalid_amount), invalid_amount)):
             channel = Mock()
