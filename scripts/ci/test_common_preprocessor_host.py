@@ -1,9 +1,11 @@
 """IM-120 (#26) and IM-111 (#185). Test the shared host separately from Direct admission."""
 from copy import deepcopy
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import uuid4
 
 import azure_direct_access as access
+import preprocessor_host_model as host
 import test_azure_direct_access as direct
 from check_common_hosting_foundation import PARAM_SCHEMA, check_parameters, read
 from check_common_preprocessor_host import EXACT_CONTRACT, fictional_values
@@ -43,6 +45,28 @@ class PreprocessorExportTests(TestCase):
                                    ("profileProjection", "secureObject", {})):
             self.assertEqual(kind, params[key]["type"])
             self.assertEqual(default, params[key]["defaultValue"])
+
+    def test_dispatch_sender_stays_unconditional_even_when_snapshot_is_updated(self):
+        model = read(EXACT_CONTRACT)
+        sender, = [r for r in model["resources"] if r["type"] == "Microsoft.Authorization/roleAssignments"
+                   and "'dispatchpostcommand'" in r["scope"]]
+
+        def check():
+            # Simulate updating the compiled snapshot alongside the template.
+            # Only the independent role checks can reject a change here.
+            with patch.object(host, "EXACT_CONTRACT") as snapshot:
+                snapshot.read_text.return_value = host.canonical(model)
+                compiled = deepcopy(model)
+                compiled["metadata"]["_generator"]["templateHash"] = "1"
+                host.check_common_preprocessor_model(compiled)
+
+        check()
+        for change in ({"condition": "restricted", "conditionVersion": "2.0"},
+                       {"delegatedManagedIdentityResourceId": "other"},
+                       {"roleDefinitionId": "[variables('receive')]"}):
+            with self.subTest(change=change), patch.dict(sender["properties"], change):
+                with self.assertRaisesRegex(ValueError, "ten exact"):
+                    check()
 
 
 class DirectCompatibilityTests(direct.DirectAccessFixture):
