@@ -99,6 +99,19 @@ and lease observation. A stopped result alone cannot qualify the failed install.
 The **inspect-stopped** operation additionally requires a successful install
 record for the selected release.
 
+The [follow-up TEST inspection](https://github.com/niobium-nz/intelliman/actions/runs/52268705162)
+also failed. A separate [metadata inventory](https://github.com/niobium-nz/intelliman/actions/runs/52269824374)
+observed the expected configured image and a stopped app. The active revision,
+replica count and lease remained unverified. Keep the installation on hold.
+
+An ordinary TEST inspection now names the failed read or validation phase
+without publishing provider messages, URLs or tag values. A list or row
+containing an error cannot prove zero replicas. The installer retains any
+scoped positive observations from that response. TEST status checks also
+require a tag map with no unknown reserved operator keys before reporting
+lease absence. A failure label is diagnostic only. It gives no permission
+to replay installation, write a recovery receipt or operate the app.
+
 ## Permanent hosted addresses
 
 The default app FQDN is derived from the managed environment's DNS suffix, not a

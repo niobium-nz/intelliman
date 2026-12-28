@@ -152,7 +152,7 @@ def scoped_revision_row(row, model):
     require(type(details.get("active")) is bool and type(details.get("replicas")) is int and details["replicas"] >= 0)
     return name, details["active"], details["replicas"]
 
-def scoped_revision_inventory(app, revisions, model):
+def scoped_revision_inventory(app, revisions, model, *, phase=lambda _: None):
     # Shutdown admission does not depend on the ingress/auth policy continuing
     # to be healthy, but still proves the exact app, dedicated environment, identity
     # and active revision before it may stop an owned window.
@@ -161,17 +161,19 @@ def scoped_revision_inventory(app, revisions, model):
             and isinstance(revisions, list) and revisions)
     names, inventory = set(), []
     for row in revisions:
+        phase("revision-status")
         item = scoped_revision_row(row, model)
         require(item[0] not in names)
         names.add(item[0])
         inventory.append(item)
     return inventory
 
-def power(app, revisions, model):
+def power(app, revisions, model, *, phase=lambda _: None):
     # Inventory is observations, not action admission. In particular, a
     # transitional inventory with multiple active revisions/replicas conveys
     # replica evidence even when it cannot authorize a power operation.
-    inventory = scoped_revision_inventory(app, revisions, model)
+    inventory = scoped_revision_inventory(app, revisions, model, phase=phase)
+    phase("active-revision-and-replicas")
     active = [name for name, selected, _ in inventory if selected]
     replicas = sum(count for _, _, count in inventory)
     require(len(active) == 1 and replicas <= 1
@@ -189,22 +191,36 @@ class AzureOperator:
         self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
         self.host = None
 
-    def inspect(self):
+    def inspect(self, *, phase=lambda _: None, strict_tags=False):
+        phase("application")
         app = azure.read_resource(self.model.app_id, APP_API)
-        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API)
-        state, replicas, revision = power(app, revisions, self.model)
-        tags = azure.read_resource(self.tag_path, TAG_API)["properties"].get("tags")
+        require("error" not in app)
+        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API, phase=phase)
+        phase("scoped-inventory")
+        state, replicas, revision = power(app, revisions, self.model, phase=phase)
+        phase("tag-read")
+        resource = azure.read_resource(self.tag_path, TAG_API)
+        tags = resource["properties"].get("tags")
+        if strict_tags:
+            # A missing map or unknown reserved key cannot attest lease absence.
+            phase("tag-map")
+            require("error" not in resource and isinstance(tags, dict) and len(tags) <= 50
+                    and all(isinstance(k, str) and (k in ALL_KEYS or not k.lower().startswith("intelliman-operator-"))
+                            for k in tags))
         tags = {} if tags is None else tags
         require(isinstance(tags, dict))
+        phase("native-policy")
         native = False
         try:
             auth = azure.read_resource(self.model.app_id + "/authConfigs/current", AUTH_API)
+            require("error" not in auth)
             result = validate(app, auth, revisions, self.model, stopped=state == "Stopped")
             require(result["privateRevision"] == revision)
             self.host = result["privateHost"]
             native = True
         except (ValueError, RuntimeError, KeyError, TypeError, OSError):
             self.host = None
+        phase("snapshot")
         return Snapshot(state, replicas, revision, tags, native)
 
     def patch(self, operation, tags):
@@ -401,6 +417,38 @@ def close_completed(runner, run_id):
     window.close(lease, authorize_write=authorize_write)
 
 
+def inspect_status(stage, operation):
+    """Only ordinary TEST inspection reports a fixed failure phase, never provider text."""
+    diagnostic = stage == "TEST" and operation == "inspect"
+    current = "scope"
+
+    def phase(label):
+        nonlocal current
+        current = label
+
+    try:
+        scope = require_scope(stage)
+        phase("installed-release")
+        model = expected(scope, stage)
+        result = AzureOperator(model).inspect(phase=phase, strict_tags=stage == "TEST")
+        phase("lease")
+        lease = Lease.from_tags(result.tags)
+        if operation == "inspect-stopped":
+            # Ordinary inspect can report a held window. Only the independent
+            # release check additionally admits the exact stopped installation.
+            require_stopped_release(model, result, lease, parent_source=os.environ.get("EXPECTED_PARENT_SOURCE"))
+        phase("report")
+        report({"environment": stage, "status": result.power, "replicas": result.replicas,
+                "nativeAuthenticationVerified": result.native_verified,
+                "ownedWindowPresent": lease is not None,
+                "deadlineUtc": lease.tags["intelliman-operator-deadline"] if lease else None})
+    except Exception:
+        if diagnostic:
+            print("TEST inspection failed during " + current, file=sys.stderr, flush=True)
+            raise RuntimeError("Incomplete TEST observation.") from None
+        raise
+
+
 def main():
     stage = os.environ["STAGE"]
     operation = os.environ["OPERATION"]
@@ -415,6 +463,9 @@ def main():
     require((operation == CLOSE and re.fullmatch(r"[1-9][0-9]{0,17}", origin)
              and os.environ.get("SELECTED_ENVIRONMENT") == stage.lower())
             or (operation != CLOSE and not origin))
+    if operation in ("inspect", "inspect-stopped"):
+        inspect_status(stage, operation)
+        return
     model = expected(require_scope(stage), stage)
     runner = AzureOperator(model)
     if operation == CLOSE:
@@ -423,19 +474,6 @@ def main():
     window = Window(inspect=runner.inspect, patch=runner.patch, start=runner.start, stop=runner.stop,
                     now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=report, verify_available=runner.ready_probe,
                     authorize_recovery=runner.recovery_authorized)
-    if operation in ("inspect","inspect-stopped"):
-        result = runner.inspect()
-        lease = Lease.from_tags(result.tags)
-        if operation=="inspect-stopped":
-            # Independent terminal check for the same exact pinned installed
-            # release. The ordinary inspect continues to report (not fail on)
-            # an active/held window. Never stop an unrelated owner.
-            require_stopped_release(model,result,lease,parent_source=os.environ.get("EXPECTED_PARENT_SOURCE"))
-        report({"environment": stage, "status": result.power, "replicas": result.replicas,
-                "nativeAuthenticationVerified": result.native_verified,
-                "ownedWindowPresent": lease is not None,
-                "deadlineUtc": lease.tags["intelliman-operator-deadline"] if lease else None})
-        return
     if operation == "reconcile-expired":
         window.reconcile_expired()
         return

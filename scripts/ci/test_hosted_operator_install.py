@@ -981,7 +981,7 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual([],fake.actions)
 
     def test_incomplete_revision_pages_preserve_conflict_and_replica_evidence(self):
-        for fault in ("competing-image", "replica", "malformed-sibling"):
+        for fault in ("competing-image", "replica", "malformed-sibling", "mixed-error"):
             fake = Fake(installed=True, wakes=True)
             target = replace(fake.model, server_image="docker.io/niobiumnz/intelliman@sha256:" + "e" * 64)
             native = Native(target)
@@ -1011,6 +1011,8 @@ class NativeInstallTests(unittest.TestCase):
                         "docker.io/niobiumnz/intelliman@sha256:" + "8" * 64)
                 else:
                     rows[0]["properties"]["replicas"] = 1
+                    if fault == "mixed-error":
+                        return {"value": rows, "error": {"code": "Incomplete"}}
                     if fault == "malformed-sibling":
                         rows.insert(0, None)
                 return {"value": rows, "nextLink": more}
@@ -1024,7 +1026,7 @@ class NativeInstallTests(unittest.TestCase):
                     patch("hosted_operator_install.azure.az", side_effect=get), \
                     self.assertRaises(RuntimeError if competing else ReplicaObserved):
                 ctl.run("install", RECEIPT)
-            self.assertEqual(0 if fault == "malformed-sibling" else 1, requests.count(more))
+            self.assertEqual(0 if fault in ("malformed-sibling", "mixed-error") else 1, requests.count(more))
             self.assertGreater(requests.count(base), 1)
             self.assertEqual(competing, "install-release-custody-conflict-observed" in phases)
             self.assertEqual(["patch"] if competing else ["patch", "stop"], fake.actions)
