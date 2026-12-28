@@ -36,11 +36,13 @@ def require(ok):
 
 
 def cloud_stopped(report):
-    if report.get("otherAppCount") != 0 or not isinstance(report.get("apps"), dict):
+    if (type(report.get("otherAppCount")) is not int or report["otherAppCount"] != 0
+            or not isinstance(report.get("apps"), dict)):
         return False
     apps = list(report["apps"].values())
     return bool(apps) and all(app.get("state") == "not-installed" or (
-        app.get("power") == "Stopped" and app.get("replicas") == 0 and app.get("provisioning") == "Succeeded")
+        app.get("power") == "Stopped" and type(app.get("replicas")) is int
+        and app["replicas"] == 0 and app.get("provisioning") == "Succeeded")
         for app in apps) and report["apps"].get("sender", {}).get("power") == "Stopped"
 
 
@@ -60,9 +62,10 @@ def broker_empty(report, namespace_names):
 
 
 def table_presence(status, payload, continuation):
-    if status != 200:
+    if status != 200 or type(continuation) is not bool:
         return "unavailable"
-    if not isinstance(payload, dict) or not isinstance(payload.get("value"), list) or len(payload["value"]) > 1:
+    if (not isinstance(payload, dict) or set(payload) != {"value"}
+            or not isinstance(payload["value"], list) or len(payload["value"]) > 1):
         return "unavailable"
     if payload["value"]:
         # Raw key values are intentionally not retained in the result. A row
@@ -72,25 +75,45 @@ def table_presence(status, payload, continuation):
     return "unavailable" if continuation else "empty"
 
 
-def blob_page(body, salt):
+def scalar(node, key, *, optional=False):
+    items = node.findall(key)
+    if optional and not items:
+        return None
+    require(len(items) == 1 and len(items[0]) == 0)
+    return items[0].text or ""
+
+
+def blob_page(body, salt, requested_marker=""):
     require(isinstance(body, bytes) and 0 < len(body) <= 512 * 1024)
     root = ET.fromstring(body)
     require(root.tag == "EnumerationResults")
-    marker = root.findtext("NextMarker") or ""
-    require(isinstance(marker, str) and len(marker) <= 8192)
-    require(root.find("Blobs") is not None and not root.findall("Blobs/BlobPrefix"))
+    # Only an explicit, unique empty marker ends a flat Azure listing.
+    tags = [node.tag for node in root]
+    require(len(tags) == len(set(tags)) and "Blobs" in tags
+            and set(tags) <= {"Prefix", "Marker", "MaxResults", "Delimiter", "Blobs", "NextMarker"})
+    require(not (root.text or "").strip() and all(not (node.tail or "").strip() for node in root))
+    require(not scalar(root, "Prefix", optional=True) and not scalar(root, "Delimiter", optional=True))
+    require(scalar(root, "Marker", optional=True) in (None, requested_marker))
+    marker = scalar(root, "NextMarker")
+    require(len(marker) <= 8192)
+    listing = root.find("Blobs")
+    require(not (listing.text or "").strip())
     entries = []
-    for item in root.findall("Blobs/Blob"):
-        name = item.findtext("Name")
-        version = item.findtext("VersionId") or item.findtext("Snapshot")
-        etag = item.findtext("Properties/Etag")
-        length = item.findtext("Properties/Content-Length")
+    for item in listing:
+        require(item.tag == "Blob" and not (item.tail or "").strip() and len(item.findall("Properties")) == 1)
+        name = scalar(item, "Name")
+        version = scalar(item, "VersionId", optional=True)
+        snapshot = scalar(item, "Snapshot", optional=True)
+        require(version != "" and snapshot != "")
+        etag = scalar(item, "Properties/Etag")
+        length = scalar(item, "Properties/Content-Length")
         require(isinstance(name, str) and name and isinstance(etag, str) and etag and
                 isinstance(length, str) and re.fullmatch(r"[0-9]{1,19}", length))
         require(isinstance(salt, bytes) and len(salt) == 32)
         # Same exact immutable version gets the same per-run opaque token.
         # No raw blob name, version, ETag or URL goes into the report.
-        ref = hmac.new(salt, (name + "\0" + (version or etag)).encode(), hashlib.sha256).hexdigest()
+        identity = (version or "") + "\0" + (snapshot or "") if version or snapshot else etag
+        ref = hmac.new(salt, (name + "\0" + identity).encode(), hashlib.sha256).hexdigest()
         simple = name.lstrip("/")
         if re.fullmatch(r"direct/v1/[a-f0-9]{64}", simple):
             kind, refs = "media", []  # true immutable media leaf
@@ -137,11 +160,12 @@ def collect(report, names, read_table, list_blobs):
         salt = secrets.token_bytes(32)
         marker = ""
         seen = set()
+        markers = set()
         try:
             for _ in range(MAX_PAGES):
                 status, raw = list_blobs(marker)
                 require(status == 200)
-                entries, marker = blob_page(raw, salt)
+                entries, marker = blob_page(raw, salt, marker)
                 for item in entries:
                     require(item["ref"] not in seen and len(objects) < MAX_OBJECTS)
                     seen.add(item["ref"])
@@ -149,6 +173,8 @@ def collect(report, names, read_table, list_blobs):
                 if not marker:
                     listed = True
                     break
+                require(marker not in markers)
+                markers.add(marker)
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, ET.ParseError):
             listed = False
     # Even a completely enumerated object list is not a complete reference

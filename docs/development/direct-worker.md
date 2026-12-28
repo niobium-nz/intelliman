@@ -45,6 +45,29 @@ python3 -I -B scripts/ci/check_direct_model.py "$root"
 
 The export rejects the preprocessing and PoC switches. Each environment gets its own Basic namespace and `dispatchpostcommand` definition, private media container, scoped Dapr component and supervisor bundle. Use the compiled deployment definitions for inspection. The script checks the generated resources and the exact embedded supervisor bytes. It does not apply them.
 
+## Compare both build profiles
+
+For [#185](https://github.com/niobium-nz/intelliman/issues/185), both verification jobs run
+[the same offline exports](../../scripts/ci/verify_paired_exports.sh) after their respective Release builds.
+To reproduce the checks, run the following from the repository root with the pinned Linux Bicep compiler on PATH.
+Use a fresh directory for each build.
+
+```bash
+bash scripts/ci/verify_paired_exports.sh "$(command -v bicep)" "$(mktemp -d)"
+```
+
+The [Direct comparison](../../scripts/ci/check_direct_parity.py) checks the complete compiled
+PROD worker against the pinned TEST worker. Only the owner, existing sender mount and
+generated template hash can differ. For Service Bus and storage it compares TEST with
+the pinned PROD prerequisites after substituting the owning resource names.
+It checks both export manifests. The separate [access check](../../scripts/ci/check_access_model.py)
+verifies the six resource-scoped assignments, each disabled by default.
+
+The same run checks the fictional hosting foundation, onboarding catalog, Edge issuer
+and trust, notice and control state, recovery state and Preprocessor bindings.
+These checks use no deployment credentials. Installed identity, configuration, image
+and runtime behavior still require independent observation.
+
 ## Review the production hosting model
 
 The separate [hosting template](../../src/Intelliman.AppHost/ProdHosting.bicep) defines the prerequisites for a new production installation. Use `--include-prod-hosting` alone with PROD in a new empty directory. The export contains the template and a scope manifest. It has no workload, queue, data grant, federation, deployment identity or application settings. The existing TEST environment, Dispatcher identity and linked sender storage stay in place.
