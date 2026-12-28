@@ -160,6 +160,23 @@ exercise the real staging settings parser against fictional TEST and PROD
 profiles without contacting an engine or provider. This code adds no hosted
 command, installation, credential setup or account operation.
 
+### Checking a retained candidate after completion
+
+For a completed slot, use `inspect_retained` offline. The trusted controller
+supplies the original authenticated request, private bundle, stage, current
+UTC time, approved request ID and original release. Supply the exact canonical
+terminal record from independent, authenticated custody. Never select that
+record from the slot being checked. Under the directory lock the reader
+validates the intent, historical stopped observation and exact local settings
+against the selected profile, even after the request expires. Missing,
+changed or additional entries leave the slot on hold. Interrupted-stage
+readers still refuse completed slots.
+
+A match records historical agreement only. The reader performs no storage
+request, repair, staging or rollback. It cannot confirm what is mounted or
+running now. Verify current host state separately before any operational
+decision. Both `nativeStagingVerified` and `activation` remain false.
+
 ## Stopped Direct preparation and optional queue inventory
 
 The combined protected stopped-route preparation binds the exact optional

@@ -200,6 +200,14 @@ def terminal(request, begun, proof):
             "proof": proof, "nativeStagingVerified": True, "activation": False}
 
 
+def checked_terminal(prior, request, begun, now):
+    """Check an existing historical record without admitting a new observation."""
+    require(isinstance(prior, dict) and isinstance(prior.get("proof"), dict))
+    checked_stopped_proof(prior["proof"], request, begun, now, fresh=False)
+    require(compact(prior) == compact(terminal(request, begun, prior["proof"])))
+    return prior
+
+
 def reconcile(root, request, stage, now, proof=None):
     """Reconcile one exact intent; existing immutable proof is historical.
 
@@ -213,11 +221,7 @@ def reconcile(root, request, stage, now, proof=None):
     with root_scope(root) as (path, fd):
         begun = checked_intent(read_local(fd, intent_name), request, now)
         if file_info(fd, verified_name) is not None:
-            prior = read_local(fd, verified_name)
-            require(isinstance(prior.get("proof"), dict))
-            checked_stopped_proof(prior["proof"], request, begun, now, fresh=False)
-            require(compact(prior) == compact(terminal(request, begun, prior["proof"])))
-            return prior
+            return checked_terminal(read_local(fd, verified_name), request, begun, now)
         checked_stopped_proof(proof, request, begun, now, fresh=True)
         expected = terminal(request, begun, proof)
         create_once(path, fd, verified_name, expected)
