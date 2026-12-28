@@ -366,17 +366,38 @@ def close_completed(runner, run_id):
         report({**receipt, "status": "stopped-lease-retained", "ownedWindowPresent": True, "readOnly": True})
         raise ValueError("Existing close intent requires expiry reconciliation.")
 
+    # Keep the existing clock and authorization checks. A backwards sample
+    # invalidates timing evidence even if the clock subsequently catches up.
+    last_sample = now
+    clock_ordered = True
+
+    def observe_time():
+        nonlocal last_sample, clock_ordered
+        current = datetime.now(timezone.utc)
+        if current < last_sample:
+            clock_ordered = False
+        last_sample = current
+        return current
+
     def authorize_write(observed):
         # A later attempt, changed main or a native observation that changed
         # while checking GitHub must hold, even on an explicit 409 rejection.
         require(verify_origin(model.stage, run_id, env=os.environ, fetch=gh) == (start, end)
-                and observed.native_verified and inspect() == observed and datetime.now(timezone.utc) < lease.deadline)
+                and observed.native_verified and inspect() == observed and observe_time() < lease.deadline)
 
     def outcome(result):
-        report({**receipt, **result} if result["status"] == "stopped" else result)
+        if result["status"] != "stopped" or result.get("leaseRetired") is not True:
+            report(result)
+            return
+        # Window.close reports retirement only after its final stopped read.
+        # Keep that verified result even if the observation arrived late.
+        observed = observe_time()
+        report({**receipt, **result, "deadlineUtc": lease.deadline.isoformat().replace("+00:00", "Z"),
+                "observedUtc": observed.isoformat().replace("+00:00", "Z"),
+                "verifiedBeforeDeadline": clock_ordered and observed < lease.deadline})
 
     window = Window(inspect=inspect, patch=runner.patch, stop=runner.stop, start=None,
-                    now=lambda: datetime.now(timezone.utc), sleep=time.sleep, report=outcome, verify_available=None)
+                    now=observe_time, sleep=time.sleep, report=outcome, verify_available=None)
     window.close(lease, authorize_write=authorize_write)
 
 

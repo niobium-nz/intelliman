@@ -34,8 +34,33 @@ class RuntimeFixturesTests(unittest.TestCase):
 
     def test_aggregate_identifies_exact_report_and_excludes_raw_output(self):
         summary = self.verify()
+        self.assertTrue(summary.startswith("21 fictional runtime cases passed for #178"))
+        self.assertIn("No native or provider evidence.", summary)
         self.assertIn(hashlib.sha256(self.path.read_bytes()).hexdigest(), summary)
         self.assertNotIn("private", summary)
+
+    def test_each_outbox_retry_dashboard_replay_admin_and_preprocessing_result_is_required(self):
+        pairs = {
+            "DispatcherSweepsPersistedWorkWithoutEdgeAndRefusesChangedRevision": ("Test", "Prod"),
+            "ActualDaprHandlerDefersProvenPreSubmitMediaFailureWithoutProviderCallUntilPersistedDue": ("Test", "Prod"),
+            "RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersReadOnlyShell":
+                ('"TEST","PROD",Test', '"PROD","TEST",Prod'),
+            "ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim": ('Test,"TEST"', 'Prod,"PROD"'),
+            "RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts": ('"TEST"', '"PROD"'),
+            "DispatchCustodyIsFrozenBeforeBrokerHandoffAndRecoveryNeverRewrites": ("False", "True"),
+        }
+        for method, arguments in pairs.items():
+            for args in arguments:
+                name = f"{method} ({args})"
+                entry, = [item for item in self.results if item.get("testName") == name]
+                entry.set("outcome", "NotExecuted")
+                with self.subTest(name=name, state="skipped"), self.assertRaises(ValueError):
+                    self.verify()
+                entry.set("outcome", "Passed")
+                self.results.remove(entry)
+                with self.subTest(name=name, state="missing"), self.assertRaises(ValueError):
+                    self.verify()
+                self.results.append(entry)
 
     def test_both_queue_and_recovery_claim_orders_are_required_for_each_scope(self):
         for stage in ("Test", "Prod"):

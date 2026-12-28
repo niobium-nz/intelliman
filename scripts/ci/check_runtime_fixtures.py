@@ -12,6 +12,12 @@ PERIODIC = "PeriodicSweepRecoversCommittedObservationWithoutRestartOrDuplicate"
 SCAN = "DueScanIsReadOnlyAndRejectsOutOfScopeOrOversizedPages"
 REPAIR = "CancelledOpaqueRepairPreservesUncertainResultAfterLostCommit"
 OVERLAP = "QueueAndDueSweepShareClaimsWhileTheFirstReceiptIsInFlight"
+OUTBOX = "DispatcherSweepsPersistedWorkWithoutEdgeAndRefusesChangedRevision"
+RETRY = "ActualDaprHandlerDefersProvenPreSubmitMediaFailureWithoutProviderCallUntilPersistedDue"
+DASHBOARD = "RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersReadOnlyShell"
+REPLAY = "ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim"
+ADMIN = "RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts"
+PREPROCESS = "DispatchCustodyIsFrozenBeforeBrokerHandoffAndRecoveryNeverRewrites"
 EXPECTED = {
     **{f"{OVERLAP} ({stage},{queue_first})": "DurableDispatchRuntimeTests"
        for stage in ("Test", "Prod") for queue_first in ("True", "False")},
@@ -20,6 +26,14 @@ EXPECTED = {
     SCAN + ' ("PROD","TEST")': "SessionNoticeStorageTests",
     REPAIR + ' (Test,"fixture-qa")': "BasicRepairFixtureTests",
     REPAIR + ' (Prod,"fixture-live")': "BasicRepairFixtureTests",
+    **{f"{OUTBOX} ({stage})": "PublicationRecoveryCompositionTests" for stage in ("Test", "Prod")},
+    **{f"{RETRY} ({stage})": "DurableDispatchRuntimeTests" for stage in ("Test", "Prod")},
+    DASHBOARD + ' ("TEST","PROD",Test)': "DashboardEndpointTests",
+    DASHBOARD + ' ("PROD","TEST",Prod)': "DashboardEndpointTests",
+    REPLAY + ' (Test,"TEST")': "ReplayOperatorEndpointTests",
+    REPLAY + ' (Prod,"PROD")': "ReplayOperatorEndpointTests",
+    **{f'{ADMIN} ("{stage}")': "GroupAdminDurableCompositionTests" for stage in ("TEST", "PROD")},
+    **{f"{PREPROCESS} ({cancel})": "PreprocessorRuntimeTests" for cancel in (False, True)},
 }
 
 
@@ -60,7 +74,9 @@ def check(directory):
                     or not re.fullmatch(r"00:(?:00:59|01:[0-5][0-9])(?:\.[0-9]{1,7})?", run.get("duration", ""))):
                 raise ValueError("Missing real-clock notice sweep proof")
     return (f"{len(EXPECTED)} fictional runtime cases passed for #178, including a real one-minute timer, "
-            "scoped notice queries, interrupted repair and overlapping queue and recovery claims. No native or provider evidence.\n\n"
+            "scoped notice queries, interrupted repair, overlapping queue and recovery claims, "
+            "outbox recovery, delayed retry, dashboard access, replay, group administration and "
+            "scripted preprocessing. No native or provider evidence.\n\n"
             f"Server TRX SHA-256 `{hashlib.sha256(data).hexdigest()}`")
 
 

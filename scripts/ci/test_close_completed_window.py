@@ -187,13 +187,62 @@ class CloseWindowTests(unittest.TestCase):
                 receipt = f.dispatch()
                 self.assertEqual({"environment": stage, "operation": native.CLOSE, "status": "stopped",
                                   "originatingRunId": "123", "originatingAttempt": 1, "leaseRetired": True,
+                                  "deadlineUtc": f.lease.tags[DEADLINE], "observedUtc": "2026-12-25T00:03:02Z",
+                                  "verifiedBeforeDeadline": True,
                                   "nativeAuthenticationVerified": True, "replicas": 0}, receipt)
                 self.assertEqual(f.other, f.tags)
                 inspection = f.dispatch(OPERATION="inspect", ORIGINATING_RUN_ID="")
                 self.assertEqual(("Stopped", 0, True, False), tuple(inspection[k] for k in
                                  ("status", "replicas", "nativeAuthenticationVerified", "ownedWindowPresent")))
-                self.assertTrue(f.dispatch()["readOnly"])
+                no_op = f.dispatch()
+                self.assertTrue(no_op["readOnly"])
+                self.assertTrue({"deadlineUtc", "observedUtc", "verifiedBeforeDeadline"}.isdisjoint(no_op))
                 self.assertEqual(["Merge", "start", "Merge", "Merge", "stop", "Delete"], f.writes)
+
+    def test_early_credit_depends_on_final_readback_even_after_lost_delete_response(self):
+        for stage in ("TEST", "PROD"):
+            for fault in (None, "lost-after-Delete"):
+                for offset in (-1, 0, 4_000_000):
+                    with self.subTest(stage=stage, fault=fault, microseconds_from_deadline=offset):
+                        f = InterruptedWindow(stage)
+                        f.clock = f.lease.deadline - timedelta(seconds=3)
+                        f.fault = fault
+                        observed = f.lease.deadline + timedelta(microseconds=offset)
+                        read = f.read
+
+                        def delayed_read(path, version):
+                            result = read(path, version)
+                            if f.writes[-1:] == ["Delete"] and path.endswith("/authConfigs/current"):
+                                f.clock = observed
+                            return result
+
+                        f.read = delayed_read
+                        receipt = f.dispatch()
+                        self.assertEqual("stopped", receipt["status"])
+                        self.assertIs(receipt["leaseRetired"], True)
+                        self.assertEqual(0, receipt["replicas"])
+                        self.assertEqual(f.lease.tags[DEADLINE], receipt["deadlineUtc"])
+                        self.assertEqual(observed.isoformat().replace("+00:00", "Z"), receipt["observedUtc"])
+                        self.assertIs(receipt["verifiedBeforeDeadline"], offset < 0)
+                        self.assertEqual(["Merge", "stop", "Delete"], f.writes)
+                        self.assertEqual(f.other, f.tags)
+
+    def test_clock_reversal_disqualifies_early_credit_even_if_time_recovers(self):
+        for stage in ("TEST", "PROD"):
+            for action in ("Merge", "Delete"):
+                with self.subTest(stage=stage, after=action):
+                    f = InterruptedWindow(stage)
+                    # After Merge the clock recovers during the two-second
+                    # confirmation wait. After Delete it still exceeds admission
+                    # time but precedes the last write authorization.
+                    f.after_write = lambda name: f.sleep(-1) if name == action else None
+                    receipt = f.dispatch()
+                    self.assertIs(receipt["verifiedBeforeDeadline"], False)
+                    self.assertEqual("2026-12-25T00:03:01Z", receipt["observedUtc"])
+                    self.assertEqual("stopped", receipt["status"])
+                    self.assertIs(receipt["leaseRetired"], True)
+                    self.assertEqual(["Merge", "stop", "Delete"], f.writes)
+                    self.assertEqual(f.other, f.tags)
 
     def test_delayed_availability_cannot_race_an_unmarked_stop_in_original_finally(self):
         for error in (TimeoutError, InterruptedError):
@@ -233,7 +282,9 @@ class CloseWindowTests(unittest.TestCase):
             self.assertEqual(replace(f.lease, phase="closing").tags[PHASE], f.tags[PHASE])
             self.assertEqual(["Merge"] if termination == "Merge" else ["Merge", "stop"], f.writes)
             if termination == "stop":
-                self.assertEqual("stopped-lease-retained", json.loads(f.output.getvalue().splitlines()[-1])["status"])
+                held = json.loads(f.output.getvalue().splitlines()[-1])
+                self.assertEqual("stopped-lease-retained", held["status"])
+                self.assertTrue({"deadlineUtc", "observedUtc", "verifiedBeforeDeadline"}.isdisjoint(held))
 
     def test_never_close_wrong_missing_or_stale_owner_or_unverified_installation(self):
         for change in (
