@@ -23,6 +23,35 @@ def reduce(now, previous, *, current=100, minute=50):
 
 
 class BoundedHealthHistoryTests(unittest.TestCase):
+    def test_active_image_drift_requires_observed_match_to_clear(self):
+        from test_operations_health import OperationalHealthTests
+        fixture = OperationalHealthTests()
+        fixture.setUp()
+        _, server = fixture.ready_sender()
+        matched = fixture.report()
+        server["image"] = "docker.io/niobiumnz/intelliman@sha256:" + "b"*64
+        different = fixture.report()
+        fixture.versions["sender"] = None
+        unreadable = fixture.report()
+        drift = "app.sender.revision-image-drift"
+        first = reduce(different, [row(80, 40, matched)])
+        self.assertEqual([drift], first["newFindings"])
+        self.assertTrue(first["newAttention"])
+        self.assertEqual([], first["observedImageChanges"])
+        legacy = copy.deepcopy(matched)
+        legacy["apps"]["sender"].pop("activeRevisionImageDigest")
+        prior = [row(82, 42, unreadable), row(81, 41, different)]
+        self.assertIn(drift, reduce(legacy, prior)["unconfirmedPriorFindings"])
+        prior.insert(0, row(83, 43, legacy))
+        repeated = reduce(different, prior)
+        self.assertEqual([drift], repeated["persistentFindings"])
+        self.assertFalse(repeated["newAttention"])
+        self.assertIn(drift, reduce(matched, prior)["resolvedFindings"])
+        for state in ("unknown", "not-installed"):
+            missing = copy.deepcopy(matched)
+            missing["apps"]["sender"] = {"state": state}
+            self.assertIn(drift, reduce(missing, prior)["unconfirmedPriorFindings"])
+
     def test_actual_collector_optional_absence_carries_until_positive_zero(self):
         from test_operations_health import OperationalHealthTests
         for stage in ("TEST","PROD"):

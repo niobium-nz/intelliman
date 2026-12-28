@@ -78,6 +78,33 @@ def custody(record, *, size, digest):
 
 
 class HealthDeltaTests(unittest.TestCase):
+    def test_revision_digest_and_finding_must_agree_in_all_receipt_formats(self):
+        drift = "app.sender.revision-image-drift"
+        original = report([drift])
+        for queue in original["queues"].values():
+            queue["presence"] = "Present"
+        field = "activeRevisionImageDigest"
+        original["apps"]["sender"][field] = "sha256:" + "b"*64
+        self.assertEqual(original, read_archive(*archive(original)))
+        changes = [{field: v} for v in (None, False, "private.example", "sha256:" + "A"*64, "sha256:" + "a"*64)]
+        changes.extend([{"activeRevisions": 2}, {"replicas": None}, {"power": "Progressing"},
+                        {"provisioning": "Failed"}, {"observedPublicImageDigests": []}])
+        for change in changes:
+            invalid = copy.deepcopy(original)
+            invalid["apps"]["sender"].update(change)
+            with self.subTest(change=change), self.assertRaises(Unconfirmed):
+                read_archive(*archive(invalid))
+        mixed = copy.deepcopy(original)
+        mixed["apps"]["onboarding"] = report()["apps"]["sender"]
+        absent = copy.deepcopy(original)
+        absent["apps"]["sender"] = {"state": "not-installed"}
+        unreported = report()
+        unreported["queues"] = original["queues"]
+        unreported["apps"] = original["apps"]
+        for invalid in (report([drift]), mixed, absent, unreported):
+            with self.assertRaises(Unconfirmed):
+                validated_report(invalid)
+
     def test_new_persistent_resolved_and_no_baseline(self):
         before = report([ATTENTION], dead=1)
         same = compare(before, before, 9)

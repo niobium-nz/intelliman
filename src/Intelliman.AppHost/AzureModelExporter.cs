@@ -39,7 +39,7 @@ internal static class AzureModelExporter
 
         if (options.IncludeEdgeIdentities || options.IncludeDirectAccess || options.IncludeEdgeFederation || options.IncludeProdHosting || options.IncludeTestIssuer
             || options.IncludeHostingFoundation || options.IncludeOnboardingCatalog || options.IncludeEdgeIssuer
-            || options.IncludeNoticeControlState || options.IncludeRecoveryState)
+            || options.IncludeNoticeControlState || options.IncludeRecoveryState || options.IncludePreprocessorHost)
         {
             var modelInfo = new
             {
@@ -47,6 +47,7 @@ internal static class AzureModelExporter
                 {
                     { IncludeEdgeIssuer: true } => "Common unbound Edge issuer metadata account and public document container. Disabled by default. No keys, trust or roles.",
                     { IncludeTestIssuer: true } => "Separate TEST public identity metadata account and one container only. Disabled by default. No keys, trust or roles.",
+                    { IncludePreprocessorHost: true } => "Common unbound Preprocessor app, Dapr component, two tables and ten scoped assignments. Provisioning and activation default to disabled.",
                     { IncludeRecoveryState: true } => "Common unbound publication, replay, history and dashboard state with nine scoped assignments. All four capabilities default to disabled.",
                     { IncludeNoticeControlState: true } => "Common unbound notice and recovery control tables with three table-scoped assignments. Both tables default to disabled.",
                     { IncludeOnboardingCatalog: true } => "Common unbound onboarding catalog: one role-specific table and its exact table-scoped grant. Disabled by default. No workload activation or account selection.",

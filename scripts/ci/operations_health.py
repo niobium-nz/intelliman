@@ -139,6 +139,55 @@ def current_app(item, revisions, role, expected_standby, findings):
             "maximumReplicas": maximum, "observedPublicImageDigests": images}
 
 
+def public_container(props):
+    """Select one named Intelliman container. Do not compare or publish private sidecars."""
+    template = props.get("template")
+    containers = template.get("containers") if isinstance(template, dict) else None
+    if not isinstance(containers, list):
+        return None
+    names = set()
+    selected = None
+    for container in containers:
+        if not isinstance(container, dict):
+            return None
+        name, image = container.get("name"), container.get("image")
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", name)
+                or name in names or not isinstance(image, str) or not image.strip()):
+            return None
+        names.add(name)
+        if PUBLIC_IMAGE.fullmatch(image):
+            if selected is not None:
+                return None
+            selected = name, image.split("@", 1)[1]
+    return selected
+
+
+def active_image(item, revisions, summary):
+    """Use only the scoped revision list already checked by collect. None means unconfirmed."""
+    props = properties(item)
+    configuration = props.get("configuration")
+    if (summary["provisioning"] != "Succeeded" or summary["power"] not in ("Stopped", "Running")
+            or summary["activeRevisions"] != 1 or "error" in item
+            or str(item.get("type", "Microsoft.App/containerApps")).lower() != "microsoft.app/containerapps"
+            or not isinstance(configuration, dict) or configuration.get("activeRevisionsMode") != "Single"):
+        return None
+    # current_app counts active revisions only after checking every flag and replica count.
+    revision_type = "microsoft.app/containerapps/revisions"
+    if any("error" in row or str(row.get("type", revision_type)).lower() != revision_type
+           or (not properties(row)["active"] and properties(row)["replicas"])
+           for row in revisions):
+        return None
+    revision, = [row for row in revisions if properties(row)["active"]]
+    if (props.get("latestRevisionName") != revision["name"]
+            or props.get("latestReadyRevisionName") != revision["name"]):
+        return None
+    desired = public_container(props)
+    active = public_container(properties(revision))
+    if desired is None or active is None or desired[0] != active[0]:
+        return None
+    return active[1]
+
+
 def collect(scope, stage, expected_standby, *, read, listing, raw_collection=None):
     if stage not in ("TEST", "PROD") or type(expected_standby) is not bool:
         raise ValueError("Unknown inventory environment or observation mode.")
@@ -233,7 +282,14 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
                 revision_names.add(revision)
         except (RuntimeError, KeyError, TypeError, ValueError):
             versions = None
-        app_summary[role] = current_app(item, versions, role, expected_standby, findings)
+        summary = current_app(item, versions, role, expected_standby, findings)
+        if report_presence:
+            # Only the operational inventory opts in. Other callers use the original gate contract.
+            active = active_image(item, versions, summary)
+            summary["activeRevisionImageDigest"] = active
+            if active is not None and summary["observedPublicImageDigests"] != [active]:
+                findings.add(f"app.{role}.revision-image-drift")
+        app_summary[role] = summary
 
     # Only after the independent normal app inventory and exact dispatch
     # point are observed can the optional queue absence fallback qualify.

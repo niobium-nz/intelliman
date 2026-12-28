@@ -87,6 +87,102 @@ class OperationalHealthTests(unittest.TestCase):
     def report(self, standby=False):
         return collect(self.scope, self.stage, standby, read=self.read, listing=self.listing,raw_collection=self.raw_collection)
 
+    def ready_sender(self, stage="TEST"):
+        self.stage = stage
+        suffix = stage.lower()
+        self.scope = f"/subscriptions/fixture-subscription/resourceGroups/rg-intelliman-{suffix}/providers/"
+        self.apps = [self.app("sender", suffix)]
+        self.versions = {"sender": [self.revision("sender", suffix)]}
+        revision = self.versions["sender"][0]
+        props = self.apps[0]["properties"]
+        props.update(latestRevisionName=revision["name"], latestReadyRevisionName=revision["name"])
+        server, sidecar = props["template"]["containers"]
+        server["name"], sidecar["name"] = "server", "private-sidecar"
+        actual = deepcopy(props["template"])
+        actual["containers"].reverse()
+        revision["properties"]["template"] = actual
+        return props, actual["containers"][1]
+
+    def test_active_revision_drift_is_visible_without_additional_requests_or_private_values(self):
+        for stage in ("TEST", "PROD"):
+            with self.subTest(stage=stage):
+                self.setUp()
+                props, active = self.ready_sender(stage)
+                matched = self.report()
+                self.assertEqual("sha256:" + "a"*64, matched["apps"]["sender"]["activeRevisionImageDigest"])
+                self.assertEqual([], matched["findings"])
+                self.assertEqual(4, len(self.calls))
+                active["image"] = "docker.io/niobiumnz/intelliman@sha256:" + "b"*64
+                props["runningStatus"] = "Running"
+                drift = self.report()
+                self.assertEqual(8, len(self.calls))
+                self.assertEqual(["app.sender.revision-image-drift"], drift["findings"])
+                self.assertEqual("attention", drift["status"])
+                self.assertEqual(["sha256:" + "a"*64], drift["apps"]["sender"]["observedPublicImageDigests"])
+                self.assertEqual("sha256:" + "b"*64, drift["apps"]["sender"]["activeRevisionImageDigest"])
+                for private in ("private", "never-report", "fixture-subscription", "--abc", "intelliman-sender-"):
+                    self.assertNotIn(private, json.dumps(drift))
+                gate = collect(self.scope, stage, False, read=self.read, listing=self.listing)
+                self.assertNotIn("activeRevisionImageDigest", gate["apps"]["sender"])
+                self.assertEqual([], gate["findings"])
+
+    def test_ambiguous_image_or_revision_is_unconfirmed(self):
+        for case in ("unready", "newer", "progressing", "updating", "multiple-mode", "none-active",
+                     "active-pair", "inactive-replicas", "malformed-count", "wrong-type", "error",
+                     "missing-template", "private-image", "different-name", "unnamed", "duplicate",
+                     "two-public", "desired-pair", "malformed-sidecar", "unavailable"):
+            with self.subTest(case=case):
+                props, active = self.ready_sender()
+                versions = self.versions["sender"]
+                revision = versions[0]["properties"]
+                containers = revision["template"]["containers"]
+                active["image"] = "docker.io/niobiumnz/intelliman@sha256:" + "b"*64
+                if case == "unready":
+                    props.pop("latestReadyRevisionName")
+                elif case == "newer":
+                    props["latestRevisionName"] += "-other"
+                elif case == "progressing":
+                    props["runningStatus"] = "Progressing"
+                elif case == "updating":
+                    props["provisioningState"] = "Updating"
+                elif case == "multiple-mode":
+                    props["configuration"]["activeRevisionsMode"] = "Multiple"
+                elif case == "none-active":
+                    revision["active"] = False
+                elif case in ("active-pair", "inactive-replicas"):
+                    other = self.revision("sender", active=case == "active-pair", replicas=1)
+                    other["name"] += "-other"
+                    other["id"] += "-other"
+                    versions.append(other)
+                elif case == "malformed-count":
+                    revision["replicas"] = False
+                elif case == "wrong-type":
+                    versions[0]["type"] = "other"
+                elif case == "error":
+                    versions[0]["error"] = "never-report"
+                elif case == "missing-template":
+                    revision.pop("template")
+                elif case == "private-image":
+                    active["image"] = "private.example/image@sha256:" + "c"*64
+                elif case == "different-name":
+                    active["name"] = "other"
+                elif case == "unnamed":
+                    active.pop("name")
+                elif case == "duplicate":
+                    containers[0]["name"] = active["name"]
+                elif case == "two-public":
+                    containers[0]["image"] = active["image"]
+                elif case == "desired-pair":
+                    props["template"]["containers"][1]["image"] = active["image"]
+                elif case == "malformed-sidecar":
+                    containers.append(None)
+                elif case == "unavailable":
+                    self.versions["sender"] = None
+                result = self.report()
+                self.assertIsNone(result["apps"]["sender"]["activeRevisionImageDigest"])
+                self.assertNotIn("app.sender.revision-image-drift", result["findings"])
+                self.assertNotIn("private", json.dumps(result))
+
     def test_stopped_complete_management_observation(self):
         result = self.report(True)
         self.assertEqual("observed", result["status"])

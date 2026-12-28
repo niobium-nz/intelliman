@@ -17,7 +17,7 @@ from edge_handoff_store import MAX_BUNDLE, Store, key
 from test_edge_handoff_reconciliation import FakeConnection, SyntheticResponse
 from native_routing_stage_request import make_request, profile_plan, read_request
 import native_routing_stage_journal as journal
-from native_routing_stage_settings import SETTINGS, inspect, materialize, materialize_from_store
+from native_routing_stage_settings import SETTINGS, inspect, inspect_from_store, materialize, materialize_from_store
 from test_edge_control import health
 from test_native_routing_stage_request import fixture, NOW
 from test_prepared_routing import Fixture
@@ -52,6 +52,18 @@ def inputs(stage="TEST", kind="pages", backend="ScrapeCreatorsPublic", run="456"
 
 def settings_path(root, args):
     return root / read_request(args[0], args[2])["requestId"] / SETTINGS
+
+
+def inspection(args, response=None, *, fail=False):
+    payload, bundle, stage, _ = args
+    request = read_request(payload, stage)
+    calls = []
+    connection = FakeConnection(response or SyntheticResponse(200, raw=bundle), calls, fail=fail)
+    options = dict(request_bytes=payload, stage=stage, clock=lambda: LATER,
+                   store=Store(stage, "fictional", lambda host, timeout: connection),
+                   approved_id=request["requestId"], release=request["image"],
+                   read_until=LATER + timedelta(minutes=1))
+    return options, connection, calls
 
 
 class NativeSettingsTests(unittest.TestCase):
@@ -304,6 +316,133 @@ class NativeSettingsTests(unittest.TestCase):
         self.assertEqual(MATCH, inspect(root, *args[:3], LATER))
         self.assertEqual(before.st_ctime_ns, path.stat().st_ctime_ns)
         self.assertEqual(2, len(list(root.iterdir())))
+        # A restarted controller has the original request, not the bundle.
+        options, _, calls = inspection(args)
+        self.assertEqual(MATCH, inspect_from_store(root, **options))
+        self.assertEqual(["GET"], [method for method, _, _ in calls])
+        self.assertEqual(before.st_ctime_ns, path.stat().st_ctime_ns)
+        self.assertEqual(2, len(list(root.iterdir())))
+
+    def test_store_inspection_after_expiry_is_one_exact_read_and_preserves_all_files(self):
+        for stage in ("TEST", "PROD"):
+            for kind in ("pages", "reader"):
+                with self.subTest(stage=stage, kind=kind):
+                    root, args = self.slot(), inputs(stage, kind)
+                    materialize(root, *args, lambda: NOW)
+                    request = read_request(args[0], stage)
+                    options, connection, calls = inspection(args)
+
+                    def snapshot():
+                        return {p: (p.stat().st_ino, p.stat().st_ctime_ns, p.read_bytes() if p.is_file() else None)
+                                for p in root.rglob("*")}
+
+                    before = snapshot()
+                    self.assertEqual(MATCH, inspect_from_store(root, **options))
+                    self.assertEqual(before, snapshot())
+                    self.assertEqual([("GET", key(stage, request["revision"], request["image"]))],
+                                     [(method, path) for method, path, _ in calls])
+                    self.assertTrue(connection.closed)
+                    self.assertEqual([MAX_BUNDLE + 1], connection.response.reads)
+                    self.refuse(materialize, root, *args, lambda: NOW)
+
+    def test_store_inspection_requires_fresh_independent_selection_and_existing_private_slot(self):
+        args = inputs()
+        for problem in ("id", "release", "stage", "host", "foreign", "deadline", "clock", "late", "future",
+                        "empty", "intent", "terminal", "partial", "scope", "mode", "extra", "locked"):
+            with self.subTest(problem=problem):
+                root = self.slot()
+                options, _, calls = inspection(args)
+                if problem != "empty":
+                    materialize(root, *args, lambda: NOW)
+                path = settings_path(root, args)
+                intent, terminal = journal.names(read_request(args[0], args[2]))
+                if problem == "id":
+                    options["approved_id"] = "rstage-" + "a" * 64
+                elif problem == "release":
+                    options["release"] = options["release"].replace("c" * 64, "d" * 64)
+                elif problem == "stage":
+                    options["stage"] = "PROD"
+                elif problem == "host":
+                    options["store"].host = "other.invalid"
+                elif problem == "foreign":
+                    options["store"].stage = "PROD"
+                elif problem == "deadline":
+                    options["read_until"] = LATER
+                elif problem == "clock":
+                    options["read_until"] = LATER.replace(tzinfo=None)
+                elif problem == "late":
+                    options["clock"] = iter((LATER, options["read_until"])).__next__
+                elif problem == "future":
+                    options["clock"] = lambda: NOW - timedelta(seconds=1)
+                elif problem == "intent":
+                    (root / intent).write_bytes(b"{}")
+                elif problem == "terminal":
+                    (root / terminal).touch()
+                elif problem == "partial":
+                    path.write_bytes(path.read_bytes()[:32])
+                elif problem == "scope":
+                    path.write_bytes(path.read_bytes().replace(b'"Environment":"TEST"', b'"Environment":"PROD"'))
+                elif problem == "mode":
+                    path.chmod(0o640)
+                elif problem == "extra":
+                    (path.parent / "unexpected").touch()
+                with journal.root_scope(root) as (_, fd):
+                    if problem == "locked":
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.refuse(lambda: inspect_from_store(root, **options))
+                self.assertEqual([], calls)
+
+    def test_inspection_holds_on_ambiguous_read_mismatch_or_expired_read_authority(self):
+        root, args = self.slot(), inputs("PROD", "reader")
+        materialize(root, *args, lambda: NOW)
+        path = settings_path(root, args)
+        before = path.read_bytes()
+        for problem, response in (
+                ("disconnect", None), ("missing", SyntheticResponse(404, "BlobNotFound")),
+                ("denied", SyntheticResponse(403)), ("partial", SyntheticResponse(206, raw=args[1])),
+                ("different", SyntheticResponse(200, raw=inputs("PROD")[1])),
+                ("deadline", None), ("reversed", None)):
+            with self.subTest(problem=problem):
+                options, connection, calls = inspection(args, response, fail=problem == "disconnect")
+                if problem in ("deadline", "reversed"):
+                    end = options["read_until"] if problem == "deadline" else NOW
+                    options["clock"] = iter((LATER, LATER, end)).__next__
+                self.refuse(lambda: inspect_from_store(root, **options))
+                self.assertEqual(["GET"], [method for method, _, _ in calls])
+                self.assertTrue(connection.closed)
+                self.assertEqual(before, path.read_bytes())
+                self.assertEqual(2, len(list(root.iterdir())))
+                self.refuse(materialize, root, *args, lambda: NOW)
+
+    def test_inspection_holds_on_settings_mismatch_or_replacement_during_read(self):
+        for problem in ("different", "settings", "intent", "extra"):
+            with self.subTest(problem=problem):
+                root, args = self.slot(), inputs()
+                materialize(root, *args, lambda: NOW)
+                options, connection, calls = inspection(args)
+                path = settings_path(root, args)
+                if problem == "different":
+                    value = json.loads(path.read_bytes())
+                    value["Intelliman"]["Relay"]["Enabled"] = False
+                    path.write_bytes(compact(value))
+                before = path.read_bytes()
+
+                def changed():
+                    if problem in ("settings", "intent"):
+                        target = path if problem == "settings" else root / journal.names(read_request(args[0], args[2]))[0]
+                        copy = self.slot() / "copy"
+                        copy.write_bytes(target.read_bytes())
+                        copy.chmod(0o600)
+                        copy.replace(target)
+                    elif problem == "extra":
+                        (path.parent / "unexpected").touch()
+                    return connection.response
+
+                with patch.object(connection, "getresponse", side_effect=changed):
+                    self.refuse(lambda: inspect_from_store(root, **options))
+                self.assertEqual(["GET"], [method for method, _, _ in calls])
+                self.assertEqual(before, path.read_bytes())
+                self.refuse(materialize, root, *args, lambda: NOW)
 
     def test_expiry_after_intent_holds_without_settings_or_second_attempt(self):
         root, args = self.slot(), inputs()

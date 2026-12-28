@@ -69,6 +69,28 @@ or image through an observation gap. A positive count following an unknown
 count is a new actionable observation even when its finding identity persists.
 An observed image change is neither failure nor authorization to deploy.
 
+## Active revision image comparison
+
+For IM-111 [#177](https://github.com/niobium-nz/intelliman/issues/177), the
+daily TEST and protected on-demand reports compare two management observations
+within the same sample. `observedPublicImageDigests` lists the public Intelliman
+images configured in the app template. `activeRevisionImageDigest` identifies
+the public image in its single active revision. The existing revision list
+supplies this evidence without another request.
+
+Comparison requires a provisioned, stable app in single-revision mode.
+The sole active revision must be both latest and latest ready, with no
+replicas on inactive revisions. Each template must have one public Intelliman
+digest on the same named container. Private image references, container names
+and revision names stay out of the report.
+
+A difference produces `app.<role>.revision-image-drift` under the existing
+comparison rules. A null or historically omitted digest leaves the comparison
+unconfirmed. A later positive match can clear the finding within the verified
+history. Check the approved release separately. This compares two templates
+sampled at different times and cannot prove which code is running or authorize
+a restart or deployment. The separate gate callers keep their existing format.
+
 ## Operator use and limits
 
 Use the per-run redacted original receipt and delta artifacts, which expire

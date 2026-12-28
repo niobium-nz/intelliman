@@ -285,6 +285,13 @@ jobs:
             "$root/bicep" build "$root/recovery-state/$stage/intelliman-recovery-state.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_reliability_state.py "$root/bicep" "$root/recovery-state"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/preprocessor-host/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-preprocessor-host
+            "$root/bicep" build "$root/preprocessor-host/$stage/intelliman-preprocessor-host.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_preprocessor_host.py "$root/bicep" "$root/preprocessor-host"
           python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/selection-sender" --environment TEST \
@@ -402,6 +409,13 @@ jobs:
             "$root/bicep" build "$root/recovery-state/$stage/intelliman-recovery-state.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_reliability_state.py "$root/bicep" "$root/recovery-state"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/preprocessor-host/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-preprocessor-host
+            "$root/bicep" build "$root/preprocessor-host/$stage/intelliman-preprocessor-host.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_preprocessor_host.py "$root/bicep" "$root/preprocessor-host"
       - name: Check the optional Linux image and Direct regression without networking
         id: image
         env:

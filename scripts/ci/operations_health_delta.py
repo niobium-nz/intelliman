@@ -34,7 +34,7 @@ MAX_HISTORY_RUNS = HISTORY_PAGE_SIZE * HISTORY_PAGE_LIMIT
 HISTORY_LISTING_BUDGET_SECONDS = 60
 HISTORY_READ_BUDGET_SECONDS = 120
 APP_CODES = ("metadata-unconfirmed", "provisioning-failed", "stopped-with-replicas",
-             "replicas-over-limit", "standby-unconfirmed")
+             "replicas-over-limit", "standby-unconfirmed", "revision-image-drift")
 QUEUE_CODES = ("metadata-unconfirmed", "not-active", "dead-letter", "standby-not-empty")
 FINDINGS = frozenset([f"app.{role}.{code}" for role in ROLES for code in APP_CODES]
                      + [f"queue.{queue}.{code}" for queue in QUEUES for code in QUEUE_CODES]
@@ -110,12 +110,19 @@ def validated_report(report):
             if presence == "VerifiedAbsent":
                 require(f"queue.{queue}.metadata-unconfirmed" not in codes)
     exact_keys(report["apps"], ROLES)
-    for record in report["apps"].values():
+    revision_format = None
+    for role, record in report["apps"].items():
+        drift = f"app.{role}.revision-image-drift" in codes
         if isinstance(record, dict) and set(record) == {"state"}:
-            require(record["state"] in ("unknown", "not-installed"))
+            require(not drift and record["state"] in ("unknown", "not-installed"))
             continue
-        exact_keys(record, ("power", "provisioning", "activeRevisions", "replicas", "maximumReplicas",
-                            "observedPublicImageDigests"))
+        require(isinstance(record, dict))
+        has_revision = "activeRevisionImageDigest" in record
+        require(revision_format is None or revision_format == has_revision)
+        revision_format = has_revision
+        fields = ("power", "provisioning", "activeRevisions", "replicas", "maximumReplicas",
+                  "observedPublicImageDigests")
+        exact_keys(record, fields + ("activeRevisionImageDigest",) if has_revision else fields)
         digests = record["observedPublicImageDigests"]
         require(record["power"] in (None, "Running", "Stopped", "Progressing")
                 and record["provisioning"] in (None, "Succeeded", "InProgress", "Updating", "Failed", "Canceled")
@@ -123,6 +130,15 @@ def validated_report(report):
                 and isinstance(digests, list) and all(isinstance(value, str)
                     and re.fullmatch(r"sha256:[a-f0-9]{64}", value) for value in digests)
                 and sorted(set(digests)) == digests)
+        # Earlier receipts contain configured digests only. They cannot establish or clear drift.
+        require(not has_revision or has_presence[0])
+        active = record.get("activeRevisionImageDigest")
+        if active is not None:
+            require(isinstance(active, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", active)
+                    and len(digests) == 1 and record["activeRevisions"] == 1
+                    and integer(record["replicas"]) and record["provisioning"] == "Succeeded"
+                    and record["power"] in ("Running", "Stopped"))
+        require(drift == (active is not None and digests != [active]))
     missing_code = "queue.preprocesspostcommand.missing-for-installed-preprocessor"
     if has_presence[0] and report["queues"]["preprocesspostcommand"]["presence"] == "VerifiedAbsent":
         dispatch = report["queues"]["dispatchpostcommand"]
@@ -178,6 +194,9 @@ def resolution_observed(code, report):
         app = report["apps"][name]
         if "state" in app:
             return False  # A missing app or unreadable inventory does not prove a repaired app.
+        if condition == "revision-image-drift":
+            active = app.get("activeRevisionImageDigest")
+            return active is not None and app["observedPublicImageDigests"] == [active]
         if condition == "missing":
             return True   # The exact owning role is now present; health remains a separate question.
         if condition == "provisioning-failed":
