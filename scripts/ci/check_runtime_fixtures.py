@@ -1,4 +1,4 @@
-"""Check the five #178 cases in this build's Server TRX, without exporting test output."""
+"""Check the #178 cases in this build's Server TRX, without exporting test output."""
 
 import hashlib
 import re
@@ -11,7 +11,10 @@ NS = {"": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 PERIODIC = "PeriodicSweepRecoversCommittedObservationWithoutRestartOrDuplicate"
 SCAN = "DueScanIsReadOnlyAndRejectsOutOfScopeOrOversizedPages"
 REPAIR = "CancelledOpaqueRepairPreservesUncertainResultAfterLostCommit"
+OVERLAP = "QueueAndDueSweepShareClaimsWhileTheFirstReceiptIsInFlight"
 EXPECTED = {
+    **{f"{OVERLAP} ({stage},{queue_first})": "DurableDispatchRuntimeTests"
+       for stage in ("Test", "Prod") for queue_first in ("True", "False")},
     PERIODIC: "SessionNoticeHostedTests",
     SCAN + ' ("TEST","PROD")': "SessionNoticeStorageTests",
     SCAN + ' ("PROD","TEST")': "SessionNoticeStorageTests",
@@ -56,8 +59,8 @@ def check(directory):
             if (lines.count("PASS notice-periodic real-clock TEST PROD") != 1
                     or not re.fullmatch(r"00:(?:00:59|01:[0-5][0-9])(?:\.[0-9]{1,7})?", run.get("duration", ""))):
                 raise ValueError("Missing real-clock notice sweep proof")
-    return ("Five fictional runtime cases passed for #178, including a real one-minute timer, "
-            "scoped notice queries and interrupted repair. No native or provider evidence.\n\n"
+    return (f"{len(EXPECTED)} fictional runtime cases passed for #178, including a real one-minute timer, "
+            "scoped notice queries, interrupted repair and overlapping queue and recovery claims. No native or provider evidence.\n\n"
             f"Server TRX SHA-256 `{hashlib.sha256(data).hexdigest()}`")
 
 

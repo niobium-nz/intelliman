@@ -34,9 +34,18 @@ unit and coverage runs accelerate that delay by default.
   and lost Table commit response leave the grant consumed and delivery
   uncertain. Reopening the stores returns the same result without another
   submission or a change to the original dead letter.
+- [Queue and recovery overlap](../../tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs)
+  holds the first fictional sender reply while a second scope handles
+  the same job. Both arrival orders run in each environment profile.
+  The second scope can finish the other destination without taking the
+  first claim. Queue replay on a fresh host and a stale recovery page
+  must leave both receipts unchanged and make no further submissions.
+  This checks application claims for [#23](https://github.com/niobium-nz/intelliman/issues/23)
+  and [#32](https://github.com/niobium-nz/intelliman/issues/32).
+  Confirm deployed replica and WhatsApp session ownership separately.
 
 The [receipt check](../../scripts/ci/check_runtime_fixtures.py) requires all
-five passing cases in the fresh Server TRX, including the real-clock marker
+nine passing cases in the fresh Server TRX, including the real-clock marker
 and duration. Each verification artifact keeps `runtime-fixtures.md` with the
 TRX digest alongside the existing source revision and report. A missing,
 duplicate, skipped or accelerated result cannot qualify this check.
@@ -77,6 +86,38 @@ fixture cannot treat a rejected creation as an unknown response and delete
 another version. These transport checks are local to this scenario.
 
 ### Interpreting the Edge fixture receipt
+
+For a completed observation, open the observing run and download
+`edge-fixture-<observer run>-1` within 30 days. Check the GitHub artifact
+digest and run association first. The only file, `edge-fixture-result.json`,
+must match the JSON in the step summary. The workflow can preserve an
+inconclusive observation even when the job fails. A missing receipt leaves
+the outcome unknown.
+
+The schema 1 receipt keeps the original fixture's `run` and `source`.
+`observerRun` and `observerSource` identify the workflow that made the
+observation. Both attempts must be 1. A writer observes its own run.
+An inspection or reconciliation always has a different run ID, even if
+both runs used the same commit. The digest in a writer receipt identifies
+the fictional manifest. No application image was run.
+
+For offline verification, use the checked observer source and obtain the
+two run IDs, commit hashes and operation independently from GitHub. Confirm
+the same repository and protected main workflow, the TEST scenario, first
+attempts and terminal outcomes. From `scripts/ci`, the following check uses
+the exact file bytes and requires no cloud credentials.
+
+```python
+from pathlib import Path
+from azure_edge_fixture import Observation
+
+expected = Observation(operation, original_run_id, original_sha, observer_run_id, observer_sha)
+result = expected.verify(Path("edge-fixture-result.json").read_bytes())
+```
+
+Supply the IDs as decimal strings. The verifier checks provenance and the
+shape of the observation. Check the job conclusion and the fields below
+separately. A receipt never authorizes a deletion or a retry.
 
 The writer reports `conditionalCreate`, `exactFixtureReadback`,
 `conditionalDelete` and `finalAbsent` separately. Both writer modes

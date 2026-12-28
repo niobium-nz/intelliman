@@ -491,6 +491,101 @@ public sealed class DurableDispatchRuntimeTests
     }
 
     [TestMethod]
+    [DataRow(DeploymentEnvironment.Test, true)]
+    [DataRow(DeploymentEnvironment.Test, false)]
+    [DataRow(DeploymentEnvironment.Prod, true)]
+    [DataRow(DeploymentEnvironment.Prod, false)]
+    public async Task QueueAndDueSweepShareClaimsWhileTheFirstReceiptIsInFlight(
+        DeploymentEnvironment environment, bool queueFirst)
+    {
+        var source = new SourceOutboxFixture();
+        var command = await CaptureAsync(source, []);
+        var targets = new TargetStore();
+        var vendor = new Vendor();
+        var hold = new HoldFirstReply();
+        var builder = Builder(environment: environment);
+        Assert.IsTrue(builder.AddDirect(For(environment), () => builder.Configuration["CONTAINER_APP_NAME"]));
+        source.Register(builder.Services);
+        builder.Services.AddSingleton<IFileService>(new MemoryFiles());
+        builder.Services.AddSingleton<ITargetDeliveryStore>(targets);
+        builder.Services.AddSingleton<ITargetRecoveryScan>(new DuePage(targets));
+        builder.Services.AddHttpClient(typeof(IWahaSender).FullName!)
+            .AddHttpMessageHandler(() => hold).AddHttpMessageHandler(() => new VendorTransport(vendor));
+        await using var services = builder.Services.BuildServiceProvider();
+        await using var queueScope = services.CreateAsyncScope();
+        await using var sweepScope = services.CreateAsyncScope();
+        var queue = queueScope.ServiceProvider.GetRequiredService<IMessageHandler<DispatchPostCommand>>();
+        var sweep = sweepScope.ServiceProvider.GetRequiredService<TargetRecovery>();
+        var route = queueScope.ServiceProvider.GetRequiredService<CatalogDispatchBindings>().ResolveConfigured(command).Route;
+        var plan = TargetDeliveryLedger.FreezePlan(command, "sender", route.Bindings.Select(b => b.BindingSha256).ToArray());
+        Assert.IsTrue(await targets.TryCreatePlanAsync(plan, default));
+        foreach (var target in plan.Targets)
+            Assert.IsTrue(await targets.TryCreateAsync(TargetDeliveryLedger.Initial(target), default));
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task Dispatch() => queue.HandleAsync(command, limit.Token);
+        Task<TargetRecoveryReceipt> Recover() => sweep.SweepAsync(1, 25, limit.Token);
+        TargetDeliveryState Row(string alias) => targets.States.Values.Single(t => t.Target.GroupAlias == alias);
+
+        // Hold north's reply after submission. The other scope can finish south,
+        // but cannot reclaim north or report that the whole job is complete.
+        Task<TargetRecoveryReceipt>? firstSweep = queueFirst ? null : Recover();
+        Task first = queueFirst ? Dispatch() : firstSweep!;
+        try
+        {
+            await hold.Submitted.Task.WaitAsync(limit.Token);
+            var claim = Row("north");
+            Assert.AreEqual(TargetState.Claimed, claim.State);
+            Assert.AreEqual(TargetState.Ready, Row("south").State);
+            if (queueFirst)
+                Assert.AreEqual(new TargetRecoveryReceipt(1, 2, 1, 0, 1, false, true), await Recover());
+            else
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(Dispatch);
+            Assert.AreEqual(claim, Row("north"));
+            Assert.AreEqual(TargetState.Complete, Row("south").State);
+            Assert.AreEqual(1, Row("south").Receipts.Single().Attempt);
+            CollectionAssert.AreEqual(new[] { "111@g.us", "222@g.us" }, vendor.Sends.Select(s => s.Group).ToArray());
+        }
+        finally
+        {
+            hold.Release.TrySetResult();
+            await first.WaitAsync(limit.Token);
+        }
+        if (firstSweep != null)
+            Assert.AreEqual(new TargetRecoveryReceipt(1, 2, 1, 1, 0, false, true), await firstSweep);
+        Assert.IsTrue(targets.States.Values.All(t => t.State == TargetState.Complete && t.Receipts.Single().Attempt == 1));
+        var final = targets.States.Values.ToArray();
+        await HandleAsync(source, new MemoryFiles(), targets, vendor, command, environment: environment);
+        Assert.AreEqual(new TargetRecoveryReceipt(1, 2, 0, 0, 0, false, true), await Recover());
+        CollectionAssert.AreEquivalent(final, targets.States.Values.ToArray());
+        Assert.HasCount(2, vendor.Sends);
+    }
+
+    private sealed class HoldFirstReply : DelegatingHandler
+    {
+        internal TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var response = await base.SendAsync(request, token);
+            if (request.RequestUri!.AbsolutePath == "/api/sendText" && Submitted.TrySetResult())
+                await Release.Task.WaitAsync(token);
+            return response;
+        }
+    }
+
+    // Return both keys, even after a claim or completion made the projection stale.
+    private sealed class DuePage(TargetStore targets) : ITargetRecoveryScan
+    {
+        public Task<TargetRecoveryCursor?> ReadCursorAsync(CancellationToken token)
+            => Task.FromResult<TargetRecoveryCursor?>(null);
+        public Task<TargetRecoveryPage> ReadPageAsync(DateTimeOffset cutoff, string? continuation, int limit, CancellationToken token)
+            => Task.FromResult(new TargetRecoveryPage(targets.States.Keys.Select(k => new TargetRecoveryKey(k.Item1, k.Item2)).ToArray(), null));
+        public Task<bool> TryAdvanceAsync(TargetRecoveryCursor? expected, DateTimeOffset cutoff, string? continuation, CancellationToken token)
+            => Task.FromResult(true);
+    }
+
+    [TestMethod]
     public async Task AwakeLanesAlternateAfterErrorAndNeverOverlap()
     {
         using CancellationTokenSource done = new();
