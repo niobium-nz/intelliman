@@ -55,6 +55,52 @@ Both CI profiles [compare the two exports](../../scripts/ci/check_common_preproc
 
 The [offline compatibility test](../../scripts/ci/test_common_preprocessor_host.py) adds the ten conditional assignments to a fictional Direct inventory with all twelve historical preparation assignments. The Preprocessor send grant on `dispatchpostcommand` alone fails the Direct queue policy. The Edge input writer, Edge queue publisher and two Dispatcher readers also fall outside the named Direct roles. Keep the Direct checks intact. Before provisioning, independently review the optional topology, exact ownership, permissions and rollback. A matching export establishes neither installed permissions nor runtime acceptance.
 
+## Offline mixed-route assignment evidence (#26 and #185)
+
+Keep the existing Direct-only inventory unchanged. The separate
+[assignment model](../../scripts/ci/preprocessor_access_model.py) describes the
+mixed-route topology with the same 6 Direct grants, 10 conditional Preprocessor
+grants, and explicitly selected previously prepared state capabilities. The
+mixed-route plan includes publication state; other previously prepared
+replay, history, dashboard, notice and control grants are separate selections.
+It does not choose or create grants. The paired
+[credential-free checks](../../scripts/ci/test_preprocessor_access_model.py)
+bind disjoint fictional TEST and PROD scopes and independently compare every
+role/resource tuple with DirectAccess and the existing compiled common
+Preprocessor, reliability and notice/control contracts.
+
+A later independent read-only collector must supply the exact selected group,
+complete group/descendant and inherited assignment inventories, and separately
+verified four-role identity binding. The collector must reject duplicate JSON
+keys before supplying typed values; this pure comparison cannot attest the
+original serialization. Partial, inconsistent or malformed assignment metadata
+produces `unconfirmed`, not a positive match or evidence of absence. Use the
+canonical [ARM role assignment response](https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-resource-group?view=rest-authorization-2022-04-01)
+and flattened [Azure CLI assignment read](https://learn.microsoft.com/en-us/cli/azure/role/assignment#az-role-assignment-list)
+without principal or role-name lookup. Conflicting nested/flattened authority,
+alternate field spellings and unsupported known-resource path forms are
+unconfirmed. Interpret only the supported simple Service Bus and Storage
+resource forms using their [documented naming rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules);
+other provider paths are only lexical distinct scopes, not an assertion of
+those providers' resource validity or effective access. The comparison
+distinguishes missing selected grants, unexpected grants for the
+named workload identities, and other visible built-in Service Bus data roles
+at either selected queue or its ancestors. A specific previously designated
+TEST human subscription data-owner grant, if independently supplied, remains
+visible as a separate observation; it is not an application grant or an
+inferred exception for PROD. Reports retain only fixed presence categories,
+not principal IDs, paths, condition text or arbitrary row values.
+
+The result `matched-selected-model` means only the supplied complete,
+structurally coherent management metadata matches that explicit plan. It
+does not establish effective data-plane authority, group membership, custom-role
+access, atomically stable permissions, runtime/queue acceptance, provisioning
+permission or deployed TEST/PROD parity. The module has no management API,
+workflow, credential or write path. No actual inventory collection or worker
+operation follows from this model; use the separate existing native evidence
+and release process. The representative mixed-route runtime, role and
+configured-input acceptance of #26 and #185 remain open.
+
 ## Offline mixed-route TEST deployment projection (#26 continuation)
 
 Source candidate from [e4585d99](https://github.com/niobium-nz/intelliman/commit/e4585d995892aaadb0693acdeb9b974a0374fec8).
