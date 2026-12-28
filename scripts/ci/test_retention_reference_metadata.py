@@ -1,4 +1,5 @@
 from copy import deepcopy
+from http.client import HTTPMessage
 import json
 from urllib.parse import urlsplit,parse_qs
 import unittest
@@ -54,6 +55,7 @@ class Reader:
 class ReferenceMetadataTests(unittest.TestCase):
     def test_shared_address_retains_every_possible_version_aggregate_only(self):
         r=Reader();data=r.collect()
+        self.assertEqual("possible-content-address-versions-only", data["knownReferenceMetadata"]["certainty"])
         self.assertTrue(data["stableMetadataReadback"] and data["stableCloudStandbyAndEmptyBroker"])
         self.assertEqual({"count":2,"bytes":41},data["retentionReview"]["known_referenced"])
         self.assertEqual(3,data["retentionReview"]["reported_inventory"]["count"])
@@ -115,10 +117,35 @@ class ReferenceMetadataTests(unittest.TestCase):
         r.blob_list=list_blob;data=r.collect()
         self.assertFalse(data["stableMetadataReadback"]);self.assertEqual(0,data["knownReferenceMetadata"]["matchedRootRecords"])
 
+    def test_identical_partial_scans_cannot_report_matches_or_missing_addresses(self):
+        for partial in ("empty page", "possible match", *PROJECTIONS):
+            with self.subTest(partial=partial):
+                reader = Reader()
+                if partial in PROJECTIONS:
+                    def projection(name, marker):
+                        if marker:
+                            return 403, None, None
+                        return 200, {"value": reader.rows[name]}, (None, "more") if name == partial else None
+                    reader.projection = projection
+                else:
+                    entries = [] if partial == "empty page" else reader.blobs[:1]
+                    reader.blob_list = lambda marker: (403, None) if marker else (200, xml(entries, "more"))
+                report = reader.collect()
+                self.assertTrue(report["stableMetadataReadback"])
+                self.assertEqual("unavailable", report["knownReferenceMetadata"]["certainty"])
+                for field in ("matchedRootRecords", "missingAddressRecords", "multiplePossibleVersionRecords",
+                              "conflictingLengthRecords", "invalidProjectionRecords"):
+                    self.assertEqual(0, report["knownReferenceMetadata"][field])
+                self.assertEqual(0, report["retentionReview"]["known_referenced"]["count"])
+                self.assertIsNone(report["retentionReview"]["review_only_unreferenced"])
+
 class WireResponse:
     status=200
+    headers = HTTPMessage()
+    headers["Content-Length"] = "12"
+    headers["x-ms-continuation-NextPartitionKey"] = "opaque +/?&"
     def getheader(self,name):
-        return "opaque +/?&" if name=="x-ms-continuation-NextPartitionKey" else None
+        return self.headers.get(name)
     def read(self,limit):return b'{"value":[]}'
     def __enter__(self):return self
     def __exit__(self,*_):pass
