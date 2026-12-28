@@ -273,6 +273,13 @@ jobs:
           python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
           for stage in TEST PROD; do
             dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/edge-trust/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-edge-trust
+            "$root/bicep" build "$root/edge-trust/$stage/intelliman-edge-trust.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_edge_trust.py "$root/bicep" "$root/edge-trust"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
               --export-azure-model "$root/notice-control/$stage" --environment "$stage" \
               --prefix fixture --location westus2 --include-notice-control-state
             "$root/bicep" build "$root/notice-control/$stage/intelliman-notice-control-state.bicep" --no-restore
@@ -395,6 +402,13 @@ jobs:
             "$root/bicep" build "$root/edge-issuer/$stage/intelliman-edge-issuer.bicep" --no-restore
           done
           python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
+          for stage in TEST PROD; do
+            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
+              --export-azure-model "$root/edge-trust/$stage" --environment "$stage" \
+              --prefix fixture --location westus2 --include-edge-trust
+            "$root/bicep" build "$root/edge-trust/$stage/intelliman-edge-trust.bicep" --no-restore
+          done
+          python3 -B -E -s scripts/ci/check_common_edge_trust.py "$root/bicep" "$root/edge-trust"
           for stage in TEST PROD; do
             dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
               --export-azure-model "$root/notice-control/$stage" --environment "$stage" \

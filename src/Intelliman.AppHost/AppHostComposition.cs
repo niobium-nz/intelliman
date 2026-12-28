@@ -74,6 +74,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludeEdgeTrust)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("EdgeTrust.bicep")!);
+            builder.AddBicepTemplateString("intelliman-edge-trust", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeTestIssuer)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("TestIssuer.bicep")!);

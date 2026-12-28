@@ -9,6 +9,8 @@ using Intelliman.Contracts.Invitations;
 using Intelliman.Core.Invitations;
 using Intelliman.Server.Invitations;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenTelemetry;
@@ -64,9 +66,11 @@ public sealed partial class InvitationExecutionTests
         var consent = new Consents(new InvitationAdmission(new byte[32], "fixture"), command);
         var store = new Store();
         using var guard = new PrivateGuardWire { Lose = expectedAudit == InviteState.Unknown };
+        var requestEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var factory = new ScaffoldServerFactory("Staging", settings);
         await using var app = factory.WithWebHostBuilder(host => host.ConfigureServices(services =>
         {
+            services.AddSingleton<IHttpContextFactory>(sp => new CallbackContextFactory(sp, requestEnded));
             services.RemoveAll<IInvitationConsentReader>();
             services.RemoveAll<IInvitationAuditStore>();
             services.AddSingleton<IInvitationConsentReader>(consent);
@@ -113,10 +117,27 @@ public sealed partial class InvitationExecutionTests
             Assert.AreEqual(expectedAudit, saved?.State);
         }
 
+        // TestServer can finish streaming the response before ASP.NET Core has
+        // ended the server span. Wait for that request to leave the host.
+        await requestEnded.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsTrue(app.Services.GetRequiredService<LoggerProvider>().ForceFlush(5000));
         Assert.IsTrue(app.Services.GetRequiredService<TracerProvider>().ForceFlush(5000));
         Assert.IsTrue(app.Services.GetRequiredService<MeterProvider>().ForceFlush(5000));
         return result;
+    }
+
+    private sealed class CallbackContextFactory(IServiceProvider services, TaskCompletionSource ended) : IHttpContextFactory
+    {
+        private readonly DefaultHttpContextFactory inner = new(services);
+
+        public HttpContext Create(IFeatureCollection features) => inner.Create(features);
+
+        public void Dispose(HttpContext context)
+        {
+            bool callback = context.Request.Path == "/dapr/receive";
+            inner.Dispose(context);
+            if (callback) ended.TrySetResult();
+        }
     }
 
     // Inspect uncompressed OTLP protobuf bytes in memory, including structured

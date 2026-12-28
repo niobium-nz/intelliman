@@ -24,7 +24,8 @@ internal sealed record AppHostOptions(
     bool IncludeEdgeIssuer = false,
     bool IncludeNoticeControlState = false,
     bool IncludeRecoveryState = false,
-    bool IncludePreprocessorHost = false)
+    bool IncludePreprocessorHost = false,
+    bool IncludeEdgeTrust = false)
 {
     public bool IsExport => this.ExportDirectory is not null;
 
@@ -50,6 +51,7 @@ internal sealed record AppHostOptions(
         bool includeHostingFoundation = false;
         bool includeOnboardingCatalog = false;
         bool includeEdgeIssuer = false;
+        bool includeEdgeTrust = false;
         bool includeNoticeControlState = false;
         bool includeRecoveryState = false;
         bool includePreprocessorHost = false;
@@ -122,6 +124,9 @@ internal sealed record AppHostOptions(
                 case "--include-edge-issuer":
                     includeEdgeIssuer = true;
                     break;
+                case "--include-edge-trust":
+                    includeEdgeTrust = true;
+                    break;
                 case "--include-test-issuer":
                     includeTestIssuer = true;
                     break;
@@ -165,6 +170,11 @@ internal sealed record AppHostOptions(
         if (includeEdgeIssuer && (exportDirectory is null || suppliedOptions.Count != 5))
         {
             throw new ArgumentException("Use --include-edge-issuer alone in an empty Azure model export with explicit environment, prefix and location.");
+        }
+
+        if (includeEdgeTrust && (exportDirectory is null || suppliedOptions.Count != 5))
+        {
+            throw new ArgumentException("Use --include-edge-trust alone in an empty Azure model export with explicit environment, prefix and location.");
         }
 
         if (includeOnboardingCatalog && (exportDirectory is null || suppliedOptions.Count != 5))
@@ -269,7 +279,7 @@ internal sealed record AppHostOptions(
         string destination = Path.GetFullPath(exportDirectory);
         if (includeDirectWorker || includeDirectState || includeEdgeIdentities || includeDirectAccess || includeEdgeFederation || includeProdHosting || includeTestIssuer
             || includeHostingFoundation || includeOnboardingCatalog || includeEdgeIssuer || includeNoticeControlState || includeRecoveryState
-            || includePreprocessorHost)
+            || includePreprocessorHost || includeEdgeTrust)
         {
             if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
             {
@@ -282,6 +292,7 @@ internal sealed record AppHostOptions(
             "intelliman-edge-federation.bicep", "intelliman-edge-federation.json",
             "intelliman-test-issuer.bicep", "intelliman-test-issuer.json",
             "intelliman-edge-issuer.bicep", "intelliman-edge-issuer.json",
+            "intelliman-edge-trust.bicep", "intelliman-edge-trust.json",
             "intelliman-prod-hosting.bicep", "intelliman-prod-hosting.json",
             "intelliman-hosting-foundation.bicep", "intelliman-hosting-foundation.json",
             "intelliman-preprocessor-host.bicep", "intelliman-preprocessor-host.json",
@@ -322,7 +333,8 @@ internal sealed record AppHostOptions(
             includeEdgeFederation, includeProdHosting, includeProdStandby, includeProdPairing, includeTestIssuer,
             IncludeHostingFoundation: includeHostingFoundation, IncludeOnboardingCatalog: includeOnboardingCatalog,
             IncludeEdgeIssuer: includeEdgeIssuer, IncludeNoticeControlState: includeNoticeControlState,
-            IncludeRecoveryState: includeRecoveryState, IncludePreprocessorHost: includePreprocessorHost);
+            IncludeRecoveryState: includeRecoveryState, IncludePreprocessorHost: includePreprocessorHost,
+            IncludeEdgeTrust: includeEdgeTrust);
     }
 
     private static string ReadValue(string[] arguments, ref int index)

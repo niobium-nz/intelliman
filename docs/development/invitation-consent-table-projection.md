@@ -152,6 +152,14 @@ digits, link material, group address and credentials without printing
 the captured data. They cover malformed input, acceptance and an uncertain
 result after submission. Provider acceptance does not prove delivery or a join.
 
+The client can finish reading a response before the host records its server
+span. The tests wait for the callback context to finish before flushing
+telemetry. Separate [execution tests](../../tests/Intelliman.Server.Tests/InvitationExecutionTests.cs)
+hold the simulated provider reply open during a second delivery of the same
+command. Caller cancellation and provider timeout both leave one reservation,
+one submission and an `Unknown` audit result. A subsequent duplicate cannot
+submit again. These checks use a fictional store and provider.
+
 Keep the [standby queue](common-invitation-standby-model.md) disabled.
 The active queue's 15-minute lifetime does not expire dead letters.
 Before enabling invitations, obtain an independently approved policy for

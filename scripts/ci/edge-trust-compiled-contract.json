@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890"
+    }
+  },
+  "parameters": {
+    "provision": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "owningResourceGroupId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "owningResourceGroupLocation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "identityNamespace": {
+      "type": "string",
+      "allowedValues": [
+        "test",
+        "prod"
+      ]
+    },
+    "bindings": {
+      "type": "secureObject"
+    }
+  },
+  "variables": {
+    "owningGroup": "[and(equals(resourceGroup().id, parameters('owningResourceGroupId')), equals(resourceGroup().location, parameters('owningResourceGroupLocation')))]",
+    "owningNamespace": "[equals(toLower(resourceGroup().name), format('rg-intelliman-{0}', parameters('identityNamespace')))]",
+    "enabled": "[and(and(and(parameters('provision'), variables('owningGroup')), variables('owningNamespace')), not(equals(parameters('bindings').storage.subject, parameters('bindings').publisher.subject)))]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+      "apiVersion": "2024-11-30",
+      "name": "[format('{0}/{1}', format('intelliman-edge-storage-{0}-identity', parameters('identityNamespace')), format('intelliman-edge-storage-{0}', parameters('identityNamespace')))]",
+      "properties": {
+        "audiences": [
+          "api://AzureADTokenExchange"
+        ],
+        "issuer": "[parameters('bindings').storage.issuer]",
+        "subject": "[parameters('bindings').storage.subject]"
+      }
+    },
+    {
+      "condition": "[variables('enabled')]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+      "apiVersion": "2024-11-30",
+      "name": "[format('{0}/{1}', format('intelliman-edge-publisher-{0}-identity', parameters('identityNamespace')), format('intelliman-edge-publisher-{0}', parameters('identityNamespace')))]",
+      "properties": {
+        "audiences": [
+          "api://AzureADTokenExchange"
+        ],
+        "issuer": "[parameters('bindings').publisher.issuer]",
+        "subject": "[parameters('bindings').publisher.subject]"
+      }
+    }
+  ]
+}

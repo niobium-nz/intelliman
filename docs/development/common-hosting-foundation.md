@@ -201,3 +201,35 @@ Incremental preview and check every selected resource and scope. Stop on
 unexpected additions, omissions, replacements or removals. Keep existing
 state and workers unchanged. This export provides no authority to start
 a worker, publish a message or issue a replay.
+
+## Edge federation for the two existing identities
+
+The standalone `--include-edge-trust` export for [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17)
+and [#185](https://github.com/niobium-nz/intelliman/issues/185) uses a
+[single template](../../src/Intelliman.AppHost/EdgeTrust.bicep). Both
+environments use the storage identity for the application and the publisher
+identity for Dapr. Each has its own subject and a single Azure exchange
+audience. The template defines no keys, identity creation, role assignments,
+issuer storage or workload. The existing TEST export `--include-edge-federation`
+and the protected PROD installation path retain their own checked templates.
+
+Use the [AppHost export](apphost.md#export-azure-definitions-without-deployment)
+with the trust option alone in a separate empty directory for each environment.
+The owning group ID, location, identity namespace and secure binding pair are
+required inputs to the compiled template. Provisioning defaults to off. The
+condition also checks the current group ID, location, namespace in the group
+name and distinct subjects. The [paired CI check](../../scripts/ci/check_common_edge_trust.py)
+binds only fictional inputs validated by the existing Edge parser. It checks
+the entire compiled model, including the role-specific subject and issuer
+expressions. The historical comparisons preserve the old literal names,
+the empty secure object default and the different historical group guards.
+Legacy TEST had only the provisioning switch. Neither CI job submits a plan.
+
+These offline checks cannot establish trust ownership or migration readiness.
+Any future deployment requires separate approval, independent verification
+of the environment, tenant, subscription, group, existing identities and
+issuer control, and private validation of the exact subject pair. Refuse
+existing or partial bindings, scope drift and mismatched plans. Require an
+Incremental preview of exactly two new bindings and independent readback.
+An empty conditional plan proves neither correct placement nor removal.
+Never replace or remove existing trust to qualify a preview.
