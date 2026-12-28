@@ -15,7 +15,7 @@ class NativeEdgeTests(unittest.TestCase):
             key = probe.POD + "-" + role
             self.rows[key] = {
                 "Pod": self.pod, "Image": probe.READER_ID if role == "reader" else probe.SERVER_ID,
-                "State": {"Pid": 0, "Running": False, "StartedAt": "0001-01-01T00:00:00Z"},
+                "State": {"Status": "created", "Pid": 0, "Running": False, "StartedAt": "0001-01-01T00:00:00Z"},
                 "HostConfig": {"ReadonlyRootfs": True, "PortBindings": {}},
                 "Config": {"Env": []}, "Mounts": [],
             }
@@ -36,23 +36,71 @@ class NativeEdgeTests(unittest.TestCase):
             row["Config"]["Env"].append("AZURE_FEDERATED_TOKEN_FILE=" + probe.edge.TOKEN_PATH)
         self.server["Config"]["Env"].append("AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential")
         self.reader = self.rows[probe.POD + "-reader"]
-        self.reader["Mounts"] = [{"Destination": "/app/.sessions", "Name": probe.VOLUME}]
-        self.rows[probe.POD] = dict(Id=self.pod, Containers=list(self.rows), InfraContainerID=probe.POD + "-infra")
+        self.reader["Mounts"] = [{"Destination": "/app/.sessions", "Name": probe.VOLUME, "Type": "volume", "RW": True}]
+        self.members = []
+        for index, role in enumerate(("infra", "dapr", "reader", "server"), 1):
+            name = probe.POD + "-" + role
+            self.add_member(name, self.rows[name], str(index) * 64)
+        self.rows[probe.POD] = dict(Name=probe.POD, Id=self.pod, Containers=self.members, InfraContainerID="1" * 64)
         self.enterContext(patch.object(probe, "inspect", side_effect=lambda kind, name: self.rows[name]))
 
+    def add_member(self, name, row, member):
+        row.update(Id=member, Name=name)
+        self.rows[member] = row
+        self.members.append(dict(Id=member, Name=name, State="created"))
+
     def offline_network(self):
-        for index, role in enumerate(("infra", "dapr", "reader", "server")):
-            row = self.rows[probe.POD + "-" + role]
-            row["Id"] = str(index + 1) * 64
-            row["HostConfig"]["NetworkMode"] = "container:" + "1" * 64 if index else "none"
-        self.rows["1" * 64] = self.rows[probe.POD + "-infra"]
-        self.rows[probe.POD]["InfraContainerID"] = "1" * 64
+        for member in self.members:
+            row = self.rows[member["Id"]]
+            row["HostConfig"]["NetworkMode"] = "none" if member["Id"] == "1" * 64 else "container:" + "1" * 64
         self.rows[probe.VOLUME] = {"CreatedAt": "before"}
 
     def test_offline_pod_members_are_bound_by_id(self):
         self.offline_network()
-        self.assertEqual(probe.isolated_containers(self.pod, "both"),
-                         {"dapr": "2" * 64, "reader": "3" * 64, "server": "4" * 64})
+        self.members.reverse()
+        owner, ids = probe.check_profile("both", offline=True)
+        self.assertEqual(owner, self.pod)
+        self.assertEqual(list(ids.items()), [("dapr", "2" * 64), ("reader", "3" * 64), ("server", "4" * 64)])
+        self.assertEqual([call.args[1] for call in probe.inspect.call_args_list if call.args[0] == "container"],
+                         ["1" * 64, *ids.values()])
+
+    def test_same_size_unrelated_or_inconsistent_inventory_never_starts(self):
+        self.offline_network()
+        pod = self.rows[probe.POD]
+        changes = [(pod, "Name", "another"), (pod, "InfraContainerID", "9" * 64),
+                   (self.members[0], "Name", self.reader["Name"]), (self.members[1], "Name", "another"),
+                   (self.members[2], "Id", self.server["Id"]), (self.members[2], "Id", self.pod),
+                   (self.members[2], "State", "running"), (self.members[3], "Name", self.reader["Name"]),
+                   (self.reader, "Id", "9" * 64), (self.server, "Name", self.reader["Name"]),
+                   (self.reader["State"], "Status", "exited"), (self.server["State"], "Pid", False),
+                   (self.server["State"], "StartedAt", "0001-01-01T00:00:00.1Z")]
+        with patch.object(probe.edge, "stage"), patch.object(probe, "podman") as cli:
+            for target, key, value in changes:
+                with self.subTest(key=key, value=value), patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
+                    probe.exercise(None, "both", "before", "synthetic", "marker", None)
+            cli.assert_not_called()
+
+    def test_replaced_role_during_readback_never_starts(self):
+        self.offline_network()
+
+        def replace_reader(kind, name):
+            if kind == "container" and name == self.server["Id"]:
+                self.members[2]["Id"] = "9" * 64
+            return self.rows[name]
+
+        with patch.object(probe.edge, "stage"), patch.object(probe, "podman") as cli:
+            probe.inspect.side_effect = replace_reader
+            with self.assertRaisesRegex(RuntimeError, "Pod changed"):
+                probe.exercise(None, "both", "before", "synthetic", "marker", None)
+            cli.assert_not_called()
+
+    def test_mount_types_and_access_flags_are_exact(self):
+        for mount, key, value in [(self.reader["Mounts"][0], "RW", False),
+                                  (self.reader["Mounts"][0], "RW", 1),
+                                  (self.reader["Mounts"][0], "Type", "bind"),
+                                  (self.server["Mounts"][0], "RW", 0)]:
+            with self.subTest(key=key, value=value), patch.dict(mount, {key: value}), self.assertRaises(RuntimeError):
+                probe.check_profile("both")
 
     def test_refuse_network_and_volume_changes_before_start(self):
         self.offline_network()
@@ -77,15 +125,12 @@ class NativeEdgeTests(unittest.TestCase):
 
     def test_trial_refuses_account_mount_or_connectivity_before_start(self):
         self.offline_network()
-        pod = self.rows[probe.POD]
         gate = probe.POD + "-reader-gate"
-        pod["Containers"].append(gate)
+        env = self.server["Config"]["Env"]
+        self.server["Config"]["Env"] = [v.replace("=true", "=false") if "FacebookPage" in v else v for v in env]
         self.reader["Config"]["Env"].append(
             "WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader")
-        self.rows[gate] = {
-            **self.reader, "Id": "5" * 64, "Mounts": [dict(self.reader["Mounts"][0], RW=True)],
-            "Config": {"Env": []},
-        }
+        self.add_member(gate, {**self.reader, "Config": {"Env": []}}, "5" * 64)
 
         with patch.object(probe.edge, "stage") as stage, \
                 patch.object(probe, "podman") as cli:
@@ -93,7 +138,7 @@ class NativeEdgeTests(unittest.TestCase):
                 probe.exercise_reader_trial(None, "before")
             stage.assert_called_once_with("TEST", "reader-trial", probe.IMAGE, None, offline=True)
             with patch.dict(self.rows["1" * 64]["HostConfig"], NetworkMode="pasta"):
-                with self.assertRaisesRegex(RuntimeError, "trial networking"):
+                with self.assertRaisesRegex(RuntimeError, "offline networking"):
                     probe.exercise_reader_trial(None, "before")
             self.assertEqual([c.args for c in cli.call_args_list],
                              [("secret", "create", probe.POD + "-reader-trial", "-")] * 2)
@@ -162,7 +207,7 @@ class NativeEdgeTests(unittest.TestCase):
             cli.assert_not_called()
 
     def test_confirmed_stopped_pod(self):
-        self.assertEqual(probe.check_profile("both"), self.pod)
+        self.assertEqual(probe.check_profile("both")[0], self.pod)
 
     def test_inactive_watcher_with_active_capture_or_polling(self):
         settings = self.server["Config"]

@@ -49,15 +49,40 @@ def inspect(kind, name):
 
 def check_stopped(row, owner):
     state = row["State"]
-    require(row["Pod"] == owner and state["Running"] is False and state["Pid"] == 0
-            and state["StartedAt"].startswith("0001-01-01T00:00:00")
-            and not row["HostConfig"]["PortBindings"], "A container was started, published or in another pod.")
+    require(row["Pod"] == owner and state["Status"] == "created" and state["Running"] is False
+            and type(state["Pid"]) is int and state["Pid"] == 0
+            and state["StartedAt"] == "0001-01-01T00:00:00Z"
+            and row["HostConfig"]["PortBindings"] in (None, {}),
+            "A container was started, published or in another pod.")
+
+
+def inventory(roles):
+    pod = inspect("pod", POD)
+    owner, infra = pod["Id"], pod["InfraContainerID"]
+    members = pod["Containers"]
+    require(pod["Name"] == POD and re.fullmatch("[a-f0-9]{64}", owner)
+            and len(members) == len(roles) + 1, "Unexpected pod inventory.")
+    names = {POD + "-" + role: role for role in roles}
+    by_role = {}
+    ids = {owner}
+    for item in members:
+        member, name = item["Id"], item["Name"]
+        require(isinstance(name, str) and name and re.fullmatch("[a-f0-9]{64}", member)
+                and member not in ids and item["State"] == "created", "Unexpected stopped pod member.")
+        role = names.get(name)
+        if member == infra:
+            require(role is None, "Infrastructure container reused an application name.")
+            role = "infra"
+        require(role and role not in by_role, "Unknown or repeated pod role.")
+        ids.add(member)
+        by_role[role] = (member, name)
+    return owner, by_role
 
 
 def check_identity_mount(row, role):
     expected = {"server": "storage", "dapr": "bus"}
     sources = {name: str(edge.identity_dir(POD, name)) for name in expected.values()}
-    bound = [(m.get("Source"), m["Destination"], m["RW"]) for m in row.get("Mounts") or []
+    bound = [m for m in row.get("Mounts") or []
              if m.get("Source") in sources.values() or m["Destination"] == edge.TOKEN_DIR]
     settings = row["Config"]["Env"]
     require(not any(v.startswith(("AZURE_CLIENT_SECRET=", "EDGE_CREDENTIAL=")) for v in settings),
@@ -65,7 +90,8 @@ def check_identity_mount(row, role):
     if role == "reader":
         require(not bound and not any(v.startswith("AZURE_") for v in settings), "Reader received Azure inputs.")
         return
-    require(bound == [(sources[expected[role]], edge.TOKEN_DIR, False)]
+    require(len(bound) == 1 and bound[0].get("Source") == sources[expected[role]]
+            and bound[0]["Destination"] == edge.TOKEN_DIR and bound[0]["RW"] is False
             and "AZURE_FEDERATED_TOKEN_FILE=" + edge.TOKEN_PATH in settings,
             "Incorrect workload identity mount.")
     if role == "server":
@@ -73,27 +99,60 @@ def check_identity_mount(row, role):
                 "Server must use workload identity.")
 
 
-def check_profile(profile):
-    pod = inspect("pod", POD)
-    owner = pod["Id"]
-    require(re.fullmatch("[a-f0-9]{64}", owner), "Invalid pod ID.")
+def check_mounts(row, role, trial):
+    check_identity_mount(row, "reader" if role == "reader-gate" else role)
+    mounts = row.get("Mounts") or []
+    if role == "reader-gate":
+        require(len(mounts) == 2 and all(m["RW"] is False for m in mounts)
+                and {m["Destination"] for m in mounts} == {
+                    "/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs",
+                    "/opt/intelliman/scripts/poc/whatsapp-reader.cjs",
+                }, "Unexpected TEST filter mounts.")
+    if trial and role == "reader":
+        require("WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader" in row["Config"]["Env"],
+                "TEST reader webhook missed the filter.")
+    attached = [m for m in mounts if m.get("Name") == VOLUME or m["Destination"] == "/app/.sessions"]
+    if role == "reader":
+        require(len(attached) == 1 and attached[0].get("Name") == VOLUME
+                and attached[0]["Destination"] == "/app/.sessions"
+                and attached[0]["Type"] == "volume" and attached[0]["RW"] is True,
+                "Expected writable reader authentication volume.")
+    else:
+        require(not attached, "Unexpected authentication volume attachment.")
+    if role == "dapr":
+        require(any(m["Destination"] == "/opt/daprd" and m["RW"] is False for m in mounts)
+                and any(m["Destination"] == "/opt/components/queues.yaml" and m["RW"] is False
+                        for m in mounts), "Dapr mounts missing or writable.")
+
+
+def check_profile(profile, *, offline=False):
+    require(profile in ("pages", "reader", "both", "reader-trial"), "Unknown Edge profile.")
     reader = profile != "pages"
-    pages = profile != "reader"
-    roles = {"server", "dapr", "reader"} if reader else {"server", "dapr"}
-    require(len(pod["Containers"]) == len(roles) + 1, "Unexpected pod inventory.")
-    check_stopped(inspect("container", pod["InfraContainerID"]), owner)
-    for role in sorted(roles):
-        row = inspect("container", POD + "-" + role)
+    pages = profile in ("pages", "both")
+    trial = profile == "reader-trial"
+    # Preserve startup order independently of Podman's inventory order.
+    roles = {
+        "pages": ("dapr", "server"),
+        "reader": ("dapr", "reader", "server"),
+        "both": ("dapr", "reader", "server"),
+        "reader-trial": ("dapr", "reader", "reader-gate", "server"),
+    }[profile]
+    owner, members = inventory(roles)
+    infra = members["infra"][0]
+    for role in ["infra", *roles]:
+        member, name = members[role]
+        row = inspect("container", member)
+        require((row["Id"], row["Name"]) == (member, name), "Container and pod inventory disagree.")
         check_stopped(row, owner)
+        if offline:
+            mode = "none" if role == "infra" else "container:" + infra
+            require(row["HostConfig"]["NetworkMode"] == mode, "Expected shared offline networking.")
+        if role == "infra":
+            continue
         require(row["HostConfig"]["ReadonlyRootfs"] is True, "Writable root filesystem.")
-        expected = READER_ID if role == "reader" else SERVER_ID
+        expected = READER_ID if role in ("reader", "reader-gate") else SERVER_ID
         require(row["Image"].removeprefix("sha256:") == expected, "Incorrect deployed image.")
-        check_identity_mount(row, role)
-        mounts = row.get("Mounts") or []
-        attached = [(m.get("Name"), m["Destination"]) for m in mounts
-                    if m.get("Name") == VOLUME or m["Destination"] == "/app/.sessions"]
-        require(attached == ([(VOLUME, "/app/.sessions")] if role == "reader" else []),
-                "Unexpected authentication volume attachment.")
+        check_mounts(row, role, trial)
         if role == "server":
             values = set(row["Config"]["Env"])
             require({"Intelliman__Environment=TEST", "Intelliman__Role=Edge",
@@ -103,11 +162,8 @@ def check_profile(profile):
                      "Intelliman__Watchers__WhatsApp__Enabled=" + str(reader).lower(),
                      "Intelliman__Watchers__WhatsApp__Capture__Enabled=" + str(reader).lower()} <= values,
                     "Incorrect watcher settings.")
-        if role == "dapr":
-            require(any(m["Destination"] == "/opt/daprd" and m["RW"] is False for m in mounts)
-                    and any(m["Destination"] == "/opt/components/queues.yaml" and m["RW"] is False
-                            for m in mounts), "Dapr mounts missing or writable.")
-    return owner
+    require(inventory(roles) == (owner, members), "Pod changed during inspection.")
+    return owner, {role: members[role][0] for role in roles}
 
 
 def private_settings():
@@ -122,25 +178,6 @@ def private_settings():
         "Routes": {"WhatsApp": {"group": {"SourceId": "inbox", "Destinations": ["north"]}},
                    "FacebookPage": {"pages": {"SourceId": "example", "Destinations": ["north"]}}}
     }})
-
-
-def isolated_containers(owner, profile):
-    pod = inspect("pod", POD)
-    require(pod["Id"] == owner, "Pod changed during inspection.")
-    infra = pod["InfraContainerID"]
-    parent = inspect("container", infra)
-    check_stopped(parent, owner)
-    require(parent["HostConfig"]["NetworkMode"] == "none",
-            "Refusing to start a fixture with network access.")
-    roles = ["dapr", "server"] if profile == "pages" else ["dapr", "reader", "server"]
-    ids = {}
-    for role in roles:
-        row = inspect("container", POD + "-" + role)
-        check_stopped(row, owner)
-        require(row["HostConfig"]["NetworkMode"] == "container:" + infra
-                and re.fullmatch("[a-f0-9]{64}", row["Id"]), "Expected shared offline networking.")
-        ids[role] = row["Id"]
-    return ids
 
 
 def get(container, port, path):
@@ -319,8 +356,7 @@ def check_mounted(ids, signer, public, operation):
 def exercise(binary, profile, created, key, marker, signer, prepared=False):
     print(f"Checking offline TEST {profile} startup.", flush=True)
     edge.stage("TEST", profile, IMAGE, binary, offline=True)
-    owner = check_profile(profile)
-    ids = isolated_containers(owner, profile)
+    owner, ids = check_profile(profile, offline=True)
     require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected volume replacement.")
     for role, container in ids.items():
         print(f"Starting isolated {role}.", flush=True)
@@ -364,32 +400,8 @@ def exercise_reader_trial(binary, created):
     install_secrets([], **{"reader-trial": json.dumps({
         "group": "111@g.us", "challenge": secrets.token_hex(6), "since": since, "expires": since + 15})})
     edge.stage("TEST", "reader-trial", IMAGE, binary, offline=True)
-    pod = inspect("pod", POD)
-    owner, infra = pod["Id"], pod["InfraContainerID"]
-    require(all(re.fullmatch("[a-f0-9]{64}", item) for item in (owner, infra))
-            and len(pod["Containers"]) == 5, "Unexpected trial pod inventory.")
-    parent = inspect("container", infra)
-    check_stopped(parent, owner)
-    require(parent["HostConfig"]["NetworkMode"] == "none", "Unexpected TEST trial networking.")
-    for role in ("reader", "reader-gate", "server", "dapr"):
-        row = inspect("container", POD + "-" + role)
-        check_stopped(row, owner)
-        require(row["HostConfig"]["NetworkMode"] == "container:" + infra,
-                "Expected TEST trial shared loopback.")
-        if role == "reader":
-            require("WHATSAPP_HOOK_URL=http://127.0.0.1:8088/events/whatsapp/reader" in row["Config"]["Env"],
-                    "TEST reader webhook missed the filter.")
-        if role == "reader-gate":
-            gate = row["Id"]
-            require(re.fullmatch("[a-f0-9]{64}", gate)
-                    and row["Image"].removeprefix("sha256:") == READER_ID
-                    and row["HostConfig"]["ReadonlyRootfs"] is True, "Unexpected TEST filter runtime.")
-            check_identity_mount(row, "reader")
-            mounts = [(item["Destination"], item["RW"]) for item in row["Mounts"] or []]
-            require(len(mounts) == 2 and set(mounts) == {
-                ("/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs", False),
-                ("/opt/intelliman/scripts/poc/whatsapp-reader.cjs", False),
-            }, "Unexpected TEST filter mounts.")
+    owner, ids = check_profile("reader-trial", offline=True)
+    gate = ids["reader-gate"]
     require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected trial volume replacement.")
     podman("start", gate)
 
@@ -410,7 +422,7 @@ def exercise_reader_trial(binary, created):
 
     wait_ready(gate, "TEST filter", ready)
     for role in ("reader", "server", "dapr"):
-        check_stopped(inspect("container", POD + "-" + role), owner)
+        check_stopped(inspect("container", ids[role]), owner)
     podman("stop", "--time", "15", gate)
     require(not inspect("container", gate)["State"]["Running"], "Unconfirmed TEST filter stop.")
     podman("pod", "stop", owner)
@@ -486,7 +498,7 @@ def fixtures(binary, prepared):
     os.environ["DIRECT_CONFIGURATION_VERSION"] = "isolated-v1"
     os.environ["DIRECT_DESTINATION_ALIASES"] = '["north","south"]'
     edge.stage("TEST", "pages", IMAGE, binary)
-    first = check_profile("pages")
+    first, _ = check_profile("pages")
     require(not podman("volume", "ls", "--quiet"), "Pages unexpectedly created a volume.")
     print("PASS - stopped Pages pod without a reader image, volume or reader secrets.", flush=True)
     podman("pod", "rm", first)
@@ -502,7 +514,7 @@ def fixtures(binary, prepared):
     exercise_reader_trial(binary, created)
     for profile in ("reader", "both"):
         edge.stage("TEST", profile, IMAGE, binary)
-        current = check_profile(profile)
+        current, _ = check_profile(profile)
         require(current != first and inspect("volume", VOLUME)["CreatedAt"] == created,
                 "Reader volume changed during staging.")
         print(f"PASS - stopped {profile} pod, isolated original synthetic reader volume.", flush=True)
