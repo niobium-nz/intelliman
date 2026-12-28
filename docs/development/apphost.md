@@ -95,6 +95,8 @@ The default export reserves `SourceObservations` and `FacebookPollProgress`. Use
 
 Add `--include-preprocessor` to export the optional `preprocesspostcommand` queue and record the separate future role. The MVP model omits that queue. TEST and PROD inputs produce distinct physical namespace and storage names.
 
+Use `--include-edge-trust` alone for the [paired Edge federation model](common-hosting-foundation.md#edge-federation-for-the-two-existing-identities). The standalone export is disabled by default and leaves the legacy TEST preview path unchanged.
+
 Use `--include-preprocessor-host` alone in a separate empty export directory for the [shared Preprocessor host](preprocessor-worker.md#shared-preprocessor-export). It uses the existing queues. Provisioning and worker activation are independent and both default to disabled.
 
 The exporter generates the Aspire Bicep resources locally, writes the definitions and returns. It never runs or starts the Azure model. The default export omits hosting resources and grants. The optional TEST model below adds the hosting definitions for the isolated transport experiment.

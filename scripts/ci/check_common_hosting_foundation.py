@@ -33,6 +33,10 @@ def canonical(value):
 
 
 def check_template(model, *, contract=CONTRACT):
+    check_compiled(model, read(contract))
+
+
+def check_compiled(model, expected):
     # The actual pinned compiler version and complete unbound resource model
     # are part of the contract. Only its derived template hash can vary.
     normalized = deepcopy(model)
@@ -43,7 +47,7 @@ def check_template(model, *, contract=CONTRACT):
             raise ValueError("Unexpected compiler hash.")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Unexpected compiler metadata.") from error
-    if canonical(normalized) != canonical(read(contract)):
+    if canonical(normalized) != canonical(expected):
         raise ValueError("Compiled export differs from its reviewed inert contract.")
 
 
@@ -88,7 +92,14 @@ def verify_exports(root, compiler, *, template_name, scope, contract, bindings):
             target = Path(folder) / "fixture.bicepparam"
             lines = [f"using '../{template_name}'", ""]
             for name, value in values.items():
-                literal = "false" if value is False else f"'{value}'"
+                if isinstance(value, dict):
+                    # Only fixed fictional objects. Never interpolate private input.
+                    encoded = canonical(value)
+                    if any(marker in encoded for marker in ("'", "\\", "${")):
+                        raise ValueError("Unexpected fictional binding literal.")
+                    literal = f"json('{encoded}')"
+                else:
+                    literal = "false" if value is False else f"'{value}'"
                 lines.append(f"param {name} = {literal}")
             target.write_text("\n".join(lines) + "\n", encoding="utf-8")
             completed = subprocess.run([str(compiler), "build-params", str(target), "--no-restore"],

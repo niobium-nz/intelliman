@@ -891,6 +891,7 @@ public sealed class AppHostModelTests
     [DataRow("--include-notice-control-state", "intelliman-notice-control-state.bicep")]
     [DataRow("--include-recovery-state", "intelliman-recovery-state.bicep")]
     [DataRow("--include-preprocessor-host", "intelliman-preprocessor-host.bicep")]
+    [DataRow("--include-edge-trust", "intelliman-edge-trust.bicep")]
     public async Task CommonExportIsIsolatedAndIdenticalForBothOwningLabelsAsync(string option, string template)
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-common-state-");
@@ -903,7 +904,8 @@ public sealed class AppHostModelTests
             foreach (string stage in new[] { "TEST", "PROD" })
             {
                 string[] args = Export(stage);
-                foreach (string extra in new[] { "--include-preprocessor-host", "--include-notice-control-state",
+                foreach (string extra in new[] { "--include-edge-trust", "--include-edge-federation", "--include-edge-issuer",
+                    "--include-preprocessor-host", "--include-notice-control-state",
                     "--include-recovery-state", "--include-onboarding-catalog", "--include-direct-state", "--include-direct-access",
                     "--include-direct-worker", "--include-preprocessor" })
                 {

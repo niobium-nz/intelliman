@@ -42,6 +42,8 @@ internal static class AppHostEntryPoint
         to plan the six scoped Direct assignments. Every assignment defaults to disabled.
         Add --include-edge-issuer alone in an empty TEST or PROD export directory for the
         common unbound public issuer metadata account and container. Both default to disabled.
+        Add --include-edge-trust alone in an empty TEST or PROD export directory
+        for unbound trust bindings on the existing Edge storage and publisher identities. Both default to disabled.
         Add --include-test-issuer alone to export only dedicated TEST public metadata storage.
         Add --include-edge-federation alone in an empty intelliman TEST export directory
         for two opt-in Edge trust bindings in westus2. Both are disabled by default.
