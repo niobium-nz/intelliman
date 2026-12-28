@@ -25,9 +25,34 @@ def properties(item):
     return value if isinstance(value, dict) else {}
 
 
-def exact_child(row, collection, name, resource_type):
-    if (not isinstance(row, dict) or "error" in row
-            or not isinstance(row.get("id"), str) or row["id"].lower() != (collection + "/" + name).lower()
+def canonical_field(row, field):
+    # Known provider field spellings are exact. Case-fold only to detect
+    # noncanonical aliases, never to normalize them into observed values.
+    return isinstance(row, dict) and not any(
+        isinstance(key, str) and key != field and key.casefold() == field.casefold()
+        for key in row)
+
+
+def canonical_fields(row, fields):
+    return isinstance(row, dict) and all(canonical_field(row, field) for field in fields)
+
+
+def observed_field(row, field):
+    return row.get(field) if canonical_field(row, field) else None
+
+
+def has_field_alias(row, fields):
+    # An omitted optional field is not a competing spelling. Only known
+    # fields at the interpreted scope participate in this check.
+    return isinstance(row, dict) and not canonical_fields(row, fields)
+
+
+def exact_child(row, collection, name, resource_type, *, prechecked_point=False):
+    # Only the legacy scope-checked point adapter may omit an ID from its
+    # projection. Supplied identity fields must agree and error must be absent.
+    if (not canonical_fields(row, ("id", "name", "type", "error", "properties")) or "error" in row
+            or ((not prechecked_point or "id" in row)
+                and (not isinstance(row.get("id"), str) or row["id"].lower() != (collection + "/" + name).lower()))
             or ("name" in row and (not isinstance(row["name"], str) or row["name"].lower() != name.lower()))
             or ("type" in row and (not isinstance(row["type"], str) or row["type"].lower() != resource_type.lower()))):
         raise ValueError("Unconfirmed fixed inventory child.")
@@ -52,7 +77,8 @@ def exact_collection(response, collection, pattern, resource_type):
 
 def consistent_listed_dispatch(row, observed):
     props = row.get("properties", {})
-    if not isinstance(props, dict) or observed["presence"] != "Present" or observed["status"] is None \
+    if not canonical_fields(props, ("status", "messageCount", "countDetails")) \
+            or observed["presence"] != "Present" or observed["status"] is None \
             or observed["messageCount"] is None or any(v is None for v in observed["countDetails"].values()):
         raise ValueError("Dispatch point metadata is incomplete.")
     if "status" in props and props["status"] != observed["status"]:
@@ -61,8 +87,8 @@ def consistent_listed_dispatch(row, observed):
         raise ValueError("Dispatch counts disagree.")
     if "countDetails" in props:
         details = props["countDetails"]
-        if not isinstance(details, dict) or any(count(details[k]) != observed["countDetails"][k]
-                                                for k in COUNT_FIELDS if k in details):
+        if (not canonical_fields(details, COUNT_FIELDS)
+                or any(count(details[k]) != observed["countDetails"][k] for k in COUNT_FIELDS if k in details)):
             raise ValueError("Dispatch detail counts disagree.")
 
 
@@ -83,11 +109,11 @@ def verify_optional_absence(scope, suffix, dispatch, apps, raw_collection):
 
 def current_queue(item, key, expected_standby, findings, *, present):
     props = properties(item)
-    details = props.get("countDetails")
+    details = observed_field(props, "countDetails")
     details = details if isinstance(details, dict) else {}
-    counts = {name: count(details.get(name)) for name in COUNT_FIELDS}
-    total = count(props.get("messageCount"))
-    status = props.get("status")
+    counts = {name: count(observed_field(details, name)) for name in COUNT_FIELDS}
+    total = count(observed_field(props, "messageCount"))
+    status = observed_field(props, "status")
     status = status if status in ("Active", "Disabled", "SendDisabled", "ReceiveDisabled") else None
     if status is None or total is None or any(value is None for value in counts.values()):
         findings.add(f"queue.{key}.metadata-unconfirmed")
@@ -101,56 +127,74 @@ def current_queue(item, key, expected_standby, findings, *, present):
             "status": status, "messageCount": total, "countDetails": counts}
 
 
+def image_fields_ambiguous(props, *, named=False):
+    # Only the template/container fields this projection interprets. The
+    # configured digest set cannot be complete if an image alias is present;
+    # selecting a named container additionally requires its canonical name.
+    template = observed_field(props, "template")
+    containers = observed_field(template, "containers")
+    return (has_field_alias(props, ("template",))
+            or has_field_alias(template, ("containers",))
+            or (isinstance(containers, list) and any(
+                has_field_alias(entry, ("name", "image") if named else ("image",))
+                for entry in containers)))
+
+
 def current_app(item, revisions, role, expected_standby, findings):
     props = properties(item)
-    state = props.get("runningStatus")
+    state = observed_field(props, "runningStatus")
     state = state if state in ("Running", "Stopped", "Progressing") else None
-    provisioning = props.get("provisioningState")
+    provisioning = observed_field(props, "provisioningState")
     provisioning = provisioning if provisioning in ("Succeeded", "InProgress", "Updating", "Failed", "Canceled") else None
-    maximum = count(properties(item).get("template", {}).get("scale", {}).get("maxReplicas")) \
-        if isinstance(props.get("template"), dict) and isinstance(props["template"].get("scale"), dict) else None
+    template = observed_field(props, "template")
+    scale = observed_field(template, "scale")
+    maximum = count(observed_field(scale, "maxReplicas"))
+    configuration = observed_field(props, "configuration")
+    mode = observed_field(configuration, "activeRevisionsMode")
+    mode_ambiguous = (has_field_alias(props, ("configuration",))
+                      or has_field_alias(configuration, ("activeRevisionsMode",)))
+    images_ambiguous = image_fields_ambiguous(props)
     active = None
     replicas = None
     if isinstance(revisions, list):
-        known = [properties(row) for row in revisions]
-        if all(type(row.get("active")) is bool and count(row.get("replicas")) is not None for row in known):
-            active = sum(row["active"] for row in known)
-            replicas = sum(row["replicas"] for row in known)
-    if None in (state, provisioning, replicas, active, maximum):
+        known = [(observed_field(properties(row), "active"), observed_field(properties(row), "replicas"))
+                 for row in revisions]
+        if all(type(flag) is bool and count(value) is not None for flag, value in known):
+            active = sum(flag for flag, _ in known)
+            replicas = sum(value for _, value in known)
+    if None in (state, provisioning, replicas, active, maximum) or mode_ambiguous or images_ambiguous:
         findings.add(f"app.{role}.metadata-unconfirmed")
     if provisioning in ("Failed", "Canceled"):
         findings.add(f"app.{role}.provisioning-failed")
     if provisioning == "Succeeded" and state == "Stopped" and replicas is not None and replicas > 0:
         findings.add(f"app.{role}.stopped-with-replicas")
-    configuration = props.get("configuration")
-    if (provisioning == "Succeeded" and isinstance(configuration, dict)
-            and configuration.get("activeRevisionsMode") == "Single"
+    if (provisioning == "Succeeded" and mode == "Single"
             and maximum is not None and replicas is not None and replicas > maximum):
         findings.add(f"app.{role}.replicas-over-limit")
     if expected_standby and state is not None and (state != "Stopped" or (replicas or 0) > 0):
         findings.add(f"app.{role}.standby-unconfirmed")
 
-    template = props.get("template")
-    containers = template.get("containers") if isinstance(template, dict) else None
+    containers = observed_field(template, "containers")
     images = sorted({entry["image"].split("@", 1)[1] for entry in containers
                      if isinstance(entry, dict) and isinstance(entry.get("image"), str)
-                     and PUBLIC_IMAGE.fullmatch(entry["image"])}) if isinstance(containers, list) else []
+                     and PUBLIC_IMAGE.fullmatch(entry["image"])}) \
+        if isinstance(containers, list) and not images_ambiguous else []
     return {"power": state, "provisioning": provisioning, "activeRevisions": active, "replicas": replicas,
             "maximumReplicas": maximum, "observedPublicImageDigests": images}
 
 
 def public_container(props):
     """Select one named Intelliman container. Do not compare or publish private sidecars."""
-    template = props.get("template")
-    containers = template.get("containers") if isinstance(template, dict) else None
-    if not isinstance(containers, list):
+    template = observed_field(props, "template")
+    containers = observed_field(template, "containers")
+    if not isinstance(containers, list) or image_fields_ambiguous(props, named=True):
         return None
     names = set()
     selected = None
     for container in containers:
         if not isinstance(container, dict):
             return None
-        name, image = container.get("name"), container.get("image")
+        name, image = observed_field(container, "name"), observed_field(container, "image")
         if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", name)
                 or name in names or not isinstance(image, str) or not image.strip()):
             return None
@@ -162,14 +206,18 @@ def public_container(props):
     return selected
 
 
-def active_image(item, revisions, summary):
+def active_image(item, revisions, summary, role, findings):
     """Use only the scoped revision list already checked by collect. None means unconfirmed."""
     props = properties(item)
-    configuration = props.get("configuration")
+    configuration = observed_field(props, "configuration")
+    if (has_field_alias(props, ("latestRevisionName", "latestReadyRevisionName"))
+            or image_fields_ambiguous(props, named=True)):
+        findings.add(f"app.{role}.metadata-unconfirmed")
+        return None
     if (summary["provisioning"] != "Succeeded" or summary["power"] not in ("Stopped", "Running")
             or summary["activeRevisions"] != 1 or "error" in item
             or str(item.get("type", "Microsoft.App/containerApps")).lower() != "microsoft.app/containerapps"
-            or not isinstance(configuration, dict) or configuration.get("activeRevisionsMode") != "Single"):
+            or observed_field(configuration, "activeRevisionsMode") != "Single"):
         return None
     # current_app counts active revisions only after checking every flag and replica count.
     revision_type = "microsoft.app/containerapps/revisions"
@@ -178,11 +226,15 @@ def active_image(item, revisions, summary):
            for row in revisions):
         return None
     revision, = [row for row in revisions if properties(row)["active"]]
-    if (props.get("latestRevisionName") != revision["name"]
-            or props.get("latestReadyRevisionName") != revision["name"]):
+    revision_props = properties(revision)
+    if image_fields_ambiguous(revision_props, named=True):
+        findings.add(f"app.{role}.metadata-unconfirmed")
+        return None
+    if (observed_field(props, "latestRevisionName") != revision["name"]
+            or observed_field(props, "latestReadyRevisionName") != revision["name"]):
         return None
     desired = public_container(props)
-    active = public_container(properties(revision))
+    active = public_container(revision_props)
     if desired is None or active is None or desired[0] != active[0]:
         return None
     return active[1]
@@ -225,8 +277,13 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
                     pass
             else:
                 # The existing callers provide their already scope-checked
-                # read_resource adapter and expect the legacy receipt.
-                resource = raw
+                # read_resource adapter and expect the legacy receipt. Keep
+                # its omission contract, never contradictory supplied metadata.
+                try:
+                    resource = exact_child(raw, collection, queue, "Microsoft.ServiceBus/namespaces/queues",
+                                           prechecked_point=True)
+                except ValueError:
+                    pass
         queue_summary[queue] = current_queue(resource, queue, expected_standby, findings, present=resource is not None)
 
     app_summary = {}
@@ -240,11 +297,6 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
         for record in apps:
             if not isinstance(record, dict) or not isinstance(record.get("name"), str):
                 raise ValueError("Unknown app inventory item.")
-            # A noncanonical spelling of an interpreted app field is not
-            # evidence of absence or agreement. Refuse before any revisions.
-            if any(isinstance(key, str) and key.casefold() in ("id", "name", "type", "error", "properties")
-                   and key != key.casefold() for key in record):
-                raise ValueError("Unconfirmed app inventory field spelling.")
             name = record["name"]
             if name in normalized:
                 raise ValueError("Duplicate app.")
@@ -291,7 +343,7 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
         summary = current_app(item, versions, role, expected_standby, findings)
         if report_presence:
             # Only the operational inventory opts in. Other callers use the original gate contract.
-            active = active_image(item, versions, summary)
+            active = active_image(item, versions, summary, role, findings)
             summary["activeRevisionImageDigest"] = active
             if active is not None and summary["observedPublicImageDigests"] != [active]:
                 findings.add(f"app.{role}.revision-image-drift")
