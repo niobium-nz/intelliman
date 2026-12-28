@@ -36,7 +36,10 @@ def readback(value, now):
     first, last = period(now)
     p = value.get("properties") if isinstance(value, dict) else None
     require(isinstance(p, dict) and isinstance(p.get("columns"), list) and isinstance(p.get("rows"), list))
-    require(not p.get("nextLink"))
+    # Only one bounded response is admitted. Never follow a continuation or
+    # interpret a malformed marker as the end of the observations.
+    require("error" not in value and "error" not in p
+            and value.get("nextLink") is None and p.get("nextLink") is None)
     fields = [item.get("name") for item in p["columns"]]
     require(len(fields) == len(set(fields)) == 3 and "UsageDate" in fields and "Currency" in fields
             and len(set(fields).intersection({"Cost", "PreTaxCost", "totalCost"})) == 1)

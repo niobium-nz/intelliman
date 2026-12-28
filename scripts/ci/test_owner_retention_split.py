@@ -56,6 +56,18 @@ def finish(binding=B,items=None,clock=lambda:QUALIFIED):
 
 
 class SplitTests(unittest.TestCase):
+    def test_submicrosecond_publication_order_in_dispatcher_counts(self):
+        for fraction, invalid in (("1234567", 1), ("1234568", 0), ("1234569", 0)):
+            with self.subTest(fraction=fraction):
+                storage = StorageFixture()
+                row = storage.reader.rows["PublicationIntents"][0]
+                row.update(CapturedAt="2026-12-25T01:02:03.1234568Z",
+                           NextAttemptAt="2026-12-25T01:02:04Z",
+                           AcknowledgedAt=f"2026-12-25T01:02:03.{fraction}Z")
+                counts = checked_candidate(candidate(B, storage), B)["knownReferenceMetadata"]
+                self.assertEqual(invalid, counts["invalidProjectionRecords"])
+                self.assertEqual(2 - invalid, counts["matchedRootRecords"])
+
     def test_exact_role_local_reads_and_no_private_output(self):
         receiver=StorageFixture()
         raw=candidate(B,receiver)

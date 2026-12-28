@@ -96,6 +96,34 @@ class ReferenceMetadataTests(unittest.TestCase):
         for changed in ({"Version":"02"},{"Version":2**63},{"PayloadLength":0},{"JobId":"foreign"},{"State":9},
                         {"AcknowledgedAt":"2026-12-24T00:00:00Z"},{"ProviderCaption":"never requested"},{"ClaimId":"unexpected"}):
             with self.assertRaises(ValueError):validated_reference("PublicationIntents",pub(**changed))
+    def test_publication_order_preserves_fractional_ticks(self):
+        second = "2026-12-25T00:00:00"
+        captured = second + ".0000002Z"
+        for field, state in (
+            ("NextAttemptAt", {"State": 1, "AcknowledgedAt": None}),
+            ("ClaimExpiresAt", {"State": 2, "AcknowledgedAt": None, "ClaimId": "f" * 32}),
+            ("AcknowledgedAt", {"State": 3}),
+            ("ActionRequiredAt", {"State": 4, "AcknowledgedAt": None, "Problem": 1}),
+        ):
+            for suffix, valid in (
+                (".0000001Z", False),
+                (".000000199+00:00", False),
+                (".00000020+00:00", field != "ClaimExpiresAt"),
+                (".000000201Z", True),
+                (".0000003Z", True),
+            ):
+                with self.subTest(field=field, suffix=suffix):
+                    row = pub(CapturedAt=captured, NextAttemptAt=captured, **state)
+                    row[field] = second + suffix
+                    reader = Reader()
+                    reader.rows["PublicationIntents"] = [row]
+                    data = reader.collect()
+                    counts = data["knownReferenceMetadata"]
+                    self.assertEqual(0 if valid else 1, counts["invalidProjectionRecords"])
+                    self.assertEqual(2 if valid else 1, counts["matchedRootRecords"])
+                    self.assertIsNone(data["retentionReview"]["review_only_unreferenced"])
+                    self.assertEqual(0, data["deletionsAuthorized"])
+
     def test_numeric_type_change_is_drift_even_when_python_values_compare_equal(self):
         for changed in (True, 1.0):
             with self.subTest(changed=changed):

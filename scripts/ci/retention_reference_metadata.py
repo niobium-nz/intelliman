@@ -7,7 +7,7 @@ and deliberately cannot qualify unreferenced review without authoritative
 outgoing message/evidence, downstream, native and historical custody proof.
 """
 from collections import Counter
-from datetime import datetime,timedelta
+from datetime import datetime
 import re
 import hashlib
 import json
@@ -33,11 +33,14 @@ PAYLOAD_LIMIT=1024*1024
 
 
 def bounded_utc(value):
-    require(isinstance(value,str) and 0<len(value)<=40 and re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)",value))
-    stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
-    require(stamp.utcoffset()==timedelta(0))
-    return stamp
+    require(isinstance(value, str) and 0 < len(value) <= 40)
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|\+00:00)", value)
+    require(match is not None)
+    # datetime truncates sub-microsecond ticks. Compare UTC seconds and
+    # the full fraction separately so a later claim expiry stays later.
+    second = datetime.fromisoformat(match[1] + "+00:00")
+    return second, int((match[2] or "").ljust(9, "0"))
 
 
 def integer(value,maximum=2**31-1):
