@@ -3,7 +3,7 @@ import os
 import unittest
 from dataclasses import replace
 from email.message import Message
-from io import BytesIO
+from io import BytesIO, StringIO
 from onboarding_release_schema import COMMON
 from hosted_release import VerifiedOnboardingRelease
 from types import SimpleNamespace
@@ -16,6 +16,84 @@ from test_onboarding_window import START, REV, SOURCE
 
 
 class AzureWindowTests(unittest.TestCase):
+    def test_error_beside_revision_data_is_never_a_complete_inventory(self):
+        model = expect()
+        path = model.app_id + "/revisions"
+        row, = meta(model)[2]
+        more = "https://management.azure.com" + path + "?api-version=" + native.APP_API + "&pageSize=1&skipToken=one"
+        other = {"name": model.name + "--other", "id": path + "/" + model.name + "--other",
+                 "properties": {"active": False, "replicas": 1}}
+        for error in (None, {}, {"code": "Incomplete"}):
+            for page in ({"value": [row], "error": error}, {"value": [dict(row, error=error)]}):
+                for responses in ([page], [dict(page, nextLink=more)], [{"value": [other], "nextLink": more}, page]):
+                    incomplete = []
+                    with self.subTest(pages=len(responses), error=error), \
+                            patch.object(native.azure, "az", side_effect=responses) as get, self.assertRaises(RuntimeError):
+                        native.azure.get_list(path, native.APP_API, incomplete.extend)
+                    self.assertEqual(len(responses), get.call_count)
+                    self.assertEqual([item for response in responses for item in response["value"]], incomplete)
+
+    def test_only_ordinary_test_inspection_labels_failure_and_discloses_no_values(self):
+        model = expect()
+        app, auth, rows = meta(model)
+        prefix = "https://management.azure.com" + model.app_id + "/revisions?api-version=" + native.APP_API
+        link = prefix + "&pageSize=1&skipToken=private"
+        first = {"value": rows, "nextLink": link}
+        cases = [
+            ([RuntimeError("private")], {}, "first-read"),
+            ([{"value": rows, "error": "private"}], {}, "first-envelope"),
+            ([dict(first, nextLink="private")], {}, "continuation-resource"),
+            ([dict(first, nextLink=link.lower())], {}, "continuation-case"),
+            ([dict(first, nextLink=link + "?")], {}, "continuation-format"),
+            ([first, RuntimeError("private")], {}, "continuation-read"),
+            ([first, {"value": rows, "error": "private"}], {}, "page-envelope"),
+            ([first, {"value": rows}], {}, "revision-identity"),
+            ([{"value": [dict(rows[0], properties={})]}], {}, "revision-status"),
+            ([{"value": [dict(rows[0], properties={"active": False, "replicas": 0})]}], {}, "active-revision-and-replicas"),
+            ([{"value": rows}], None, "tag-map"),
+            ([{"value": rows}], {"INTELLIMAN-Operator-other": "private"}, "tag-map"),
+            ([{"value": rows}], {"intelliman-operator-phase": "private"}, "lease"),
+        ]
+        env = dict(GITHUB_REPOSITORY=native.REPO, GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", STAGE="TEST", OPERATION="inspect")
+        for pages, tags, expected in cases:
+            with self.subTest(phase=expected), patch.dict(os.environ, env, clear=True), \
+                    patch.object(native, "require_scope", return_value=model.scope), \
+                    patch.object(native, "expected", return_value=model), \
+                    patch.object(native.azure, "read_resource", side_effect=[app, {"properties": {"tags": tags}}, auth]), \
+                    patch.object(native.azure, "az", side_effect=pages) as get, patch.object(native, "once") as write, \
+                    patch.object(native, "report") as report, patch("sys.stderr", new_callable=StringIO) as errors:
+                with self.assertRaisesRegex(RuntimeError, "^Incomplete TEST observation[.]$"):
+                    native.main()
+                self.assertEqual("TEST inspection failed during " + expected + "\n", errors.getvalue())
+                self.assertEqual(len(pages), get.call_count)
+                write.assert_not_called()
+                report.assert_not_called()
+        for stage, operation in (("PROD", "inspect"), ("TEST", "inspect-stopped")):
+            with patch.object(native, "require_scope", side_effect=ValueError("private")), \
+                    patch("sys.stderr", new_callable=StringIO) as errors:
+                with self.assertRaises(ValueError):
+                    native.inspect_status(stage, operation)
+                self.assertEqual("", errors.getvalue())
+
+    def test_successful_test_inspection_distinguishes_present_and_absent_window(self):
+        model = expect()
+        app, auth, rows = meta(model)
+        lease = Lease("123/1", START, REV, SOURCE)
+        for tags, policy, verified in (({}, auth, True), (lease.tags, auth, True),
+                                       ({}, dict(auth, error={"code": "Incomplete"}), False)):
+            with patch.object(native, "require_scope", return_value=model.scope), \
+                    patch.object(native, "expected", return_value=model), \
+                    patch.object(native.azure, "read_resource", side_effect=[app, {"properties": {"tags": tags}}, policy]), \
+                    patch.object(native.azure, "az", return_value={"value": rows}), patch.object(native, "once") as write, \
+                    patch.object(native, "report") as report, patch("sys.stderr", new_callable=StringIO) as errors:
+                native.inspect_status("TEST", "inspect")
+                self.assertEqual("", errors.getvalue())
+                report.assert_called_once_with({"environment": "TEST", "status": "Stopped", "replicas": 0,
+                    "nativeAuthenticationVerified": verified, "ownedWindowPresent": bool(tags),
+                    "deadlineUtc": tags.get("intelliman-operator-deadline")})
+                write.assert_not_called()
+
     def test_operator_inventory_requires_every_test_revision_page(self):
         model = expect()
         app, auth, revisions = meta(model)

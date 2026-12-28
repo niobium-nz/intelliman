@@ -109,20 +109,32 @@ def read_resource(resource_id, version):
     return item
 
 
-def get_list(path, version=APP_VERSION, observe_incomplete=None):
+def complete_inventory(page):
+    return ("error" not in page
+            and not any(isinstance(row, dict) and "error" in row for row in page["value"]))
+
+
+def get_list(path, version=APP_VERSION, observe_incomplete=None, *, phase=lambda _: None):
     url = f"https://management.azure.com{path}?api-version={version}"
+    phase("first-read")
     response = az("rest", "--method", "get", "--url", url)
+    phase("first-envelope")
     require(isinstance(response, dict) and isinstance(response.get("value"), list), "Unexpected TEST inventory.")
+    if not complete_inventory(response):
+        if observe_incomplete is not None:
+            observe_incomplete(response["value"])
+        raise RuntimeError("Incomplete inventory.")
     if response.get("nextLink") is None:
         return response["value"]
     # Only the reviewed Container Apps revision list can span multiple pages.
     app = re.fullmatch(r"/subscriptions/[A-Za-z0-9-]+/resourceGroups/" + re.escape(GROUP)
                        + r"/providers/Microsoft\.App/containerApps/(intelliman-(?:sender|dispatcher|preprocessor|onboarding)-test)/revisions",
                        path)
+    phase("paged-resource")
     require(app and version == APP_VERSION, "Unexpected paged inventory.")
     rows = []
     try:
-        return revision_pages(url, path, app[1], response, rows)
+        return revision_pages(url, path, app[1], response, rows, phase)
     except (Exception, KeyboardInterrupt, SystemExit):
         # A later failure cannot erase positive observations. Only the installer
         # consumes incomplete rows and it must independently scope each one.
@@ -131,7 +143,7 @@ def get_list(path, version=APP_VERSION, observe_incomplete=None):
         raise
 
 
-def revision_pages(url, path, app, page, rows):
+def revision_pages(url, path, app, page, rows, phase):
     """Keep the original resource and API version. Never pass an arbitrary nextLink to az."""
     names = set()
     seen = set()
@@ -139,13 +151,15 @@ def revision_pages(url, path, app, page, rows):
     continuation = re.compile(re.escape(url) + r"&pageSize=([1-9][0-9]{0,3})&skipToken="
                               r"((?:[A-Za-z0-9_=+/-]|%2[BbFf]|%3[Dd]){1,2048})")
     while True:
+        phase("page-envelope")
         values = page.get("value") if isinstance(page, dict) else None
         if isinstance(values, list):
             # Preserve even a valid sibling after a malformed row. Never
             # return the accumulated inventory until every page passes.
             rows.extend(values)
-        require(isinstance(values, list) and values and (size is None or len(values) <= size),
+        require(isinstance(values, list) and values and complete_inventory(page) and (size is None or len(values) <= size),
                 "Invalid TEST revision page.")
+        phase("revision-identity")
         for item in values:
             name = item.get("name") if isinstance(item, dict) else None
             require(isinstance(name, str) and re.fullmatch(re.escape(app) + r"--[a-z0-9-]+", name)
@@ -156,15 +170,24 @@ def revision_pages(url, path, app, page, rows):
         link = page.get("nextLink")
         if link is None:
             return rows
-        match = continuation.fullmatch(link) if isinstance(link, str) else None
-        require(match and len(values) <= int(match[1]) and size in (None, int(match[1])),
+        phase("continuation-resource")
+        if isinstance(link, str) and link[:len(url) + 1].lower() == url.lower() + "&":
+            phase("continuation-case")
+        require(isinstance(link, str) and link.startswith(url + "&"), "Invalid TEST revision continuation.")
+        phase("continuation-format")
+        match = continuation.fullmatch(link)
+        require(match, "Invalid TEST revision continuation.")
+        phase("continuation-size")
+        require(len(values) <= int(match[1]) and size in (None, int(match[1])),
                 "Invalid TEST revision continuation.")
         # Normalize escape spelling for loop detection only. Preserve the wire token for Azure.
         cursor = unquote(match[2])
+        phase("continuation-limit")
         require(cursor not in seen, "Invalid TEST revision continuation.")
         require(len(seen) + 1 < MAX_REVISION_PAGES, "Too many TEST revision pages.")
         size = int(match[1])
         seen.add(cursor)
+        phase("continuation-read")
         page = az("rest", "--method", "get", "--url", url + "&pageSize=" + match[1] + "&skipToken=" + match[2])
 
 
