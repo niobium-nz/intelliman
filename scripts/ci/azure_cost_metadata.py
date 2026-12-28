@@ -1,6 +1,6 @@
 """Read only the exact owning project group's Azure Cost Management query."""
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import http.client
 import json
 import os
@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
+from azure_retention_readiness import read_page
+from check_lifecycle_receipt import unique
 from cost_metadata import period, query, readback, require, summary
 
 
@@ -26,9 +28,9 @@ def request(url, body, token, connect=http.client.HTTPSConnection):
         with channel.getresponse() as response:
             if response.status != 200:
                 return None
-            raw = response.read(128 * 1024 + 1)
-            require(0 < len(raw) <= 128 * 1024)
-            return json.loads(raw, parse_float=Decimal)
+            # A parseable prefix does not establish that the whole query arrived.
+            raw = read_page(response, 128 * 1024)
+            return json.loads(raw, parse_float=Decimal, object_pairs_hook=unique)
     finally:
         channel.close()
 
@@ -47,7 +49,8 @@ def main():
         token = azure.az("account", "get-access-token", "--resource", "https://management.azure.com/",
                          "--subscription", os.environ["EXPECTED_SUBSCRIPTION"], "--query", "accessToken")
         private = readback(request(url, body, token), now)
-    except (ValueError, RuntimeError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+    except (ValueError, InvalidOperation, RuntimeError, KeyError, TypeError, AttributeError,
+            OSError, http.client.HTTPException):
         private = {"start": first, "end": last, "rows": {}}
     # The public repo cannot be a private billing ledger. The returned actual
     # amounts remain in process memory only; no artifact or log contains them.
