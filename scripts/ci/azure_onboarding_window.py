@@ -185,17 +185,120 @@ def power(app, revisions, model, *, phase=lambda _: None):
     return state, replicas, active[0]
 
 
+REVISION_PREFIX_PHASE = "page-empty-after-full"
+MAX_DIAGNOSTIC_ROWS = 2048
+
+
+def revision_prefix_diagnostic(app, revisions, model):
+    """Fixed aggregate of the returned prefix only, never a completed inventory.
+
+    This is observational even if the inactive count equals an explicitly
+    returned retention setting. It cannot prove why the provider ended the
+    listing, whether other revisions exist, stopped state, or release custody.
+    """
+    result = {
+        "schema": 1, "observation": "incomplete-revision-prefix",
+        "terminalCategory": REVISION_PREFIX_PHASE,
+        "inventoryComplete": False, "stoppedReleaseAccepted": False,
+        "appScopeVerified": False, "returnedRows": None,
+        "rowCountWithinLimit": None, "observedPrefixRowsVerified": False,
+        "observedActiveRevisions": None, "observedInactiveRevisions": None,
+        "observedRevisionsWithPositiveReplicas": None,
+        "configuredMaxInactiveRevisions": None,
+        "observedInactiveMatchesConfiguredMaximum": None,
+        "latestRevisionListedInObservedPrefix": None,
+        "latestReadyRevisionListedInObservedPrefix": None,
+    }
+
+    def canonical_fields(item, fields, elsewhere=()):
+        # Inspect key spelling only, not unrelated values. Case folding here
+        # detects competing spellings and never normalizes them as evidence.
+        names = {name.casefold(): name for name in fields}
+        misplaced = {name.casefold() for name in elsewhere}
+        return (type(item) is dict and all(type(key) is str and key.casefold() not in misplaced
+                and (key.casefold() not in names or key == names[key.casefold()]) for key in item))
+
+    def kind_agrees(item, expected):
+        # Exact IDs and names independently scope a truly omitted optional
+        # type field. Explicit null/malformed/different type is uncertainty.
+        if "type" not in item:
+            return True
+        value = item["type"]
+        return type(value) is str and value.isascii() and value.lower() == expected
+
+    try:
+        app_fields = ("id", "name", "type", "location", "properties", "identity", "error")
+        property_fields = ("environmentId", "configuration", "latestRevisionName", "latestReadyRevisionName", "error")
+        require(model.stage == "TEST" and canonical_fields(app, app_fields, property_fields[:-1])
+                and "error" not in app and kind_agrees(app, "microsoft.app/containerapps"))
+        properties = app.get("properties")
+        identity = app.get("identity")
+        require(canonical_fields(properties, property_fields, app_fields[:-1]) and "error" not in properties
+                and canonical_fields(identity, ("type", "userAssignedIdentities", "error")) and "error" not in identity)
+        assigned = identity.get("userAssignedIdentities")
+        require(type(assigned) is dict and all(canonical_fields(entry, ("clientId", "error"))
+                and "error" not in entry for entry in assigned.values()))
+        properties = scoped_app(app, model)
+        require(all(type(value) is str and value.isascii() for value in (
+            app["id"], properties["environmentId"], *assigned.keys())))
+        result["appScopeVerified"] = True
+        configuration = properties.get("configuration")
+        maximum = (configuration.get("maxInactiveRevisions")
+                   if canonical_fields(configuration, ("maxInactiveRevisions", "error"))
+                   and "error" not in configuration else None)
+        # Never infer the documented default if the returned setting is absent.
+        if type(maximum) is int and 0 <= maximum <= 2147483647:
+            result["configuredMaxInactiveRevisions"] = maximum
+        require(type(revisions) is list)
+        result["rowCountWithinLimit"] = len(revisions) <= MAX_DIAGNOSTIC_ROWS
+        require(result["rowCountWithinLimit"])
+        result["returnedRows"] = len(revisions)
+        require(revisions)
+        names = set()
+        active = inactive = positive = 0
+        for row in revisions:
+            require(canonical_fields(row, ("id", "name", "type", "properties", "error"), ("active", "replicas"))
+                    and "error" not in row and kind_agrees(row, "microsoft.app/containerapps/revisions")
+                    and type(row.get("id")) is str and row["id"].isascii()
+                    and canonical_fields(row.get("properties"), ("active", "replicas", "error"), ("id", "name", "type", "properties"))
+                    and "error" not in row["properties"])
+            name, is_active, replicas = scoped_revision_row(row, model)
+            require(name not in names and len(name) <= 128)
+            names.add(name)
+            active += int(is_active)
+            inactive += int(not is_active)
+            positive += int(replicas > 0)
+        result.update(observedPrefixRowsVerified=True, observedActiveRevisions=active,
+                      observedInactiveRevisions=inactive, observedRevisionsWithPositiveReplicas=positive)
+        if result["configuredMaxInactiveRevisions"] is not None:
+            result["observedInactiveMatchesConfiguredMaximum"] = inactive == maximum
+        for field, label in (("latestRevisionName", "latestRevisionListedInObservedPrefix"),
+                             ("latestReadyRevisionName", "latestReadyRevisionListedInObservedPrefix")):
+            name = properties.get(field)
+            if type(name) is str and len(name) <= 128 and re.fullmatch(re.escape(model.name) + r"--[a-z0-9-]+", name):
+                result[label] = name in names
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return result
+
+
 class AzureOperator:
     def __init__(self, model):
         self.model = model
         self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
         self.host = None
 
-    def inspect(self, *, phase=lambda _: None, strict_tags=False):
+    def inspect(self, *, phase=lambda _: None, strict_tags=False, observe_incomplete=None):
         phase("application")
         app = azure.read_resource(self.model.app_id, APP_API)
         require("error" not in app)
-        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API, phase=phase)
+        if observe_incomplete is None:
+            revisions = azure.get_list(self.model.app_id + "/revisions", APP_API, phase=phase)
+        else:
+            # The existing reader preserves the same prefix on refusal. Never
+            # ask for another page or convert a partial result into a return.
+            revisions = azure.get_list(self.model.app_id + "/revisions", APP_API,
+                                       observe_incomplete=lambda rows: observe_incomplete(app, rows), phase=phase)
         phase("scoped-inventory")
         state, replicas, revision = power(app, revisions, self.model, phase=phase)
         phase("tag-read")
@@ -421,6 +524,7 @@ def inspect_status(stage, operation):
     """Only ordinary TEST inspection reports a fixed failure phase, never provider text."""
     diagnostic = stage == "TEST" and operation == "inspect"
     current = "scope"
+    prefix_evidence = None
 
     def phase(label):
         nonlocal current
@@ -430,7 +534,21 @@ def inspect_status(stage, operation):
         scope = require_scope(stage)
         phase("installed-release")
         model = expected(scope, stage)
-        result = AzureOperator(model).inspect(phase=phase, strict_tags=stage == "TEST")
+
+        def incomplete(app, rows):
+            nonlocal prefix_evidence
+            if current == REVISION_PREFIX_PHASE:
+                try:
+                    prefix_evidence = revision_prefix_diagnostic(app, rows, model)
+                except Exception:
+                    # A diagnostic failure must never replace the original
+                    # native refusal or request another operation.
+                    pass
+
+        options = {"phase": phase, "strict_tags": stage == "TEST"}
+        if diagnostic:
+            options["observe_incomplete"] = incomplete
+        result = AzureOperator(model).inspect(**options)
         phase("lease")
         lease = Lease.from_tags(result.tags)
         if operation == "inspect-stopped":
@@ -445,6 +563,15 @@ def inspect_status(stage, operation):
     except Exception:
         if diagnostic:
             print("TEST inspection failed during " + current, file=sys.stderr, flush=True)
+            if prefix_evidence is not None:
+                try:
+                    print("TEST revision prefix diagnostic " + json.dumps(prefix_evidence, sort_keys=True,
+                                                                          separators=(",", ":"), allow_nan=False),
+                          file=sys.stderr, flush=True)
+                except Exception:
+                    # Preserve the original fixed failure even if this new
+                    # optional aggregate cannot be emitted.
+                    pass
             raise RuntimeError("Incomplete TEST observation.") from None
         raise
 
