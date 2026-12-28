@@ -91,6 +91,39 @@ recipient continuity, installation eligibility or native custody for
 [#215](https://github.com/niobium-nz/intelliman/issues/215). Those checks
 and any future write need their own independent evidence and authorization.
 
+### Distinct management-only foundation observation
+
+The existing [foundation inventory](../../.github/workflows/inspect-edge-handoff-foundation.yml)
+can inspect the owning stage's existing storage account, two private
+containers and the four intended direct role-assignment shapes using
+filtered management reads. It does not GET the historical Blob, repeat a
+failed handoff, create a grant or change an application. The only public
+model result is `ExpectedModelVerified` or `Unconfirmed`; the receipt keeps
+`readOnly=true`, `dataPlaneRead=false`, `roleChanges=false` and
+`activated=false`. Individual assignments, network/security posture, raw
+response details and identities remain private.
+
+Use the [stable nested role-assignment response](https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-scope?view=rest-authorization-2022-04-01).
+An expected direct grant must have the exact scoped principal, built-in role
+and unconditional, nondelegated assignment. Explicit contrary condition,
+condition-version or delegated-identity text cannot establish that match.
+Malformed fields, competing nested/flattened or case-alias shapes and an
+ambiguous continuation (including an empty string) remain unconfirmed.
+Similarly, exact resource identifiers, relevant typed identity/storage
+fields and the documented West US 2 name representations must agree.
+The [fictional checks](../../scripts/ci/test_edge_handoff_foundation_inventory.py)
+exercise the same fixed management requests and generic output in both
+stages with no service access. The correction makes the observation more
+truthful, not more authoritative.
+
+There is no inference of effective data access, group/custom roles, network
+reachability, token propagation, historical Blob existence or recipient
+acceptance from this direct-model result. Use the separately governed
+protected environment only after current read-only scope and source gates
+are established; no permission change, new credential or alternative
+retrieval path follows. The prior denied data-plane read, original journal
+and #215 stopped native-stage requirement remain held.
+
 ## Private inactive settings candidate
 
 For [IM-111 (#17)](https://github.com/niobium-nz/intelliman/issues/17) and

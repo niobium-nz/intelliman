@@ -2,6 +2,7 @@ import json
 import os
 import unittest
 from dataclasses import replace
+from copy import deepcopy
 from email.message import Message
 from io import BytesIO, StringIO
 from onboarding_release_schema import COMMON
@@ -76,7 +77,22 @@ class AzureWindowTests(unittest.TestCase):
                     patch.object(native, "report") as report, patch("sys.stderr", new_callable=StringIO) as errors:
                 with self.assertRaisesRegex(RuntimeError, "^Incomplete TEST observation[.]$"):
                     native.main()
-                self.assertEqual("TEST inspection failed during " + expected + "\n", errors.getvalue())
+                if expected == native.REVISION_PREFIX_PHASE:
+                    failure, aggregate = errors.getvalue().splitlines()
+                    self.assertEqual("TEST inspection failed during " + expected, failure)
+                    self.assertTrue(aggregate.startswith("TEST revision prefix diagnostic "))
+                    value = json.loads(aggregate.removeprefix("TEST revision prefix diagnostic "))
+                    self.assertEqual({
+                        "schema": 1, "observation": "incomplete-revision-prefix", "terminalCategory": expected,
+                        "inventoryComplete": False, "stoppedReleaseAccepted": False,
+                        "appScopeVerified": True, "returnedRows": 1, "rowCountWithinLimit": True,
+                        "observedPrefixRowsVerified": True, "observedActiveRevisions": 1,
+                        "observedInactiveRevisions": 0, "observedRevisionsWithPositiveReplicas": 0,
+                        "configuredMaxInactiveRevisions": None, "observedInactiveMatchesConfiguredMaximum": None,
+                        "latestRevisionListedInObservedPrefix": True, "latestReadyRevisionListedInObservedPrefix": True,
+                    }, value)
+                else:
+                    self.assertEqual("TEST inspection failed during " + expected + "\n", errors.getvalue())
                 self.assertEqual(len(pages), get.call_count)
                 write.assert_not_called()
                 report.assert_not_called()
@@ -86,6 +102,141 @@ class AzureWindowTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     native.inspect_status(stage, operation)
                 self.assertEqual("", errors.getvalue())
+
+    def test_prefix_aggregate_observes_retention_and_replicas_without_admitting_or_reading_again(self):
+        model = expect()
+        app, _, rows = meta(model)
+        app["type"] = "Microsoft.App/containerApps"
+        app["properties"]["configuration"]["maxInactiveRevisions"] = 2
+        app["properties"]["latestReadyRevisionName"] = model.name + "--other"
+        # A positive inactive replica is observed, not erased by an inferred
+        # stopped state or an empty terminal page.
+        for index, replicas in ((1, 0), (2, 1)):
+            name = model.name + "--old" + str(index)
+            rows.append({"id": model.app_id + "/revisions/" + name, "name": name,
+                         "type": "Microsoft.App/containerApps/revisions",
+                         "properties": {"active": False, "replicas": replicas,
+                                        "template": {"private": "fictional-not-for-output"}}})
+        rows[0]["type"] = "Microsoft.App/containerApps/revisions"
+        url = "https://management.azure.com" + model.app_id + "/revisions?api-version=" + native.APP_API
+        next_link = url + "&pageSize=3&skipToken=fictionalPrivateCursor"
+        with patch.object(native, "require_scope", return_value=model.scope),                 patch.object(native, "expected", return_value=model),                 patch.object(native.azure, "read_resource", return_value=app) as read,                 patch.object(native.azure, "az", side_effect=[{"value": rows, "nextLink": next_link}, {"value": []}]) as get,                 patch.object(native, "once") as write, patch.object(native, "report") as report,                 patch("sys.stderr", new_callable=StringIO) as errors:
+            with self.assertRaisesRegex(RuntimeError, "^Incomplete TEST observation[.]$"):
+                native.inspect_status("TEST", "inspect")
+            read.assert_called_once_with(model.app_id, native.APP_API)
+            self.assertEqual([call.args for call in get.call_args_list], [("rest", "--method", "get", "--url", item) for item in (url, next_link)])
+            write.assert_not_called()
+            report.assert_not_called()
+            failure, data = errors.getvalue().splitlines()
+            self.assertEqual("TEST inspection failed during page-empty-after-full", failure)
+            value = json.loads(data.removeprefix("TEST revision prefix diagnostic "))
+            self.assertEqual(3, value["returnedRows"])
+            self.assertEqual((1, 2, 1), (value["observedActiveRevisions"], value["observedInactiveRevisions"], value["observedRevisionsWithPositiveReplicas"]))
+            self.assertEqual(2, value["configuredMaxInactiveRevisions"])
+            self.assertIs(value["observedInactiveMatchesConfiguredMaximum"], True)
+            self.assertIs(value["latestRevisionListedInObservedPrefix"], True)
+            self.assertIs(value["latestReadyRevisionListedInObservedPrefix"], False)
+            self.assertIs(value["inventoryComplete"], False)
+            self.assertIs(value["stoppedReleaseAccepted"], False)
+            for private in (model.app_id, model.name, next_link, "fictionalPrivateCursor", "fictional-not-for-output"):
+                self.assertNotIn(private, data)
+
+    def test_prefix_aggregate_distinguishes_unknown_scope_rows_settings_and_references(self):
+        model = expect()
+        app, _, rows = meta(model)
+        for field, invalid in (("id", "wrong"), ("type", "Other.Kind/app"), ("type", None), ("name", "conflicting")):
+            other = deepcopy(app)
+            other[field] = invalid
+            result = native.revision_prefix_diagnostic(other, rows, model)
+            self.assertIs(result["appScopeVerified"], False)
+            self.assertIsNone(result["returnedRows"])
+        other = deepcopy(app)
+        other["properties"]["environmentId"] = "wrong"
+        self.assertIs(native.revision_prefix_diagnostic(other, rows, model)["appScopeVerified"], False)
+        other = deepcopy(app)
+        other["properties"]["error"] = None
+        self.assertIs(native.revision_prefix_diagnostic(other, rows, model)["appScopeVerified"], False)
+        self.assertIs(native.revision_prefix_diagnostic(app, rows, expect("PROD"))["appScopeVerified"], False)
+        for change in ({"type": "Other.Kind/revision"}, {"type": None}, {"error": {}}, {"id": "wrong"},
+                       {"properties": {"active": 1, "replicas": 0}}, {"properties": {"active": True, "replicas": False}},
+                       {"properties": {"active": True, "replicas": 0, "error": None}}):
+            result = native.revision_prefix_diagnostic(app, [{**rows[0], **change}], model)
+            self.assertIs(result["appScopeVerified"], True)
+            self.assertEqual(1, result["returnedRows"])
+            self.assertIs(result["observedPrefixRowsVerified"], False)
+            self.assertIsNone(result["observedActiveRevisions"])
+            self.assertIsNone(result["observedRevisionsWithPositiveReplicas"])
+        self.assertIs(native.revision_prefix_diagnostic(app, rows * 2, model)["observedPrefixRowsVerified"], False)
+        too_many = native.revision_prefix_diagnostic(app, [rows[0]] * (native.MAX_DIAGNOSTIC_ROWS + 1), model)
+        self.assertIs(too_many["rowCountWithinLimit"], False)
+        self.assertIsNone(too_many["returnedRows"])
+        for maximum in (None, False, "100", -1, 2147483648, 0, 100):
+            other = deepcopy(app)
+            other["properties"]["configuration"]["maxInactiveRevisions"] = maximum
+            other["properties"]["latestRevisionName"] = "foreign-private-name"
+            del other["properties"]["latestReadyRevisionName"]
+            value = native.revision_prefix_diagnostic(other, rows, model)
+            expected = maximum if type(maximum) is int and 0 <= maximum <= 2147483647 else None
+            self.assertEqual(expected, value["configuredMaxInactiveRevisions"])
+            self.assertIs(value["observedInactiveMatchesConfiguredMaximum"], None if expected is None else expected == 0)
+            self.assertIsNone(value["latestRevisionListedInObservedPrefix"])
+            self.assertIsNone(value["latestReadyRevisionListedInObservedPrefix"])
+            self.assertIs(value["inventoryComplete"], False)
+            self.assertIs(value["stoppedReleaseAccepted"], False)
+
+    def test_prefix_aggregate_refuses_competing_interpreted_field_spellings_only(self):
+        model = expect()
+        app, _, rows = meta(model)
+        for key, value in (("Id", model.app_id), ("Type", "Microsoft.App/containerApps"),
+                           ("Error", None), ("Identity", {}), ("EnvironmentId", model.environment_id)):
+            changed = {**app, key: value}
+            result = native.revision_prefix_diagnostic(changed, rows, model)
+            self.assertIs(result["appScopeVerified"], False)
+            self.assertIsNone(result["returnedRows"])
+        for path, key in (("properties", "EnvironmentId"), ("properties", "LatestRevisionName"),
+                          ("properties", "Error"), ("identity", "Type"), ("identity", "UserAssignedIdentities")):
+            changed = deepcopy(app)
+            changed[path][key] = "conflicting-irrelevant-value"
+            self.assertIs(native.revision_prefix_diagnostic(changed, rows, model)["appScopeVerified"], False)
+        changed = deepcopy(app)
+        next(iter(changed["identity"]["userAssignedIdentities"].values()))["ClientId"] = "conflict"
+        self.assertIs(native.revision_prefix_diagnostic(changed, rows, model)["appScopeVerified"], False)
+        for key in ("Id", "Type", "Error", "Active", "replicas"):
+            result = native.revision_prefix_diagnostic(app, [{**rows[0], key: "conflict"}], model)
+            self.assertIs(result["observedPrefixRowsVerified"], False)
+            self.assertIsNone(result["observedActiveRevisions"])
+        for key in ("Active", "Replicas", "Error", "Id"):
+            row = deepcopy(rows[0])
+            row["properties"][key] = "conflict"
+            result = native.revision_prefix_diagnostic(app, [row], model)
+            self.assertIs(result["observedPrefixRowsVerified"], False)
+            self.assertIsNone(result["observedRevisionsWithPositiveReplicas"])
+        # Optional retention ambiguity never supplies a maximum and does not
+        # erase independently validated returned row counts.
+        for key in ("MaxInactiveRevisions", "Error", "error"):
+            changed = deepcopy(app)
+            changed["properties"]["configuration"].update(maxInactiveRevisions=0, **{key: None})
+            result = native.revision_prefix_diagnostic(changed, rows, model)
+            self.assertIs(result["observedPrefixRowsVerified"], True)
+            self.assertIsNone(result["configuredMaxInactiveRevisions"])
+            self.assertIsNone(result["observedInactiveMatchesConfiguredMaximum"])
+        changed = {**app, "unrelatedPrivateMetadata": "never-reflect-this"}
+        result = native.revision_prefix_diagnostic(changed, [{**rows[0], "other": "never-reflect-this"}], model)
+        self.assertIs(result["observedPrefixRowsVerified"], True)
+        self.assertNotIn("never-reflect-this", json.dumps(result))
+
+    def test_optional_prefix_diagnostic_failure_never_replaces_original_refusal(self):
+        model = expect()
+        app, _, rows = meta(model)
+        url = "https://management.azure.com" + model.app_id + "/revisions?api-version=" + native.APP_API
+        link = url + "&pageSize=1&skipToken=private"
+        with patch.object(native, "require_scope", return_value=model.scope),                 patch.object(native, "expected", return_value=model), patch.object(native.azure, "read_resource", return_value=app),                 patch.object(native.azure, "az", side_effect=[{"value": rows, "nextLink": link}, {"value": []}]) as get,                 patch.object(native, "revision_prefix_diagnostic", side_effect=RuntimeError("private")),                 patch.object(native, "once") as write, patch.object(native, "report") as report,                 patch("sys.stderr", new_callable=StringIO) as errors:
+            with self.assertRaisesRegex(RuntimeError, "^Incomplete TEST observation[.]$"):
+                native.inspect_status("TEST", "inspect")
+            self.assertEqual(2, get.call_count)
+            self.assertEqual("TEST inspection failed during page-empty-after-full\n", errors.getvalue())
+            write.assert_not_called()
+            report.assert_not_called()
 
     def test_rejected_terminal_page_preserves_every_scoped_row_and_any_short_page(self):
         model = expect()

@@ -1,5 +1,6 @@
 """Fictional ARM responses only; no Azure or data-plane requests."""
 import base64
+from copy import deepcopy
 import io
 import json
 import os
@@ -116,6 +117,94 @@ class InventoryTests(unittest.TestCase):
         report = f.run()["containers"]["routing-edge-handoffs"]["deploymentGrant"]
         self.assertEqual("ManagementAccessDenied", report["observation"])
         self.assertEqual(m.UNKNOWN, report["expectedExactGrant"])
+
+    def test_explicit_delegation_conditions_and_ambiguous_role_pages_never_match(self):
+        for stage in ("TEST", "PROD"):
+            for field, value in (("condition", "fictional restriction"), ("conditionVersion", "2.0"),
+                                 ("delegatedManagedIdentityResourceId", "fictional delegated reference")):
+                f = Fixture(stage)
+                f.role(f.handoffs, DEPLOY, {"value": [assignment(f.handoffs, DEPLOY, m.CONTRIBUTOR, **{field: value})]})
+                result = f.run()
+                self.assertEqual("ConditionalOrMultiple", result["containers"]["routing-edge-handoffs"]["deploymentGrant"]["expectedExactGrant"])
+                self.assertEqual(m.UNKNOWN, m.public_projection(result))
+                self.assertEqual(9, len(f.calls))
+                self.assertNotIn(value, json.dumps(result))
+            for field, value in (("condition", False), ("conditionVersion", 0), ("delegatedManagedIdentityResourceId", []),
+                                 ("Condition", "fictional"), ("PrincipalId", EDGE), ("Error", None)):
+                f = Fixture(stage)
+                f.role(f.handoffs, DEPLOY, {"value": [assignment(f.handoffs, DEPLOY, m.CONTRIBUTOR, **{field: value})]})
+                result = f.run()
+                self.assertEqual(m.UNKNOWN, result["containers"]["routing-edge-handoffs"]["deploymentGrant"]["observation"])
+                self.assertEqual(m.UNKNOWN, m.public_projection(result))
+                self.assertEqual(9, len(f.calls))
+            for extra in ({"nextLink": ""}, {"nextLink": False}, {"NextLink": None}, {"error": None}):
+                f = Fixture(stage)
+                f.role(f.handoffs, DEPLOY, {"value": [assignment(f.handoffs, DEPLOY, m.CONTRIBUTOR)], **extra})
+                result = f.run()
+                self.assertEqual(m.UNKNOWN, result["containers"]["routing-edge-handoffs"]["deploymentGrant"]["observation"])
+                self.assertEqual(m.UNKNOWN, m.public_projection(result))
+                self.assertEqual(9, len(f.calls))
+
+    def test_known_role_envelope_metadata_is_typed_and_competing_shapes_refuse(self):
+        f = Fixture("TEST")
+        row = assignment(f.handoffs, DEPLOY, m.CONTRIBUTOR, description="fictional private metadata",
+                         condition=None, conditionVersion="", delegatedManagedIdentityResourceId=None)
+        row.update(type="Microsoft.Authorization/roleAssignments", systemData={"createdAt": "2026-01-01T00:00:00Z"})
+        f.role(f.handoffs, DEPLOY, {"value": [row], "nextLink": None})
+        observed = f.run()
+        self.assertEqual("ExpectedModelVerified", m.public_projection(observed))
+        self.assertNotIn("fictional private metadata", json.dumps(observed))
+        self.assertEqual(9, len(f.calls))
+        for extra in ({"type": None}, {"Type": "Microsoft.Authorization/roleAssignments"},
+                      {"scope": f.storage}, {"principalId": EDGE}, {"Id": row["id"]},
+                      {"systemData": {"principalId": EDGE}}):
+            changed = Fixture("TEST")
+            changed.role(changed.handoffs, DEPLOY, {"value": [{**row, **extra}]})
+            self.assertEqual(m.UNKNOWN, m.public_projection(changed.run()))
+        for key in ("Scope", "RoleDefinitionId", "ConditionVersion", "properties"):
+            changed = Fixture("TEST")
+            bad = deepcopy(row)
+            bad["properties"][key] = "fictional conflict"
+            changed.role(changed.handoffs, DEPLOY, {"value": [bad]})
+            self.assertEqual(m.UNKNOWN, m.public_projection(changed.run()))
+
+    def test_resource_location_and_relevant_policy_aliases_stay_unconfirmed(self):
+        for stage in ("TEST", "PROD"):
+            for field, value in (("location", "West U S 2"), ("location", "westus2\n"),
+                                 ("location", "Weſt US 2"), ("Id", "wrong"), ("Error", None), ("type", None)):
+                f = Fixture(stage)
+                f.rows[(f.storage, None)][1][field] = value
+                self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+                self.assertEqual(1, len(f.calls))
+            for field, value in (("AllowSharedKeyAccess", True), ("Error", None), ("defaultAction", "Deny")):
+                f = Fixture(stage)
+                f.rows[(f.storage, None)][1]["properties"][field] = value
+                self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+            f = Fixture(stage)
+            f.rows[(f.storage, None)][1]["properties"]["networkAcls"]["DefaultAction"] = "Deny"
+            self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+            f = Fixture(stage)
+            f.rows[(f.storage, None)][1]["allowSharedKeyAccess"] = True
+            self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+            for field, value in (("PrincipalId", DEPLOY), ("ClientId", CLIENT), ("Error", None)):
+                f = Fixture(stage)
+                f.rows[(f.edge, None)][1]["properties"][field] = value
+                observed = f.run()
+                self.assertEqual(m.UNKNOWN, m.public_projection(observed))
+                self.assertFalse(any(principal == EDGE for _, _, principal in f.calls))
+            f = Fixture(stage)
+            f.rows[(f.edge, None)][1]["location"] = "West U S 2"
+            self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+            for which in ("properties", "top"):
+                f = Fixture(stage)
+                item = f.rows[(f.handoffs, None)][1]
+                (item["properties"] if which == "properties" else item)["PublicAccess"] = "Container"
+                self.assertEqual(m.UNKNOWN, m.public_projection(f.run()))
+            f = Fixture(stage)
+            f.rows[(f.storage, None)][1]["location"] = "West US 2"
+            f.rows[(f.edge, None)][1]["location"] = "WEST US 2"
+            self.assertEqual("ExpectedModelVerified", m.public_projection(f.run()))
+            self.assertEqual(9, len(f.calls))
 
     def test_absent_container_not_absent_roles(self):
         f = Fixture("PROD")

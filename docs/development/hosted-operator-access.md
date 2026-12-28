@@ -122,6 +122,35 @@ earlier page filled the advertised page size. `page-empty-after-short`
 means at least one did not. Both outcomes still block acceptance. Keep
 page contents, resource identifiers, page sizes and continuation values private.
 
+For the specific `page-empty-after-full` refusal, an ordinary TEST `inspect`
+can now additionally report one `TEST revision prefix diagnostic` aggregate
+from the same already returned app and revision prefix, with no extra GET,
+retry, endpoint or permission. It preserves the original failure phase and
+fails with the same incomplete observation. The aggregate gives a bounded
+returned-row count, counts of scope-verified observed active/inactive
+revisions and observed revisions with positive replicas, plus whether the
+two valid latest/ready references are represented among those observed rows.
+These are prefix observations only. A false reference-presence result does
+not prove the revision absent from the service. Invalid or competing scope,
+row metadata or oversized input remains unconfirmed. Alternate field spellings
+or misplaced interpreted fields do not supply scope/status evidence; an
+explicit null or malformed resource type is unconfirmed, distinct from a
+truly omitted optional type with independently verified resource ID and name.
+
+The declared `maxInactiveRevisions` value is recorded only if explicitly
+returned as a valid integer in the app configuration. Do not infer the
+[documented retention default](https://learn.microsoft.com/en-us/azure/container-apps/revisions)
+from a missing field. Equality between the observed inactive count and that
+configuration is a diagnostic observation, not proof of provider cause,
+complete pagination or absence of other active/draining replicas. The
+[2025-07-01 revision listing contract](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps-revisions/list-revisions?view=rest-resource-manager-containerapps-2025-07-01)
+does not establish completeness of this refused continuation edge case.
+`inventoryComplete` and `stoppedReleaseAccepted` stay false; the original
+install remains held, and no receipt, power operation or retry follows.
+No template, revision name, identity, page size, cursor or arbitrary provider
+text is exported. This is source-level diagnostic support until a separately
+qualified current TEST read produces real evidence.
+
 ## Permanent hosted addresses
 
 The default app FQDN is derived from the managed environment's DNS suffix, not a
