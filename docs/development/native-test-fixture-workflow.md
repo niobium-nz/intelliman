@@ -146,8 +146,8 @@ shape of the observation. Check the job conclusion and the fields below
 separately. A receipt never authorizes a deletion or a retry.
 
 The writer reports `conditionalCreate`, `exactFixtureReadback`,
-`conditionalDelete` and `finalAbsent` separately. Both writer modes
-require accepted creation and deletion, exact readback and independent
+`conditionalDelete` and `finalAbsent` separately. The normal and planned
+interruption writer modes require accepted creation and deletion, exact readback and independent
 final absence to pass. An inconclusive response can leave a redacted
 observation even when the job fails. Preserve it and inspect the original
 run before doing anything else.
@@ -211,6 +211,55 @@ It checks that read-only inspection preserves the object, cleanup leaves
 unrelated data unchanged and the final inspection confirms absence.
 These tests exercise local process loss. Actual runner cancellation and
 the deployed QA baseline still need independent evidence.
+
+### Own hosted process-loss scenario (source candidate)
+
+The separate `abrupt-after-readback` mode uses the unchanged existing
+fixture body, unique run path, accepted-create version and storage cleanup
+contract. The [boundary adapter](../../scripts/ci/native_edge_fixture_loss.py)
+requires the first post-create read to confirm the exact synthetic body and
+same ETag after an affirmative 201. An unknown response, conflict, lost
+read, changed create/readback version or failed marker does not intentionally
+interrupt cleanup. No original writer is repeated, and the ordinary and planned
+interruption modes are unchanged.
+
+The protected TEST fixture controller persists and reopens a fixed partial
+marker, signals the existing artifact upload, and exits only its own
+fixture process with code 86 before its cleanup `finally`. It does not
+signal the runner, other processes or a workload. The marker has
+`phase=verified-readback`, `conditionalCreate=Accepted`,
+`exactFixtureReadback=true`, `terminalResult=false` and
+`cleanupRequested=false`; it contains no ETag, private data, `finalAbsent`
+or deletion result. It is not a successful writer receipt or cleanup
+authority. A missing marker or unexpected terminal result remains
+unconfirmed even if a later inspection finds the object or its absence.
+
+For separately qualified current native TEST evidence, verify the exact
+first-attempt origin, terminal fixture-step failure at this fixed exit,
+observed partial artifact digest and marker. A separate `inspect` of the
+original run must verify the exact retained fictional object without
+mutation. The existing `reconcile` operation may issue one conditional
+deletion of the currently verified exact synthetic body using its current
+ETag; an independent final `inspect` must verify absence. A version change
+after the reconciliation read is refused by the existing conditional
+delete. The partial marker deliberately contains no original version
+identifier or commitment, so matching the retained body does not establish
+that the object is still the same version created before loss. Do not claim
+original-version continuity or infer it from a successful reconciliation.
+That stronger evidence remains open. Preserve data that cannot be verified
+as the exact fictional body and never repeat the writer. Historical origin
+compatibility remains
+unchanged for the earlier writer modes; the new mode also binds its exact
+boundary adapter. The [fictional subprocess regression](../../scripts/ci/test_native_edge_fixture_loss.py)
+exercises this exact new boundary and separate inspection, deletion and
+absence sequence without cloud access.
+
+No actual hosted run has qualified this source candidate yet. A deliberate
+exit of the own process is not actual GitHub runner cancellation. The latter,
+representative deployed QA baseline, unrelated data baseline and other
+fixture scenarios remain distinct acceptance requirements for #178. No new
+identity, permissions, provider, saved account, application runtime or real
+messages are involved.
 
 ### Earlier storage results
 
