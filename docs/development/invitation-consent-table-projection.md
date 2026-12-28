@@ -81,6 +81,13 @@ external revocation racing the very last read and provider submission
 cannot be made atomic across the systems. No extra consent policy,
 time window or approval loop is introduced.
 
+On redelivery, the worker checks the frozen binding and deadline before
+asking for consent again. It can record a disabled policy, expiry, a
+changed destination or a withdrawn producer grant without looking up a
+retired binding. It repeats this check after provider preflight. If the
+command is still eligible and the issuer is unavailable, the failure
+propagates. The worker cannot treat missing evidence as consent.
+
 The read adapter rejects cross-environment, cross-producer, unknown
 binding and malformed commitments before HTTP. It requests only the
 listed fields via one exact Azure SDK point-read, validating every

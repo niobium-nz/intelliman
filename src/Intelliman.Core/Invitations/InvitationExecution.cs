@@ -49,9 +49,14 @@ public sealed class InvitationExecution(InvitationAdmission admission, IInvitati
             await coordinator.FinalizeExpiredAsync(policy,producer,command,audit,clock.GetUtcNow(),token);
             return InvitationExecutionResult.Terminal;
         }
-        // No preflight before checking fresh consent and policy. Prepare will
-        // record any revoked/expired/repointed decision without submission.
-        var refreshed = await ReadConsentAsync(audit.Binding);
+        // A current consent reader may no longer serve the frozen binding.
+        // Let the normal conditional audit transition record a local refusal.
+        Task<InvitationConsent?> RefreshConsentAsync()
+            => InvitationAdmission.ScopeRefusal(audit, policy, producer, command, clock.GetUtcNow()) is null
+                ? ReadConsentAsync(audit.Binding)
+                : Task.FromResult<InvitationConsent?>(null);
+
+        var refreshed = await RefreshConsentAsync();
         var preliminary = admission.Prepare(audit,audit.Version,policy,producer,command,refreshed,null,clock.GetUtcNow());
         InvitationRuntimeProof? proof = null;
         if(preliminary.State is InviteState.Ready or InviteState.Unknown)
@@ -59,7 +64,7 @@ public sealed class InvitationExecution(InvitationAdmission admission, IInvitati
             try { proof = await preflight.ReadAsync(command,audit,token); }
             catch(Exception) when(!token.IsCancellationRequested) { /* bounded no-submit deferral */ }
         }
-        refreshed = await ReadConsentAsync(audit.Binding);
+        refreshed = await RefreshConsentAsync();
         var claim = await coordinator.TryClaimAsync(policy,producer,command,refreshed,proof,clock.GetUtcNow(),token);
         if(claim == null)
         {
