@@ -634,6 +634,30 @@ def native_comparison(current_run, current_report, *, listing, reopen, now=clock
     return result
 
 
+def queue_age_summary(report):
+    """Describe only the authenticated current sample. Counts cannot date a message."""
+    lines = [f"## Oldest queued message ({report['environment']})", "",
+             "| Queue | Age at observation |", "| --- | --- |"]
+    for name in QUEUES:
+        queue = report["queues"][name]
+        counts = [queue["messageCount"], *(queue["countDetails"][key] for key in COUNT_FIELDS)]
+        if queue.get("presence") == "VerifiedAbsent":
+            age = "Not applicable (optional queue absent)"
+        elif queue.get("presence") != "Present":
+            age = "Unavailable (queue presence unconfirmed)"
+        elif (queue["status"] is None or not all(integer(value) for value in counts)
+              or f"queue.{name}.metadata-unconfirmed" in report["findings"]):
+            age = "Unavailable (incomplete metadata)"
+        elif any(counts):
+            age = "Unavailable (nonzero count, no enqueue times)"
+        elif any(f"queue.{name}.{code}" in report["findings"] for code in ("dead-letter", "standby-not-empty")):
+            age = "Unavailable (counts conflict with findings)"
+        else:
+            age = "No messages observed"
+        lines.append(f"| `{name}` | {age} |")
+    return "\n".join(lines) + "\n\n"
+
+
 def main():
     require(os.environ.get("GITHUB_REPOSITORY") == REPOSITORY and os.environ.get("GITHUB_REF") == "refs/heads/main")
     run_id = identity(int(os.environ["GITHUB_RUN_ID"]))
@@ -657,6 +681,9 @@ def main():
             pass
     result = native_comparison(observed, report, listing=listing,
         reopen=lambda candidate: reopen_prior(candidate, stage=stage))
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(queue_age_summary(report))
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

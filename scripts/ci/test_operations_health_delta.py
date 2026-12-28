@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import struct
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -14,7 +16,7 @@ import zipfile
 from operations_health import COUNT_FIELDS, QUEUES, ROLES
 from operations_health_delta import (WORKFLOW, WORKFLOW_ID, REPOSITORY, HISTORY_PAGE_SIZE, MAX_HISTORY_RUNS,
                                      Unconfirmed, compare, native_comparison, native_history_rows, read_history_listing,
-                                     reopen_prior, read_archive, select_artifact, validated_report)
+                                     queue_age_summary, reopen_prior, read_archive, select_artifact, validated_report)
 
 SOURCE = "a" * 40
 QUEUE = "dispatchpostcommand"
@@ -78,6 +80,54 @@ def custody(record, *, size, digest):
 
 
 class HealthDeltaTests(unittest.TestCase):
+    def test_queue_age_uses_only_complete_current_counts(self):
+        from test_operations_health import OperationalHealthTests
+        for stage in ("TEST", "PROD"):
+            fixture = OperationalHealthTests()
+            fixture.setUp()
+            fixture.ready_sender(stage)
+            props = fixture.queues[QUEUE]["properties"]
+            props["lastUpdatedAt"] = props["oldestMessage"] = "private-marker"
+            for field in ("messageCount", *COUNT_FIELDS):
+                target = props if field == "messageCount" else props["countDetails"]
+                for value, expected in ((0, "No messages observed"),
+                                        (3, "Unavailable (nonzero count, no enqueue times)"),
+                                        (False, "Unavailable (incomplete metadata)"),
+                                        (None, "Unavailable (incomplete metadata)")):
+                    with self.subTest(stage=stage, field=field, value=value):
+                        target[field] = value
+                        receipt = validated_report(fixture.report())
+                        summary = queue_age_summary(receipt)
+                        self.assertIn(f"## Oldest queued message ({stage})", summary)
+                        self.assertIn(f"| `{QUEUE}` | {expected} |", summary)
+                        self.assertIn("| `preprocesspostcommand` | No messages observed |", summary)
+                        self.assertNotIn("private-marker", summary)
+                target[field] = 0
+            del props["status"]
+            self.assertIn(f"| `{QUEUE}` | Unavailable (incomplete metadata) |",
+                          queue_age_summary(validated_report(fixture.report())))
+
+    def test_queue_age_distinguishes_optional_absence_from_unknown_and_legacy_receipts(self):
+        from test_operations_health import OperationalHealthTests
+        fixture = OperationalHealthTests()
+        fixture.setUp()
+        fixture.queues["preprocesspostcommand"] = None
+        absent = queue_age_summary(validated_report(fixture.report()))
+        self.assertIn("| `preprocesspostcommand` | Not applicable (optional queue absent) |", absent)
+        fixture.collection_failed = True
+        unknown = queue_age_summary(validated_report(fixture.report()))
+        self.assertIn("| `preprocesspostcommand` | Unavailable (queue presence unconfirmed) |", unknown)
+        legacy = queue_age_summary(validated_report(report()))
+        self.assertEqual(2, legacy.count("Unavailable (queue presence unconfirmed)"))
+
+    def test_zero_counts_with_a_nonempty_finding_cannot_claim_an_empty_queue(self):
+        for code in (ATTENTION, f"queue.{QUEUE}.standby-not-empty"):
+            value = report([code], standby=True)
+            for queue in value["queues"].values():
+                queue["presence"] = "Present"
+            self.assertIn(f"| `{QUEUE}` | Unavailable (counts conflict with findings) |",
+                          queue_age_summary(validated_report(value)))
+
     def test_revision_digest_and_finding_must_agree_in_all_receipt_formats(self):
         drift = "app.sender.revision-image-drift"
         original = report([drift])
@@ -479,6 +529,8 @@ class HealthDeltaTests(unittest.TestCase):
         from operations_health_delta import main
         current=run(11,minute=10,current=True); recent=run(9,minute=8); older=run(8,minute=7)
         current_report=report([ATTENTION],dead=3)
+        for queue in current_report["queues"].values():
+            queue["presence"] = "Present"
         previous_reports={11:current_report,9:report([ATTENTION],dead=3),8:report()}
         base=f"/repos/{REPOSITORY}/actions"
         response={}
@@ -498,9 +550,15 @@ class HealthDeltaTests(unittest.TestCase):
             calls.append(path);self.assertIn(path,response);self.assertLessEqual(len(response[path]),limit);return response[path]
         env={"GITHUB_REPOSITORY":REPOSITORY,"GITHUB_REF":"refs/heads/main","GITHUB_RUN_ID":"11",
              "GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":SOURCE,"STAGE":"TEST","EXPECT_STANDBY":"false"}
+        summary = Path(self.enterContext(TemporaryDirectory())) / "summary.md"
+        summary.write_text("Earlier step output\n", encoding="utf-8")
+        env["GITHUB_STEP_SUMMARY"] = str(summary)
         out=io.StringIO()
         with patch.dict(os.environ,env,clear=True),patch("operations_health_delta.github",side_effect=github),redirect_stdout(out):
             main()
+        text = summary.read_text(encoding="utf-8")
+        self.assertEqual("Earlier step output\n" + queue_age_summary(current_report), text)
+        self.assertIn(f"| `{QUEUE}` | Unavailable (nonzero count, no enqueue times) |", text)
         delta=json.loads(out.getvalue())
         self.assertEqual(3,delta["schema"]);self.assertEqual(2,delta["historyDepth"])
         self.assertEqual([ATTENTION],delta["persistentFindings"]);self.assertFalse(delta["newAttention"])
@@ -516,12 +574,14 @@ class HealthDeltaTests(unittest.TestCase):
         self.assertEqual("listing-unconfirmed",fallback["historyBoundary"])
         self.assertEqual([ATTENTION],fallback["newFindings"]);self.assertTrue(fallback["newAttention"])
         self.assertNotIn(f"{base}/runs/9",calls);self.assertNotIn(f"{base}/runs/8",calls)
+        self.assertEqual(text + queue_age_summary(current_report), summary.read_text(encoding="utf-8"))
         # Current receipt custody is not optional: malformed current bytes
         # cannot produce a fabricated observed/new or healthy comparison.
         calls.clear();response[f"{base}/artifacts/1011/zip"]=b"invalid";out=io.StringIO()
         with patch.dict(os.environ,env,clear=True),patch("operations_health_delta.github",side_effect=github),redirect_stdout(out),self.assertRaises(Unconfirmed):
             main()
         self.assertEqual("",out.getvalue());self.assertNotIn(listing_path,calls)
+        self.assertEqual(text + queue_age_summary(current_report), summary.read_text(encoding="utf-8"))
 
 
 class OptionalPresenceReceiptTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Mutations of the actual reviewed unbound compiler contract, no cloud access."""
+"""Offline mutations of the pinned compiler contract and fictional standby snapshots."""
 import copy
 from contextlib import redirect_stdout
 import io
@@ -126,6 +126,87 @@ class GroupAdministrationModelTests(unittest.TestCase):
                                 "mutation must actually alter the verified compiler expression")
             with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
                 check.check(value,BUNDLE)
+
+
+class GroupAdministrationStandbyTests(unittest.TestCase):
+    def test_two_distinct_bindings_keep_one_standby_contract(self):
+        self.assertEqual(set(check.PROFILES), {"TEST", "PROD"})
+        test, prod = [check.parameters(scope, False) for scope in ("TEST", "PROD")]
+        self.assertEqual((test["owningScope"], prod["owningScope"]), ("TEST", "PROD"))
+        for values in (test, prod):
+            self.assertNotIn("mode", values)
+            self.assertEqual(set(values), set(fixture()["parameters"]) - {"mode"})
+            self.assertEqual(check.parameters(values["owningScope"], True), {**values, "mode": "standby"})
+            groups = values["administration"]["groups"]
+            self.assertEqual(set(groups), {"east", "west"})
+            self.assertEqual(set(groups), set(values["binding"]["destinationGroups"]))
+            self.assertEqual(len({owner for group in groups.values() for owner in group["ownerAdminIds"]}), 4)
+        for key in test:
+            if key in ("serverDigest", "location"):
+                self.assertEqual(test[key], prod[key])
+            else:
+                self.assertNotEqual(test[key], prod[key])
+
+    def test_scope_and_grant_are_bound_before_comparing_profiles(self):
+        test, prod = [check.standby_snapshot(scope, BUNDLE) for scope in ("TEST", "PROD")]
+        for snapshot, scope in ((test, "TEST"), (prod, "PROD")):
+            check.check_standby(snapshot, scope, BUNDLE)
+            table, identity, grant, app = snapshot["predictedResources"]
+            self.assertEqual(grant["id"], table["id"] + "/providers/Microsoft.Authorization/roleAssignments/"
+                             + grant["name"])
+            self.assertIn(identity["id"], grant["properties"]["principalId"])
+            self.assertEqual(app["identity"]["userAssignedIdentities"], {identity["id"]: {}})
+            self.assertIn("'value', '" + scope + "'", app["properties"]["template"]["containers"][0]["env"])
+        self.assertNotEqual(test["predictedResources"][2]["name"], prod["predictedResources"][2]["name"])
+        with self.assertRaises(ValueError):
+            check.check_standby(test, "PROD", BUNDLE)
+        with self.assertRaises(ValueError):
+            check.check_standby(prod, "TEST", BUNDLE)
+
+    def test_reject_foreign_ownership_active_modes_and_symbolic_drift(self):
+        for scope, other in (("TEST", "PROD"), ("PROD", "TEST")):
+            original = check.standby_snapshot(scope, BUNDLE)
+            foreign = check.standby_snapshot(other, BUNDLE)["predictedResources"]
+            foreign_app = foreign[3]["properties"]
+            foreign_template = foreign_app["template"]
+            def resources(s): return s["predictedResources"]
+            def app(s): return resources(s)[3]["properties"]
+            def template(s): return app(s)["template"]
+            def admin(s): return template(s)["containers"][0]
+            def supervisor(s): return template(s)["containers"][1]
+            changes = {
+                "diagnostic": lambda s: s["diagnostics"].append({"level": "warning"}),
+                "output": lambda s: s["outputs"].update(extra=True),
+                "extra-grant": lambda s: resources(s).append(foreign[2]),
+                "storage": lambda s: resources(s)[0].update(id=foreign[0]["id"]),
+                "identity": lambda s: resources(s)[3].update(identity=foreign[3]["identity"]),
+                "role-scope": lambda s: resources(s)[2].update(id=foreign[2]["id"]),
+                "principal": lambda s: resources(s)[2]["properties"].update(
+                    principalId=foreign[2]["properties"]["principalId"]),
+                "role": lambda s: resources(s)[2]["properties"].update(
+                    roleDefinitionId=foreign[2]["properties"]["roleDefinitionId"]),
+                "host": lambda s: app(s).update(environmentId=foreign_app["environmentId"]),
+                "mount": lambda s: template(s).update(volumes=foreign_template["volumes"]),
+                "ingress": lambda s: app(s)["configuration"].update(ingress={"external": True}),
+                "wake": lambda s: template(s)["scale"].update(minReplicas=1),
+                "typed-zero": lambda s: template(s)["scale"].update(minReplicas=False),
+                "implicit-rule": lambda s: template(s)["scale"]["rules"].append({}),
+                "grace-period": lambda s: template(s).update(terminationGracePeriodSeconds=0),
+                "supervisor-mode": lambda s: supervisor(s)["env"][1].update(value="administration"),
+                "bundle": lambda s: supervisor(s).update(args=["--eval", "different code"]),
+                "image": lambda s: admin(s).update(image="fictional:latest"),
+                "binding": lambda s: admin(s).update(env=foreign_template["containers"][0]["env"]),
+                "secrets": lambda s: app(s)["configuration"].update(
+                    secrets=app(s)["configuration"]["secrets"].replace("'guardKey'", "'operatorKey'")),
+                "owner": lambda s: admin(s).update(env=admin(s)["env"].replace("OwnerAdminIds__{1}", "OwnerAdminIds__0")),
+            }
+            for name, change in changes.items():
+                with self.subTest(scope=scope, drift=name):
+                    altered = copy.deepcopy(original)
+                    change(altered)
+                    self.assertNotEqual(check.canonical(altered), check.canonical(original))
+                    with self.assertRaises(ValueError):
+                        check.check_standby(altered, scope, BUNDLE)
 
 
 if __name__ == "__main__":

@@ -69,6 +69,22 @@ or image through an observation gap. A positive count following an unknown
 count is a new actionable observation even when its finding identity persists.
 An observed image change is neither failure nor authorization to deploy.
 
+## Oldest queued message
+
+The [comparison job](../../scripts/ci/operations_health_delta.py) adds a row
+for each queue to the Actions summary for IM-111 [#177](https://github.com/niobium-nz/intelliman/issues/177).
+It uses only the authenticated current observation. A present queue with a
+known status, zero total and five explicit zero detail counts shows **No
+messages observed**. This describes one sample. Stored recovery work and
+delivery outcomes require separate evidence.
+
+A nonzero count leaves age **Unavailable** because the management counters
+carry no enqueue times. Incomplete metadata, unconfirmed presence and
+zero counts that conflict with a finding have separate explanations. A
+verified absent optional queue shows **Not applicable**. The comparison
+never estimates age from earlier observations or reads messages. Receipt
+formats and notification rules stay unchanged.
+
 ## Active revision image comparison
 
 For IM-111 [#177](https://github.com/niobium-nz/intelliman/issues/177), the
