@@ -49,3 +49,13 @@ The proposed additional storage and UAMI were intended to isolate fictional clea
 ## TEST worker evidence
 
 The [protected TEST inventory](https://github.com/niobium-nz/intelliman/actions/runs/52177511059) recorded historical probe images and a separate product sender image. The [worker evidence](preprocessor-worker.md#test-worker-topology) explains the difference. The opt-in [TEST observation](operations-health-comparison.md#opt-in-test-worker-topology) uses the existing management identity to compare each role with the selected model. This QA diagnostic leaves product templates, role assignments and activation state unchanged. Compare the common product model and independently observed PROD configuration separately for [#185](https://github.com/niobium-nz/intelliman/issues/185).
+
+
+The [offline mixed-route assignment model](preprocessor-worker.md#offline-mixed-route-assignment-evidence-26-and-185)
+compares the same selected Direct, conditional Preprocessor and explicitly
+prepared state role contracts in disjoint fictional environments. It is not
+an extension of the Direct-only admission policy. The pure comparison consumes
+only independently scoped complete metadata; neither its matching result nor
+its tests prove installed effective data-plane authority or representative
+runtime acceptance in either environment. The actual read-only and hosted
+acceptance gates above remain required.

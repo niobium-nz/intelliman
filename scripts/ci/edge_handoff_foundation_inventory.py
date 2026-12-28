@@ -19,6 +19,7 @@ from uuid import UUID
 
 import azure_test as azure
 from azure_onboarding_window import require_scope
+from hosted_operator_policy import westus2
 from prepared_routing import require, unique
 
 REPOSITORY = "niobium-nz/intelliman"
@@ -31,6 +32,13 @@ OWNER = "b7e6dc6d-f1e8-4753-8033-0f276bb0955b"
 BLOB_ROLES = (READER, CONTRIBUTOR, OWNER)
 MAX_BODY = 512 * 1024
 UNKNOWN = "Unconfirmed"
+# The 2022-04-01 role assignment REST response uses nested canonical fields.
+ROLE_FIELDS = {"id", "name", "type", "properties", "systemData"}
+ROLE_PROPERTIES = {"scope", "principalId", "principalType", "roleDefinitionId",
+                   "condition", "conditionVersion", "delegatedManagedIdentityResourceId",
+                   "description", "createdBy", "createdOn", "updatedBy", "updatedOn"}
+ROLE_METADATA = {"description", "createdBy", "createdOn", "updatedBy", "updatedOn"}
+SYSTEM_FIELDS = {"createdAt", "createdBy", "createdByType", "lastModifiedAt", "lastModifiedBy", "lastModifiedByType"}
 
 
 def guid(value):
@@ -113,6 +121,22 @@ class ArmReader:
                     pass
 
 
+def canonical_fields(item, fields, elsewhere=()):
+    """Refuse alternate relevant key spellings or misplaced interpreted fields."""
+    names = {name.casefold(): name for name in fields}
+    misplaced = {name.casefold() for name in elsewhere}
+    return (type(item) is dict and all(type(key) is str and key.casefold() not in misplaced
+            and (key.casefold() not in names or key == names[key.casefold()]) for key in item))
+
+
+def same_ascii(value, expected):
+    return type(value) is str and value.isascii() and value.lower() == expected.lower()
+
+
+def optional_text(value):
+    return value is None or (type(value) is str and len(value) <= 8192)
+
+
 def resource(reader, path, version, kind, parent_verified=False):
     status, body = reader.get(path, version)
     if status == "NotFound":
@@ -120,10 +144,12 @@ def resource(reader, path, version, kind, parent_verified=False):
     if status != "Read":
         return status, None
     try:
-        require(isinstance(body, dict) and body["id"].lower() == path.lower()
-                and body["type"].lower() == kind.lower()
-                and body["name"].lower() == path.rsplit("/", 1)[1].lower()
-                and isinstance(body["properties"], dict))
+        fields = ("id", "name", "type", "location", "properties", "error")
+        require(canonical_fields(body, fields) and "error" not in body
+                and same_ascii(body.get("id"), path) and same_ascii(body.get("type"), kind)
+                and same_ascii(body.get("name"), path.rsplit("/", 1)[1]))
+        p = body.get("properties")
+        require(canonical_fields(p, ("error",), fields[:-1]) and "error" not in p)
         return "VerifiedPresent", body
     except (ValueError, KeyError, TypeError, AttributeError):
         return UNKNOWN, None
@@ -135,10 +161,19 @@ def known(value, allowed):
 
 def storage_policy(body):
     p = body["properties"]
+    fields = ("publicNetworkAccess", "networkAcls", "allowBlobPublicAccess", "allowSharedKeyAccess",
+              "supportsHttpsTrafficOnly", "minimumTlsVersion", "provisioningState", "error")
+    # Only these fields are interpreted. Competing spellings cannot supply a
+    # positive observation; unrelated network-rule values stay private.
+    resource_fields = ("id", "name", "type", "location", "properties", "error")
+    if (not canonical_fields(body, resource_fields, fields[:-1])
+            or not canonical_fields(p, fields, ("defaultAction",)) or "error" in p):
+        p = {}
     acl = p.get("networkAcls")
     return {
         "publicNetworkAccess": known(p.get("publicNetworkAccess"), ("Enabled", "Disabled", "SecuredByPerimeter")),
-        "defaultNetworkAction": known(acl.get("defaultAction") if isinstance(acl, dict) else None, ("Allow", "Deny")),
+        "defaultNetworkAction": known(acl.get("defaultAction") if canonical_fields(acl, ("defaultAction", "error"))
+                                      and "error" not in acl else None, ("Allow", "Deny")),
         "allowBlobPublicAccess": p["allowBlobPublicAccess"] if type(p.get("allowBlobPublicAccess")) is bool else UNKNOWN,
         "allowSharedKeyAccess": p["allowSharedKeyAccess"] if type(p.get("allowSharedKeyAccess")) is bool else UNKNOWN,
         "httpsOnly": p["supportsHttpsTrafficOnly"] if type(p.get("supportsHttpsTrafficOnly")) is bool else UNKNOWN,
@@ -153,22 +188,31 @@ def role_projection(reader, container, principal, expected_role, ancestors, subs
     if status != "Read":
         return dict(empty, observation=status if status == "ManagementAccessDenied" else UNKNOWN)
     try:
-        require(isinstance(body, dict) and body.get("nextLink") in (None, "")
-                and isinstance(body.get("value"), list) and len(body["value"]) <= 150)
+        require(type(body) is dict and set(body) <= {"value", "nextLink"} and body.get("nextLink") is None
+                and type(body.get("value")) is list and len(body["value"]) <= 150)
         exact, inherited, other, seen = [], [], [], set()
         scopes = {path.lower() for path in ancestors}
         for item in body["value"]:
-            p = item["properties"]
-            scope = p["scope"].lower()
+            require(type(item) is dict and set(item) <= ROLE_FIELDS and ("type" not in item
+                    or same_ascii(item["type"], "Microsoft.Authorization/roleAssignments")))
+            p = item.get("properties")
+            require(type(p) is dict and set(p) <= ROLE_PROPERTIES
+                    and all(optional_text(p.get(field)) for field in ROLE_METADATA))
+            system = item.get("systemData")
+            require(system is None or (type(system) is dict and set(system) <= SYSTEM_FIELDS
+                    and all(optional_text(value) for value in system.values())))
+            raw_scope = p.get("scope")
+            require(type(raw_scope) is str and raw_scope.isascii())
+            scope = raw_scope.lower()
             require(scope == container.lower() or scope in scopes)
             assignment = guid(item["name"])
-            require(item["id"].lower() == scope + "/providers/microsoft.authorization/roleassignments/" + assignment
+            require(same_ascii(item.get("id"), scope + "/providers/microsoft.authorization/roleassignments/" + assignment)
                     and assignment not in seen and guid(p["principalId"]) == principal
                     and p.get("principalType") == "ServicePrincipal")
             seen.add(assignment)
             definition = p["roleDefinitionId"]
             prefix = "/providers/microsoft.authorization/roledefinitions/"
-            require(isinstance(definition, str))
+            require(type(definition) is str and definition.isascii())
             definition = definition.lower()
             # Validate the complete path before attempting to extract the
             # terminal identifier. A malformed non-path string is uncertainty,
@@ -177,9 +221,9 @@ def role_projection(reader, container, principal, expected_role, ancestors, subs
                                  re.escape(prefix) + r"([a-f0-9-]{36})", definition)
             require(match is not None)
             role = guid(match.group(1))
-            condition = p.get("condition")
-            require(condition is None or isinstance(condition, str))
-            unrestricted = condition in (None, "") and p.get("conditionVersion") in (None, "")
+            options = tuple(p.get(field) for field in ("condition", "conditionVersion", "delegatedManagedIdentityResourceId"))
+            require(all(optional_text(value) for value in options))
+            unrestricted = all(value in (None, "") for value in options)
             if role in BLOB_ROLES:
                 if scope != container.lower():
                     inherited.append(unrestricted)
@@ -210,7 +254,7 @@ def inspect(scope, stage, tenant, client, token, reader, now):
     if account is None:
         return result
     location = account.get("location")
-    if not isinstance(location, str) or location.lower().replace(" ", "") != "westus2":
+    if not westus2(location):
         result["storageAccount"] = UNKNOWN
         return result
     result["storagePolicy"] = storage_policy(account)
@@ -225,7 +269,10 @@ def inspect(scope, stage, tenant, client, token, reader, now):
     if edge_id is not None:
         try:
             p = edge_id["properties"]
-            require(edge_id.get("location", "").lower().replace(" ", "") == "westus2"
+            identity_fields = ("tenantId", "clientId", "principalId", "error")
+            require(canonical_fields(edge_id, ("id", "name", "type", "location", "properties", "error"), identity_fields[:-1])
+                    and canonical_fields(p, identity_fields) and "error" not in p
+                    and westus2(edge_id.get("location"))
                     and guid(p["tenantId"]) == tenant and guid(p["clientId"]) != client
                     and guid(p["principalId"]) != deploy
                     and guid(p["principalId"]) != guid(p["clientId"]))
@@ -244,7 +291,10 @@ def inspect(scope, stage, tenant, client, token, reader, now):
         result["containers"][name] = report
         if row is None:
             continue
-        access = row["properties"].get("publicAccess")
+        properties = row["properties"]
+        access = (properties.get("publicAccess") if canonical_fields(properties, ("publicAccess", "error"))
+                  and canonical_fields(row, ("id", "name", "type", "location", "properties", "error"), ("publicAccess",))
+                  else None)
         report["private"] = True if access == "None" else False if access in ("Blob", "Container") else UNKNOWN
         ancestors = (blobs, storage, group, subscription)
         report["deploymentGrant"] = role_projection(reader, target, deploy, deployment_role, ancestors, subscription)
