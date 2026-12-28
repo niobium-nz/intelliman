@@ -34,6 +34,23 @@ The policy validates current sender administrator access, distinct minimum two o
 
 ## Verification/status and disable
 
+For IM-111 [#185](https://github.com/niobium-nz/intelliman/issues/185), both
+[CI builds](../../.github/workflows/verify.yml) use the pinned Bicep compiler
+and the same [offline check](../../scripts/ci/check_group_administration_model.py).
+The check compiles the unchanged template with the bundled supervisor and
+compares it with the reviewed ARM contract. It then binds two fictional
+profiles with separate resource names, subscriptions and protected inputs.
+Each profile must produce the same expected resource layout with the mode
+omitted and with explicit standby. Checks include the audit table and its
+grant, managed identity, host, sender mount, image, sidecar, zero minimum
+replicas and absence of scaling rules.
+
+Bicep leaves secure values and service references symbolic in snapshots.
+CI checks the fictional parameter files and the remaining expressions
+separately. These checks cannot establish installed permissions, account
+ownership or real group membership. The compiler runs locally without an
+Azure login or deployment.
+
 The offline approval test uses fictional group and storage responses. Only selected requests still pending at the second check can reach the provider. The fixture checks the saved claim before submission, then simulates either a partial reply or cancellation. A newly created host must return the recorded per-person outcomes without another provider request, including when a result remains unknown.
 
 Offline synthetic provider/SDK/HTTP endpoint tests cover permitted partial removal, already-completed, protected, pending-only approve, changed permission and wrong account/actor, exact private path, loss, duplicate, durable conditional claim, and private peer/body rejection. Supervisor Node tests cover exact group/account/claim and no unrelated calls. Previous TEST-only Bicep compiled offline against pinned 0.49.2. The common model was compiled with the pinned official Bicep in independent [push](https://github.com/niobium-nz/intelliman/actions/runs/51908124637) and [PR](https://github.com/niobium-nz/intelliman/actions/runs/51908129248) checks. Both public unbound compiler receipts (artifacts 17896228768 and 17896349469) were freshly reopened and byte-identical, SHA-256 05ea60287f5f63594d9c9cf92708362aa6ea10319be8813c822f74833ee01d9c. The committed exact ARM fixture now includes the entire compiler envelope (schema, content version and all metadata except the derived numeric template hash), every resource, grant, secure parameter, binding, app and sidecar configuration, with the compiled dynamic JS separately compared to the exact checked bundle. Missing or changed compiler headers and additional template keys are refused. Negative fixture mutations test effective expression changes even when the former literal survives. This is source/compiled contract evidence, not real installed identity, group or Azure what-if proof. The common-profile source also executes paired fictional TEST/PROD registered endpoint + Table SDK cases: owning scope/authority, changed host/configuration, foreign audit partition refused before transport, partial conditional results and fresh-host duplicate/lost-result behavior. These are not real provider acceptance.

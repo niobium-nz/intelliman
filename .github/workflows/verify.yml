@@ -129,10 +129,7 @@ jobs:
             and (tostring | contains("intellimanstdprod") and (contains("intellimanstdtest") | not))' "$root/onboarding-prod-catalog.json" >/dev/null
           catalog="$root/catalog-model"
           python3 -B scripts/ci/bundle_catalog_runtime.py "$catalog"
-          cp src/Intelliman.AppHost/GroupAdministrationHost.bicep "$catalog/"
-          "$root/bicep" build "$catalog/GroupAdministrationHost.bicep" --stdout --no-restore > "$catalog/group-admin.json"
-          python3 -B -E -s scripts/ci/check_group_administration_model.py "$catalog/group-admin.json" \
-            "$catalog/catalog-worker-bundle.cjs"
+          python3 -B -E -s scripts/ci/check_group_administration_model.py --paired "$root/bicep" "$catalog"
           smoke="$root/catalog-test-smoke"
           python3 -B scripts/ci/catalog_test_models.py "$smoke"
           for model in CatalogSmokeOperatorTest CatalogSmokeSenderTest; do
@@ -315,6 +312,9 @@ jobs:
           "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
           test -s "$RUNNER_TEMP/storage-job/TestStorageJob.json"
           bash scripts/ci/verify_paired_exports.sh "$root/bicep" "$root"
+          catalog="$root/catalog-model"
+          python3 -B scripts/ci/bundle_catalog_runtime.py "$catalog"
+          python3 -B -E -s scripts/ci/check_group_administration_model.py --paired "$root/bicep" "$catalog"
       - name: Check the optional Linux image and Direct regression without networking
         id: image
         env:
