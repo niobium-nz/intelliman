@@ -8,7 +8,7 @@ import http.client
 import json
 import re
 
-from edge_control import Mailbox
+from edge_control import MAX, Mailbox, object_bytes
 from edge_handoff import compact
 from edge_handoff_store import create, verify, checksum
 from prepared_routing import reopen, require
@@ -17,6 +17,7 @@ from test_prepared_routing import Fixture
 IMAGE = "docker.io/niobiumnz/intelliman@sha256:" + "f" * 64
 NUM = re.compile(r"[1-9][0-9]{0,17}")
 SHA = re.compile(r"[a-f0-9]{40}")
+ETAG = re.compile(r'"[A-Za-z0-9]+"')
 
 
 def fixture_path(run, attempt):
@@ -24,24 +25,72 @@ def fixture_path(run, attempt):
     return "/routing-edge-handoffs/test-fixtures/" + run + "-1.json"
 
 
+def _complete_body(response):
+    # A bounded HTTPResponse.read(n) may quietly return a truncated prefix.
+    require(not response.headers.defects and all(response.getheader(name) is None for name in (
+        "Content-Range", "Content-Encoding", "Transfer-Encoding", "Trailer")))
+    body = response.read(MAX + 1)
+    require(isinstance(body, bytes) and len(body) <= MAX
+            and response.getheader("Content-Length") == str(len(body)))
+    return body
+
+
 class FixtureStore(Mailbox):
     def __init__(self, token, connect=http.client.HTTPSConnection):
         super().__init__("TEST", token, connect=connect)
 
     def read_fixture(self, run):
-        return self.get_blob(fixture_path(run, "1"))
+        connection = self.connect(self.host, timeout=20)
+        try:
+            connection.request("GET", fixture_path(run, "1"), headers=self.headers())
+            with connection.getresponse() as response:
+                require(response.status in (200, 404))
+                body = _complete_body(response)
+                code = response.getheader("x-ms-error-code")
+                if response.status == 404:
+                    require(code == "BlobNotFound")
+                    return None
+                etag = response.getheader("ETag")
+                require(code is None and body and isinstance(etag, str) and ETAG.fullmatch(etag))
+                return body, etag
+        finally:
+            connection.close()
 
     def create_fixture(self, run, data):
-        return self.put_blob(fixture_path(run, "1"), data, None)
+        object_bytes(data)
+        headers = {**self.headers(), "If-None-Match": "*", "x-ms-blob-type": "BlockBlob",
+                   "Content-Type": "application/json", "Content-Length": str(len(data))}
+        connection = self.connect(self.host, timeout=20)
+        response = None
+        try:
+            try:
+                connection.request("PUT", fixture_path(run, "1"), body=data, headers=headers)
+                response = connection.getresponse()
+                with response:
+                    require(response.status == 201 and response.getheader("x-ms-error-code") is None)
+                    etag = response.getheader("ETag")
+                    require(isinstance(etag, str) and ETAG.fullmatch(etag) and _complete_body(response) == b"")
+                    return response.status, etag
+            finally:
+                connection.close()
+        except (OSError, http.client.HTTPException):
+            # If teardown fails after any response, hold for independent
+            # inspection. Never turn a conflict or observed ETag into an
+            # unversioned cleanup on the lost-response path.
+            if response is not None:
+                raise ValueError("Fixture creation response could not be finalized.") from None
+            raise
 
     def delete_fixture(self, run, etag):
-        require(isinstance(etag, str) and re.fullmatch(r'"[A-Za-z0-9]+"', etag))
+        require(isinstance(etag, str) and ETAG.fullmatch(etag))
         connection = self.connect(self.host, timeout=20)
         try:
             connection.request("DELETE", fixture_path(run, "1"), headers={
                 **self.headers(), "If-Match": etag, "Content-Length": "0"})
             with connection.getresponse() as response:
                 require(response.status in (202, 404, 412))
+                if response.status == 202:
+                    require(response.getheader("x-ms-error-code") is None and _complete_body(response) == b"")
                 return response.status
         finally:
             connection.close()
@@ -114,7 +163,7 @@ def run_fixture(store, run, source, *, interrupt_after_readback=False):
                 # object, even if it contains this exact synthetic manifest.
                 status, created_etag = response
                 require(type(status) is int and status == 201 and isinstance(created_etag, str)
-                        and re.fullmatch(r'"[A-Za-z0-9]+"', created_etag))
+                        and ETAG.fullmatch(created_etag))
                 check_cleanup = True
             reopened = store.read_fixture(run)
             require(reopened is not None and reopened[0] == data)

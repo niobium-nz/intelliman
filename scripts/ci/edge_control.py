@@ -171,9 +171,6 @@ class Mailbox:
             connection.request("PUT", path, body=body, headers=headers)
             with connection.getresponse() as response:
                 require(response.status in (201, 409, 412))
-                # The isolated fixture also checks the accepted version. Existing
-                # mailbox callers still qualify their own independent readback.
-                return response.status, response.getheader("ETag") if response.status == 201 else None
         finally:
             connection.close()
 

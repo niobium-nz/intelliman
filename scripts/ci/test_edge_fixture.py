@@ -15,6 +15,29 @@ SOURCE="a"*40
 RUN="12345"
 
 
+def wire(status, body=b"", *, extra="", length=None, close_error=None, response_error=None):
+    stream = Mock()
+    size = len(body) if length is None else length
+    headers = f"HTTP/1.1 {status} test\r\nContent-Length: {size}\r\n{extra}\r\n".encode()
+    stream.makefile.return_value = io.BytesIO(headers + body)
+    response = http.client.HTTPResponse(stream)
+    response.begin()
+    if response_error:
+        response.close = Mock(side_effect=response_error)
+    connection = Mock()
+    connection.getresponse.return_value = response
+    connection.close.side_effect = close_error
+    return connection
+
+
+def scripted(*connections):
+    return FixtureStore("fictional", Mock(side_effect=connections))
+
+
+ABSENT = "x-ms-error-code: BlobNotFound\r\n"
+VERSION = 'ETag: "version"\r\n'
+
+
 class Store:
     def __init__(self, lost=False, foreign=False, lost_delete=False, status=202):
         self.data=None
@@ -172,13 +195,7 @@ class NativeFixtureTests(unittest.TestCase):
 
     def test_transport_returns_only_allowed_delete_status_for_one_conditional_request(self):
         for status in (202,404,412,403,500):
-            transport=Mock()
-            transport.makefile.return_value=io.BytesIO(
-                f"HTTP/1.1 {status} test\r\nContent-Length: 0\r\n\r\n".encode())
-            response=http.client.HTTPResponse(transport)
-            response.begin()
-            connection=Mock()
-            connection.getresponse.return_value=response
+            connection=wire(status)
             connect=Mock(return_value=connection)
             store=FixtureStore("fictional",connect)
             if status in (202,404,412):
@@ -209,20 +226,65 @@ class NativeFixtureTests(unittest.TestCase):
 
     def test_put_is_create_only_and_reads_the_accepted_etag(self):
         for status in (201,409,412):
-            transport=Mock()
-            transport.makefile.return_value=io.BytesIO(
-                f'HTTP/1.1 {status} test\r\nETag: "version"\r\nContent-Length: 0\r\n\r\n'.encode())
-            response=http.client.HTTPResponse(transport)
-            response.begin()
-            connection=Mock()
-            connection.getresponse.return_value=response
-            store=FixtureStore("fictional",Mock(return_value=connection))
-            self.assertEqual((status,'"version"' if status==201 else None),
-                             store.create_fixture(RUN,fixture_body(RUN,SOURCE)))
+            connection=wire(status,extra=VERSION)
+            store=scripted(connection)
+            if status==201:
+                self.assertEqual((201,'"version"'),store.create_fixture(RUN,fixture_body(RUN,SOURCE)))
+            else:
+                with self.assertRaises(ValueError):
+                    store.create_fixture(RUN,fixture_body(RUN,SOURCE))
             connection.request.assert_called_once()
             self.assertEqual(("PUT",fixture_path(RUN,"1")),connection.request.call_args.args)
             self.assertEqual("*",connection.request.call_args.kwargs["headers"]["If-None-Match"])
             connection.close.assert_called_once()
+
+    def test_incomplete_or_ambiguous_get_cannot_qualify_cleanup_or_absence(self):
+        data = fixture_body(RUN,SOURCE)
+        for status, body, headers in ((200,data,VERSION),(404,b"error",ABSENT)):
+            for length, extra in ((len(body)+7,""),(None,"Content-Length: 0\r\n"),
+                                  (None,"Content-Range: bytes 0-4/40\r\n"),(None,"Transfer-Encoding: chunked\r\n"),
+                                  (None,"Content-Encoding: gzip\r\n"),(None,"Trailer: ETag\r\n"),
+                                  (None,"x-ms-error-code: other\r\n"),(None,"malformed\r\n")):
+                with self.subTest(status=status,extra=extra,length=length):
+                    connection = wire(status,body,length=length,extra=headers+extra)
+                    store = scripted(connection)
+                    with self.assertRaises(ValueError):
+                        reconcile_fixture(store,RUN,SOURCE,apply=True)
+                    self.assertEqual(1,store.connect.call_count)
+                    self.assertEqual(("GET",fixture_path(RUN,"1")),connection.request.call_args.args)
+                    connection.close.assert_called_once()
+        for final in (wire(404,b"x",extra=ABSENT,length=10),wire(404),wire(404,extra=ABSENT+ABSENT)):
+            store = scripted(wire(200,data,extra=VERSION),wire(202),final)
+            with self.assertRaises(ValueError):
+                reconcile_fixture(store,RUN,SOURCE,apply=True)
+            self.assertEqual(3,store.connect.call_count)
+
+    def test_create_teardown_cannot_discard_a_known_response_and_allow_cleanup(self):
+        for status,headers in ((412,""),(409,""),(201,""),(201,VERSION),(201,VERSION+VERSION)):
+            for boundary in ("close_error","response_error"):
+                for failure in (OSError,InterruptedError,http.client.HTTPException):
+                    with self.subTest(status=status,boundary=boundary,failure=failure):
+                        put = wire(status,extra=headers,**{boundary:failure("fixture close")})
+                        other = wire(200,fixture_body(RUN,SOURCE),extra='ETag: "other"\r\n')
+                        store = scripted(wire(404,extra=ABSENT),put,other)
+                        with self.assertRaises(ValueError):
+                            run_fixture(store,RUN,SOURCE)
+                        self.assertEqual(2,store.connect.call_count)
+                        put.request.assert_called_once()
+                        put.close.assert_called_once()
+                        other.request.assert_not_called()
+
+    def test_whole_fixture_exchange_uses_one_version_and_complete_typed_absence(self):
+        data = fixture_body(RUN,SOURCE)
+        steps = [wire(404,extra=ABSENT),wire(201,extra=VERSION),wire(200,data,extra=VERSION),
+                 wire(200,data,extra=VERSION),wire(202),wire(404,b"missing",extra=ABSENT)]
+        out = run_fixture(scripted(*steps),RUN,SOURCE)
+        self.assertEqual(["GET","PUT","GET","GET","DELETE","GET"],
+                         [c.request.call_args.args[0] for c in steps])
+        self.assertEqual('"version"',steps[4].request.call_args.kwargs["headers"]["If-Match"])
+        self.assertEqual(("Accepted","Accepted",True),
+                         (out["conditionalCreate"],out["conditionalDelete"],out["finalAbsent"]))
+        self.assertNotIn("version",json.dumps(out))
 
     def test_hosted_summary_preserves_absence_but_cannot_turn_uncertainty_into_a_pass(self):
         for mode in ("run","interrupt-after-readback","reconcile","inspect"):

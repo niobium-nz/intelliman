@@ -69,6 +69,13 @@ version. If a response is lost, the existing cleanup path can only use
 freshly verified, exact synthetic data at the unique run path. No uncertain
 write is repeated.
 
+The fixture checks the full bounded HTTP body against its declared length
+for both data and missing-object responses. Only an explicit
+`BlobNotFound` can establish absence. A partial read, ambiguous framing or
+an error closing an observed create response keeps the run on hold. The
+fixture cannot treat a rejected creation as an unknown response and delete
+another version. These transport checks are local to this scenario.
+
 ### Interpreting the Edge fixture receipt
 
 The writer reports `conditionalCreate`, `exactFixtureReadback`,
