@@ -8,7 +8,7 @@ Use only the selected protected TEST scenario and fictional inputs. Check the or
 
 **Implementation**  [native-test-fixture.yml](../../.github/workflows/native-test-fixture.yml), [edge_fixture.py](../../scripts/ci/edge_fixture.py), [azure_edge_fixture.py](../../scripts/ci/azure_edge_fixture.py)
 
-**Checks**  [test_runtime_fixtures.py](../../scripts/ci/test_runtime_fixtures.py), [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
+**Checks**  [test_runtime_fixtures.py](../../scripts/ci/test_runtime_fixtures.py), [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_edge_fixture_process_loss.py](../../scripts/ci/test_edge_fixture_process_loss.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
 
 ## Current application checks
 
@@ -195,6 +195,22 @@ Its cleanup ran after a controlled exception. Abrupt runner loss, the
 state of unrelated QA data and other fixture scenarios remain unverified
 by these runs. Neither an application runtime nor a messaging provider
 was involved.
+
+### Offline process loss
+
+The [CI regression](../../scripts/ci/test_edge_fixture_process_loss.py)
+uses a private temporary directory and fictional storage. A writer process
+exits immediately after verified readback, after deletion is accepted but
+before checking absence, or after syncing its receipt before signaling
+upload. In the last case the file can be valid even though the writer
+published no result.
+
+Separate processes inspect, reconcile and inspect again. The test requires
+one creation and one version-bound deletion across the entire sequence.
+It checks that read-only inspection preserves the object, cleanup leaves
+unrelated data unchanged and the final inspection confirms absence.
+These tests exercise local process loss. Actual runner cancellation and
+the deployed QA baseline still need independent evidence.
 
 ### Earlier storage results
 
