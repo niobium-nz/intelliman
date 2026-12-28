@@ -47,7 +47,8 @@ The proposal is a read-only job with Actions/contents read permission. It
 retains a bounded artifact with exact base, target record path, profile,
 normalized record and digest. `ordinary` proposes only
 `scripts/ci/direct-release.json`; `optional` proposes only
-`scripts/ci/catalog-release.json`. The implementation agent submits the
+`scripts/ci/catalog-release.json` when the workflow's `target` is `legacy`
+(the default, unchanged existing five-field schema). The implementation agent submits the
 exact changed record through the [normal PR and independent review](../pr-approval-handoff.md).
 An actual independent reviewer checks the origin, record digest, exact
 base and single-file change, with all required hosted checks green before
@@ -56,6 +57,46 @@ the existing ordinary push-triggered TEST inventory provides metadata-only
 readback. The operator does not run scripts, transcribe IDs, or select
 the record. No direct-main update, automatic PR approval, repository
 settings change, Azure mutation or deployment.
+
+### Independent on-prem message monitor records
+
+After the independent queue contract is available in the successfully
+qualified protected Server source, the same read-only workflow can prepare
+a proposal for `target=monitor-test` or `target=monitor-prod`. This is a
+role and environment selection, separate from the existing `ordinary` or
+`optional` build profiles. Both role stages can use compatible checked
+images, but selecting or changing a legacy sender/catalog record never
+selects or changes a monitor's record.
+
+Each target is restricted to its own record
+(`scripts/ci/monitor-release-test.json` or
+`scripts/ci/monitor-release-prod.json`). The first proposal requires genuine
+absence in the exact protected Git tree, selected Git index and working
+checkout; an unreadable, ambiguous, symlinked, non-regular, dirty, untracked,
+staged-only, conflicted or malformed local record
+is not first-record authority. An existing monitor record must match the
+exact tracked bytes and the same role, environment and queue contract. The
+same first-attempt checked publication, compatible Server source, verified
+receipt and independently read public distribution digest/config image ID
+remain mandatory. A different selection must be newer by the existing
+same-record source lineage (original Git commit objects without replacement
+refs) and run ordering checks. The historical
+`legacy` path and its proposal schema are unchanged.
+
+The monitor proposal uses schema 2, sets `role=monitor`,
+`environment=TEST` or `PROD`, and `queueContract=SourcePublicationV3` in
+the normalized release record, and retains its exact reviewed path and
+digest. It separately reports `currentRecordPresent`, and either the prior
+normalized record digest or null for proven absence. A first record is
+always a change; identical existing content is a no-op. The proposal has
+`activation=false` and `repositoryMutation=false`. It does not create a
+record in Git, install a monitor, select actual sender settings, prove
+provider access or qualify native role operation. A normal independently
+reviewed single-role release-record PR plus its exact native CI is still
+required before the monitor stager can use a real record. No sender,
+other-environment or generic legacy fallback is permitted. The separate
+sender-only release and installation evidence remains its own procedure.
+No actual monitor record is added by this source change.
 
 ## When stopped preparation refuses the pin
 
