@@ -172,6 +172,32 @@ Normal operation needs no
 manual file, credentials, host or development checkout. No other resource,
 provider or payload is affected.
 
+### Hosted storage results on 28 December 2026 UTC
+
+For [#178](https://github.com/niobium-nz/intelliman/issues/178), all four
+first attempts used the [same protected main workflow](https://github.com/niobium-nz/intelliman/blob/0fc1b85a0fb610c34a55683a38a9dfefb4bb022c/.github/workflows/native-test-fixture.yml).
+Each writer started with a different absent TEST Blob path. Both reported
+`conditionalCreate=Accepted`, `exactFixtureReadback=true`,
+`conditionalDelete=Accepted` and `finalAbsent=true`.
+
+| Writer operation | Writer run | Read-only inspection of that run |
+| --- | --- | --- |
+| `run` | [52262284720](https://github.com/niobium-nz/intelliman/actions/runs/52262284720) | [52262631422](https://github.com/niobium-nz/intelliman/actions/runs/52262631422) |
+| `interrupt-after-readback` | [52262853014](https://github.com/niobium-nz/intelliman/actions/runs/52262853014) | [52262991414](https://github.com/niobium-nz/intelliman/actions/runs/52262991414) |
+
+Each inspection identified the writer in its row and reported
+`finalAbsent=true`, `conditionalDelete=NotRequested` and `reconciled=false`.
+The writer receipts establish that storage accepted the version-bound
+deletions. The independent reads confirm subsequent absence.
+
+The second writer reported `plannedInterruptionAfterReadback=true`.
+Its cleanup ran after a controlled exception. Abrupt runner loss, the
+state of unrelated QA data and other fixture scenarios remain unverified
+by these runs. Neither an application runtime nor a messaging provider
+was involved.
+
+### Earlier storage results
+
 Fictional regressions check the exact path and body, lost-create/delete
 readback and cleanup, untouched foreign/preexisting records, exact terminal
 fixture reconciliation and interruption handling. Actual hosted
