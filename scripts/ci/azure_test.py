@@ -143,22 +143,48 @@ def get_list(path, version=APP_VERSION, observe_incomplete=None, *, phase=lambda
         raise
 
 
+def revision_page_failure(page, size, full_prefix):
+    """Return a fixed category only. A failure never contributes a complete page."""
+    if not isinstance(page, dict):
+        return "page-not-object"
+    if "error" in page:
+        return "page-error"
+    if "value" not in page:
+        return "page-missing-list"
+    values = page["value"]
+    if not isinstance(values, list):
+        return "page-invalid-list"
+    if not values:
+        if size is None:
+            return "page-empty-first"
+        if page.get("nextLink") is not None:
+            return "page-empty-continuing"
+        return "page-empty-after-full" if full_prefix else "page-empty-after-short"
+    if not complete_inventory(page):
+        return "page-row-error"
+    if size is not None and len(values) > size:
+        return "page-oversized"
+    return None
+
+
 def revision_pages(url, path, app, page, rows, phase):
     """Keep the original resource and API version. Never pass an arbitrary nextLink to az."""
     names = set()
     seen = set()
     size = None
+    full_prefix = True
     continuation = re.compile(re.escape(url) + r"&pageSize=([1-9][0-9]{0,3})&skipToken="
                               r"((?:[A-Za-z0-9_=+/-]|%2[BbFf]|%3[Dd]){1,2048})")
     while True:
-        phase("page-envelope")
         values = page.get("value") if isinstance(page, dict) else None
         if isinstance(values, list):
             # Preserve even a valid sibling after a malformed row. Never
             # return the accumulated inventory until every page passes.
             rows.extend(values)
-        require(isinstance(values, list) and values and complete_inventory(page) and (size is None or len(values) <= size),
-                "Invalid TEST revision page.")
+        failure = revision_page_failure(page, size, full_prefix)
+        if failure is not None:
+            phase(failure)
+            raise RuntimeError("Invalid TEST revision page.")
         phase("revision-identity")
         for item in values:
             name = item.get("name") if isinstance(item, dict) else None
@@ -186,6 +212,7 @@ def revision_pages(url, path, app, page, rows, phase):
         require(cursor not in seen, "Invalid TEST revision continuation.")
         require(len(seen) + 1 < MAX_REVISION_PAGES, "Too many TEST revision pages.")
         size = int(match[1])
+        full_prefix = full_prefix and len(values) == size
         seen.add(cursor)
         phase("continuation-read")
         page = az("rest", "--method", "get", "--url", url + "&pageSize=" + match[1] + "&skipToken=" + match[2])
