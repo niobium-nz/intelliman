@@ -58,6 +58,7 @@ class NativeEdgeTests(unittest.TestCase):
     def test_offline_pod_members_are_bound_by_id(self):
         self.offline_network()
         self.members.reverse()
+        self.rows["1" * 64]["Mounts"] = None
         owner, ids = probe.check_profile("both", offline=True)
         self.assertEqual(owner, self.pod)
         self.assertEqual(list(ids.items()), [("dapr", "2" * 64), ("reader", "3" * 64), ("server", "4" * 64)])
@@ -78,6 +79,17 @@ class NativeEdgeTests(unittest.TestCase):
             for target, key, value in changes:
                 with self.subTest(key=key, value=value), patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
                     probe.exercise(None, "both", "before", "synthetic", "marker", None)
+            cli.assert_not_called()
+
+    def test_infrastructure_container_cannot_receive_application_mounts(self):
+        self.offline_network()
+        parent = self.rows["1" * 64]
+        with patch.object(probe.edge, "stage"), patch.object(probe, "podman") as cli:
+            for role, mount in (("reader", self.reader["Mounts"][0]), ("server", self.server["Mounts"][0]),
+                                ("dapr", self.sidecar["Mounts"][-1])):
+                with self.subTest(role=role), patch.dict(parent, Mounts=[mount]):
+                    with self.assertRaisesRegex(RuntimeError, "infrastructure mount"):
+                        probe.exercise(None, "both", "before", "synthetic", "marker", None)
             cli.assert_not_called()
 
     def test_replaced_role_during_readback_never_starts(self):

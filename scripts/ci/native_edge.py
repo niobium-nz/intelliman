@@ -148,6 +148,8 @@ def check_profile(profile, *, offline=False):
             mode = "none" if role == "infra" else "container:" + infra
             require(row["HostConfig"]["NetworkMode"] == mode, "Expected shared offline networking.")
         if role == "infra":
+            # Podman creates this member without any user volume or bind mounts.
+            require(row["Mounts"] in (None, []), "Unexpected infrastructure mount.")
             continue
         require(row["HostConfig"]["ReadonlyRootfs"] is True, "Writable root filesystem.")
         expected = READER_ID if role in ("reader", "reader-gate") else SERVER_ID
