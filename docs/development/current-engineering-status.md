@@ -51,11 +51,6 @@ applicable approval for each operation.
   included all active and draining revisions before relying on any count.
   Follow [operator promotion](hosted-operator-promotion.md) and preserve
   the failed attempt without replaying the installation.
-- [#210](https://github.com/niobium-nz/intelliman/issues/210) covers
-  [early closure of an interactive window](onboarding-operator-window.md#finish-an-interactive-window-early).
-  The earlier lease expired and was retired. Early closure still needs
-  a verified stop before the original deadline, zero replicas, lease
-  retirement and independent inspection.
 - For [#177](https://github.com/niobium-nz/intelliman/issues/177) and
   [#32](https://github.com/niobium-nz/intelliman/issues/32),
   [#284](https://github.com/niobium-nz/intelliman/pull/284) keeps an
@@ -72,6 +67,16 @@ applicable approval for each operation.
   and [28 December](https://github.com/niobium-nz/intelliman/actions/runs/52193508858)
   expired without receipts. Cloud inventory cannot establish the native
   host's state. Both the cause and current native state remain unknown.
+
+### Early closure of an interactive operator window
+
+For [#210](https://github.com/niobium-nz/intelliman/issues/210),
+the [original PROD window](https://github.com/niobium-nz/intelliman/issues/210#issuecomment-8090507976)
+was recovered at its deadline. The protected recovery stopped the app,
+verified zero replicas and retired the lease. A separate inspection
+confirmed the stopped state. [Early closure](onboarding-operator-window.md#finish-an-interactive-window-early)
+still needs TEST evidence of a verified stop before the original
+deadline, zero replicas, lease retirement and independent inspection.
 
 ### TEST storage fixture
 
@@ -147,8 +152,9 @@ for the subsequent upgrade and handoff decisions.
   requires it. Keep Direct unchanged pending review of the mixed-route
   policy. Configured TEST and PROD parity remains unverified.
 - Preserve the [#220 tracker correction](https://github.com/niobium-nz/intelliman/issues/220#issuecomment-8120497545)
-  and the objections recorded on #224, #236 and #237. Those PRs remain
-  closed unmerged. A new timestamp cannot establish missing historical
+  and the review objections on #224 and #236. The stacked migration
+  draft #237 was untested and had no independent review. All three
+  PRs remain closed unmerged. A new timestamp cannot establish missing historical
   identity custody. This record authorizes no new read, grant, secret,
   installation or handoff attempt.
 - Production activation remains out of scope. The deployment and pilot
