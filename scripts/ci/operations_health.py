@@ -232,7 +232,8 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
     app_summary = {}
     other_apps = None
     try:
-        apps = listing(scope + "Microsoft.App/containerApps", APP_API)
+        app_collection = scope + "Microsoft.App/containerApps"
+        apps = listing(app_collection, APP_API)
         if not isinstance(apps, list):
             raise ValueError("Unknown app inventory shape.")
         normalized = {}
@@ -240,11 +241,9 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
             if not isinstance(record, dict) or not isinstance(record.get("name"), str):
                 raise ValueError("Unknown app inventory item.")
             name = record["name"]
-            identifier = record.get("id")
-            if not isinstance(identifier, str) or identifier.lower() != (
-                    scope + "Microsoft.App/containerApps/" + name).lower() or name in normalized:
-                raise ValueError("Unexpected app ID or duplicate.")
-            normalized[name] = record
+            if name in normalized:
+                raise ValueError("Duplicate app.")
+            normalized[name] = exact_child(record, app_collection, name, "Microsoft.App/containerApps")
         known_names = {f"intelliman-{role}-{suffix}" for role in ROLES}
         other_apps = len(set(normalized) - known_names)
         if expected_standby and other_apps > 0:

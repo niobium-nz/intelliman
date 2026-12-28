@@ -294,6 +294,33 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertIn("app.inventory.metadata-unconfirmed", result["findings"])
         self.assertNotIn("app.sender.missing", result["findings"])
 
+    def test_conflicting_app_identity_cannot_admit_retention_or_clear_fleet_state(self):
+        from retention_readiness import collect as readiness
+
+        def unexpected(*_):
+            self.fail("Storage read with an unconfirmed app inventory")
+
+        for stage in ("TEST", "PROD"):
+            self.ready_sender(stage)
+            sender, = self.apps
+            for invalid in ({"type": "Microsoft.App/managedEnvironments"}, {"type": None},
+                            {"error": {"code": "private-value"}}):
+                with self.subTest(stage=stage, invalid=invalid):
+                    self.apps = [dict(sender, **invalid)]
+                    self.calls.clear()
+                    reported = self.report(True)
+                    gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                    for report in (reported, gate):
+                        self.assertEqual(["app.inventory.metadata-unconfirmed"], report["findings"])
+                        self.assertEqual({"state": "unknown"}, report["apps"]["sender"])
+                        self.assertIsNone(report["otherAppCount"])
+                        self.assertNotIn("private-value", json.dumps(report))
+                    self.assertFalse(any(path.endswith("/revisions") for _, path, _ in self.calls))
+                    self.assertFalse(readiness(gate, list(self.queues), unexpected, unexpected)["cloudStopped"])
+
+            self.apps = [dict(sender, type="microsoft.app/CONTAINERAPPS")]
+            self.assertEqual("observed", self.report(True)["status"])
+
 
     def test_optional_absent_exact_complete_list_not_zero_or_fault(self):
         for stage in ("TEST","PROD"):

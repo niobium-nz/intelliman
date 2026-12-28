@@ -216,6 +216,12 @@ class HealthDeltaTests(unittest.TestCase):
                         self.assertTrue(relevant.isdisjoint(partial["resolvedFindings"]))
                 props["countDetails"]["deadLetterMessageCount"] = 0
                 fixture.versions["sender"] = [fixture.revision("sender", suffix)]
+                fixture.apps[0]["type"] = "Microsoft.App/managedEnvironments"
+                conflict = compare(fixture.report(True), broken, 9)
+                app_warnings = {code for code in relevant if code.startswith("app.")}
+                self.assertTrue(app_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                self.assertTrue(app_warnings.isdisjoint(conflict["resolvedFindings"]))
+                fixture.apps[0]["type"] = "Microsoft.App/containerApps"
                 recovered = compare(fixture.report(True), broken, 9)
                 self.assertTrue(relevant.issubset(recovered["resolvedFindings"]))
                 self.assertEqual([], recovered["unconfirmedPriorFindings"])

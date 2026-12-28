@@ -134,6 +134,13 @@ images configured in the app template. `activeRevisionImageDigest` identifies
 the public image in its single active revision. The existing revision list
 supplies this evidence without another request.
 
+The collector first checks the app list. A row with an error or a
+resource type that conflicts with `Microsoft.App/containerApps` makes
+the inventory unconfirmed even if its ID matches. The report then marks
+all app states unknown and skips revision lookups. Prior replica warnings
+remain unconfirmed and retention storage scans stay blocked. A missing
+type field is allowed when the scoped ID and name match.
+
 For a listed app, an empty revision list leaves the active revision count,
 replica count and active image unknown. A row with an error or a conflicting
 resource type also prevents a complete count. The app can still report
