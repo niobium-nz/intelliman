@@ -67,6 +67,13 @@ def main():
     print(public,flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as out:
         out.write("\n~~~json\n"+public+"\n~~~\n")
+    # Preserve the bounded observation even if absence alone cannot qualify
+    # this exercise. Neither a lost response nor a conflict authorizes a retry.
+    if operation in ("run","interrupt-after-readback"):
+        require(result["conditionalCreate"]=="Accepted" and result["conditionalDelete"]=="Accepted"
+                and result["exactFixtureReadback"] and result["finalAbsent"])
+    elif operation=="reconcile":
+        require(result["finalAbsent"] and result["conditionalDelete"] in ("AlreadyAbsent","Accepted"))
 
 
 if __name__=="__main__":
