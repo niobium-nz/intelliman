@@ -14,11 +14,12 @@ from azure_onboarding_window import require_scope
 from edge_fixture import NUM, SHA, FixtureStore, fixture_body, reconcile_fixture, run_fixture, validate
 from edge_handoff import compact
 from native_edge_fixture_loss import LOSS, LOSS_EXIT, LossBoundaryStore, loss_marker
+from native_edge_fixture_cancel import CANCEL, cancel_marker, hold_writer, ready_path
 from prepared_routing import require, unique
 
 REPO = "niobium-nz/intelliman"
 WORKFLOW = ".github/workflows/native-test-fixture.yml"
-WRITERS = ("run", "interrupt-after-readback", LOSS)
+WRITERS = ("run", "interrupt-after-readback", LOSS, CANCEL)
 DELETE_RESULTS = ("Accepted", "NotFound", "PreconditionFailed", "Unconfirmed")
 
 
@@ -50,11 +51,13 @@ class Observation:
         require(isinstance(raw, bytes) and 0 < len(raw) <= 2048)
         record = json.loads(raw, object_pairs_hook=unique)
         require(type(record) is dict)
-        if self.operation == LOSS:
+        if self.operation in (LOSS, CANCEL):
             # This artifact is a bounded pre-exit marker, not a terminal
             # receipt, absence observation, or evidence of cleanup.
-            expected = {**self.header(), **loss_marker(self.run, self.source,
-                                                      fixture_body(self.run, self.source))}
+            partial = loss_marker(self.run, self.source, fixture_body(self.run, self.source))
+            if self.operation == CANCEL:
+                partial = cancel_marker(partial, record.get("boundaryReadyUtc"))
+            expected = {**self.header(), **partial}
             require(raw == compact(expected))
             return record
         deleted = record.get("conditionalDelete")
@@ -112,7 +115,8 @@ def originating(run):
             and value.get("head_branch")=="main" and value.get("event")=="workflow_dispatch" and value.get("path")==WORKFLOW
             and value.get("display_title") in ("TEST fixture (edge-handoff-storage / run)",
                                                "TEST fixture (edge-handoff-storage / interrupt-after-readback)",
-                                               f"TEST fixture (edge-handoff-storage / {LOSS})"))
+                                               f"TEST fixture (edge-handoff-storage / {LOSS})",
+                                               f"TEST fixture (edge-handoff-storage / {CANCEL})"))
     source=value["head_sha"]
     require(re.fullmatch(r"[a-f0-9]{40}",source))
     for args in (["git","merge-base","--is-ancestor",source,"HEAD"],
@@ -121,23 +125,32 @@ def originating(run):
                   "scripts/ci/prepared_routing.py","scripts/ci/prepared_route_plan.py","scripts/ci/catalog_worker_inputs.py",
                   "scripts/ci/check_worker_parameters.py","scripts/ci/test_prepared_routing.py"]):
         require(subprocess.run(args,capture_output=True,check=False,timeout=15).returncode==0)
-    if value["display_title"] == f"TEST fixture (edge-handoff-storage / {LOSS})":
+    if value["display_title"] in (f"TEST fixture (edge-handoff-storage / {LOSS})",
+                                   f"TEST fixture (edge-handoff-storage / {CANCEL})"):
         # Only the new loss mode depends on this additional source file.
         # The existing fixture-body sources remain compatible for the older
         # writer modes. The partial marker never supplies cleanup authority.
         require(subprocess.run(["git", "diff", "--exit-code", "--quiet", source, "HEAD", "--",
                                 "scripts/ci/native_edge_fixture_loss.py"], capture_output=True,
                                check=False, timeout=15).returncode == 0)
+    if value["display_title"] == f"TEST fixture (edge-handoff-storage / {CANCEL})":
+        require(subprocess.run(["git", "diff", "--exit-code", "--quiet", source, "HEAD", "--",
+                                "scripts/ci/native_edge_fixture_cancel.py", "scripts/ci/azure_edge_fixture.py", WORKFLOW],
+                               capture_output=True, check=False, timeout=15).returncode == 0)
     return source
 
 
-def main():
+def checked_context():
     require(os.environ["GITHUB_REPOSITORY"]==REPO and os.environ["GITHUB_REF"]=="refs/heads/main"
             and os.environ["GITHUB_REF_PROTECTED"]=="true"
             and os.environ["GITHUB_WORKFLOW_REF"]==REPO+"/"+WORKFLOW+"@refs/heads/main"
             and os.environ["GITHUB_WORKFLOW_SHA"]==os.environ["GITHUB_SHA"]
             and os.environ["GITHUB_EVENT_NAME"]=="workflow_dispatch" and os.environ["GITHUB_RUN_ATTEMPT"]=="1"
             and os.environ["SCENARIO"]=="edge-handoff-storage")
+
+
+def main():
+    checked_context()
     operation=os.environ["OPERATION"]
     require(operation in (*WRITERS,"inspect","reconcile"))
     if operation in WRITERS:
@@ -149,6 +162,10 @@ def main():
     observation = Observation(operation, run, source, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
     path = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "edge-fixture-result.json"
     require(path.parent.is_dir() and not path.exists() and not path.is_symlink())
+    if operation == CANCEL:
+        ready = ready_path(path.parent)
+        pending = ready.with_name(ready.name + ".pending")
+        require(all(not item.exists() and not item.is_symlink() for item in (ready, pending)))
     require_scope("TEST")
     token=azure.az("account","get-access-token","--resource","https://storage.azure.com/",
                    "--subscription",os.environ["EXPECTED_SUBSCRIPTION"],"--query","accessToken")
@@ -165,10 +182,14 @@ def main():
                 # its finally block. Never signal a runner or another process.
                 os._exit(LOSS_EXIT)
             store = LossBoundaryStore(store, run, source, stop_at_verified_boundary)
+        elif operation == CANCEL:
+            def wait_at_verified_boundary(partial):
+                hold_writer(path.parent, partial, lambda marker: publish(path, observation, marker))
+            store = LossBoundaryStore(store, run, source, wait_at_verified_boundary)
         result=run_fixture(store,run,source,interrupt_after_readback=operation=="interrupt-after-readback")
         # If the deliberate loss was not reached (e.g. lost create reply),
         # ordinary scoped cleanup may have succeeded; do not claim the test.
-        require(operation != LOSS)
+        require(operation not in (LOSS, CANCEL))
     else:
         result=reconcile_fixture(store,run,source,apply=operation=="reconcile")
     publish(path, observation, result)
