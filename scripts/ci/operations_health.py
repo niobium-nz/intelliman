@@ -267,18 +267,20 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
         # Never follow resource references from provider output. Fetch only the
         # original fixed app's revision collection; unsupported paging is unknown.
         try:
-            versions = listing(scope + "Microsoft.App/containerApps/" + name + "/revisions", APP_API)
-            if not isinstance(versions, list):
+            collection = scope + "Microsoft.App/containerApps/" + name + "/revisions"
+            versions = listing(collection, APP_API)
+            # A listed app needs at least one revision observation. Summing an
+            # empty response would manufacture a stopped, zero-replica fleet.
+            if not isinstance(versions, list) or not versions:
                 raise ValueError("Unknown revision inventory.")
             revision_names = set()
             for row in versions:
                 if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                     raise ValueError("Unknown revision.")
                 revision = row["name"]
-                if not re.fullmatch(re.escape(name) + r"--[a-z0-9-]+", revision) or revision in revision_names \
-                        or not isinstance(row.get("id"), str) or row["id"].lower() != (
-                            scope + "Microsoft.App/containerApps/" + name + "/revisions/" + revision).lower():
+                if not re.fullmatch(re.escape(name) + r"--[a-z0-9-]+", revision) or revision in revision_names:
                     raise ValueError("Unexpected revision identity.")
+                exact_child(row, collection, revision, "Microsoft.App/containerApps/revisions")
                 revision_names.add(revision)
         except (RuntimeError, KeyError, TypeError, ValueError):
             versions = None

@@ -205,13 +205,15 @@ class HealthDeltaTests(unittest.TestCase):
                 broken = fixture.report(True)
                 del props["countDetails"]["deadLetterMessageCount"]
                 props["messageCount"] = 0
-                fixture.versions["sender"] = None
-                partial = compare(fixture.report(True), broken, 9)
                 relevant = {ATTENTION, "queue.dispatchpostcommand.standby-not-empty",
                             "app.sender.stopped-with-replicas", "app.sender.replicas-over-limit",
                             "app.sender.standby-unconfirmed"}
-                self.assertTrue(relevant.issubset(partial["unconfirmedPriorFindings"]))
-                self.assertTrue(relevant.isdisjoint(partial["resolvedFindings"]))
+                for missing in (None, []):
+                    with self.subTest(unavailable=missing is None):
+                        fixture.versions["sender"] = missing
+                        partial = compare(fixture.report(True), broken, 9)
+                        self.assertTrue(relevant.issubset(partial["unconfirmedPriorFindings"]))
+                        self.assertTrue(relevant.isdisjoint(partial["resolvedFindings"]))
                 props["countDetails"]["deadLetterMessageCount"] = 0
                 fixture.versions["sender"] = [fixture.revision("sender", suffix)]
                 recovered = compare(fixture.report(True), broken, 9)
