@@ -11,11 +11,23 @@ param deploymentStage string
 param deploymentLocation string
 param preprocessorAppName string
 param hostingEnvironmentName string
+@minLength(3)
+@maxLength(128)
 param edgeStorageIdentityName string
+@minLength(3)
+@maxLength(128)
 param edgePublisherIdentityName string
+@minLength(3)
+@maxLength(128)
 param dispatcherIdentityName string
+@minLength(3)
+@maxLength(128)
 param preprocessorIdentityName string
+@minLength(3)
+@maxLength(24)
 param storageAccountName string
+@minLength(6)
+@maxLength(50)
 param serviceBusNamespaceName string
 param edgePublisherAppName string
 param edgePublisherComponentName string

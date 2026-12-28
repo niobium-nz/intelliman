@@ -16,8 +16,9 @@ EXACT_CONTRACT = Path(__file__).with_name('preprocessor-host-compiled-contract.j
 QUEUE = 'preprocesspostcommand'
 DISPATCH = 'dispatchpostcommand'
 CHECK = catalog.checks.require
-CONTEXT_NAMES = {'deploymentLocation', 'preprocessorAppName', 'hostingEnvironmentName', 'edgeStorageIdentityName',
-                 'edgePublisherIdentityName', 'dispatcherIdentityName', 'preprocessorIdentityName',
+IDENTITIES = ('edgeStorageIdentityName', 'edgePublisherIdentityName',
+              'dispatcherIdentityName', 'preprocessorIdentityName')
+CONTEXT_NAMES = {'deploymentLocation', 'preprocessorAppName', 'hostingEnvironmentName', *IDENTITIES,
                  'storageAccountName', 'serviceBusNamespaceName', 'edgePublisherAppName', 'edgePublisherComponentName'}
 
 
@@ -28,14 +29,16 @@ def host_context(stage, names):
     patterns = {
         'deploymentLocation': r'[a-z0-9]{1,32}',
         'storageAccountName': r'[a-z0-9]{3,24}',
+        # Keep the same namespace grammar as ConfiguredDeadLetterCustody.
+        'serviceBusNamespaceName': r'[a-z][a-z0-9-]{4,48}[a-z0-9]',
+        **{name: r'[a-z0-9][a-z0-9-]{1,126}[a-z0-9]' for name in IDENTITIES},
         'preprocessorAppName': r'[a-z][a-z0-9-]{0,30}[a-z0-9]',
         'edgePublisherAppName': r'[a-z][a-z0-9-]{0,30}[a-z0-9]',
         'edgePublisherComponentName': r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',
     }
     CHECK(all(isinstance(value, str) and re.fullmatch(patterns.get(name, r'[a-z0-9][a-z0-9-]{0,126}[a-z0-9]'), value)
               for name, value in names.items()), 'bounded configured physical names')
-    identities = [names[key] for key in ('edgeStorageIdentityName', 'edgePublisherIdentityName',
-                                         'dispatcherIdentityName', 'preprocessorIdentityName')]
+    identities = [names[key] for key in IDENTITIES]
     CHECK(len(set(identities)) == 4 and names['preprocessorAppName'] != names['edgePublisherAppName']
           and names['preprocessorAppName'] + '-bus' != names['edgePublisherComponentName'],
           'independent scoped role identities and publisher pairs')
@@ -75,11 +78,14 @@ def check_common_preprocessor_model(pre):
           and all(pp[key]['type'] == 'string' and 'defaultValue' not in pp[key] for key in names)
           and pp['provision']['type'] == 'bool' and pp['provision']['defaultValue'] is False
           and pp['enableWorker']['defaultValue'] is False, 'explicit common context and separate default-off gates')
+    bounds = {'serviceBusNamespaceName': (6, 50), 'storageAccountName': (3, 24),
+              **{name: (3, 128) for name in IDENTITIES}}
+    CHECK(all(canonical(pp[key]) == canonical({'type': 'string', 'minLength': low, 'maxLength': high})
+              for key, (low, high) in bounds.items()), 'shared resource name bounds')
     CHECK(pv['appId'] == "[parameters('preprocessorAppName')]" and pv['stage'] == "[parameters('deploymentStage')]"
           and pv['location'] == "[parameters('deploymentLocation')]"
           and pv['component'] == "[format('{0}-bus', variables('appId'))]"
-          and pv['identities'] == [f"[toLower(parameters('{key}'))]" for key in
-            ('edgeStorageIdentityName','edgePublisherIdentityName','dispatcherIdentityName','preprocessorIdentityName')],
+          and pv['identities'] == [f"[toLower(parameters('{key}'))]" for key in IDENTITIES],
           'physical role authority from explicit context only')
 
     def and_all(parts):
