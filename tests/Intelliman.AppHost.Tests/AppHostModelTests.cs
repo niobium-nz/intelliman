@@ -890,7 +890,8 @@ public sealed class AppHostModelTests
     [TestMethod]
     [DataRow("--include-notice-control-state", "intelliman-notice-control-state.bicep")]
     [DataRow("--include-recovery-state", "intelliman-recovery-state.bicep")]
-    public async Task CommonStateExportIsIsolatedAndIdenticalForBothOwningLabelsAsync(string option, string template)
+    [DataRow("--include-preprocessor-host", "intelliman-preprocessor-host.bicep")]
+    public async Task CommonExportIsIsolatedAndIdenticalForBothOwningLabelsAsync(string option, string template)
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("im185-common-state-");
         try
@@ -902,8 +903,8 @@ public sealed class AppHostModelTests
             foreach (string stage in new[] { "TEST", "PROD" })
             {
                 string[] args = Export(stage);
-                foreach (string extra in new[] { "--include-notice-control-state", "--include-recovery-state",
-                    "--include-onboarding-catalog", "--include-direct-state", "--include-direct-access",
+                foreach (string extra in new[] { "--include-preprocessor-host", "--include-notice-control-state",
+                    "--include-recovery-state", "--include-onboarding-catalog", "--include-direct-state", "--include-direct-access",
                     "--include-direct-worker", "--include-preprocessor" })
                 {
                     Assert.ThrowsExactly<ArgumentException>(() => AppHostOptions.Parse([.. args, extra]));

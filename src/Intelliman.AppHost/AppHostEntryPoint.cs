@@ -29,6 +29,8 @@ internal static class AppHostEntryPoint
         Add --include-hosting-foundation alone in an empty TEST or PROD export directory
         for one common unbound model of the environment, Dispatcher identity and dedicated sender storage.
         The owning protected deployment supplies explicit resource names and location; export does not deploy.
+        Add --include-preprocessor-host alone in an empty TEST or PROD export directory
+        for the unbound Preprocessor app and its scoped dependencies. Provisioning and activation default to disabled.
         Add --include-recovery-state alone in an empty TEST or PROD export directory
         for unbound publication, replay, history and dashboard state. All four default to disabled.
         Add --include-notice-control-state alone in an empty TEST or PROD export directory

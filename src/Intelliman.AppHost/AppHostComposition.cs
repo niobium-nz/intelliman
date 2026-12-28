@@ -81,6 +81,13 @@ internal static class AppHostComposition
             return;
         }
 
+        if (options.IncludePreprocessorHost)
+        {
+            using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("PreprocessorHost.bicep")!);
+            builder.AddBicepTemplateString("intelliman-preprocessor-host", template.ReadToEnd());
+            return;
+        }
+
         if (options.IncludeRecoveryState)
         {
             using StreamReader template = new(typeof(AppHostComposition).Assembly.GetManifestResourceStream("RecoveryState.bicep")!);

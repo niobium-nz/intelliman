@@ -11,11 +11,11 @@ import http.client
 import os
 
 from edge_control import checked_health, object_bytes, stamp, utc_stamp
-from edge_handoff import MAX_PROFILE_BYTES
+from edge_handoff import MAX_PROFILE_BYTES, compact
 from edge_handoff_store import Store
 import native_routing_stage_journal as journal
 from native_routing_stage_request import profile_plan, read_request
-from prepared_routing import require
+from prepared_routing import decoded, require
 
 SETTINGS = "appsettings.Production.json"
 
@@ -118,6 +118,14 @@ def materialize(root, request_bytes, bundle, stage, observation, clock):
     return _materialize(root, request_bytes, stage, observation, clock, lambda _: bundle)
 
 
+def _fetch_selected(request, stage, store, approved_id, release):
+    require(type(approved_id) is str and request["requestId"] == approved_id
+            and type(release) is str and request["image"] == release)
+    require(type(store) is Store and store.stage == stage
+            and store.host == "intellimanstd" + stage.lower() + ".blob.core.windows.net")
+    return store.get(request["revision"], release)
+
+
 def materialize_from_store(root, request_bytes, stage, observation, clock, *, store, approved_id, release):
     """Read one immutable bundle into the same locked, inactive slot.
 
@@ -126,10 +134,7 @@ def materialize_from_store(root, request_bytes, stage, observation, clock, *, st
     alternate release is accepted from mailbox or Blob contents.
     """
     def fetch(request):
-        require(request["requestId"] == approved_id and request["image"] == release)
-        require(type(store) is Store and store.stage == stage
-                and store.host == "intellimanstd" + stage.lower() + ".blob.core.windows.net")
-        return store.get(request["revision"], release)
+        return _fetch_selected(request, stage, store, approved_id, release)
 
     return _materialize(root, request_bytes, stage, observation, clock, fetch)
 
@@ -173,3 +178,53 @@ def inspect(root, request_bytes, bundle, stage, now):
         # independently authenticated original request and exact bundle.
         plan = profile_plan(request, bundle, stage, now=None)
         return _readback(path, fd, request, begun, plan["settings"], now)
+
+
+def _versions(fd, child, request):
+    """Keep the exact original slot across the blocking read, even for equal bytes."""
+    intent, _ = journal.names(request)
+    return tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                 for s in (os.fstat(fd), journal.file_info(fd, intent),
+                           os.fstat(child), journal.file_info(child, SETTINGS)))
+
+
+def inspect_from_store(root, request_bytes, stage, clock, *, store, approved_id, release, read_until):
+    """Compare one interrupted candidate without retaining the private bundle.
+
+    The controller separately authorizes this read for the original request
+    and release, supplying its own exclusive UTC deadline. The old staging
+    request identifies historical bytes only and may have expired.
+    """
+    with _exclusive(root) as (path, fd):
+        now = clock()
+        utc_stamp(now)
+        utc_stamp(read_until)
+        request = read_request(request_bytes, stage)
+        begun = _intent(fd, request, now, candidate=True)
+        require(stamp(request["createdUtc"]) <= stamp(begun["intentUtc"]) <= now < read_until)
+        with _candidate(path, fd, request) as (directory, child):
+            _inventory(child, SETTINGS)
+            original = _versions(fd, child, request)
+            settings = journal.read_private(child, SETTINGS, limit=MAX_PROFILE_BYTES)
+            # Refuse a partial file or the wrong local scope before going to
+            # storage. Only the authenticated profile can establish equality.
+            candidate = decoded(settings.decode("ascii"), MAX_PROFILE_BYTES)
+            require(compact(candidate) == settings and set(candidate) == {"Intelliman"})
+            app = candidate["Intelliman"]
+            require(isinstance(app, dict) and app["Environment"] == stage
+                    and app["Role"] == "Edge" and app["RoutingRevision"] == request["revision"])
+            before = clock()
+            utc_stamp(before)
+            require(now <= before < read_until)
+            journal.root_current(path, fd)
+            journal.root_current(directory, child)
+            require(_versions(fd, child, request) == original)
+            bundle = _fetch_selected(request, stage, store, approved_id, release)
+            plan = profile_plan(request, bundle, stage, now=None)
+            require(plan["settings"] == settings)
+            result = _readback(path, fd, request, begun, settings, now)
+            after = clock()
+            utc_stamp(after)
+            require(before <= after < read_until)
+            require(_versions(fd, child, request) == original)
+        return result

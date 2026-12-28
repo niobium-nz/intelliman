@@ -140,9 +140,21 @@ the directory, select a new slot or resubmit. An empty directory after
 storage loss cannot establish that no attempt occurred. The controller must
 independently exclude earlier submissions before a first attempt.
 Separate read-only inspection can still compare the original bytes after
-expiry. Even an exact match leaves
-`nativeStagingVerified` and `activation` false. It cannot resolve uncertain
-durability or supply the independent stopped-pod proof. The
+expiry. If a controller restarts without the private bundle, it can call
+`inspect_from_store` under separate read authority. The controller must
+authenticate the original request, verify recipient custody and supply the
+independently approved request ID, original release, same-stage reader and
+exclusive UTC deadline for this read. The old staging request grants no
+access. Never substitute the current image for the original release.
+
+Under the same lock the adapter checks the existing private intent, slot
+and local settings before one fixed-path GET. It verifies the original bundle
+and selected profile, compares the exact settings again and refuses a changed
+slot or expired read deadline. Missing, partial or different data stays on
+hold. The adapter creates no files or terminal record and never repeats
+staging. Even an exact match leaves `nativeStagingVerified` and `activation`
+false. It cannot resolve uncertain durability or supply the independent
+stopped-pod proof. The
 [file-backed tests](../../scripts/ci/test_native_routing_stage_settings.py)
 exercise the real staging settings parser against fictional TEST and PROD
 profiles without contacting an engine or provider. This code adds no hosted
