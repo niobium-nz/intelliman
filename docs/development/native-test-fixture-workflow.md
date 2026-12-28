@@ -212,7 +212,7 @@ unrelated data unchanged and the final inspection confirms absence.
 These tests exercise local process loss. Actual runner cancellation and
 the deployed QA baseline still need independent evidence.
 
-### Own hosted process-loss scenario (source candidate)
+### Own hosted process-loss scenario
 
 The separate `abrupt-after-readback` mode uses the unchanged existing
 fixture body, unique run path, accepted-create version and storage cleanup
@@ -254,12 +254,114 @@ boundary adapter. The [fictional subprocess regression](../../scripts/ci/test_na
 exercises this exact new boundary and separate inspection, deletion and
 absence sequence without cloud access.
 
-No actual hosted run has qualified this source candidate yet. A deliberate
-exit of the own process is not actual GitHub runner cancellation. The latter,
-representative deployed QA baseline, unrelated data baseline and other
-fixture scenarios remain distinct acceptance requirements for #178. No new
-identity, permissions, provider, saved account, application runtime or real
-messages are involved.
+The actual first-attempt sequence on protected source
+[`9341bc69`](https://github.com/niobium-nz/intelliman/commit/9341bc69b79c2827bdbd77094df18c244b3deca4)
+qualified this controlled own-process loss and the existing scoped cleanup:
+
+| Operation | Native run | Exact observation |
+| --- | --- | --- |
+| `abrupt-after-readback` | [52334812756](https://github.com/niobium-nz/intelliman/actions/runs/52334812756) | Expected fixture-step exit 86, native failure, accepted create and partial readback marker. |
+| `inspect` | [52335767061](https://github.com/niobium-nz/intelliman/actions/runs/52335767061) | Exact retained fictional body, no deletion, absence false. |
+| `reconcile` | [52336470358](https://github.com/niobium-nz/intelliman/actions/runs/52336470358) | Current exact body, accepted conditional current-version deletion, subsequent absence true. |
+| `inspect` | [52337328041](https://github.com/niobium-nz/intelliman/actions/runs/52337328041) | Separate read-only observation: retained false, deletion not requested, absence true. |
+
+The sole redacted artifacts, their native ZIP digests, exact receipt schema
+and native log observations were independently verified. See the
+[acceptance ledger](https://github.com/niobium-nz/intelliman/issues/178#issuecomment-8157008139).
+A deliberate exit of the own process is not actual GitHub runner
+cancellation. Original-version continuity, representative deployed QA,
+unrelated data baseline and other fixture scenarios remain distinct
+acceptance requirements. No new identity, permissions, provider, saved
+account, application runtime or real messages were involved.
+
+### Reusable offline verification of a complete receipt sequence
+
+The [sequence verifier](../../scripts/ci/edge_fixture_sequence.py) replaces
+the repeated individual artifact and receipt checks for the same-source
+storage scenario. It makes no GitHub, Azure, provider or filesystem write
+request, acquires no credential, and grants no authority to delete or run
+anything. Use a reviewed checkout of the identical fixture-body/receipt
+contract; independently verify the native reviewed commit/tree and source
+compatibility before checking a historical sequence. A different or
+unconfirmed contract remains separate evidence.
+
+First separately obtain authenticated native metadata for each distinct
+observing run, its **latest** attempt, complete job and artifact lists and
+the original bounded native log observations. Confirm the actual trusted
+repository/actor, exact source pin and native workflow. Keep only the
+fixed redacted receipt line and the count of exact process-exit-86 lines
+from its job log, not raw logs, tokens, storage values or provider data.
+Reopen each exact original artifact before its expiry. Supply one private
+local JSON document of at most 256 KiB:
+
+- Top-level `schema=1`, exact `source` and `tree` (full 40-character hashes),
+  independently acquired `sourceCommit` (native Git commit with `sha` and
+  `tree.sha`), expected numeric `repositoryId` and `expectedActorId`,
+  `sequence` and `observations`.
+- `sequence` is `normal` (run, inspect), `planned-interruption`
+  (interrupt-after-readback, inspect) or `own-process-loss`
+  (abrupt-after-readback, inspect, reconcile, inspect), exactly in that
+  chronological order. Each observation has exactly `run` (native run
+  metadata), `jobs` (complete native job response), `artifacts` (complete
+  native artifact response), `archiveBase64` (the exact native ZIP bytes),
+  `nativeLogReceipt` (one exact canonical ASCII JSON line without its
+  timestamp or trailing newline) and `exit86Count` (exact occurrence count).
+  Supply all canonical identity, status, timestamp, job/step and artifact
+  association fields from the native responses; unrelated native metadata
+  is ignored, not returned. Do not manufacture metadata or infer a missing
+  observation from the title, actor, archive bytes or another run.
+
+```sh
+python3 -B scripts/ci/edge_fixture_sequence.py /private/local/fixture-sequence.json
+```
+
+The verifier requires first attempts on the exact same source, one completed
+fixture job and one associated unexpired artifact per run, distinct
+run/job/artifact IDs and non-overlapping job/run times in order, including
+the preceding native terminal run's update time no later than the next
+run's start. A later metadata update that cannot establish this order is
+conservatively unconfirmed. The ZIP is bounded to 4096 bytes and must match
+the native artifact's complete byte size and SHA-256. Check the demonstrated
+single indexed, 2048-byte-bounded receipt member, ordinary central-directory
+end record at exact EOF and no prefix or comment; refuse other archive
+shapes. This is a bounded structural check and comparison to the independently
+acquired native whole-byte digest, not a claim that every internal ZIP
+encoding detail is canonical. The receipt must match the exact native log line. It verifies the existing strict `Observation` and the
+stronger operation-specific result requirements (including accepted
+rather than uncertain deletion and final independent absence). Incomplete,
+stale, mismatched, malformed or ambiguous data yields a fixed refusal,
+not a partial positive output. Earlier expired but already verified
+receipts remain historical evidence; do not rerun a fixture to replace an
+expired artifact.
+
+The output is a redacted sequence aggregate of exact source/run/job/artifact
+identities and digests, with `suppliedNativeReceiptChainVerified=true` only
+for a complete matching chain. It always leaves
+`nativeAcquisitionIndependentlyVerified=false`: reading a local document
+does not authenticate its acquisition, verify current main, or observe
+current storage. A caller must independently verify those native inputs
+and the reviewed source, as in the actual sequence above. The result
+explicitly leaves current state, original-version continuity, true runner
+cancellation, deployed QA, unrelated baseline, provider/runtime and
+overall tracker acceptance false. The [fictional tests](../../scripts/ci/test_edge_fixture_sequence.py)
+check the three supported sequences and refusal boundaries; actual native
+evidence remains independently obtained and verified.
+
+### Scenario inventory and acceptance distinctions
+
+| Scenario family | Existing reusable scope | Remaining distinction |
+| --- | --- | --- |
+| Isolated Edge handoff storage | Normal, planned interruption and controlled own-process loss, with independently verified native conditional cleanup/absence as above. | Actual runner cancellation, original-version continuity and representative QA. |
+| Current application outbox, retry, replay, dashboard, notices, group administration and scripted preprocessing | Ordinary/optional source verification and the runtime/reader fixture receipts described above. | In-process fictional transport is not actual deployed runtime, provider or baseline evidence. |
+| Historical group administration and replay | [Pinned historical Table verification](../../.github/workflows/verify-historical-table-fixtures.yml), offline reproduction. | The historical native receipt is distinct from a new QA or provider run. |
+| Historical target retry | [Pinned historical retry verification](../../.github/workflows/verify-historical-target-retry-fixture.yml), offline provider only. | No actual target or new runtime qualification. |
+| Historical scripted preprocessing | [Pinned historical preprocessing verification](../../.github/workflows/verify-preprocessor-fixture.yml), offline source/model. | No actual paid provider, mixed deployed product or new native scope. |
+| Historical notices | [Historical fixture evidence](reusable-fixture-proof.md) and the current in-process tests. | The withdrawn native notice foundation is not a permitted new fixture; the ordinary notice store has no synthetic-partition deletion contract. |
+
+Keep these scopes separated. The sequence verifier applies only to the
+existing Edge handoff storage receipt protocol. It is not a general
+historical model verifier, new scenario runner, new workflow permission,
+or approval for an external operation.
 
 ### Earlier storage results
 
