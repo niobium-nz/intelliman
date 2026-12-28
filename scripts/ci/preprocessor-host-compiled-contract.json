@@ -23,6 +23,8 @@
       "type": "string"
     },
     "dispatcherIdentityName": {
+      "maxLength": 128,
+      "minLength": 3,
       "type": "string"
     },
     "edgePublisherAppName": {
@@ -32,9 +34,13 @@
       "type": "string"
     },
     "edgePublisherIdentityName": {
+      "maxLength": 128,
+      "minLength": 3,
       "type": "string"
     },
     "edgeStorageIdentityName": {
+      "maxLength": 128,
+      "minLength": 3,
       "type": "string"
     },
     "enableWorker": {
@@ -51,6 +57,8 @@
       "type": "string"
     },
     "preprocessorIdentityName": {
+      "maxLength": 128,
+      "minLength": 3,
       "type": "string"
     },
     "profileProjection": {
@@ -85,9 +93,13 @@
       "type": "string"
     },
     "serviceBusNamespaceName": {
+      "maxLength": 50,
+      "minLength": 6,
       "type": "string"
     },
     "storageAccountName": {
+      "maxLength": 24,
+      "minLength": 3,
       "type": "string"
     }
   },

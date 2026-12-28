@@ -13,6 +13,42 @@ from preprocessor_host_model import CONTEXT_NAMES
 
 
 class PreprocessorExportTests(TestCase):
+    def test_both_scopes_use_recovery_resource_name_bounds(self):
+        bounds = {
+            "serviceBusNamespaceName": (6, 50),
+            "storageAccountName": (3, 24),
+            "edgeStorageIdentityName": (3, 128),
+            "edgePublisherIdentityName": (3, 128),
+            "dispatcherIdentityName": (3, 128),
+            "preprocessorIdentityName": (3, 128),
+        }
+        for stage in ("TEST", "PROD"):
+            profile = fictional_values(stage)
+            names = {name: profile[name] for name in CONTEXT_NAMES}
+            for key, (low, high) in bounds.items():
+                for size in (low, high):
+                    with self.subTest(stage=stage, key=key, size=size):
+                        value = "a" * size
+                        self.assertEqual(value, host.host_context(stage, {**names, key: value})[key])
+                for size in (low - 1, high + 1):
+                    with self.subTest(stage=stage, key=key, size=size), self.assertRaises(ValueError):
+                        host.host_context(stage, {**names, key: "a" * size})
+            for value in ("1namespace", "NameSpace", "name-space-", "name_space", "name.space", "name-space\n"):
+                with self.subTest(stage=stage, value=value), self.assertRaises(ValueError):
+                    host.host_context(stage, {**names, "serviceBusNamespaceName": value})
+
+    def test_resource_bounds_survive_a_matching_snapshot_edit(self):
+        model = read(EXACT_CONTRACT)
+        for name in ("storageAccountName", "serviceBusNamespaceName", *host.IDENTITIES):
+            for constraint in ("minLength", "maxLength"):
+                changed = deepcopy(model)
+                del changed["parameters"][name][constraint]
+                with self.subTest(name=name, constraint=constraint), patch.object(host, "EXACT_CONTRACT") as snapshot:
+                    snapshot.read_text.return_value = host.canonical(changed)
+                    changed["metadata"]["_generator"]["templateHash"] = "1"
+                    with self.assertRaisesRegex(ValueError, "shared resource name bounds"):
+                        host.check_common_preprocessor_model(changed)
+
     def test_same_image_and_disabled_capability_with_disjoint_resources(self):
         with self.assertRaises(ValueError):
             fictional_values("LOCAL")

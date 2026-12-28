@@ -39,6 +39,16 @@ Source-only candidate. The hosted runtime and Preprocessor role model are config
 
 ## Shared Preprocessor export
 
+The [shared template](../../src/Intelliman.AppHost/PreprocessorHost.bicep)
+and [context check](../../scripts/ci/preprocessor_host_model.py) apply the
+[recovery model's](../../src/Intelliman.AppHost/RecoveryState.bicep) name
+lengths in both environments. Use 3–128 characters for each of the four
+managed identities, 3–24 for storage and 6–50 for the Service Bus namespace.
+Supply the namespace without a DNS suffix. The context check requires a
+lowercase letter first, then lowercase letters, digits or hyphens, ending
+with a letter or digit. This matches the
+[Dispatcher's recovery check](../../src/Intelliman.Server/Recovery/ConfiguredDeadLetterCustody.cs).
+
 The standalone [AppHost export](apphost.md#export-azure-definitions-without-deployment) for [IM-120 (#26)](https://github.com/niobium-nz/intelliman/issues/26) and [IM-111 environment parity (#185)](https://github.com/niobium-nz/intelliman/issues/185) uses the existing [PreprocessorHost template](../../src/Intelliman.AppHost/PreprocessorHost.bicep). Select `--include-preprocessor-host` as the only feature with `--export-azure-model`, `--environment`, `--prefix` and `--location`. Use separate empty TEST and PROD directories. Each contains only `model.json` and `intelliman-preprocessor-host.bicep`. The separate `--include-preprocessor` option adds the input queue to the base export.
 
 Both CI profiles [compare the two exports](../../scripts/ci/check_common_preprocessor_host.py) with the reviewed compiler contract and bind disjoint fictional resources to the same fictional image. The provider, route and profile fields stay empty. Both `provision` and `enableWorker` stay false. The historical mixed-route generator below sets `provision=true` even in standby, so its output cannot substitute for this inert check.
