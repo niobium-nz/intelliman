@@ -85,19 +85,7 @@ jobs:
           chmod +x "$root/bicep"
           bash scripts/ci/prepare_storage_job.sh "$RUNNER_TEMP/storage-job"
           "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/$stage" --environment "$stage" \
-              --prefix intelliman --location westus2 --include-direct-worker
-            node --check "$root/$stage/direct-guard.cjs"
-            for file in "$root/$stage"/*.bicep; do
-              "$root/bicep" build "$file" --no-restore
-            done
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/access/$stage" --environment "$stage" \
-              --prefix intelliman --location westus2 --include-direct-access
-            "$root/bicep" build "$root/access/$stage/intelliman-direct-access.bicep" --no-restore
-          done
+          bash scripts/ci/verify_paired_exports.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/issuer" --environment TEST \
             --prefix intelliman --location westus2 --include-test-issuer
@@ -233,73 +221,11 @@ jobs:
             and ([.resources[].properties.audiences] | unique) == [["api://AzureADTokenExchange"]]
             and ([.resources[].condition] | unique) == ["[variables('"'"'enabled'"'"')]" ]
             and (tostring | contains("intelliman-edge-storage-prod-identity") and contains("intelliman-edge-publisher-prod-identity") and (contains("intelliman-edge-test") | not))' "$root/prod-federation.json" >/dev/null
-          bash scripts/ci/compile_prod.sh "$root/bicep" "$root"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/federation" --environment TEST \
             --prefix intelliman --location westus2 --include-edge-federation
           "$root/bicep" build "$root/federation/intelliman-edge-federation.bicep" --no-restore
           python3 -B -E -s scripts/ci/check_federation_model.py "$root/federation"
-          dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-            --export-azure-model "$root/standby" --environment PROD \
-            --prefix intelliman --location westus2 --include-prod-standby
-          "$root/bicep" build "$root/standby/intelliman-direct.bicep" --no-restore
-          python3 -B -E -s scripts/ci/standby_candidate.py "$root/TEST" "$root/standby"
-          python3 -B -E -s scripts/ci/prod_standby.py check-candidate "$root/standby"
-          dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-            --export-azure-model "$root/pairing" --environment PROD \
-            --prefix intelliman --location westus2 --include-prod-pairing
-          "$root/bicep" build "$root/pairing/intelliman-direct.bicep" --no-restore
-          python3 -I -B scripts/ci/check_direct_model.py "$root"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/hosting-foundation/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-hosting-foundation
-            "$root/bicep" build "$root/hosting-foundation/$stage/intelliman-hosting-foundation.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_hosting_foundation.py "$root/bicep" "$root/hosting-foundation"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/onboarding-catalog/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-onboarding-catalog
-            "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/edge-issuer/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-edge-issuer
-            "$root/bicep" build "$root/edge-issuer/$stage/intelliman-edge-issuer.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/edge-trust/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-edge-trust
-            "$root/bicep" build "$root/edge-trust/$stage/intelliman-edge-trust.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_edge_trust.py "$root/bicep" "$root/edge-trust"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/notice-control/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-notice-control-state
-            "$root/bicep" build "$root/notice-control/$stage/intelliman-notice-control-state.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_notice_control.py "$root/bicep" "$root/notice-control"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/recovery-state/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-recovery-state
-            "$root/bicep" build "$root/recovery-state/$stage/intelliman-recovery-state.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_reliability_state.py "$root/bicep" "$root/recovery-state"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/preprocessor-host/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-preprocessor-host
-            "$root/bicep" build "$root/preprocessor-host/$stage/intelliman-preprocessor-host.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_preprocessor_host.py "$root/bicep" "$root/preprocessor-host"
-          python3 -B -E -s scripts/ci/check_access_model.py "$root/access"
           dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
             --export-azure-model "$root/selection-sender" --environment TEST \
             --prefix intelliman --location westus2 --include-test-sender
@@ -374,7 +300,7 @@ jobs:
           for label in TEST PROD; do
             test "$(grep -Fc "PASS DLQ_REAL_BROWSER: $label " artifacts/verification/dlq-browser-integration.log)" -eq 1
           done
-      - name: Compile the isolated storage job model for the optional image
+      - name: Compile the isolated storage job and paired AppHost exports for the optional image
         run: |
           set -euo pipefail
           umask 077
@@ -388,48 +314,7 @@ jobs:
           bash scripts/ci/prepare_storage_job.sh "$RUNNER_TEMP/storage-job"
           "$root/bicep" build "$RUNNER_TEMP/storage-job/TestStorageJob.bicep" --no-restore
           test -s "$RUNNER_TEMP/storage-job/TestStorageJob.json"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/onboarding-catalog/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-onboarding-catalog
-            "$root/bicep" build "$root/onboarding-catalog/$stage/intelliman-onboarding-catalog.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_onboarding_catalog.py "$root/bicep" "$root/onboarding-catalog"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/edge-issuer/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-edge-issuer
-            "$root/bicep" build "$root/edge-issuer/$stage/intelliman-edge-issuer.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_edge_issuer.py "$root/bicep" "$root/edge-issuer"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/edge-trust/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-edge-trust
-            "$root/bicep" build "$root/edge-trust/$stage/intelliman-edge-trust.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_edge_trust.py "$root/bicep" "$root/edge-trust"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/notice-control/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-notice-control-state
-            "$root/bicep" build "$root/notice-control/$stage/intelliman-notice-control-state.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_notice_control.py "$root/bicep" "$root/notice-control"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/recovery-state/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-recovery-state
-            "$root/bicep" build "$root/recovery-state/$stage/intelliman-recovery-state.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_reliability_state.py "$root/bicep" "$root/recovery-state"
-          for stage in TEST PROD; do
-            dotnet src/Intelliman.AppHost/bin/Release/net10.0/Intelliman.AppHost.dll \
-              --export-azure-model "$root/preprocessor-host/$stage" --environment "$stage" \
-              --prefix fixture --location westus2 --include-preprocessor-host
-            "$root/bicep" build "$root/preprocessor-host/$stage/intelliman-preprocessor-host.bicep" --no-restore
-          done
-          python3 -B -E -s scripts/ci/check_common_preprocessor_host.py "$root/bicep" "$root/preprocessor-host"
+          bash scripts/ci/verify_paired_exports.sh "$root/bicep" "$root"
       - name: Check the optional Linux image and Direct regression without networking
         id: image
         env:

@@ -1,9 +1,11 @@
-import copy
+import http.client
+import io
 import json
 import unittest
+from unittest.mock import Mock
 
 from operations_health import COUNT_FIELDS, QUEUES
-from retention_readiness import TABLES, blob_page, collect, table_presence
+from retention_readiness import collect, table_presence
 from azure_retention_readiness import Storage
 
 
@@ -20,6 +22,16 @@ def blob(name, version, size=42):
 
 def xml(rows, marker=""):
     return ("<EnumerationResults><Blobs>" + "".join(rows) + "</Blobs><NextMarker>" + marker + "</NextMarker></EnumerationResults>").encode()
+
+
+def response(body, headers=None):
+    if headers is None:
+        headers = f"Content-Length: {len(body)}\r\n"
+    stream = Mock()
+    stream.makefile.return_value = io.BytesIO(f"HTTP/1.1 200 OK\r\n{headers}\r\n".encode() + body)
+    result = http.client.HTTPResponse(stream)
+    result.begin()
+    return result
 
 
 class ReadinessTests(unittest.TestCase):
@@ -86,18 +98,12 @@ class ReadinessTests(unittest.TestCase):
 
     def test_http_transport_reads_only_key_presence_or_media_list_not_payload(self):
         calls = []
-        class Response:
-            status = 200
-            def __enter__(self): return self
-            def __exit__(self, *_): pass
-            def getheader(self, *_): return None
-            def read(self, limit): return b'{"value":[]}' if calls[-1][0] == "table" else xml([])
         class Connection:
             def __init__(self, host, timeout):
                 self.host = host
             def request(self, method, path, headers):
                 calls.append(("table" if ".table." in self.host else "blob", self.host, method, path, headers["x-ms-version"]))
-            def getresponse(self): return Response()
+            def getresponse(self): return response(b'{"value":[]}' if calls[-1][0] == "table" else xml([]))
             def close(self): pass
         storage = Storage("TEST", "synthetic-only", Connection)
         self.assertEqual((200, {"value": []}, False), storage.table("SourceObservations"))
@@ -108,6 +114,73 @@ class ReadinessTests(unittest.TestCase):
         self.assertTrue(calls[1][3].startswith("/intelliman-media?restype=container&comp=list"))
         with self.assertRaises(ValueError): storage.table("WhatsAppSenderOnboarding")
         self.assertEqual(2, len(calls))
+
+    def test_page_framing_is_checked_for_all_three_reads(self):
+        connection = Mock()
+        storage = Storage("TEST", "fictional", Mock(return_value=connection))
+        for read, body in ((lambda: storage.table("TargetDeliveries"), b'{"value":[]}'),
+                           (lambda: storage.projection("RewriteResults", None), b'{"value":[]}'),
+                           (lambda: storage.blobs(""), xml([]))):
+            length = f"Content-Length: {len(body)}\r\n"
+            transfer = "Transfer-Encoding: chunked\r\n"
+            chunks = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+            for headers, raw in (("", body), (f"Content-Length: {len(body)+7}\r\n", body),
+                                 (length * 2, body), (transfer + length, chunks),
+                                 (length + "Content-Range: bytes 0-11/42\r\n", body),
+                                 (transfer, chunks[:-5])):
+                with self.subTest(headers=headers):
+                    connection.getresponse.return_value = response(raw, headers)
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        read()
+            connection.getresponse.return_value = response(chunks, transfer)
+            self.assertEqual(200, read()[0])
+        for summary in storage.read_observations.values():
+            self.assertEqual({"transport-error": 6, "ok": 1}, summary["statusCounts"])
+
+    def test_unknown_or_repeated_table_fields_and_continuations_do_not_establish_absence(self):
+        connection = Mock()
+        storage = Storage("TEST", "fictional", Mock(return_value=connection))
+        cursor = "x-ms-continuation-NextRowKey: "
+        for body, header in ((b'{"value":[{}],"value":[]}', ""),
+                             (b'{"value":[],"other":1}', ""),
+                             (b'{"value":[]}', cursor + "\r\n"),
+                             (b'{"value":[]}', (cursor + "private\r\n") * 2)):
+            with self.subTest(header=header):
+                connection.getresponse.side_effect = lambda: response(body, f"Content-Length: {len(body)}\r\n" + header)
+                report = collect(fleet(), list(QUEUES), storage.table, lambda _: (200, xml([])))
+                self.assertEqual({"unavailable": 2}, report["tablePresence"]["source"])
+                self.assertNotIn("private", json.dumps(report))
+
+    def test_only_an_explicit_unambiguous_flat_blob_page_can_complete_the_listing(self):
+        valid = xml([blob("private", "v")])
+        for page in (valid.replace(b"<NextMarker></NextMarker>", b""),
+                     valid.replace(b"<NextMarker>", b"<NextMarker/><NextMarker>more"),
+                     valid.replace(b"<NextMarker>", b"<NextMarker><Value/>"),
+                     valid.replace(b"<Blobs>", b"<Blobs/><Blobs>"),
+                     valid.replace(b"<Blobs>", b"<Prefix>private</Prefix><Blobs>"),
+                     valid.replace(b"<Blobs>", b"<Marker>wrong</Marker><Blobs>"),
+                     valid.replace(b"<Blob>", b"<Other/><Blob>"),
+                     valid.replace(b"<Name>", b"<Name>other</Name><Name>"),
+                     valid.replace(b"<VersionId>", b"<VersionId>v2</VersionId><VersionId>"),
+                     valid.replace(b"<Properties>", b"<Properties/><Properties>")):
+            with self.subTest(page=page):
+                result = collect(fleet(), list(QUEUES), lambda _: (200, {"value": []}, False),
+                                 lambda _: (200, page))
+                self.assertFalse(result["completeBlobMetadata"])
+                self.assertIsNone(result["retentionReview"]["review_only_unreferenced"])
+                self.assertNotIn("private", json.dumps(result))
+
+    def test_repeated_blob_cursor_stays_partial_and_snapshots_remain_distinct(self):
+        row = blob("private", "v")
+        snapshot = row.replace("<Properties>", "<Snapshot>s</Snapshot><Properties>")
+        def fetch(marker):
+            return 200, xml([snapshot] if marker else [row], "more").replace(
+                b"<Blobs>", f"<Marker>{marker}</Marker><MaxResults>256</MaxResults><Blobs>".encode())
+        pages = Mock(side_effect=fetch)
+        report = collect(fleet(), list(QUEUES), lambda _: (200, {"value": []}, False), pages)
+        self.assertEqual(2, pages.call_count)
+        self.assertFalse(report["completeBlobMetadata"])
+        self.assertEqual(2, report["retentionReview"]["reported_inventory"]["count"])
 
 
 if __name__ == "__main__":
