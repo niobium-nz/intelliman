@@ -41,6 +41,25 @@ permanently starve later rows. One sweep is limited to configured pages and
 rows; caller must enforce the same cooperative time budget as existing cloud
 recovery without overlap. No host registration in this slice.
 
+### Interrupted dispatch and accepted receipts
+
+For [IM-114](https://github.com/niobium-nz/intelliman/issues/20) and
+[IM-117](https://github.com/niobium-nz/intelliman/issues/23), a sender outage
+may interrupt the coordinator before it reaches a destination whose provider
+acceptance is already durable. If a later due row for that job holds a pending
+accepted receipt, the same sweep may finalize one such receipt through storage
+alone. This also applies across page boundaries. The scan rechecks the frozen
+plan, payload, acknowledged publication and target snapshot, then verifies the
+conditional write by reading the saved receipt. The job still counts once.
+An incomplete sibling keeps it unresolved. The sweep never invokes the
+coordinator twice for that job or infers acceptance from an uncertain outcome.
+
+### Evidence and limits
+
+The [recovery tests](../../tests/Intelliman.Core.Tests/TargetRecoveryTests.cs)
+cover both row orders, lost and refused writes, and a changed publication
+between pages. These are simulated storage and sender outcomes.
+
 The in-process synthetic coordinator integration proves one acknowledged job
 resumes only its incomplete target after prior worker interruption; subsequent
 sweeps skip completed work. An unacknowledged publication cannot submit from
