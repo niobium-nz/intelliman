@@ -140,7 +140,12 @@ def check_common_preprocessor_model(pre):
               grant(table('PreprocessInputs'),'dispatcherIdentityName','tableReader'),
               grant(table('RewriteResults'),'dispatcherIdentityName','tableReader')}
     roles=[row for row in pre['resources'] if row['type']=='Microsoft.Authorization/roleAssignments']
-    CHECK(len(roles)==len(expected) and all(row['properties']['principalType']=='ServicePrincipal' for row in roles)
+    # The provisioning gate belongs on the resource. The assignments themselves
+    # must remain unconditional and bind the named principals directly.
+    fields = {'principalType', 'principalId', 'roleDefinitionId'}
+    CHECK(len(roles)==len(expected)
+          and all(set(row['properties']) == fields and row['properties']['principalType']=='ServicePrincipal'
+                  for row in roles)
           and {(row['scope'],row['properties']['principalId'],row['properties']['roleDefinitionId']) for row in roles}==expected,
           'only the ten exact existing resource-scoped role grants')
     tables=[row for row in pre['resources'] if row['type']=='Microsoft.Storage/storageAccounts/tableServices/tables']

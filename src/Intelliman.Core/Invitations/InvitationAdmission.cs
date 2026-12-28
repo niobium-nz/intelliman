@@ -132,6 +132,19 @@ public sealed class InvitationAdmission
             throw new InvalidOperationException("Invitation command identity conflict.");
     }
 
+    // A deferred command can outlive its original grant or group binding. Decide
+    // these refusals locally before consulting the issuer and again at reservation.
+    internal static InviteState? ScopeRefusal(InvitationAudit current, InvitationPolicy policy,
+        string authenticatedProducer, InviteWhatsAppGroupMemberCommand command, DateTimeOffset now)
+    {
+        if (!policy.Enabled) return InviteState.Disabled;
+        if (now >= current.ExpiresAt) return InviteState.Expired;
+        var matches = Resolve(policy, command);
+        if (matches.Length != 1 || matches[0] != current.Binding) return InviteState.Repointed;
+        if (!Allowed(policy, authenticatedProducer, matches[0])) return InviteState.Unauthorized;
+        return null;
+    }
+
     // Provider preflight is read-only and must finish before attempting quota reservation.
     // A changed binding or consent cannot be replaced under the same command ID.
     public InvitationAudit Prepare(InvitationAudit current, long expectedVersion, InvitationPolicy policy,
@@ -158,12 +171,9 @@ public sealed class InvitationAdmission
 
         InviteState AdmitState()
         {
-            if (!policy.Enabled) return InviteState.Disabled;
-            if (now >= current.ExpiresAt) return InviteState.Expired;
-            var matches = Resolve(policy, command);
-            if (matches.Length != 1 || matches[0] != current.Binding) return InviteState.Repointed;
-            InviteBinding binding = matches[0];
-            if (!Allowed(policy, authenticatedProducer, binding)) return InviteState.Unauthorized;
+            if (ScopeRefusal(current, policy, authenticatedProducer, command, now) is { } refusal)
+                return refusal;
+            InviteBinding binding = current.Binding!;
             InviteState consentState = ConsentState(consent, policy.Environment, authenticatedProducer,
                 current.RecipientCommitment, binding, now);
             if (consentState != InviteState.Ready) return consentState;

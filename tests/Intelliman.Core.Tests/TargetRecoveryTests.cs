@@ -167,6 +167,50 @@ public sealed class TargetRecoveryTests
         Assert.AreEqual(0,f.HistoryCalls);
     }
 
+    private static async Task<Fixture> InterruptedFanoutAsync(string accepted)
+    {
+        var f = new Fixture { RefuseAckWrite = true };
+        f.Submit = request => request.Target.GroupAlias == accepted
+            ? new(DispatchSubmissionOutcome.ProviderAccepted, request.Target.BindingSha256, Receipt)
+            : new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure);
+        _ = await f.Coordinator().RunAsync(f.Command, default);
+        f.Intent = PublicationIntentTransitions.Acknowledge(f.Intent, Start);
+        f.Clock.Now = Start.AddMinutes(7);
+        f.RefuseAckWrite = false;
+        f.Verified = false;
+        return f;
+    }
+
+    [TestMethod]
+    [DataRow("one", false, 2)]
+    [DataRow("two", false, 2)]
+    [DataRow("two", true, 2)]
+    [DataRow("two", false, 1)]
+    public async Task UnavailableSenderDoesNotHideAcceptedReceiptOnSibling(string accepted, bool lostResponse, int pageSize)
+    {
+        var f = await InterruptedFanoutAsync(accepted);
+        f.LoseAckResponse = lostResponse;
+        var recovery = new TargetRecovery(new Scan(f), f, f, f, f.Coordinator(), f.Clock);
+        var pending = f.Rows.Values.Single(row => row.PendingAcceptedReceipt);
+        var retry = f.Rows.Values.Single(row => row.State == TargetState.Ready);
+
+        var result = await recovery.SweepAsync(2, pageSize, default);
+        Assert.AreEqual(new TargetRecoveryReceipt(2 / pageSize, 2, 1, 0, 1, false, true), result);
+        var finalized = f.Rows[pending.Target.TargetKey];
+        Assert.AreEqual(TargetState.Complete, finalized.State);
+        Assert.AreEqual(Receipt, finalized.Receipts.Single().ProviderIdentitySha256);
+        Assert.IsFalse(finalized.Receipts.Single().FromHistory);
+        Assert.AreEqual(retry, f.Rows[retry.Target.TargetKey]);
+        Assert.HasCount(2, f.Calls);
+        Assert.AreEqual(0, f.HistoryCalls);
+
+        f.Verified = true;
+        f.Submit = null;
+        Assert.AreEqual(1, (await recovery.SweepAsync(1, 2, default)).Complete);
+        CollectionAssert.AreEqual(new[] { ("one", 0), ("two", 0), (retry.Target.GroupAlias, 0) }, f.Calls);
+        Assert.AreEqual(finalized, f.Rows[pending.Target.TargetKey]);
+    }
+
     [TestMethod]
     public async Task ExhaustedOrUnacknowledgedDoesNotSubmitAndOtherTargetIsNotLost()
     {
@@ -197,13 +241,66 @@ public sealed class TargetRecoveryTests
         CollectionAssert.AreEqual(new[] { ("one",0), ("two",0), ("two",0) }, f.Calls);
     }
 
-    private sealed class Scan(Fixture f) : ITargetRecoveryScan
+    [TestMethod]
+    public async Task InterruptedDispatchCountsOnceAtThePageLimitAndReceiptResumesIndependently()
+    {
+        var f = await InterruptedFanoutAsync("two");
+        var scan = new Scan(f);
+        var recovery = new TargetRecovery(scan, f, f, f, f.Coordinator(), f.Clock);
+
+        Assert.AreEqual(new TargetRecoveryReceipt(1, 1, 1, 0, 1, false, false),
+            await recovery.SweepAsync(1, 1, default));
+        Assert.IsTrue(f.Rows.Values.Any(row => row.PendingAcceptedReceipt));
+        Assert.AreEqual(new TargetRecoveryReceipt(1, 1, 1, 0, 1, false, true),
+            await recovery.SweepAsync(1, 1, default));
+        Assert.AreEqual(TargetState.Complete, f.Rows.Values.Single(row => row.Target.GroupAlias == "two").State);
+        Assert.AreEqual(0, f.HistoryCalls);
+        Assert.HasCount(2, f.Calls);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task InterruptedDispatchRequiresFreshAcknowledgmentAndConfirmedReceiptWrite(bool withdrawAcknowledgment)
+    {
+        var f = new Fixture { RefuseAckWrite = true };
+        f.Submit = request => request.Target.GroupAlias == "one"
+            ? new(DispatchSubmissionOutcome.ProvenBeforeSubmitFailure)
+            : new(DispatchSubmissionOutcome.ProviderAccepted, request.Target.BindingSha256, Receipt);
+        _ = await f.Coordinator().RunAsync(f.Command, default);
+        var publishing = f.Intent;
+        f.Intent = PublicationIntentTransitions.Acknowledge(publishing, Start);
+        f.Clock.Now = Start.AddMinutes(7);
+        f.Verified = false;
+        f.RefuseAckWrite = !withdrawAcknowledgment;
+        var scan = new Scan(f, () =>
+        {
+            if (withdrawAcknowledgment) f.Intent = publishing;
+        });
+        var recovery = new TargetRecovery(scan, f, f, f, f.Coordinator(), f.Clock);
+        var pending = f.Rows.Values.Single(row => row.PendingAcceptedReceipt);
+
+        var result = await recovery.SweepAsync(2, 1, default);
+        Assert.AreEqual(new TargetRecoveryReceipt(2, 2, 1, 0, 1, false, true), result);
+        Assert.AreEqual(pending, f.Rows[pending.Target.TargetKey]);
+        Assert.AreEqual(0, f.HistoryCalls);
+        Assert.HasCount(2, f.Calls);
+    }
+
+    private sealed class Scan(Fixture f, Action? nextPage = null) : ITargetRecoveryScan
     {
         private TargetRecoveryCursor? cursor;
         public Task<TargetRecoveryCursor?> ReadCursorAsync(CancellationToken token) => Task.FromResult(cursor);
         public Task<TargetRecoveryPage> ReadPageAsync(DateTimeOffset cutoff, string? continuation, int limit, CancellationToken token)
-            => Task.FromResult(new TargetRecoveryPage(f.Rows.Values.Where(row => TargetRecoveryIndex.From(row).Due(cutoff))
-                .Take(limit).Select(row => new TargetRecoveryKey(row.Target.JobId,row.Target.TargetKey)).ToArray(), null));
+        {
+            if (continuation is not null) nextPage?.Invoke();
+            var keys = f.Rows.Values.Where(row => TargetRecoveryIndex.From(row).Due(cutoff))
+                .Select(row => new TargetRecoveryKey(row.Target.JobId, row.Target.TargetKey))
+                .OrderBy(key => key.TargetKey, StringComparer.Ordinal)
+                .Where(key => string.CompareOrdinal(key.TargetKey, continuation) > 0).ToArray();
+            return Task.FromResult(new TargetRecoveryPage(keys.Take(limit).ToArray(),
+                keys.Length > limit ? keys[limit - 1].TargetKey : null));
+        }
         public Task<bool> TryAdvanceAsync(TargetRecoveryCursor? expected, DateTimeOffset cutoff, string? continuation, CancellationToken token)
         {
             cursor = new TargetRecoveryCursor { Version = (expected?.Version ?? 0) + 1, ETag = "fixture", Continuation = continuation,

@@ -59,6 +59,10 @@ public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStor
             throw new ArgumentOutOfRangeException(nameof(maxPages));
         int pages = 0, examined = 0, jobs = 0, complete = 0, unresolved = 0;
         HashSet<string> seen = new(StringComparer.Ordinal);
+        HashSet<string> interruptedDispatches = new(StringComparer.Ordinal);
+        TargetRecoveryReceipt Receipt(bool conflict, bool end) =>
+            new(pages, examined, jobs, complete, unresolved + interruptedDispatches.Count, conflict, end);
+
         var cursor = await scan.ReadCursorAsync(token);
         Validate(cursor);
         // A resumed query keeps its fixed cutoff; due work that became eligible is picked up next pass.
@@ -81,7 +85,13 @@ public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStor
                 {
                     var row = await targets.ReadAsync(key.JobId, key.TargetKey, token);
                     if (row is null || row.Target.JobId != key.JobId || row.Target.TargetKey != key.TargetKey
-                        || !TargetRecoveryIndex.From(row).Due(clock.GetUtcNow()) || !seen.Add(key.JobId))
+                        || !TargetRecoveryIndex.From(row).Due(clock.GetUtcNow()))
+                        continue;
+                    // A failed live binding can prevent the coordinator from ever reaching
+                    // a sibling with durable acceptance. Allow one storage-only pass for
+                    // that job, even on a later page. Never dispatch the job twice.
+                    bool firstVisit = seen.Add(key.JobId);
+                    if (!firstVisit && (!row.PendingAcceptedReceipt || !interruptedDispatches.Remove(key.JobId)))
                         continue;
                     var plan = await targets.ReadPlanAsync(key.JobId, token)
                         ?? throw new InvalidDataException("Missing target recovery manifest.");
@@ -97,7 +107,7 @@ public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStor
                         publication.Intent.PayloadLength != plan.PayloadLength)
                         throw new InvalidDataException("Target recovery publication is not acknowledged.");
                     _ = PublicationIntentTransitions.Decode(publication.Intent, payload);
-                    jobs++;
+                    if (firstVisit) jobs++;
                     if(row.PendingAcceptedReceipt)
                     {
                         // This verified receipt is already durable. Finalize its
@@ -132,24 +142,32 @@ public sealed class TargetRecovery(ITargetRecoveryScan scan, ITargetDeliveryStor
                     }
                     // Coordinator independently rereads authoritative publication, plan, binding and target claims;
                     // completed targets are skipped and unknown operations remain durable.
-                    var result = await coordinator.RunAsync(command, token);
-                    if (result.AllProviderAccepted) complete++;
-                    else unresolved++;
+                    try
+                    {
+                        var result = await coordinator.RunAsync(command, token);
+                        if (result.AllProviderAccepted) complete++;
+                        else unresolved++;
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        // This job stays unresolved unless a later receipt proves completion.
+                        interruptedDispatches.Add(key.JobId);
+                    }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception) { unresolved++; }
             }
             if (!await scan.TryAdvanceAsync(cursor, cutoff, page.Continuation, token))
-                return new(pages, examined, jobs, complete, unresolved, true, false);
-            if (page.Continuation is null) return new(pages, examined, jobs, complete, unresolved, false, true);
+                return Receipt(true, false);
+            if (page.Continuation is null) return Receipt(false, true);
             var next = await scan.ReadCursorAsync(token);
             Validate(next);
             if (next is null || next.Version != checked((cursor?.Version ?? 0) + 1) ||
                 next.Continuation != page.Continuation || next.Cutoff != cutoff)
-                return new(pages, examined, jobs, complete, unresolved, true, false);
+                return Receipt(true, false);
             cursor = next;
         }
-        return new(pages, examined, jobs, complete, unresolved, false, false);
+        return Receipt(false, false);
     }
 
     public static void Validate(TargetRecoveryCursor? cursor)

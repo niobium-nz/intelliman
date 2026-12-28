@@ -78,12 +78,14 @@ public sealed partial class InvitationExecutionTests
     private sealed class Wire:IExistingLinkWire
     {
         internal int Reads,Sends;
+        internal Action? OnObservation;
         internal Func<CancellationToken, Task<InvitationProviderResult>>? AwaitReply;
         internal bool Lost,WrongLink,Member,Unavailable;
         public Task<ExistingLinkObservation> ObserveAsync(InviteWhatsAppGroupMemberCommand command,InvitationAudit audit,CancellationToken token)
         {
             Reads++;
             if(Unavailable)throw new IOException("fictional preflight unavailable");
+            OnObservation?.Invoke();
             var proof=new InvitationRuntimeProof("TEST","sender",Digest,WrongLink?new string('b',64):Link,audit.RecipientCommitment,Now,true,true,
                 Member?InviteContactState.VerifiedMember:InviteContactState.VerifiedNonMember);
             return Task.FromResult(new ExistingLinkObservation(proof));
@@ -252,6 +254,98 @@ public sealed partial class InvitationExecutionTests
             Assert.AreEqual(new[]{InviteState.PolicyRefused,InviteState.AlreadyMember,InviteState.OptedOut,InviteState.RateLimited}[kind],(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!.State);
         }
     }
+    [TestMethod]
+    [DataRow(InviteState.Repointed)]
+    [DataRow(InviteState.Unauthorized)]
+    [DataRow(InviteState.Disabled)]
+    [DataRow(InviteState.Expired)]
+    public async Task DeferredInvitationSettlesChangedScopeWithoutLookingUpPriorConsent(InviteState expected)
+    {
+        var f = Fixture();
+        f.Wire.Unavailable = true;
+        Assert.AreEqual(InvitationExecutionResult.RetryBeforeSubmit,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var before = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        Assert.AreEqual(InviteState.Ready, before.State);
+        Assert.AreEqual(1, before.PreflightDeferrals);
+
+        var changed = expected switch
+        {
+            InviteState.Repointed => Policy with { Bindings = [Binding with { BindingDigest = new string('b', 64) }] },
+            InviteState.Unauthorized => Policy with { Producers = [] },
+            InviteState.Disabled => Policy with { Enabled = false },
+            _ => Policy
+        };
+        if (expected == InviteState.Expired)
+        {
+            Assert.IsTrue(before.ExpiresAt < f.Command.ExpiresAt);
+            f.Clock.UtcNow = before.ExpiresAt;
+        }
+        f.Wire.Unavailable = false;
+        f.Consent.Unavailable = true;
+        int reads = f.Consent.Reads, observations = f.Wire.Reads;
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(changed, "producer", f.Command, default));
+        var after = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        Assert.AreEqual(expected, after.State);
+        Assert.AreEqual(before.Version + 1, after.Version);
+        Assert.AreEqual(before.Binding, after.Binding);
+        Assert.AreEqual(before.ConsentReference, after.ConsentReference);
+        Assert.AreEqual(0, after.Attempts);
+
+        // Restoring the original configuration cannot revive the closed command.
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        Assert.AreEqual(after, await f.Store.ReadAsync("TEST", f.Command.CommandId, default));
+        Assert.AreEqual(reads, f.Consent.Reads);
+        Assert.AreEqual(observations, f.Wire.Reads);
+        Assert.AreEqual(0, f.Store.Reservations);
+        Assert.AreEqual(0, f.Wire.Sends);
+    }
+
+    [TestMethod]
+    public async Task InvitationThatExpiresDuringPreflightStopsBeforeAnotherConsentRead()
+    {
+        var f = Fixture();
+        f.Wire.OnObservation = () =>
+        {
+            f.Clock.UtcNow = Now.AddMinutes(5);
+            f.Consent.Unavailable = true;
+        };
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var saved = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        Assert.AreEqual(InviteState.Expired, saved.State);
+        Assert.AreEqual(saved.ExpiresAt, f.Clock.UtcNow);
+        Assert.AreEqual(1, f.Wire.Reads);
+        Assert.AreEqual(0, f.Store.Reservations);
+        Assert.AreEqual(0, f.Wire.Sends);
+    }
+
+    [TestMethod]
+    public async Task DeferredInvitationStillRequiresCurrentConsentWhenScopeIsUnchanged()
+    {
+        var f = Fixture();
+        f.Wire.Unavailable = true;
+        Assert.AreEqual(InvitationExecutionResult.RetryBeforeSubmit,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var before = await f.Store.ReadAsync("TEST", f.Command.CommandId, default);
+        int observations = f.Wire.Reads;
+        f.Wire.Unavailable = false;
+        f.Consent.Unavailable = true;
+        await Assert.ThrowsExactlyAsync<IOException>(() => f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        Assert.AreEqual(before, await f.Store.ReadAsync("TEST", f.Command.CommandId, default));
+
+        f.Consent.Unavailable = false;
+        f.Consent.Revoked = true;
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        Assert.AreEqual(InviteState.OptedOut, (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!.State);
+        Assert.AreEqual(observations, f.Wire.Reads);
+        Assert.AreEqual(0, f.Store.Reservations);
+        Assert.AreEqual(0, f.Wire.Sends);
+    }
+
     [TestMethod]
     public async Task BoundedRetryBeforeAnySubmitThenTerminal()
     {
