@@ -10,6 +10,8 @@ Run each bounded history command only in the owning durable Edge profile with ma
 
 **Checks**  [HistoryReconciliationTests.cs](../../tests/Intelliman.Core.Tests/HistoryReconciliationTests.cs), [WhatsAppHistoryRecoveryTests.cs](../../tests/Intelliman.Core.Tests/WhatsAppHistoryRecoveryTests.cs), [PageHistoryCommandTests.cs](../../tests/Intelliman.Server.Tests/PageHistoryCommandTests.cs), [ReaderHistoryCompositionTests.cs](../../tests/Intelliman.Server.Tests/ReaderHistoryCompositionTests.cs)
 
+The [Page outage fixture](../../tests/Intelliman.Server.Tests/PageDurableCaptureFailureTests.cs) uses fictional feed, storage and queue responses for [#19](https://github.com/niobium-nz/intelliman/issues/19) and [#21](https://github.com/niobium-nz/intelliman/issues/21). After a failed poll, a separate host scans across two pages. It skips known posts, captures a missed post and records the gap left by a missing photo. The watermark stays at the start of the window. After a lost queue acknowledgement, a third host retries the same job with the original payload. This test leaves actual feed retention and delivery unverified.
+
 ## Current command boundaries
 
 The [entry point](../../src/Intelliman.Server/Program.cs) runs a bounded command under a private lock and exits before opening a listener. Both parsers accept the matching hosted TEST or PROD label, a source alias, UTC start and end, one to eight pages and one to 120 seconds. The [staging script](../../scripts/direct/edge/stage_edge.py) still limits durable Edge opt-ins to TEST.
