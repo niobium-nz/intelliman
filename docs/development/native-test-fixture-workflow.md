@@ -274,6 +274,81 @@ unrelated data baseline and other fixture scenarios remain distinct
 acceptance requirements. No new identity, permissions, provider, saved
 account, application runtime or real messages were involved.
 
+### Native cancellation boundary (not yet qualified)
+
+The distinct `cancel-after-readback` mode prepares a genuine native
+cancellation exercise, not another self-exit or planned exception. It
+uses the same protected-main, first-attempt TEST fixture job, unique
+synthetic Blob path, existing identity, conditional storage transport,
+8-minute job timeout and non-cancelling fixture concurrency group.
+It adds no workflow identity, permissions, runtime, provider or trigger.
+The ordinary writer and existing inspect/reconcile modes skip all four
+new steps, retaining their original behavior and receipt contracts.
+
+The [bounded boundary helper](../../scripts/ci/native_edge_fixture_cancel.py)
+uses the same accepted-201 and first exact same-version readback adapter.
+It persists and reopens the partial marker, then creates a private local
+digest latch and waits inside the original conditional cleanup scope.
+The marker adds `nativeCancellationPending=true`, `boundaryReadyUtc`
+and `boundaryExpiresUtc` (exact UTC seconds, 180 seconds apart) to the
+nonterminal receipt. It contains neither a storage version nor a deletion
+or final absence result. The bounded foreground readiness step waits at
+most 90 seconds, validates the latch and exact receipt with at least
+30 seconds remaining, then the existing pinned artifact action uploads only
+the redacted marker. The final foreground step independently reopens the
+same marker and holds only until its fixed deadline. The writer is a
+[managed background step](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsbackground),
+not a detached shell process. The workflow uses the documented implicit
+wait-all behavior. Prior native job
+[161862796396](https://github.com/niobium-nz/intelliman/actions/runs/52334812756/job/161862796396)
+reported runner 2.338.2; that version's
+[StepsRunner](https://github.com/actions/runner/blob/v2.338.2/src/Runner.Worker/StepsRunner.cs)
+and [background coordinator](https://github.com/actions/runner/blob/v2.338.2/src/Runner.Worker/BackgroundStepCoordinator.cs)
+support the managed step and job cancellation token. Future actual
+qualification must independently establish the exact runner/workflow
+support and native state; a local test cannot do so.
+
+Neither writer nor foreground requests cancellation. A separately scoped
+native exercise must independently identify the just-dispatched exact
+first-attempt protected TEST writer, its unique source/run/job, expected
+actor and exclusive fixture lane. Before the marker expires, verify the
+completed artifact's native association, exact ZIP digest and sole
+canonical nonterminal receipt, the successful readiness and upload steps,
+and both the exact background writer and the foreground cancellation
+window in progress. A title, stale marker, queued step or ambiguous run
+does not qualify. Use only the existing authorized normal native
+[cancellation operation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)
+for that single exact run; no forced cancellation, repeat, unrelated
+workflow or new permission. A native cancellation request is not proof
+of terminal cancellation or cleanup. Verify the actual cancelled run and
+job, exact step state, original marker and terminal chronology. If the
+boundary expires or any native evidence is unconfirmed, do not cancel or
+repeat the writer.
+
+The writer's existing signal handler propagates native interruption through
+its existing conditional cleanup scope. If no signal arrives before the
+monotonic deadline, the writer fails and attempts the same conditional
+cleanup. The foreground likewise times out and fails. A native runner may
+interrupt even this cleanup, so the pre-cancellation marker is not proof
+of a deletion or of absence. Separately inspect the exact terminal origin
+using the existing read-only contract. If the current exact body is
+retained, a separately scoped reconciliation can conditionally delete
+only that current version, then a separate final read-only inspection
+must establish absence. If already absent, record only that observation;
+do not infer a successful deletion or original-version continuity. An
+unconfirmed body, deletion or terminal state never authorizes a repeat.
+
+The [fictional cancellation regression](../../scripts/ci/test_native_edge_fixture_cancel.py)
+exercises the marker, timeout, original cleanup, and signalling of only a
+private test child with an offline file-backed store. It does not cancel
+a native runner. The following three-sequence verifier remains limited to
+its original modes; it accepts the four exact new step names only if all
+are skipped in order on ordinary runs. No actual runner-cancellation
+evidence is assumed or generalized before a separate real native sequence
+is independently verified. Original-version continuity, unrelated data,
+representative deployed QA, messaging-provider/application-runtime
+acceptance and the overall tracker remain separate open requirements.
+
 ### Reusable offline verification of a complete receipt sequence
 
 The [sequence verifier](../../scripts/ci/edge_fixture_sequence.py) replaces

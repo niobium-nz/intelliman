@@ -19,6 +19,7 @@ import zlib
 
 from azure_edge_fixture import Observation, REPO, WORKFLOW
 from edge_handoff import compact
+from native_edge_fixture_cancel import CANCEL_STEPS
 from prepared_routing import require, unique
 
 WORKFLOW_ID = 467883529
@@ -158,9 +159,16 @@ def verify_native(row, *, operation, source, repo_id, actor_id, checked_at):
         name = step["name"]
         require(type(name) is str and 0 < len(name) <= 256 and name not in names)
         exact(step, "status", "completed")
-        exact(step, "conclusion", conclusion if name == OBSERVE_STEP else "success")
+        # Existing three sequences may predate the cancel-only steps.
+        # If present, every named cancel-only step must be skipped.
+        expected = "skipped" if name in CANCEL_STEPS else (conclusion if name == OBSERVE_STEP else "success")
+        exact(step, "conclusion", expected)
         names[name] = len(names)
     require(all(key in names for key in (SOURCE_STEP, LOGIN_STEP, OBSERVE_STEP, PRESERVE_STEP)))
+    present_cancel_steps = [name for name in CANCEL_STEPS if name in names]
+    require(not present_cancel_steps or present_cancel_steps == list(CANCEL_STEPS))
+    require(not present_cancel_steps or [names[name] for name in CANCEL_STEPS] == sorted(names[name] for name in CANCEL_STEPS))
+    require(not present_cancel_steps or names[PRESERVE_STEP] < names[CANCEL_STEPS[0]])
     require(names[SOURCE_STEP] < names[LOGIN_STEP] < names[OBSERVE_STEP] < names[PRESERVE_STEP])
     exact(row, "exit86Count", 1 if operation == "abrupt-after-readback" else 0)
 
