@@ -8,7 +8,7 @@ Use only the selected protected TEST scenario and fictional inputs. Check the or
 
 **Implementation**  [native-test-fixture.yml](../../.github/workflows/native-test-fixture.yml), [edge_fixture.py](../../scripts/ci/edge_fixture.py), [azure_edge_fixture.py](../../scripts/ci/azure_edge_fixture.py)
 
-**Checks**  [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
+**Checks**  [test_runtime_fixtures.py](../../scripts/ci/test_runtime_fixtures.py), [test_edge_fixture.py](../../scripts/ci/test_edge_fixture.py), [test_notice_fixture_lifecycle.py](../../scripts/ci/test_notice_fixture_lifecycle.py), [test_notice_reusable.py](../../scripts/ci/test_notice_reusable.py)
 
 ## Current application checks
 
@@ -43,9 +43,27 @@ unit and coverage runs accelerate that delay by default.
   This checks application claims for [#23](https://github.com/niobium-nz/intelliman/issues/23)
   and [#32](https://github.com/niobium-nz/intelliman/issues/32).
   Confirm deployed replica and WhatsApp session ownership separately.
+- [Outbox recovery](../../tests/Intelliman.Server.Tests/PublicationRecoveryCompositionTests.cs)
+  reopens a captured post after Edge disconnects. The Dispatcher rejects
+  a changed route revision or corrupt media.
+- [Delayed retry](../../tests/Intelliman.Server.Tests/DurableDispatchRuntimeTests.cs)
+  restores missing media and checks that the handler waits for the
+  persisted retry deadline before submitting to the fictional sender.
+- [Dashboard access](../../tests/Intelliman.Server.Tests/DashboardEndpointTests.cs)
+  checks that unauthorized and foreign requests cause no storage reads
+  and that the status response omits the private fixture body.
+- [Replay](../../tests/Intelliman.Server.Tests/ReplayOperatorEndpointTests.cs)
+  repeats admission and execution of the same request. It checks for
+  one audit record, one fictional send and the original receipt.
+- [Group administration](../../tests/Intelliman.Server.Tests/GroupAdminDurableCompositionTests.cs)
+  reopens a partial result on a fresh host without repeating the
+  membership operation.
+- [Scripted preprocessing](../../tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs)
+  exercises a failed and a cancelled broker handoff. Both recover the
+  frozen output without another rewrite.
 
 The [receipt check](../../scripts/ci/check_runtime_fixtures.py) requires all
-nine passing cases in the fresh Server TRX, including the real-clock marker
+21 passing cases in each build's fresh Server TRX, including the real-clock marker
 and duration. Each verification artifact keeps `runtime-fixtures.md` with the
 TRX digest alongside the existing source revision and report. A missing,
 duplicate, skipped or accelerated result cannot qualify this check.
