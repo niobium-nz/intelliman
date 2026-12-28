@@ -46,12 +46,18 @@ public sealed partial class InvitationExecutionTests
     {
         private InvitationAudit? saved;
         internal int Reservations;
+        internal CancellationToken FinalWriteToken;
         internal bool LoseClaim,Limited,LoseFinalWrite,RaceFinalWrite;
         public Task<InvitationAudit?> ReadAsync(string env,Guid id,CancellationToken token)=>Task.FromResult(saved);
         public Task<bool> TryCreateAsync(InvitationAudit record,CancellationToken token)
         { if(saved!=null)return Task.FromResult(false);saved=record with {StoreETag="tag0"};return Task.FromResult(true); }
         public Task<bool> TryReplaceAsync(InvitationAudit expected,InvitationAudit replacement,CancellationToken token)
         {if(saved!=expected)return Task.FromResult(false);
+            if (expected.State == InviteState.Submitting)
+            {
+                FinalWriteToken = token;
+                token.ThrowIfCancellationRequested();
+            }
             if(LoseFinalWrite&&expected.State==InviteState.Submitting&&replacement.State==InviteState.Accepted)
                 throw new IOException("fictional final write lost before commit");
             if(RaceFinalWrite&&expected.State==InviteState.Submitting&&replacement.State==InviteState.Unknown)
@@ -72,6 +78,7 @@ public sealed partial class InvitationExecutionTests
     private sealed class Wire:IExistingLinkWire
     {
         internal int Reads,Sends;
+        internal Func<CancellationToken, Task<InvitationProviderResult>>? AwaitReply;
         internal bool Lost,WrongLink,Member,Unavailable;
         public Task<ExistingLinkObservation> ObserveAsync(InviteWhatsAppGroupMemberCommand command,InvitationAudit audit,CancellationToken token)
         {
@@ -85,6 +92,7 @@ public sealed partial class InvitationExecutionTests
         {
             Sends++;Assert.AreEqual(Number,command.MobileNumber);Assert.AreEqual(command.CommandId,claimed.CommandId);
             Assert.AreEqual(InviteState.Submitting,claimed.State);Assert.AreEqual(Link,claimed.Binding!.ExistingLinkDigest);
+            if (AwaitReply != null) return AwaitReply(token);
             if(Lost)throw new IOException("fictional uncertain send");
             return Task.FromResult(new InvitationProviderResult(InviteProviderDecision.Accepted,new string('d',64)));
         }
@@ -119,6 +127,67 @@ public sealed partial class InvitationExecutionTests
         await f.Runner.ExecuteAsync(Policy,"producer",f.Command,default);
         Assert.AreEqual(0,f.Wire.Sends);Assert.AreEqual(InviteState.Submitting,(await f.Store.ReadAsync("TEST",f.Command.CommandId,default))!.State);
     }
+    // #172. Overlap a second delivery with a real pending submit task. No provider
+    // response or elapsed wall-clock time is needed to drive either outcome.
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RedeliveryDuringSubmitCannotRepeatAnInvitationAfterCancellationOrTimeout(bool cancelCaller)
+    {
+        var f = Fixture();
+        using var caller = new CancellationTokenSource();
+        var submitted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var response = new TaskCompletionSource<InvitationProviderResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Wire.AwaitReply = token =>
+        {
+            submitted.TrySetResult(token);
+            return response.Task.WaitAsync(token);
+        };
+
+        var limit = TimeSpan.FromSeconds(5);
+        var first = f.Runner.ExecuteAsync(Policy, "producer", f.Command, caller.Token);
+        try
+        {
+            var submitToken = await submitted.Task.WaitAsync(limit);
+            var pending = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+            Assert.AreEqual(InviteState.Submitting, pending.State);
+            int consentReads = f.Consent.Reads, providerReads = f.Wire.Reads;
+            Assert.AreEqual(InvitationExecutionResult.Terminal,
+                await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default).WaitAsync(limit));
+            Assert.IsFalse(first.IsCompleted);
+            Assert.AreEqual(pending, await f.Store.ReadAsync("TEST", f.Command.CommandId, default));
+
+            if (cancelCaller)
+                caller.Cancel();
+            else
+                response.SetException(new TimeoutException("Fictional provider response timed out."));
+
+            Assert.AreEqual(InvitationExecutionResult.Terminal, await first.WaitAsync(limit));
+            Assert.AreEqual(cancelCaller, submitToken.IsCancellationRequested);
+            Assert.IsTrue(f.Store.FinalWriteToken.CanBeCanceled);
+            Assert.AreNotEqual(caller.Token, f.Store.FinalWriteToken);
+            Assert.AreNotEqual(submitToken, f.Store.FinalWriteToken);
+
+            var final = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+            Assert.AreEqual(InviteState.Unknown, final.State);
+            Assert.AreEqual(pending.Version + 1, final.Version);
+            Assert.AreEqual(1, final.Attempts);
+            Assert.IsNull(final.ProviderReceiptDigest);
+            Assert.IsNull(final.SubmitUntil);
+            Assert.AreEqual(InvitationExecutionResult.Terminal,
+                await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default).WaitAsync(limit));
+            Assert.AreEqual(final, await f.Store.ReadAsync("TEST", f.Command.CommandId, default));
+            Assert.AreEqual(consentReads, f.Consent.Reads);
+            Assert.AreEqual(providerReads, f.Wire.Reads);
+            Assert.AreEqual(1, f.Store.Reservations);
+            Assert.AreEqual(1, f.Wire.Sends);
+        }
+        finally
+        {
+            response.TrySetCanceled();
+        }
+    }
+
     [TestMethod]
     public async Task ExpiredLostClaimOrFinalWriteBecomesUnknownWithoutSecondProviderAction()
     {
