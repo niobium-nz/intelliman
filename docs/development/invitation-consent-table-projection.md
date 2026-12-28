@@ -84,9 +84,13 @@ time window or approval loop is introduced.
 On redelivery, the worker checks the frozen binding and deadline before
 asking for consent again. It can record a disabled policy, expiry, a
 changed destination or a withdrawn producer grant without looking up a
-retired binding. It repeats this check after provider preflight. If the
-command is still eligible and the issuer is unavailable, the failure
-propagates. The worker cannot treat missing evidence as consent.
+retired binding. If the issuer reports an opt-out before preflight, the
+worker uses that observation for the conditional audit update and skips
+both the provider and a second issuer lookup. A replay of the recorded
+opt-out stays terminal. When preflight runs, even if it fails, the worker
+rechecks scope and refreshes consent for an eligible command before
+claiming or deferring it. If a required lookup fails, the error propagates.
+The worker cannot treat missing evidence as consent.
 
 The read adapter rejects cross-environment, cross-producer, unknown
 binding and malformed commitments before HTTP. It requests only the

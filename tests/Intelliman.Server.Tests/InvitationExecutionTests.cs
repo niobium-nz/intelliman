@@ -34,12 +34,15 @@ public sealed partial class InvitationExecutionTests
     private sealed class Consents(InvitationAdmission admission,InviteWhatsAppGroupMemberCommand command):IInvitationConsentReader
     {
         internal bool Revoked,Unavailable,MissingVerifiedTime=false;
+        internal Action? AfterRead;
         internal int Reads;
         public Task<InvitationConsent?> ReadAsync(string env,string producer,string recipient,string binding,CancellationToken token)
         {
             Reads++;
             if(Unavailable)throw new IOException("fictional consent unavailable");
-            return Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),MissingVerifiedTime?default:Now,Now.AddMinutes(5),true,!Revoked,Revoked));
+            var reply = Task.FromResult<InvitationConsent?>(new(env,producer,admission.RecipientCommitment(env,command),binding,new string('c',64),MissingVerifiedTime?default:Now,Now.AddMinutes(5),true,!Revoked,Revoked));
+            AfterRead?.Invoke();
+            return reply;
         }
     }
     private sealed class Store:IInvitationAuditStore
@@ -342,6 +345,65 @@ public sealed partial class InvitationExecutionTests
             await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
         Assert.AreEqual(InviteState.OptedOut, (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!.State);
         Assert.AreEqual(observations, f.Wire.Reads);
+        Assert.AreEqual(0, f.Store.Reservations);
+        Assert.AreEqual(0, f.Wire.Sends);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DeferredInvitationRetainsObservedOptOutWithoutAnotherIssuerRead(bool issuerFailsNext)
+    {
+        var f = Fixture();
+        f.Wire.Unavailable = true;
+        Assert.AreEqual(InvitationExecutionResult.RetryBeforeSubmit,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var before = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        int reads = f.Consent.Reads, observations = f.Wire.Reads;
+
+        f.Wire.Unavailable = false;
+        f.Consent.Revoked = true;
+        f.Consent.AfterRead = () =>
+        {
+            // The next lookup would fail or return the original enabled grant.
+            f.Consent.Unavailable = issuerFailsNext;
+            f.Consent.Revoked = false;
+        };
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var settled = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        Assert.AreEqual(InviteState.OptedOut, settled.State);
+        Assert.AreEqual(before.Version + 1, settled.Version);
+        Assert.AreEqual(before.PreflightDeferrals, settled.PreflightDeferrals);
+        Assert.AreEqual(before.ConsentReference, settled.ConsentReference);
+        Assert.AreEqual(0, settled.Attempts);
+
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        Assert.AreEqual(settled, await f.Store.ReadAsync("TEST", f.Command.CommandId, default));
+        Assert.AreEqual(reads + 1, f.Consent.Reads);
+        Assert.AreEqual(observations, f.Wire.Reads);
+        Assert.AreEqual(0, f.Store.Reservations);
+        Assert.AreEqual(0, f.Wire.Sends);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RevocationDuringPreflightPreventsReservationEvenIfObservationFails(bool observationFails)
+    {
+        var f = Fixture();
+        f.Wire.OnObservation = () =>
+        {
+            f.Consent.Revoked = true;
+            if (observationFails) throw new IOException("Fictional preflight unavailable.");
+        };
+        Assert.AreEqual(InvitationExecutionResult.Terminal,
+            await f.Runner.ExecuteAsync(Policy, "producer", f.Command, default));
+        var settled = (await f.Store.ReadAsync("TEST", f.Command.CommandId, default))!;
+        Assert.AreEqual(InviteState.OptedOut, settled.State);
+        Assert.AreEqual(0, settled.PreflightDeferrals);
+        Assert.AreEqual(1, f.Wire.Reads);
         Assert.AreEqual(0, f.Store.Reservations);
         Assert.AreEqual(0, f.Wire.Sends);
     }

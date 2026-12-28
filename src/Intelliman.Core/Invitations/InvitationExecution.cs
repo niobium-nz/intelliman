@@ -63,8 +63,10 @@ public sealed class InvitationExecution(InvitationAdmission admission, IInvitati
         {
             try { proof = await preflight.ReadAsync(command,audit,token); }
             catch(Exception) when(!token.IsCancellationRequested) { /* bounded no-submit deferral */ }
+            // Recheck after any preflight attempt. If consent already refused
+            // preflight, retain that observation for the conditional audit update.
+            refreshed = await RefreshConsentAsync();
         }
-        refreshed = await RefreshConsentAsync();
         var claim = await coordinator.TryClaimAsync(policy,producer,command,refreshed,proof,clock.GetUtcNow(),token);
         if(claim == null)
         {
