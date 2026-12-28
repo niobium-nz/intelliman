@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import datetime,timedelta
 import re
 import hashlib
+import json
 import secrets
 import xml.etree.ElementTree as ET
 
@@ -114,7 +115,7 @@ def list_objects(list_blobs,salt):
     try:
         for _ in range(MAX_PAGES):
             status,raw=list_blobs(marker);require(status==200)
-            items,next_marker=blob_page(raw,salt)
+            items,next_marker=blob_page(raw,salt,marker)
             parsed=ET.fromstring(raw);nodes=parsed.findall("Blobs/Blob")
             require(len(items)==len(nodes))
             for obj,node in zip(items,nodes):
@@ -154,17 +155,31 @@ def snapshot(read_table,read_projection,list_blobs,salt):
     return {"rows":rows,"states":states,"objects":objects,"addresses":addresses,"listed":listed,"privateMetadata":metadata}
 
 
+def same_metadata(first, second):
+    # Python equates 1, 1.0 and True. A changed field type invalidates the
+    # observation even when the values compare equal. Never emit either scan.
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    try:
+        return first == second and canonical(first) == canonical(second)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        return False
+
+
 def collect_reference_metadata(report,names,read_table,read_projection,list_blobs,recheck):
     coverage={family:"unavailable" for family in FAMILIES};roots=[];stopped=cloud_stopped(report)
     first=None;stable=False;cloud_stable=False;summary_counts={};matched=missing=length_conflict=ambiguous=invalid=0
+    join_ready = False
     if stopped:
         salt=secrets.token_bytes(32)
         first=snapshot(read_table,read_projection,list_blobs,salt)
         second=snapshot(read_table,read_projection,list_blobs,salt)
-        stable=first==second
+        stable = same_metadata(first, second)
         try:
             latest,latest_names=recheck()
-            cloud_stable=cloud_stopped(latest) and latest==report and broker_empty(report,names) and broker_empty(latest,latest_names)
+            cloud_stable = (cloud_stopped(latest) and same_metadata(latest, report)
+                            and broker_empty(report, names) and broker_empty(latest, latest_names))
         except (ValueError,TypeError,KeyError,RuntimeError,OSError):cloud_stable=False
         for family,group in TABLES.items():
             table_states=[first["states"][name] for name in group]
@@ -173,13 +188,17 @@ def collect_reference_metadata(report,names,read_table,read_projection,list_blob
                 coverage[family]="complete"
             elif any(state!="empty" for state in table_states):
                 roots.append({"family":family,"state":"unresolved","refs":None})
+        # A repeatable prefix cannot prove that any address is missing or
+        # that all versions were counted. Match the owner-local split contract.
+        join_ready = (stable and cloud_stable and first["listed"]
+                      and all(first["rows"][name][1] for name in PROJECTIONS))
         for table,family in (("PublicationIntents","publication"),("RewriteResults","preprocess")):
             rows,complete=first["rows"][table]
             summary_counts[family]["projectedRows"]=len(rows)
             summary_counts[family]["projectionComplete"]=complete
             # If the two separate scans disagree, the aggregate records
             # observation only; no mixed-window object links are inferred.
-            if not stable or not cloud_stable:continue
+            if not join_ready:continue
             for row in rows:
                 try:address,length=validated_reference(table,row)
                 except (ValueError,TypeError,KeyError,OverflowError):
@@ -201,7 +220,8 @@ def collect_reference_metadata(report,names,read_table,read_projection,list_blob
             "stableCloudStandbyAndEmptyBroker":cloud_stable,"stableMetadataReadback":stable,
             "nativeEdgeCustody":"unverified","tablePresence":summary_counts,
             "completeBlobMetadata":bool(first and first["listed"] and stable),
-            "knownReferenceMetadata":{"certainty":"possible-content-address-versions-only","matchedRootRecords":matched,"missingAddressRecords":missing,
+            "knownReferenceMetadata":{"certainty":"possible-content-address-versions-only" if join_ready else "unavailable",
+                "matchedRootRecords":matched,"missingAddressRecords":missing,
                 "multiplePossibleVersionRecords":ambiguous,"conflictingLengthRecords":length_conflict,
                 "invalidProjectionRecords":invalid},"retentionReview":inspection,
             "payloadBodiesRead":0,"deletionsAuthorized":0}

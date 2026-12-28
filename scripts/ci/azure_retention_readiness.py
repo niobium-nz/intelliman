@@ -36,6 +36,33 @@ def read_status(status):
     return "other-http"
 
 
+def read_page(response, limit):
+    # HTTPResponse.read(n) can return a parseable prefix on premature EOF.
+    # Azure may frame a metadata listing by length or by HTTP chunks.
+    require(not response.headers.defects and all(response.getheader(name) is None for name in (
+        "Content-Range", "Content-Encoding", "Trailer")))
+    length = response.getheader("Content-Length")
+    transfer = response.getheader("Transfer-Encoding")
+    if transfer is None:
+        require(length is not None and re.fullmatch(r"[0-9]{1,19}", length)
+                and 0 < int(length) <= limit)
+    else:
+        require(length is None and transfer.lower() == "chunked" and response.chunked)
+    data = response.read(limit + 1)
+    require(0 < len(data) <= limit and (length is None or len(data) == int(length)))
+    return data
+
+
+def table_marker(response):
+    # A continuation token is opaque. Never join repeated headers into one cursor.
+    parts = []
+    for key in ("NextPartitionKey", "NextRowKey"):
+        values = response.headers.get_all("x-ms-continuation-" + key, [])
+        require(len(values) <= 1)
+        parts.append(values[0] if values else None)
+    return continuation(tuple(parts)) if parts != [None, None] else None
+
+
 class Storage:
     def __init__(self, stage, token, connect=http.client.HTTPSConnection):
         require(stage in ("TEST", "PROD") and isinstance(token, str) and token)
@@ -52,24 +79,23 @@ class Storage:
             code=header if isinstance(header,str) and header in READ_ERRORS else "other" if header else "unreported"
             row["serviceCodeCounts"][code]=row["serviceCodeCounts"].get(code,0)+1
 
-    def get(self, service, path, limit, accept):
-        require(service in ("table", "blob") and path.startswith("/"))
+    def get(self, operation, path, limit):
+        require(operation in READ_OPERATIONS and path.startswith("/"))
+        service = "blob" if operation == "blob-list" else "table"
+        accept = "application/xml" if service == "blob" else "application/json;odata=nometadata"
         host = self.base + "." + service + ".core.windows.net"
-        operation="table-presence" if service=="table" else "blob-list"
         channel = self.connect(host, timeout=25)
         try:
             channel.request("GET", path, headers={"Authorization": "Bearer " + self.token,
                 "x-ms-version": "2019-02-02" if service == "table" else "2021-12-02", "x-ms-date": formatdate(usegmt=True), "Accept": accept})
             with channel.getresponse() as response:
-                self.record(operation,response.status,response.getheader("x-ms-error-code") if response.status!=200 else None)
-                if response.status != 200:
-                    return response.status, None, False
-                data = response.read(limit + 1)
-                require(0 < len(data) <= limit)
-                continued = bool(response.getheader("x-ms-continuation-NextPartitionKey") or
-                                 response.getheader("x-ms-continuation-NextRowKey"))
-                return response.status, data, continued
-        except (http.client.HTTPException, OSError) as error:
+                status = response.status
+                data = read_page(response, limit) if status == 200 else None
+                marker = table_marker(response) if service == "table" and status == 200 else None
+                code = response.getheader("x-ms-error-code") if status != 200 else None
+            self.record(operation, status, code)
+            return status, data, marker
+        except (http.client.HTTPException, OSError, ValueError) as error:
             self.record(operation,None)
             raise RuntimeError("Storage metadata response unavailable.") from error
         finally:
@@ -80,8 +106,8 @@ class Storage:
         # Never request any application data properties. Only presence of a
         # key row is needed; the raw key value is discarded by the collector.
         path = "/" + name + "()?" + urlencode({"$top": 1, "$select": "PartitionKey,RowKey"})
-        status, raw, continuation = self.get("table", path, 32 * 1024, "application/json;odata=nometadata")
-        return status, json.loads(raw) if raw is not None else None, continuation
+        status, raw, marker = self.get("table-presence", path, 32 * 1024)
+        return status, json.loads(raw, object_pairs_hook=unique) if raw is not None else None, marker is not None
 
     def projection(self,name,marker):
         require(name in PROJECTIONS)
@@ -93,22 +119,8 @@ class Storage:
         path="/"+name+"()?"+urlencode(params)
         # Exactly the declared primitive metadata properties, never
         # IntentJson, PlanJson, StateJson, payload or provider fields.
-        connection=self.connect(self.base+".table.core.windows.net",timeout=25)
-        try:
-            connection.request("GET",path,headers={"Authorization":"Bearer "+self.token,"x-ms-version":"2019-02-02",
-                "x-ms-date":formatdate(usegmt=True),"Accept":"application/json;odata=nometadata"})
-            with connection.getresponse() as response:
-                self.record("table-projection",response.status,response.getheader("x-ms-error-code") if response.status!=200 else None)
-                if response.status!=200:return response.status,None,None
-                data=response.read(512*1024+1);require(0<len(data)<=512*1024)
-                next_partition=response.getheader("x-ms-continuation-NextPartitionKey")
-                next_row=response.getheader("x-ms-continuation-NextRowKey")
-                next_marker=(next_partition,next_row) if next_partition is not None or next_row is not None else None
-                return 200,json.loads(data,object_pairs_hook=unique),continuation(next_marker)
-        except (http.client.HTTPException,OSError) as error:
-            self.record("table-projection",None)
-            raise RuntimeError("Storage reference metadata unavailable.") from error
-        finally:connection.close()
+        status, raw, next_marker = self.get("table-projection", path, 512 * 1024)
+        return status, json.loads(raw, object_pairs_hook=unique) if raw is not None else None, next_marker
 
     def blobs(self, marker):
         require(isinstance(marker, str) and len(marker) <= 8192)
@@ -117,7 +129,7 @@ class Storage:
         if marker:
             params["marker"] = marker
         # Only metadata list requests to the exact owning media container.
-        status, raw, _ = self.get("blob", "/intelliman-media?" + urlencode(params), 512 * 1024, "application/xml")
+        status, raw, _ = self.get("blob-list", "/intelliman-media?" + urlencode(params), 512 * 1024)
         return status, raw
 
 

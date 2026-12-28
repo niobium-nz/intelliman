@@ -107,6 +107,13 @@ class DocumentationTests(unittest.TestCase):
                          and not context.lookup(self.routes, paths=[p]))
         self.assertEqual([], missing, "Review the matching guide and add a meaningful route")
 
+    def test_paired_exports_route_to_both_model_and_ownership_checks(self):
+        for path in ("scripts/ci/verify_paired_exports.sh", "scripts/ci/check_direct_parity.py",
+                     "scripts/ci/test_direct_parity.py"):
+            with self.subTest(path=path):
+                routes = context.lookup(self.routes, paths=[path])
+                self.assertLessEqual({"worker", "parity"}, {r["id"] for r in routes})
+
     def test_before_design(self):
         cases = {
             "Inspect TEST worker topology": ["health"],
