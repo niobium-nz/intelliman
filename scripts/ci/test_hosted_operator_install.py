@@ -980,6 +980,56 @@ class NativeInstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):ctl.reconcile(RECEIPT)
         self.assertEqual([],fake.actions)
 
+    def test_incomplete_revision_pages_preserve_conflict_and_replica_evidence(self):
+        for fault in ("competing-image", "replica", "malformed-sibling"):
+            fake = Fake(installed=True, wakes=True)
+            target = replace(fake.model, server_image="docker.io/niobiumnz/intelliman@sha256:" + "e" * 64)
+            native = Native(target)
+            base = "https://management.azure.com" + target.app_id + "/revisions?api-version=2025-07-01"
+            more = base + "&pageSize=2&skipToken=fictional"
+            phases, requests = [], []
+
+            def read(path, _version):
+                if path == native.tag_path:
+                    return {"properties": {"tags": dict(fake.tag_values)}}
+                if path == target.app_id:
+                    return copy.deepcopy(fake.app)
+                self.assertEqual(target.environment_id, path)
+                return copy.deepcopy(fake.environment)
+
+            def get(*args):
+                self.assertEqual(("rest", "--method", "get", "--url"), args[:-1])
+                requests.append(args[-1])
+                if args[-1] == more:
+                    raise RuntimeError("second page unavailable")
+                self.assertEqual(base, args[-1])
+                rows = copy.deepcopy(fake.revisions)
+                if len(requests) > 1:
+                    return {"value": rows}
+                if fault == "competing-image":
+                    rows[0]["properties"]["template"]["containers"][0]["image"] = (
+                        "docker.io/niobiumnz/intelliman@sha256:" + "8" * 64)
+                else:
+                    rows[0]["properties"]["replicas"] = 1
+                    if fault == "malformed-sibling":
+                        rows.insert(0, None)
+                return {"value": rows, "nextLink": more}
+
+            ctl = Controller(target, BOOTSTRAP, True, fake.inspect, fake.auth_put, fake.patch, fake.stop, fake.tags,
+                             sleep=lambda _: None, current_model=fake.model, report_phase=phases.append,
+                             inspect_with_observations=native.inspect, read_tags=native.read_tags)
+            competing = fault == "competing-image"
+            with self.subTest(fault=fault), patch("hosted_operator_install.azure.read_resource", side_effect=read), \
+                    patch("hosted_operator_install.optional_auth", return_value=fake.auth), \
+                    patch("hosted_operator_install.azure.az", side_effect=get), \
+                    self.assertRaises(RuntimeError if competing else ReplicaObserved):
+                ctl.run("install", RECEIPT)
+            self.assertEqual(0 if fault == "malformed-sibling" else 1, requests.count(more))
+            self.assertGreater(requests.count(base), 1)
+            self.assertEqual(competing, "install-release-custody-conflict-observed" in phases)
+            self.assertEqual(["patch"] if competing else ["patch", "stop"], fake.actions)
+            self.assertNotIn(RELEASE_TAG, fake.tag_values)
+
     def test_positive_replica_observed_before_later_native_failure_stays_positive_not_only_incomplete(self):
         for fault in ("environment-get","malformed-row","malformed-active-flag"):
             fake=Fake(installed=True,wakes=True)

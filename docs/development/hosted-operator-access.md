@@ -78,6 +78,27 @@ One-time catalog prerequisites: create each environment's Reader table with the 
 
 Credential maintenance: use the recorded native expiry date to schedule rotation before expiration, keeping the existing credential effective until the replacement is staged and verified. The ordinary install/window workflow neither reads nor regenerates the credential.
 
+## TEST revision inventory and interrupted upgrades
+
+On 28 December 2026 UTC, the [TEST install](https://github.com/niobium-nz/intelliman/actions/runs/52262432113)
+reached template readback and then failed. The [separate read-only inspection](https://github.com/niobium-nz/intelliman/actions/runs/52263789346)
+also failed. Neither result confirms the installed image, power state, replicas
+or lease. Keep the original run ID for [#175](https://github.com/niobium-nz/intelliman/issues/175).
+Do not repeat the template submission or open an operator window.
+
+The TEST revision reader previously refused any continuation for the onboarding
+app. A fictional 21-revision inventory reproduced that failure. The public log
+does not distinguish pagination from other read failures. The reader now uses
+the same bounded, same-resource continuation checks as the TEST sender. Partial
+pages cannot qualify a power operation or an installation. The installer still
+checks individual rows for replica and ownership conflicts when a later page
+fails. The PROD pagination policy is unchanged.
+
+Use the existing protected TEST **inspect** operation for a read-only power
+and lease observation. A stopped result alone cannot qualify the failed install.
+The **inspect-stopped** operation additionally requires a successful install
+record for the selected release.
+
 ## Permanent hosted addresses
 
 The default app FQDN is derived from the managed environment's DNS suffix, not a
