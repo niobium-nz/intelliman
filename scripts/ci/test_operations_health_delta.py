@@ -216,11 +216,18 @@ class HealthDeltaTests(unittest.TestCase):
                         self.assertTrue(relevant.isdisjoint(partial["resolvedFindings"]))
                 props["countDetails"]["deadLetterMessageCount"] = 0
                 fixture.versions["sender"] = [fixture.revision("sender", suffix)]
-                fixture.apps[0]["type"] = "Microsoft.App/managedEnvironments"
-                conflict = compare(fixture.report(True), broken, 9)
                 app_warnings = {code for code in relevant if code.startswith("app.")}
-                self.assertTrue(app_warnings.issubset(conflict["unconfirmedPriorFindings"]))
-                self.assertTrue(app_warnings.isdisjoint(conflict["resolvedFindings"]))
+                for key, value in (("type", "Microsoft.App/managedEnvironments"),
+                                   ("Type", "Microsoft.App/managedEnvironments"),
+                                   ("Error", {"code": "private-alias"}),
+                                   ("Id", "private-alias"), ("Name", "private-alias"),
+                                   ("Properties", {"runningStatus": "Running"})):
+                    with self.subTest(stage=stage, conflicting_key=key):
+                        fixture.apps[0][key] = value
+                        conflict = compare(fixture.report(True), broken, 9)
+                        self.assertTrue(app_warnings.issubset(conflict["unconfirmedPriorFindings"]))
+                        self.assertTrue(app_warnings.isdisjoint(conflict["resolvedFindings"]))
+                        del fixture.apps[0][key]
                 fixture.apps[0]["type"] = "Microsoft.App/containerApps"
                 recovered = compare(fixture.report(True), broken, 9)
                 self.assertTrue(relevant.issubset(recovered["resolvedFindings"]))

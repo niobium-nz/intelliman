@@ -322,6 +322,50 @@ class OperationalHealthTests(unittest.TestCase):
             self.assertEqual("observed", self.report(True)["status"])
 
 
+    def test_noncanonical_app_structural_keys_are_unconfirmed_before_revision_or_retention_reads(self):
+        from retention_readiness import collect as readiness
+
+        def unexpected(*_):
+            self.fail("Storage read with unconfirmed app inventory")
+
+        for stage in ("TEST", "PROD"):
+            self.setUp()
+            self.ready_sender(stage)
+            sender, = self.apps
+            suffix = stage.lower()
+            sibling = self.app("onboarding", suffix)
+            self.versions["onboarding"] = [self.revision("onboarding", suffix)]
+            cases = (
+                {"Type": "Microsoft.App/managedEnvironments"},
+                {"type": "Microsoft.App/containerApps", "tYpE": "Microsoft.App/containerApps"},
+                {"ERROR": {"code": "private-alias"}},
+                {"Id": "private-alias"},
+                {"Name": "private-alias"},
+                {"Properties": {"runningStatus": "Running", "private": "private-alias"}},
+            )
+            for alias in cases:
+                with self.subTest(stage=stage, alias=tuple(alias)):
+                    # A valid preceding row must not be used as a partial inventory.
+                    self.apps = [sibling, dict(sender, **alias)]
+                    self.calls.clear()
+                    reported = self.report(True)
+                    gate = collect(self.scope, stage, True, read=self.read, listing=self.listing)
+                    for report in (reported, gate):
+                        self.assertEqual(["app.inventory.metadata-unconfirmed"], report["findings"])
+                        self.assertTrue(all(app == {"state": "unknown"} for app in report["apps"].values()))
+                        self.assertIsNone(report["otherAppCount"])
+                        self.assertNotIn("private-alias", json.dumps(report))
+                    self.assertFalse(any(path.endswith("/revisions") for _, path, _ in self.calls))
+                    self.assertFalse(readiness(gate, list(self.queues), unexpected, unexpected)["cloudStopped"])
+
+            # Genuine absence of canonical type and case-insensitive type
+            # values remain compatible; unrelated metadata is not interpreted.
+            for values in ({}, {"type": "microsoft.app/CONTAINERAPPS"}):
+                self.apps = [dict(sender, ExtraMetadata="private-alias", **values)]
+                result = self.report(True)
+                self.assertEqual("observed", result["status"])
+                self.assertNotIn("private-alias", json.dumps(result))
+
     def test_optional_absent_exact_complete_list_not_zero_or_fault(self):
         for stage in ("TEST","PROD"):
             self.setUp()

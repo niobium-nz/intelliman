@@ -240,6 +240,11 @@ def collect(scope, stage, expected_standby, *, read, listing, raw_collection=Non
         for record in apps:
             if not isinstance(record, dict) or not isinstance(record.get("name"), str):
                 raise ValueError("Unknown app inventory item.")
+            # A noncanonical spelling of an interpreted app field is not
+            # evidence of absence or agreement. Refuse before any revisions.
+            if any(isinstance(key, str) and key.casefold() in ("id", "name", "type", "error", "properties")
+                   and key != key.casefold() for key in record):
+                raise ValueError("Unconfirmed app inventory field spelling.")
             name = record["name"]
             if name in normalized:
                 raise ValueError("Duplicate app.")

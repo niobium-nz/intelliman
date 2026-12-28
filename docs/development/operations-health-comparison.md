@@ -136,10 +136,14 @@ supplies this evidence without another request.
 
 The collector first checks the app list. A row with an error or a
 resource type that conflicts with `Microsoft.App/containerApps` makes
-the inventory unconfirmed even if its ID matches. The report then marks
+the inventory unconfirmed even if its ID matches. Noncanonical spellings of
+interpreted app keys (`id`, `name`, `type`, `error`, `properties`), including
+competing aliases, also make the inventory unconfirmed. The report then marks
 all app states unknown and skips revision lookups. Prior replica warnings
-remain unconfirmed and retention storage scans stay blocked. A missing
-type field is allowed when the scoped ID and name match.
+remain unconfirmed and retention storage scans stay blocked. A genuinely
+absent type field is allowed when the scoped ID and name match, and case
+variants of a valid type value remain compatible. Unrelated metadata is not
+interpreted by this structural-key check.
 
 For a listed app, an empty revision list leaves the active revision count,
 replica count and active image unknown. A row with an error or a conflicting
