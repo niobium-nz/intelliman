@@ -295,6 +295,107 @@ class NativeFixtureTests(unittest.TestCase):
                          (out["conditionalCreate"],out["conditionalDelete"],out["finalAbsent"]))
         self.assertNotIn("version",json.dumps(out))
 
+    def settings(self, folder, mode):
+        writer = mode in ("run", "interrupt-after-readback")
+        source = SOURCE if writer else "b" * 40
+        return dict(GITHUB_REPOSITORY=hosted.REPO, GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
+                    GITHUB_WORKFLOW_REF=hosted.REPO+"/"+hosted.WORKFLOW+"@refs/heads/main",
+                    GITHUB_WORKFLOW_SHA=source, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1",
+                    GITHUB_RUN_ID=RUN if writer else "56789", GITHUB_SHA=source, RUNNER_TEMP=folder,
+                    GITHUB_STEP_SUMMARY=str(Path(folder)/"summary.md"), GITHUB_OUTPUT=str(Path(folder)/"output"),
+                    SCENARIO="edge-handoff-storage", OPERATION=mode, FIXTURE_RUN="" if writer else RUN,
+                    EXPECTED_SUBSCRIPTION="fictional")
+
+    def test_observations_require_exact_origin_and_observer_including_absent_fixtures(self):
+        for mode in ("inspect", "reconcile"):
+            for retained in (True, False):
+                with self.subTest(mode=mode, retained=retained):
+                    store = Store()
+                    if retained:
+                        store.data = (fixture_body(RUN, SOURCE), '"old"')
+                    result = reconcile_fixture(store, RUN, SOURCE, apply=mode=="reconcile")
+                    observers = [hosted.Observation(mode, RUN, SOURCE, run, revision) for run, revision in
+                                 (("45678", SOURCE), ("56789", SOURCE), ("56789", "b"*40))]
+                    for observer in observers:
+                        raw = hosted.compact({**observer.header(), **result})
+                        self.assertEqual(result["reconciled"], observer.verify(raw)["reconciled"])
+                        for other in observers:
+                            if observer != other:
+                                with self.assertRaises(ValueError):
+                                    other.verify(raw)
+                        for change in (dict(run="12346"), dict(source="c"*40), dict(originAttempt=True),
+                                       dict(observerAttempt=1.0), dict(operation="run"), dict(scenario="other"),
+                                       dict(environment="PROD"), dict(schema=2), dict(retainedFixtureVerified=int(retained)),
+                                       dict(conditionalDelete="Unconfirmed" if mode=="inspect" else "NotRequested"),
+                                       dict(reconciled=not result["reconciled"]), dict(finalAbsent=not result["finalAbsent"]),
+                                       dict(runtimeStarted=0), dict(synthetic=False), dict(extra="private")):
+                            with self.assertRaises(ValueError):
+                                observer.verify(hosted.compact({**observer.header(), **result, **change}))
+                        for invalid in (hosted.compact(result), raw+b" ", raw[:-1], b'{"schema":1,'+raw[1:],
+                                        b"{}"*1025):
+                            with self.assertRaises(ValueError):
+                                observer.verify(invalid)
+
+    def test_origin_must_be_a_compatible_terminal_writer_on_attempt_one(self):
+        repo = dict(full_name=hosted.REPO, id=42)
+        writer = dict(repository=repo, head_repository=repo, id=1, run_attempt=1, status="completed",
+                      conclusion="cancelled", head_branch="main", event="workflow_dispatch", path=hosted.WORKFLOW,
+                      display_title="TEST fixture (edge-handoff-storage / interrupt-after-readback)", head_sha=SOURCE)
+        for change in (dict(id=True), dict(run_attempt=True), dict(run_attempt=2), dict(status="in_progress"),
+                       dict(head_repository=dict(repo, id=43)), dict(head_branch="feature/other"), dict(path="other"),
+                       dict(display_title="TEST fixture (edge-handoff-storage / inspect)"), dict(head_sha="x"), {}):
+            metadata = Mock(returncode=0, stdout=hosted.compact({**writer, **change}))
+            with patch.object(hosted.subprocess, "run", side_effect=[metadata, Mock(returncode=0), Mock(returncode=0)]) as call:
+                if change:
+                    with self.assertRaises(ValueError):
+                        hosted.originating("1")
+                    self.assertEqual(1, call.call_count)
+                else:
+                    self.assertEqual(SOURCE, hosted.originating("1"))
+                    self.assertEqual(3, call.call_count)
+                    self.assertTrue(call.call_args_list[0].args[0][-1].endswith("/runs/1/attempts/1"))
+                    self.assertIn("scripts/ci/edge_fixture.py", call.call_args.args[0])
+
+    def test_wrong_workflow_or_preexisting_file_stops_before_storage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = self.settings(folder, "inspect")
+            receipt = Path(folder)/"edge-fixture-result.json"
+            for wrong in (dict(GITHUB_REF_PROTECTED="false"), dict(GITHUB_WORKFLOW_SHA=SOURCE),
+                          dict(GITHUB_WORKFLOW_REF="other"), dict(GITHUB_RUN_ATTEMPT="2"),
+                          dict(GITHUB_RUN_ID=RUN), dict(GITHUB_RUN_ID="001"),
+                          dict(GITHUB_SHA="x", GITHUB_WORKFLOW_SHA="x"), {}):
+                if not wrong:
+                    receipt.write_bytes(b"stale")
+                with (patch.dict(os.environ, {**settings, **wrong}, clear=True),
+                      patch.object(hosted, "originating", return_value=SOURCE),
+                      patch.object(hosted, "require_scope") as scope, patch.object(hosted.azure, "az") as az):
+                    with self.assertRaises(ValueError):
+                        hosted.main()
+                    scope.assert_not_called()
+                    az.assert_not_called()
+            self.assertEqual(b"stale", receipt.read_bytes())
+            self.assertFalse((Path(folder)/"output").exists())
+
+    def test_invalid_writer_result_or_failed_persistence_cannot_signal_upload(self):
+        observer = hosted.Observation("run", RUN, SOURCE, RUN, SOURCE)
+        result = run_fixture(Store(), RUN, SOURCE)
+        for change in (dict(digest="0"*64), dict(exactFixtureReadback=1), dict(profiles=2.0),
+                       dict(conditionalCreate="NotRequested"), dict(conditionalDelete="NotRequested"),
+                       dict(plannedInterruptionAfterReadback=True), dict(observerRun=RUN),
+                       dict(providerCall=True), dict(etag="private"), {}):
+            with tempfile.TemporaryDirectory() as folder:
+                receipt = Path(folder)/"edge-fixture-result.json"
+                with (patch.dict(os.environ, self.settings(folder, "run"), clear=True),
+                      patch.object(hosted.os, "fsync", side_effect=OSError("interrupted")) as flush,
+                      redirect_stdout(io.StringIO()) as output):
+                    with self.assertRaises(ValueError if change else OSError):
+                        hosted.publish(receipt, observer, {**result, **change})
+                self.assertEqual(int(not change), flush.call_count)
+                self.assertEqual("", output.getvalue())
+                self.assertFalse((Path(folder)/"output").exists())
+                self.assertFalse((Path(folder)/"summary.md").exists())
+                self.assertEqual(not change, receipt.exists())
+
     def test_hosted_summary_preserves_absence_but_cannot_turn_uncertainty_into_a_pass(self):
         for mode in ("run","interrupt-after-readback","reconcile","inspect"):
             for status,lost in ((202,False),(412,False),(404,False),(None,False),(202,True)):
@@ -304,11 +405,7 @@ class NativeFixtureTests(unittest.TestCase):
                     if not writer:
                         store.data=(fixture_body(RUN,SOURCE),'"version"')
                     summary=Path(folder)/"summary.md"
-                    settings=dict(GITHUB_REPOSITORY=hosted.REPO,GITHUB_REF="refs/heads/main",
-                                  GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",
-                                  GITHUB_RUN_ID=RUN,GITHUB_SHA=SOURCE,GITHUB_STEP_SUMMARY=str(summary),
-                                  SCENARIO="edge-handoff-storage",OPERATION=mode,FIXTURE_RUN="" if writer else RUN,
-                                  EXPECTED_SUBSCRIPTION="fictional")
+                    settings = self.settings(folder, mode)
                     with (patch.dict(os.environ,settings,clear=True),patch.object(hosted,"require_scope"),
                           patch.object(hosted,"originating",return_value=SOURCE),
                           patch.object(hosted.azure,"az",return_value="fictional"),
@@ -321,7 +418,11 @@ class NativeFixtureTests(unittest.TestCase):
                                 hosted.main()
                     text=output.getvalue().strip()
                     self.assertIn(text,summary.read_text())
-                    self.assertIs(json.loads(text)["finalAbsent"],mode!="inspect")
+                    raw = (Path(folder)/"edge-fixture-result.json").read_bytes()
+                    self.assertEqual(raw, text.encode())
+                    self.assertEqual("receiptWritten=true\n", (Path(folder)/"output").read_text())
+                    observer = hosted.Observation(mode, RUN, SOURCE, settings["GITHUB_RUN_ID"], settings["GITHUB_SHA"])
+                    self.assertIs(observer.verify(raw)["finalAbsent"], mode!="inspect")
                     self.assertEqual(int(writer),store.puts)
                     self.assertEqual(int(mode!="inspect"),len(store.deletes))
                     for private in ("fixtureetag","version","fictional","createdReopenedAndDeleted"):

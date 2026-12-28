@@ -72,9 +72,18 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
       - name: Prove or reconcile the isolated synthetic fixture
+        id: observe
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           python3 -B -E -s scripts/ci/azure_edge_fixture.py
+      - name: Preserve the redacted TEST observation
+        if: always() && steps.observe.outputs.receiptWritten == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: edge-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edge-fixture-result.json
+          if-no-files-found: error
+          retention-days: 30

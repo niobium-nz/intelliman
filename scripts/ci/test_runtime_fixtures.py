@@ -37,6 +37,16 @@ class RuntimeFixturesTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(self.path.read_bytes()).hexdigest(), summary)
         self.assertNotIn("private", summary)
 
+    def test_both_queue_and_recovery_claim_orders_are_required_for_each_scope(self):
+        for stage in ("Test", "Prod"):
+            for queue_first in ("True", "False"):
+                name = f"QueueAndDueSweepShareClaimsWhileTheFirstReceiptIsInFlight ({stage},{queue_first})"
+                entry, = [item for item in self.results if item.get("testName") == name]
+                entry.set("outcome", "NotExecuted")
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    self.verify()
+                entry.set("outcome", "Passed")
+
     def test_incomplete_or_mismatched_receipt_fails(self):
         for element, attribute, value in (
                 (self.summary, "outcome", "Aborted"),
