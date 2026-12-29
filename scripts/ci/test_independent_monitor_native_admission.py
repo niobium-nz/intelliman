@@ -382,6 +382,7 @@ class DedicatedRoleIdentityTests(unittest.TestCase):
             "aardvark-dns":(3395080,"86248f007300a4b7466c726eddbee8e82328ef33922ce560eb34cb880c21bb90")})
         self.assertEqual(native.DEDICATED_SYSTEM_TOOLS["/usr/bin/stat"],0o755)
         self.assertEqual(native.DEDICATED_STAT,"/usr/bin/stat")
+        self.assertEqual(native.DEDICATED_DEFAULT_SYSCTLS,("net.ipv4.ping_group_range=0 0",))
         self.assertEqual(native.DEDICATED_VENDOR_VERSION_PINS,{
             "netavark":native.digest(b"netavark 2.1.0"),"aardvark-dns":native.digest(b"aardvark-dns 2.1.0"),
             "pasta":"7c8800d993b6e029d169a878d4f72801c67034cb0d69f644bf509d58367f9877"})
@@ -484,7 +485,7 @@ class DedicatedNativeContextTests(unittest.TestCase):
             '[network]','network_backend = "netavark"',f'network_config_dir = {q(str(p["graph"]/"networks"))}',
             'default_rootless_network_cmd = "pasta"','rootless_port_forwarder = "rootlessport"','netavark_plugin_dirs = []','pasta_options = []','firewall_driver = ""',
             '[containers]',f'apparmor_profile = {q(row["apparmorProfile"])}',f'seccomp_profile = {q(native.DEDICATED_SECCOMP)}','env_host = false','env = []','http_proxy = false','devices = []','volumes = []','mounts = []','annotations = []','init = false',
-            'privileged = false','cgroupns = "private"','cgroups = "enabled"','ipcns = "shareable"',
+            'privileged = false','default_sysctls = ["net.ipv4.ping_group_range=0 0"]','cgroupns = "private"','cgroups = "enabled"','ipcns = "shareable"',
             'pidns = "private"','utsns = "private"','netns = "private"','userns = ""',
             '[secrets]','driver = "file"','[secrets.opts]',f'root = {q(str(p["graph"]/"secrets"))}',''))
         mount=native.DEDICATED_FUSE_TOOL if row['storageMode']=='fuse-overlay' else ''
@@ -758,13 +759,27 @@ class DedicatedNativeContextTests(unittest.TestCase):
             lambda cc,sc:(cc.replace(b'cgroups = "enabled"',b'cgroups = "disabled"'),sc),
             lambda cc,sc:(cc.replace(b'[containers]',b'[containers]\nbase_hosts_file = "/invented"'),sc),
             lambda cc,sc:(cc.replace(b'[containers]',b'[containers]\ndefault_capabilities = ["CAP_SYS_ADMIN"]'),sc),
-            lambda cc,sc:(cc.replace(b'[containers]',b'[containers]\ndefault_sysctls = ["invented=1"]'),sc),
+            lambda cc,sc:(cc.replace(b'default_sysctls = ["net.ipv4.ping_group_range=0 0"]',b'default_sysctls = ["invented=1"]'),sc),
             lambda cc,sc:(cc.replace(b'[engine]',b'[engine]\ninfra_image = "invented/image:tag"'),sc),
             lambda cc,sc:(cc.replace(b'[engine]',b'[engine]\ninfra_command = "/invented"'),sc)]
         for transform in mutations:
             self.write_configs(transform)
             with self.assertRaises(ValueError),self.context():pass
         self.write_configs(lambda cc,sc:(cc.replace(b'[containers]',b'[containers]\ndefault_capabilities = ["CAP_CHOWN"]'),sc))
+        with self.context():pass
+        self.assertEqual(self.calls,[])
+
+    def test_exact_active_public_distro_default_sysctl_required_not_broadened(self):
+        explicit=b'default_sysctls = ["net.ipv4.ping_group_range=0 0"]'
+        for replacement in (b'', b'default_sysctls = []',
+            b'default_sysctls = ["net.ipv4.ping_group_range=0 2147483647"]',
+            b'default_sysctls = ["net.ipv4.ping_group_range=0 0", "invented=1"]',
+            b'default_sysctls = ["net.ipv4.ping_group_range=0 0", "net.ipv4.ping_group_range=0 0"]',
+            b'default_sysctls = [{append=true}, "net.ipv4.ping_group_range=0 0"]',
+            b'Default_Sysctls = ["net.ipv4.ping_group_range=0 0"]'):
+            self.write_configs(lambda cc,sc:(cc.replace(explicit,replacement),sc))
+            with self.assertRaises(ValueError),self.context():pass
+        self.write_configs()
         with self.context():pass
         self.assertEqual(self.calls,[])
 
