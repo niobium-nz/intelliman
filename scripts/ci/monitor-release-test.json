@@ -1,0 +1,10 @@
+{
+  "attempt": 1,
+  "environment": "TEST",
+  "image": "docker.io/niobiumnz/intelliman@sha256:76d1f31d51dbdcd95d48cbc70b4a171491ae0188e84fef61897f20fc774afb18",
+  "image_id": "sha256:3b54d684e0b9fe704483f5cde6776a7aa0650fff38210bc3031dcf64a708a9c8",
+  "queueContract": "SourcePublicationV3",
+  "role": "monitor",
+  "run": 52412156421,
+  "source": "c9992f07b6e68e843eaa3df2420dd36429081ebd"
+}
