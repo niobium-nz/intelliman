@@ -7,6 +7,10 @@ on:
         description: Build the pinned rootless reader engine for a TEST Ubuntu 24.04 x64 host only
         type: boolean
         default: false
+      independent_monitor:
+        description: Verify the independently selected TEST monitor release only on a disposable GitHub-hosted runner
+        type: boolean
+        default: false
   push:
     branches: [main, 'feature/**']
     paths:
@@ -15,6 +19,7 @@ on:
       - scripts/ci/direct-release.json
       - scripts/ci/check_worker_parameters.py
       - scripts/ci/native_edge.py
+      - scripts/ci/release_freshness.py
       - scripts/ci/edge_assertion_fixture.py
       - scripts/ci/test_edge_projection.py
       - scripts/ci/check_issuer_assertion.cjs
@@ -41,18 +46,36 @@ jobs:
         reader: [blank, prepared]
     if: >-
       github.repository == 'niobium-nz/intelliman' &&
-      !((github.event_name == 'workflow_dispatch' && inputs.operator_engine) ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/feature/im108-podman-engine'))
+      ((github.event_name == 'workflow_dispatch' && inputs.independent_monitor) ||
+        !((github.event_name == 'workflow_dispatch' && inputs.operator_engine) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/feature/im108-podman-engine')))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Require a disposable GitHub-hosted runner before setup
         env:
           EDGE_RUNNER: ${{ runner.environment }}
-        run: test "$EDGE_RUNNER" = github-hosted
+          MONITOR_FIXTURE: ${{ inputs.independent_monitor && 'true' || 'false' }}
+          OPERATOR_ENGINE: ${{ inputs.operator_engine && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          test "$EDGE_RUNNER" = github-hosted
+          if test "$MONITOR_FIXTURE" = true; then
+            test "$OPERATOR_ENGINE" = false
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_REF_PROTECTED" = true
+            test "$GITHUB_RUN_ATTEMPT" = 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.independent_monitor && '0' || '1' }}
+      - name: Require the exact independently reviewed TEST monitor pin before fixture setup
+        if: github.event_name == 'workflow_dispatch' && inputs.independent_monitor
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: python3 -I -B scripts/ci/native_edge.py --check-independent-release
       - name: Check exclusive reader initialization on temporary Linux directories
         run: node --test scripts/direct/edge/test-prepare-reader.cjs
       - name: Check out Podman 6.2.1 with vendored dependencies
@@ -87,6 +110,7 @@ jobs:
       - name: Verify stopped staging and rehearse startup only in separate network-disabled pods
         env:
           EDGE_RUNNER: ${{ runner.environment }}
+          MONITOR_FIXTURE: ${{ inputs.independent_monitor && 'true' || 'false' }}
         run: |
           set -euo pipefail
           store=$(mktemp -d /tmp/intelliman.XXXXXXXX)
@@ -102,13 +126,17 @@ jobs:
           echo "9ed36fcfae7af236d8a1a2903f53008cf88f50781669d72877882478e1feceb6  $tool/daprd.tar.gz" | sha256sum --check
           tar -xzf "$tool/daprd.tar.gz" -C "$tool" daprd
           chmod 755 "$tool/daprd"
-          python3 -I -B scripts/ci/native_edge.py "$tool/daprd" "${{ matrix.reader }}"
+          if test "$MONITOR_FIXTURE" = true; then
+            python3 -I -B scripts/ci/native_edge.py "$tool/daprd" "${{ matrix.reader }}" monitor-v3
+          else
+            python3 -I -B scripts/ci/native_edge.py "$tool/daprd" "${{ matrix.reader }}"
+          fi
 
   operator-engine:
     name: Build the pinned TEST Edge engine for Ubuntu 24.04 x64
     if: >-
       github.repository == 'niobium-nz/intelliman' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.operator_engine) ||
+      ((github.event_name == 'workflow_dispatch' && inputs.operator_engine && !inputs.independent_monitor) ||
         (github.event_name == 'push' && github.ref == 'refs/heads/feature/im108-podman-engine'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -172,7 +200,7 @@ jobs:
     name: Build the pinned TEST Edge network helper
     if: >-
       github.repository == 'niobium-nz/intelliman' &&
-      github.event_name == 'workflow_dispatch' && inputs.operator_engine
+      github.event_name == 'workflow_dispatch' && inputs.operator_engine && !inputs.independent_monitor
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -228,7 +256,8 @@ jobs:
     needs: stage
     if: >-
       needs.stage.result == 'success' && github.repository == 'niobium-nz/intelliman' &&
-      github.ref == 'refs/heads/main' && github.ref_protected
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      !(github.event_name == 'workflow_dispatch' && inputs.independent_monitor)
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:

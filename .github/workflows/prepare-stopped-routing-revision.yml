@@ -6,8 +6,10 @@ on:
     paths:
       - .github/workflows/prepare-stopped-routing-revision.yml
       - scripts/ci/independent_sender_policy.py
+      - scripts/ci/independent_sender_native.py
       - scripts/ci/compile_independent_sender_model.py
       - scripts/ci/test_independent_sender_policy.py
+      - scripts/ci/test_independent_sender_native.py
       - scripts/ci/stopped_routing_preparation.py
       - scripts/ci/prepare_stopped_routing_environment.sh
       - scripts/ci/test_stopped_routing_preparation.py
@@ -38,7 +40,7 @@ jobs:
           set -euo pipefail
           bash -n scripts/ci/prepare_stopped_routing_environment.sh
           cd scripts/ci
-          python3 -B -m unittest -q test_independent_sender_policy test_catalog_worker_inputs test_stopped_routing_preparation test_prepared_routing test_prepared_sender_standby test_edge_handoff_store
+          python3 -B -m unittest -q test_independent_sender_policy test_independent_sender_native test_catalog_worker_inputs test_stopped_routing_preparation test_prepared_routing test_prepared_sender_standby test_edge_handoff_store
       - name: Compile only the independent and historical stopped sender models
         run: |
           set -euo pipefail

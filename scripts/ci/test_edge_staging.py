@@ -242,6 +242,33 @@ class EdgeStagingTests(unittest.TestCase):
             path.unlink()
             path.write_text(valid)
 
+    def test_independent_stage_binds_exact_fixture_bytes_not_just_equal_json(self):
+        self.independent_settings()
+        path=edge.MONITOR_RELEASES["TEST"]
+        raw=path.read_bytes()
+        digest=hashlib.sha256(raw).hexdigest()
+        self.assertEqual(edge.parse_monitor_release_record(raw,"TEST"),edge.monitor_release_record("TEST",expected_sha256=digest))
+        edge.stage("TEST","pages",IMAGE,self.binary,queue_contract=edge.INDEPENDENT_CONTRACT,
+                   expected_monitor_release_sha256=digest)
+        self.run.reset_mock()
+        path.write_bytes(raw+b" ")
+        self.assertEqual(edge.parse_monitor_release_record(raw,"TEST"),edge.parse_monitor_release_record(raw+b" ","TEST"))
+        with self.assertRaisesRegex(ValueError,"differs from the selected fixture identity"):
+            edge.stage("TEST","pages",IMAGE,self.binary,queue_contract=edge.INDEPENDENT_CONTRACT,
+                       expected_monitor_release_sha256=digest)
+        self.run.assert_not_called()
+        with self.assertRaisesRegex(ValueError,"Historical staging cannot"):
+            edge.stage("TEST","pages",IMAGE,self.binary,expected_monitor_release_sha256=digest)
+        self.run.assert_not_called()
+        with self.assertRaises(ValueError):edge.parse_monitor_release_record(b" "*65537,"TEST")
+        with self.assertRaises(ValueError):edge.parse_monitor_release_record(b'{"role":"monitor","role":"other"}',"TEST")
+        real=path.parent
+        link=real.parent/(real.name+"-linked")
+        link.symlink_to(real,target_is_directory=True)
+        with patch.dict(edge.MONITOR_RELEASES,TEST=link/path.name):
+            with self.assertRaisesRegex(ValueError,"monitor release record"):
+                edge.monitor_release_record("TEST",expected_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
     def test_release_mode_and_private_monitor_settings_must_match_before_create_or_reference_reads(self):
         with patch.object(edge.bindings, "route_settings", side_effect=AssertionError("sender references read")):
             # An explicit v3 selection must not adopt historical private settings.

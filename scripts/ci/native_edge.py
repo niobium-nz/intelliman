@@ -1,5 +1,7 @@
-"""IM-111 (#17). Stage the published TEST package on an empty GitHub-hosted runner."""
+"""Stage either historical or independently selected monitor TEST fixtures on a disposable runner."""
 import hashlib
+from dataclasses import dataclass
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -8,6 +10,7 @@ import platform
 import re
 import secrets
 import select
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,7 +27,10 @@ FIXTURE = importlib.util.spec_from_file_location("edge_assertion_fixture", Path(
 issuer = importlib.util.module_from_spec(FIXTURE)
 FIXTURE.loader.exec_module(issuer)
 
-IMAGE, SERVER_ID = edge.release()
+FRESHNESS = importlib.util.spec_from_file_location("release_freshness", Path(__file__).with_name("release_freshness.py"))
+freshness = importlib.util.module_from_spec(FRESHNESS)
+FRESHNESS.loader.exec_module(freshness)
+
 READER_ID = edge.WAHA_ID
 POD = "intelliman-edge-test"
 VOLUME = POD + "-reader-auth"
@@ -33,6 +39,141 @@ VOLUME = POD + "-reader-auth"
 def require(ok, reason):
     if not ok:
         raise RuntimeError(reason)
+
+
+@dataclass(frozen=True)
+class FixtureRelease:
+    image: str
+    server_id: str
+    queue_contract: str | None = None
+    source: str | None = None
+    run: int | None = None
+    attempt: int | None = None
+    head: str | None = None
+    record_sha256: str | None = None
+
+    @property
+    def independent(self):
+        return self.queue_contract == edge.INDEPENDENT_CONTRACT
+
+
+def require_runner(independent=False):
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("EDGE_RUNNER") == "github-hosted"
+            and os.environ.get("GITHUB_REPOSITORY") == "niobium-nz/intelliman"
+            and platform.machine() == "x86_64" and platform.system() == "Linux",
+            "Expected a disposable Linux x64 GitHub runner.")
+    if independent:
+        require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                and os.environ.get("GITHUB_REF") == "refs/heads/main"
+                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+                and os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
+                "Independent monitor fixture requires a first-attempt protected-main hosted dispatch.")
+
+
+def git_read(*args):
+    result = subprocess.run(["git", "--no-replace-objects", *args], stdin=subprocess.DEVNULL,
+                            capture_output=True, check=False, timeout=15)
+    require(result.returncode == 0 and len(result.stdout) <= 65536, "Exact protected fixture source is unconfirmed.")
+    return result.stdout
+
+
+@contextmanager
+def _directory(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def checked_monitor_release(head):
+    # The independently qualified TEST record must be the exact tracked
+    # protected file, not an untracked, staged-only or symbolic substitute.
+    path = "scripts/ci/monitor-release-test.json"
+    require(git_read("rev-parse", "HEAD") == (head + "\n").encode(),
+            "Exact protected fixture source is unconfirmed.")
+    parent = git_read("ls-tree", "-z", "--full-tree", head, "--", "scripts/ci")
+    require(re.fullmatch(rb"040000 tree [0-9a-f]{40}\tscripts/ci\x00", parent),
+            "Independent monitor release directory is unconfirmed.")
+    leaf = git_read("ls-tree", "-z", "--full-tree", head, "--", path)
+    found = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\t" + re.escape(path.encode()) + rb"\x00", leaf)
+    require(found is not None, "Independently reviewed TEST monitor release is unavailable in the protected checkout.")
+    expected_index = b"100644 " + found.group(1) + b" 0\t" + path.encode() + b"\x00"
+    require(git_read("ls-files", "--stage", "-z", "--", path) == expected_index,
+            "Independent monitor release checkout does not match protected source.")
+    require(Path.cwd().resolve() / path == edge.MONITOR_RELEASES["TEST"], "Unexpected monitor release location.")
+    filename = Path(path).name
+    with _directory("scripts") as scripts:
+        with _directory("ci", dir_fd=scripts) as ci:
+            with os.fdopen(os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=ci), "rb") as stream:
+                before = os.fstat(stream.fileno())
+                require(stat.S_ISREG(before.st_mode) and not before.st_mode & 0o111
+                        and 0 < before.st_size <= edge.MAX_MONITOR_RELEASE_BYTES, "Malformed independent monitor release record.")
+                raw = stream.read(edge.MAX_MONITOR_RELEASE_BYTES + 1)
+                after = os.fstat(stream.fileno())
+                current = os.stat(filename, dir_fd=ci, follow_symlinks=False)
+                def epoch(value):
+                    return (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+                require(epoch(before) == epoch(after) == epoch(current)
+                        and len(raw) == before.st_size and hashlib.sha1(
+                            b"blob " + str(len(raw)).encode() + b"\x00" + raw).hexdigest().encode() == found.group(1),
+                        "Independent monitor release bytes do not match protected source.")
+    # The same already bounded and authenticated raw bytes, never reopen to
+    # compare only semantic values. The shared pure parser is also used by
+    # actual stage admission.
+    selected = edge.parse_monitor_release_record(raw, "TEST")
+    require(selected["attempt"] == 1, "Independent monitor release record is not a first attempt.")
+    return selected, hashlib.sha256(raw).hexdigest()
+
+
+def verify_frozen_selection(release):
+    require(release.independent and isinstance(release.head, str)
+            and re.fullmatch(r"[0-9a-f]{40}", release.head)
+            and isinstance(release.record_sha256,str) and re.fullmatch(r"[0-9a-f]{64}", release.record_sha256),
+            "Independent fixture has no exact selected release identity.")
+    record, digest = checked_monitor_release(release.head)
+    expected = {"source": release.source, "run": release.run, "attempt": release.attempt,
+                "image": release.image, "image_id": "sha256:" + release.server_id,
+                "role": "monitor", "environment": "TEST", "queueContract": edge.INDEPENDENT_CONTRACT}
+    require(record == expected and digest == release.record_sha256,
+            "Independent monitor fixture's selected release identity changed.")
+
+def fixture_release(queue_contract=None):
+    require(queue_contract in (None, edge.INDEPENDENT_CONTRACT), "Unknown fixture queue contract.")
+    independent = queue_contract == edge.INDEPENDENT_CONTRACT
+    require_runner(independent)
+    if not independent:
+        image, server_id = edge.release()
+        return FixtureRelease(image, server_id)
+    require(all(name not in os.environ for name in (
+        "DIRECT_CONFIGURATION_VERSION", "DIRECT_DESTINATION_ALIASES", "ROUTING_REFERENCES")),
+        "Independent fixture must not inherit historical sender references.")
+    # No legacy pin lookup, even at module import. For the new fixture,
+    # require a genuine role-local reviewed record and exact current Server
+    # input compatibility before contacting a fixture runtime.
+    head = os.environ.get("GITHUB_SHA", "")
+    require(isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)
+            and git_read("rev-parse", "HEAD") == (head + "\n").encode(),
+            "Exact protected fixture source is unconfirmed.")
+    record, digest = checked_monitor_release(head)
+    require(freshness.compare(record["source"], head) is freshness.Result.MATCH,
+            "Independent monitor release Server inputs are unconfirmed or changed.")
+    return FixtureRelease(record["image"], record["image_id"].removeprefix("sha256:"), queue_contract,
+                          record["source"], record["run"], record["attempt"], head, digest)
+
+
+def stage_profile(release, binary, profile, *, offline=False):
+    require(release.queue_contract in (None, edge.INDEPENDENT_CONTRACT), "Unknown fixture queue contract.")
+    if release.independent:
+        require(profile != "reader-trial", "Historical reader trial is not an independent monitor fixture.")
+        verify_frozen_selection(release)
+        edge.stage("TEST", profile, release.image, binary, offline=offline, queue_contract=release.queue_contract,
+                   expected_monitor_release_sha256=release.record_sha256)
+        verify_frozen_selection(release)
+    elif offline:
+        edge.stage("TEST", profile, release.image, binary, offline=True)
+    else:
+        edge.stage("TEST", profile, release.image, binary)
 
 
 def podman(*args, data=None):
@@ -125,8 +266,10 @@ def check_mounts(row, role, trial):
                         for m in mounts), "Dapr mounts missing or writable.")
 
 
-def check_profile(profile, *, offline=False):
+def check_profile(profile, release, *, offline=False):
     require(profile in ("pages", "reader", "both", "reader-trial"), "Unknown Edge profile.")
+    require(release.queue_contract in (None, edge.INDEPENDENT_CONTRACT)
+            and (not release.independent or profile != "reader-trial"), "Unknown fixture queue contract/profile.")
     reader = profile != "pages"
     pages = profile in ("pages", "both")
     trial = profile == "reader-trial"
@@ -152,7 +295,7 @@ def check_profile(profile, *, offline=False):
             require(row["Mounts"] in (None, []), "Unexpected infrastructure mount.")
             continue
         require(row["HostConfig"]["ReadonlyRootfs"] is True, "Writable root filesystem.")
-        expected = READER_ID if role in ("reader", "reader-gate") else SERVER_ID
+        expected = READER_ID if role in ("reader", "reader-gate") else release.server_id
         require(row["Image"].removeprefix("sha256:") == expected, "Incorrect deployed image.")
         check_mounts(row, role, trial)
         if role == "server":
@@ -164,11 +307,32 @@ def check_profile(profile, *, offline=False):
                      "Intelliman__Watchers__WhatsApp__Enabled=" + str(reader).lower(),
                      "Intelliman__Watchers__WhatsApp__Capture__Enabled=" + str(reader).lower()} <= values,
                     "Incorrect watcher settings.")
+            if release.independent:
+                # Private source settings are mounted, not supplied as a
+                # legacy/sender runtime environment dependency.
+                forbidden = ("Intelliman__ConfigurationVersion=", "Intelliman__RoutingRevision=",
+                             "Intelliman__SenderRoutingRevision=", "Intelliman__Routes__", "Intelliman__SenderRoutes__",
+                             "Intelliman__Destinations__", "Intelliman__LegacyDispatch__", "Intelliman__WhatsApp__",
+                             "Intelliman__Dispatch__", "Intelliman__Dapr__PublisherAppId=",
+                             "Intelliman__Dapr__PublisherComponent=")
+                require(not any(value.casefold().startswith(tuple(prefix.casefold() for prefix in forbidden))
+                                for value in values), "Unexpected sender or historical settings in independent monitor.")
     require(inventory(roles) == (owner, members), "Pod changed during inspection.")
     return owner, {role: members[role][0] for role in roles}
 
 
-def private_settings():
+def private_settings(release):
+    require(release.queue_contract in (None, edge.INDEPENDENT_CONTRACT), "Unknown fixture queue contract.")
+    if release.independent:
+        return json.dumps({"Intelliman": {
+            "Relay": {"QueueContract": edge.INDEPENDENT_CONTRACT},
+            "Watchers": {
+                "WhatsApp": {"Sources": {"inbox": {"AccountAlias": "reader", "GroupId": "111@g.us"}}},
+                "FacebookPage": {"Backend": "ScrapeCreatorsPublic",
+                                 "Polling": {"IntervalSeconds": 600, "BatchLimit": 1, "TimeoutSeconds": 2},
+                                 "Sources": {"example": {"PageId": "125", "WatchStartUtc": "2026-01-01T00:00:00Z"}}}
+            }
+        }})
     return json.dumps({"Intelliman": {
         "ConfigurationVersion": "isolated-v1",
         "Watchers": {
@@ -180,6 +344,16 @@ def private_settings():
         "Routes": {"WhatsApp": {"group": {"SourceId": "inbox", "Destinations": ["north"]}},
                    "FacebookPage": {"pages": {"SourceId": "example", "Destinations": ["north"]}}}
     }})
+
+
+def check_independent_settings_mount(server, release):
+    if release.independent:
+        # Only in the network-disabled invented fixture. Read a hash, never
+        # the synthetic settings or any actual monitor credential/body.
+        expected = hashlib.sha256(private_settings(release).encode()).hexdigest()
+        got = podman("exec", server, "sha256sum", "/app/appsettings.Production.json")
+        require(got == expected + "  /app/appsettings.Production.json",
+                "Mounted independent monitor settings differ from the invented fixture.")
 
 
 def get(container, port, path):
@@ -355,10 +529,10 @@ def check_mounted(ids, signer, public, operation):
     return versions
 
 
-def exercise(binary, profile, created, key, marker, signer, prepared=False):
+def exercise(binary, profile, created, key, marker, signer, release, prepared=False):
     print(f"Checking offline TEST {profile} startup.", flush=True)
-    edge.stage("TEST", profile, IMAGE, binary, offline=True)
-    owner, ids = check_profile(profile, offline=True)
+    stage_profile(release, binary, profile, offline=True)
+    owner, ids = check_profile(profile, release, offline=True)
     require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected volume replacement.")
     for role, container in ids.items():
         print(f"Starting isolated {role}.", flush=True)
@@ -374,6 +548,7 @@ def exercise(binary, profile, created, key, marker, signer, prepared=False):
     if profile == "both":
         local_rotation(ids, signer)
     server = ids["server"]
+    check_independent_settings_mount(server, release)
     reader = "reader" in ids
     require(get(server, 8080, "health")[0] == (503 if reader else 200)
             and get(server, 8080, "events/whatsapp/reader")[0] == (405 if reader else 404)
@@ -396,13 +571,14 @@ def exercise(binary, profile, created, key, marker, signer, prepared=False):
     print(f"PASS - offline {profile} pod, queue component, reader policy and shutdown.", flush=True)
 
 
-def exercise_reader_trial(binary, created):
-    """Boot only the TEST filter in the exact image, on loopback without any account."""
+def exercise_reader_trial(binary, created, release):
+    """Boot only the historical TEST filter, on loopback without any account."""
+    require(release.queue_contract is None, "Historical reader trial is not an independent monitor fixture.")
     since = int(time.time()) + 50
     install_secrets([], **{"reader-trial": json.dumps({
         "group": "111@g.us", "challenge": secrets.token_hex(6), "since": since, "expires": since + 15})})
-    edge.stage("TEST", "reader-trial", IMAGE, binary, offline=True)
-    owner, ids = check_profile("reader-trial", offline=True)
+    stage_profile(release, binary, "reader-trial", offline=True)
+    owner, ids = check_profile("reader-trial", release, offline=True)
     gate = ids["reader-gate"]
     require(inspect("volume", VOLUME)["CreatedAt"] == created, "Unexpected trial volume replacement.")
     podman("start", gate)
@@ -442,12 +618,9 @@ def install_secrets(names, **fixed):
         podman("secret", "create", POD + "-" + name, "-", data=value)
 
 
-def run(binary, setup="blank"):
+def run(binary, setup="blank", queue_contract=None):
     require(setup in ("blank", "prepared"), "Unknown reader setup.")
-    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("EDGE_RUNNER") == "github-hosted"
-            and os.environ.get("GITHUB_REPOSITORY") == "niobium-nz/intelliman"
-            and platform.machine() == "x86_64" and platform.system() == "Linux",
-            "Expected a disposable Linux x64 GitHub runner.")
+    release = fixture_release(queue_contract)
     require(podman("info", "--format", "{{.Host.Security.Rootless}} {{.Host.OS}} {{.Host.Arch}}")
             == "true linux amd64", "Expected native local rootless Podman.")
     for kind in ("container", "pod", "volume", "secret"):
@@ -456,7 +629,7 @@ def run(binary, setup="blank"):
     edge.checked_binary(binary)
     with tempfile.TemporaryDirectory() as root:
         os.environ["INTELLIMAN_EDGE_IDENTITY_ROOT"] = str(Path(root).resolve())
-        fixtures(binary, setup == "prepared")
+        fixtures(binary, setup == "prepared", release)
 
 
 def initialize():
@@ -470,7 +643,7 @@ def initialize():
     print("PASS - new reader configuration prepared offline without a session start.", flush=True)
 
 
-def fixtures(binary, prepared):
+def fixtures(binary, prepared, release):
     parent = edge.identity_dir(POD, "bus").parent
     parent.mkdir(mode=0o700)
     for purpose in ("storage", "bus"):
@@ -483,24 +656,31 @@ def fixtures(binary, prepared):
     edge.check_identities(POD)
     print("PASS - installed both signed TEST assertions with mapped ownership.", flush=True)
     print("Preparing the Server image and synthetic settings.", flush=True)
-    podman("pull", IMAGE)
+    podman("pull", release.image)
     install_secrets(["storage-tenant", "storage-client", "bus-tenant", "bus-client", "pages-key"],
-                    settings=private_settings())
-    # Use deliberately different Dispatcher inputs against the same private fixture.
-    for version, aliases in (("old", ["north"]), ("isolated-v1", ["North"])):
-        os.environ["DIRECT_CONFIGURATION_VERSION"] = version
-        os.environ["DIRECT_DESTINATION_ALIASES"] = json.dumps(aliases)
-        try:
-            edge.stage("TEST", "pages", IMAGE, binary)
-        except edge.RouteCheckError:
-            require(not podman("pod", "ls", "--quiet"), "Incompatible routes left a pod.")
-        else:
-            raise RuntimeError("Incompatible routes passed Edge staging.")
-    print("PASS - rejected a stale version and an unknown destination before pod creation.", flush=True)
-    os.environ["DIRECT_CONFIGURATION_VERSION"] = "isolated-v1"
-    os.environ["DIRECT_DESTINATION_ALIASES"] = '["north","south"]'
-    edge.stage("TEST", "pages", IMAGE, binary)
-    first, _ = check_profile("pages")
+                    settings=private_settings(release))
+    if release.independent:
+        # The independent fixture carries no sender selection or legacy
+        # reference from the environment. The role-local stage must succeed
+        # without either. This does not read any actual private setting.
+        for name in ("DIRECT_CONFIGURATION_VERSION", "DIRECT_DESTINATION_ALIASES", "ROUTING_REFERENCES"):
+            require(name not in os.environ, "Independent fixture must not inherit historical sender references.")
+    else:
+        # Retain the historical fixture's exact mismatched-route refusals.
+        for version, aliases in (("old", ["north"]), ("isolated-v1", ["North"])):
+            os.environ["DIRECT_CONFIGURATION_VERSION"] = version
+            os.environ["DIRECT_DESTINATION_ALIASES"] = json.dumps(aliases)
+            try:
+                stage_profile(release, binary, "pages")
+            except edge.RouteCheckError:
+                require(not podman("pod", "ls", "--quiet"), "Incompatible routes left a pod.")
+            else:
+                raise RuntimeError("Incompatible routes passed Edge staging.")
+        print("PASS - rejected a stale version and an unknown destination before pod creation.", flush=True)
+        os.environ["DIRECT_CONFIGURATION_VERSION"] = "isolated-v1"
+        os.environ["DIRECT_DESTINATION_ALIASES"] = '["north","south"]'
+    stage_profile(release, binary, "pages")
+    first, _ = check_profile("pages", release)
     require(not podman("volume", "ls", "--quiet"), "Pages unexpectedly created a volume.")
     print("PASS - stopped Pages pod without a reader image, volume or reader secrets.", flush=True)
     podman("pod", "rm", first)
@@ -513,10 +693,11 @@ def fixtures(binary, prepared):
     created = inspect("volume", VOLUME)["CreatedAt"]
     if prepared:
         initialize()
-    exercise_reader_trial(binary, created)
+    if not release.independent:
+        exercise_reader_trial(binary, created, release)
     for profile in ("reader", "both"):
-        edge.stage("TEST", profile, IMAGE, binary)
-        current, _ = check_profile(profile)
+        stage_profile(release, binary, profile)
+        current, _ = check_profile(profile, release)
         require(current != first and inspect("volume", VOLUME)["CreatedAt"] == created,
                 "Reader volume changed during staging.")
         print(f"PASS - stopped {profile} pod, isolated original synthetic reader volume.", flush=True)
@@ -524,13 +705,19 @@ def fixtures(binary, prepared):
     print("PASS - no service started in any staged networked pod.", flush=True)
     marker = secrets.token_hex(16)
     for profile in ("pages", "reader", "both"):
-        exercise(binary, profile, created, key, marker, signer, prepared)
+        exercise(binary, profile, created, key, marker, signer, release, prepared)
     print("PASS - isolated volume reuse and exclusive ownership. No account or external connection.")
 
 
 if __name__ == "__main__":
     try:
-        run(Path(sys.argv[1]), sys.argv[2])
+        if sys.argv[1:] == ["--check-independent-release"]:
+            fixture_release(edge.INDEPENDENT_CONTRACT)
+            print("PASS - exact role-local monitor release/source available; native fixture not yet run.")
+        else:
+            require(len(sys.argv) in (3, 4) and (len(sys.argv) == 3 or sys.argv[3] == "monitor-v3"),
+                    "Unknown native monitor fixture invocation.")
+            run(Path(sys.argv[1]), sys.argv[2], edge.INDEPENDENT_CONTRACT if len(sys.argv) == 4 else None)
     except subprocess.CalledProcessError as error:
         action = error.cmd[2]
         if re.fullmatch("[a-z-]+", action):

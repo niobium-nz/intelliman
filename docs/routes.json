@@ -22,6 +22,7 @@
       "src/Intelliman.Core/Direct/SenderOwnedRouting.cs",
       "src/Intelliman.Server/Direct/IndependentQueueSettings.cs",
       "scripts/ci/independent_sender_policy.py",
+      "scripts/ci/independent_sender_native.py",
       "scripts/ci/compile_independent_sender_model.py",
       "scripts/direct/edge/stage_edge.py"
     ],
@@ -30,6 +31,7 @@
       "tests/Intelliman.Server.Tests/IndependentQueueSettingsTests.cs",
       "tests/Intelliman.Server.Tests/DirectDispatchTests.cs",
       "scripts/ci/test_independent_sender_policy.py",
+      "scripts/ci/test_independent_sender_native.py",
       "scripts/ci/test_edge_staging.py"
     ]
   },
