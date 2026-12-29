@@ -154,3 +154,35 @@ described publication-and-record mechanism for that exact candidate, not
 that it is installed on either TEST or PROD. Before any stopped upgrade,
 requalify current source compatibility, current native operation receipts
 and authority; do not duplicate a suitable existing publication.
+
+
+### Independent Azure WhatsApp sender records
+
+The same read-only proposal can select `sender-test` or `sender-prod`.
+Both require the optional build profile and exact paired originating run and
+source. The selected newest eligible checked publication must match that
+origin, be a first attempt, and match the current protected Server inputs.
+Its exact original source and current source must declare the same single
+unconditional independent-publication label. Other same-document ContainerLabel
+items must have one distinct fixed literal selector; wildcard, ambiguous list,
+property/item/metadata expression and implicit operations are unconfirmed
+([MSBuild item syntax](https://learn.microsoft.com/en-us/visualstudio/msbuild/item-element-msbuild)).
+That is a source declaration,
+not proof of evaluated image configuration, actual running capability or
+installed state. The existing authenticated release receipt and immutable
+public manifest/config digest checks remain required.
+
+The only respective record paths are `scripts/ci/sender-release-test.json`
+and `scripts/ci/sender-release-prod.json`, with `role="sender"`, exact
+environment, `queueContract="SourcePublicationV3"` and original five release
+fields. Neither record is introduced by this verification source; no
+historical catalog, Direct or monitor pin is changed or a fallback. The
+same fixed-path exact Git HEAD/index/held-file custody and original history
+checks apply, with canonical bytes required for a present sender record.
+A future ordinary proposal is a public record artifact only; a reviewed
+exact single-role record PR remains separate. No private account, recipient,
+queue or Azure operation is performed. The sender-only supplied-model
+check ties its chosen public image digest to the actual compiled parameter
+shape; it does not acquire or authenticate a protected pin, secret values,
+actual state or sender authority. Actual independent stopped preview and
+installation remain separate qualified operations.

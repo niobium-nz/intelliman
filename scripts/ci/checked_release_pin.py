@@ -14,9 +14,11 @@ import subprocess
 import stat
 import sys
 import zipfile
+import xml.etree.ElementTree as ET
 
 from release_freshness import Result, compare
-from release_receipt import IMAGE, MAX_ARCHIVE, REPOSITORY, WORKFLOW, prepare_archive, selected_publication
+from release_receipt import (IMAGE, MAX_ARCHIVE, REPOSITORY, WORKFLOW, identifier,
+                             prepare_archive, selected_publication)
 from standby_candidate import publication
 from check_worker_parameters import unique
 
@@ -25,7 +27,15 @@ MONITOR_FILES = {
     "monitor-test": ("scripts/ci/monitor-release-test.json", "TEST"),
     "monitor-prod": ("scripts/ci/monitor-release-prod.json", "PROD"),
 }
-MONITOR_CONTRACT = "SourcePublicationV3"
+SENDER_FILES = {
+    "sender-test": ("scripts/ci/sender-release-test.json", "TEST"),
+    "sender-prod": ("scripts/ci/sender-release-prod.json", "PROD"),
+}
+ROLE_FILES = MONITOR_FILES | SENDER_FILES
+INDEPENDENT_CONTRACT = "SourcePublicationV3"
+MONITOR_CONTRACT = INDEPENDENT_CONTRACT
+SERVER_PROJECT = "src/Intelliman.Server/Intelliman.Server.csproj"
+INDEPENDENT_LABEL = "nz.co.niobium.intelliman.independent-source-publication"
 CORE_FIELDS = {"source", "run", "attempt", "image", "image_id"}
 MAX_RECORD = 64 * 1024
 MAX_API = 4 * 1024 * 1024
@@ -57,27 +67,105 @@ def digest(record):
     return hashlib.sha256(normalized(record)).hexdigest()
 
 
-def monitor_record(data, target):
-    require(target in MONITOR_FILES and isinstance(data, bytes) and 0 < len(data) <= MAX_RECORD)
+def role_record(data, target):
+    require(target in ROLE_FILES and isinstance(data, bytes) and 0 < len(data) <= MAX_RECORD)
+    role = "monitor" if target in MONITOR_FILES else "sender"
+    environment = ROLE_FILES[target][1]
     record = json.loads(data, object_pairs_hook=unique)
     require(isinstance(record, dict) and set(record) == CORE_FIELDS | {"role", "environment", "queueContract"}
-            and record["role"] == "monitor" and record["environment"] == MONITOR_FILES[target][1]
-            and record["queueContract"] == MONITOR_CONTRACT)
+            and record["role"] == role and record["environment"] == environment
+            and record["queueContract"] == INDEPENDENT_CONTRACT)
     try:
         core = publication(json.dumps({key: record[key] for key in CORE_FIELDS}).encode())
     except RuntimeError:
         raise ValueError("Exact eligible checked release pin is unconfirmed.") from None
     require(core["attempt"] == 1 and core["run"] < 10**15)
-    return core | {"role": "monitor", "environment": MONITOR_FILES[target][1], "queueContract": MONITOR_CONTRACT}
+    return core | {"role": role, "environment": environment, "queueContract": INDEPENDENT_CONTRACT}
 
 
-def monitor_normalized(record, target):
-    value = monitor_record(json.dumps(record).encode(), target)
+def role_normalized(record, target):
+    value = role_record(json.dumps(record).encode(), target)
     return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
 
 
+def role_digest(record, target):
+    return hashlib.sha256(role_normalized(record, target)).hexdigest()
+
+
+def monitor_record(data, target):
+    require(target in MONITOR_FILES)
+    return role_record(data, target)
+
+
+def monitor_normalized(record, target):
+    require(target in MONITOR_FILES)
+    return role_normalized(record, target)
+
+
 def monitor_digest(record, target):
-    return hashlib.sha256(monitor_normalized(record, target)).hexdigest()
+    require(target in MONITOR_FILES)
+    return role_digest(record, target)
+
+
+def sender_record(data, target):
+    require(target in SENDER_FILES)
+    record = role_record(data, target)
+    # The reviewed sender proposal's canonical bytes must be the supplied
+    # exact record. Semantic equivalence alone is not selected byte custody.
+    require(data == role_normalized(record, target))
+    return record
+
+
+def sender_origin(profile, run, source):
+    require(profile == "optional")
+    origin = identifier(run)
+    require(origin < 10**15)
+    return origin, sha(source)
+
+
+def declares_independent_contract(raw):
+    # A bounded original project source declaration, not an evaluated
+    # MSBuild graph or observed OCI config/runtime capability.
+    require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_RECORD)
+    source = raw.decode("utf-8")
+    require("<!DOCTYPE" not in source.upper() and "<!ENTITY" not in source.upper() and "\0" not in source)
+    try:
+        root = ET.fromstring(source)
+    except ET.ParseError:
+        raise ValueError("Exact independent Server declaration is unconfirmed.") from None
+    require(root.tag == "Project" and not any(key.casefold() == "condition" for key in root.attrib))
+    # MSBuild item selectors may be wildcard, list, property/item/metadata
+    # expressions, or implicit updates inside targets. None gives a static
+    # same-document proof that another ContainerLabel cannot affect this
+    # exact label. Accept only distinct fixed literal item selectors here.
+    literal = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}")
+    matches = []
+    for group in root.iter():
+        for item in group:
+            if item.tag.rsplit("}", 1)[-1].casefold() != "containerlabel":
+                continue
+            require(item.tag == "ContainerLabel" and group.tag == "ItemGroup")
+            selectors = [key for key in item.attrib
+                         if key.rsplit("}", 1)[-1].casefold() in {"include", "remove", "update"}]
+            require(len(selectors) == 1 and selectors[0] in ("Include", "Remove", "Update"))
+            selector = selectors[0]
+            address = item.attrib[selector]
+            require(literal.fullmatch(address))
+            # Exclude may only scope a fixed Include, never provide an
+            # unresolved competing selector. Other operation metadata is
+            # outside this deliberately narrow static source contract.
+            require(set(item.attrib) <= {selector, "Value", "Condition", "Exclude"})
+            if "Exclude" in item.attrib:
+                require(selector == "Include" and literal.fullmatch(item.attrib["Exclude"])
+                        and item.attrib["Exclude"].casefold() != INDEPENDENT_LABEL.casefold())
+            if address.casefold() == INDEPENDENT_LABEL.casefold():
+                matches.append((group, item))
+    require(len(matches) == 1)
+    group, item = matches[0]
+    require(group in list(root) and group.tag == "ItemGroup" and not group.attrib
+            and item.tag == "ContainerLabel" and item.attrib == {"Include": INDEPENDENT_LABEL, "Value": "3"}
+            and len(item) == 0 and not (item.text or "").strip())
+    return True
 
 
 def exec_checked(args, *, body=None, timeout=45):
@@ -119,10 +207,10 @@ class Native:
         pinned = json.loads(exec_checked(["docker", "buildx", "imagetools", "inspect", "--raw", image]))
         require(manifest["digest"] == image.split("@", 1)[1] and pinned["config"]["digest"] == record["image_id"])
 
-    def monitor_pin(self, path, head):
+    def role_pin(self, path, head):
         # The selected role's exact protected tree (not a filesystem miss or
         # a legacy record) determines whether a first record is possible.
-        require(path in {item[0] for item in MONITOR_FILES.values()})
+        require(path in {item[0] for item in ROLE_FILES.values()})
         require(exec_checked(["git", "--no-replace-objects", "rev-parse", "HEAD"]).decode().strip() == sha(head))
         parent = exec_checked(["git", "--no-replace-objects", "ls-tree", "-z", "--full-tree", head, "--", "scripts/ci"])
         require(re.fullmatch(rb"040000 tree [0-9a-f]{40}\tscripts/ci\x00", parent))
@@ -161,6 +249,30 @@ class Native:
                     require(identity == named.group(1).decode())
                     return raw
 
+    def monitor_pin(self, path, head):
+        require(path in {item[0] for item in MONITOR_FILES.values()})
+        return self.role_pin(path, head)
+
+    def sender_pin(self, path, head):
+        require(path in {item[0] for item in SENDER_FILES.values()})
+        return self.role_pin(path, head)
+
+    def sender_contract_declared(self, source, head):
+        for commit in (source, head):
+            require(exec_checked(["git", "--no-replace-objects", "cat-file", "-t", sha(commit)]) == b"commit\n")
+            leaf = exec_checked(["git", "--no-replace-objects", "ls-tree", "-z", "--full-tree", commit,
+                                 "--", SERVER_PROJECT])
+            entry = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\t" + re.escape(SERVER_PROJECT.encode()) + rb"\x00", leaf)
+            require(entry is not None)
+            oid = entry.group(1).decode()
+            size = exec_checked(["git", "--no-replace-objects", "cat-file", "-s", oid])
+            require(re.fullmatch(rb"[1-9][0-9]{0,5}\n", size) and int(size) <= MAX_RECORD)
+            raw = exec_checked(["git", "--no-replace-objects", "cat-file", "blob", oid])
+            require(len(raw) == int(size) and hashlib.sha1(
+                b"blob " + str(len(raw)).encode() + b"\x00" + raw).hexdigest() == oid)
+            require(declares_independent_contract(raw))
+        return True
+
     def current_head(self):
         return sha(self.api("git/ref/heads/main")["object"]["sha"])
 
@@ -168,7 +280,7 @@ class Native:
         return subprocess.run(["git", "merge-base", "--is-ancestor", sha(old), sha(new)],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=15).returncode == 0
 
-    def monitor_source_ancestor(self, old, new):
+    def role_source_ancestor(self, old, new):
         # A role-local pin is an exact original Git history claim, not a
         # history view affected by local replacement refs or tag peeling.
         old, new = sha(old), sha(new)
@@ -177,14 +289,24 @@ class Native:
         return subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", old, new],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=15).returncode == 0
 
+    def monitor_source_ancestor(self, old, new):
+        return self.role_source_ancestor(old, new)
 
-def choose(profile, head, native, *, target="legacy"):
-    require(profile in FILES and (target == "legacy" or target in MONITOR_FILES))
-    monitor = target != "legacy"
-    if monitor:
-        path = MONITOR_FILES[target][0]
-        current_raw = native.monitor_pin(path, head)
-        current = None if current_raw is None else monitor_record(current_raw, target)
+    def sender_source_ancestor(self, old, new):
+        return self.role_source_ancestor(old, new)
+
+
+def choose(profile, head, native, *, target="legacy", origin_run="", origin_source=""):
+    require(profile in FILES and (target == "legacy" or target in ROLE_FILES))
+    role_local = target != "legacy"
+    sender = target in SENDER_FILES
+    if sender:
+        bound_run, bound_source = sender_origin(profile, origin_run, origin_source)
+    if role_local:
+        path = ROLE_FILES[target][0]
+        current_raw = native.sender_pin(path, head) if sender else native.monitor_pin(path, head)
+        parse = sender_record if sender else monitor_record
+        current = None if current_raw is None else parse(current_raw, target)
         current_core = None if current is None else {key: current[key] for key in CORE_FIELDS}
     else:
         path = FILES[profile]
@@ -218,12 +340,18 @@ def choose(profile, head, native, *, target="legacy"):
         if prepared["profile"] != profile:
             continue
         candidate = prepared["record"]
-        if monitor:
+        if role_local:
             # Same existing authenticated checked-image receipt and runtime
             # source comparison. A role-specific record never proves install.
             require(candidate["attempt"] == 1 and candidate["run"] < 10**15)
+        if sender:
+            # Bound origin is a positive check of the selected newest eligible
+            # candidate, never a search override or an older-release fallback.
+            require(candidate["run"] == bound_run and candidate["source"] == bound_source
+                    and native.sender_contract_declared(candidate["source"], head) is True)
         if current_core is not None:
-            ancestry = native.monitor_source_ancestor if monitor else native.source_ancestor
+            ancestry = (native.sender_source_ancestor if sender else
+                        native.monitor_source_ancestor if role_local else native.source_ancestor)
             require(ancestry(current_core["source"], candidate["source"]))
             if current_core != candidate:
                 # No downgrade to an older exact run even if both source trees match.
@@ -232,20 +360,21 @@ def choose(profile, head, native, *, target="legacy"):
                         and previous.get("head_sha") == current_core["source"]
                         and type(previous.get("run_number")) is int and type(original.get("run_number")) is int
                         and (original["run_number"], candidate["attempt"]) > (previous["run_number"], current_core["attempt"]))
-                if monitor:
+                if role_local:
                     require(type(previous.get("run_attempt")) is int and previous["run_attempt"] == current_core["attempt"]
                             and previous.get("head_branch") == "main" and previous.get("status") == "completed"
                             and previous.get("conclusion") == "success")
-        if not monitor:
+        if not role_local:
             native.registry(candidate)
             return {"profile": profile, "path": path, "base": head, "record": candidate,
                     "recordSha256": digest(candidate), "changed": candidate != current}
-        record = monitor_record(json.dumps(candidate | {"role": "monitor", "environment": MONITOR_FILES[target][1],
-                                "queueContract": MONITOR_CONTRACT}).encode(), target)
+        role = "sender" if sender else "monitor"
+        record = role_record(json.dumps(candidate | {"role": role, "environment": ROLE_FILES[target][1],
+                             "queueContract": INDEPENDENT_CONTRACT}).encode(), target)
         native.registry(candidate)
         return {"target": target, "profile": profile, "path": path, "base": head, "record": record,
-                "recordSha256": monitor_digest(record, target), "currentRecordPresent": current is not None,
-                "currentRecordSha256": None if current is None else monitor_digest(current, target),
+                "recordSha256": role_digest(record, target), "currentRecordPresent": current is not None,
+                "currentRecordSha256": None if current is None else role_digest(current, target),
                 "changed": record != current}
     if not matched_inputs:
         raise AllCandidateInputsStale()
@@ -258,16 +387,17 @@ def proposal(plan, head, *, origin_run="", origin_source=""):
     if target == "legacy":
         require(plan["path"] == FILES[plan["profile"]] and plan["recordSha256"] == digest(plan["record"]))
     else:
-        require(target in MONITOR_FILES and plan["path"] == MONITOR_FILES[target][0]
-                and plan["recordSha256"] == monitor_digest(plan["record"], target)
+        require(target in ROLE_FILES and plan["path"] == ROLE_FILES[target][0]
+                and plan["recordSha256"] == role_digest(plan["record"], target)
                 and type(plan["currentRecordPresent"]) is bool and type(plan["changed"]) is bool)
         prior = plan["currentRecordSha256"]
         require((plan["currentRecordPresent"] and isinstance(prior, str) and re.fullmatch(r"[0-9a-f]{64}", prior))
                 or (not plan["currentRecordPresent"] and prior is None))
         require(plan["changed"] == (prior != plan["recordSha256"]))
+    if target in SENDER_FILES:
+        sender_origin(plan["profile"], origin_run, origin_source)
     require(bool(origin_run) == bool(origin_source))
     if origin_run:
-        from release_receipt import identifier
         require(plan["record"]["run"] == identifier(origin_run)
                 and plan["record"]["source"] == sha(origin_source)
                 and plan["record"]["attempt"] == 1)
@@ -289,8 +419,14 @@ def main():
     native = Native()
     require(native.current_head() == head)
     target = os.environ.get("TARGET", "legacy")
-    plan = (choose(os.environ["PROFILE"], head, native) if target == "legacy"
-            else choose(os.environ["PROFILE"], head, native, target=target))
+    profile = os.environ["PROFILE"]
+    origin_run, origin_source = os.environ.get("BOUND_ORIGIN_RUN", ""), os.environ.get("BOUND_ORIGIN_SOURCE", "")
+    if target in SENDER_FILES:
+        sender_origin(profile, origin_run, origin_source)
+        plan = choose(profile, head, native, target=target, origin_run=origin_run, origin_source=origin_source)
+    else:
+        plan = (choose(profile, head, native) if target == "legacy"
+                else choose(profile, head, native, target=target))
     report = proposal(plan, head, origin_run=os.environ.get("BOUND_ORIGIN_RUN", ""),
                       origin_source=os.environ.get("BOUND_ORIGIN_SOURCE", ""))
     require(native.current_head() == head)

@@ -11,18 +11,18 @@ on:
         default: optional
         required: true
       target:
-        description: Select the historical pin or an independent monitor's own environment pin
+        description: Select the historical pin or one independent role's own environment pin
         type: choice
-        options: [legacy, monitor-test, monitor-prod]
+        options: [legacy, monitor-test, monitor-prod, sender-test, sender-prod]
         default: legacy
         required: true
       origin_run:
-        description: Bind an exact successful publication run (optional pair with origin_source)
+        description: Bind an exact successful publication run (required with origin_source for sender targets)
         type: string
         default: ''
         required: false
       origin_source:
-        description: Bind the exact originating source SHA
+        description: Bind the exact originating source SHA (required for sender targets)
         type: string
         default: ''
         required: false
