@@ -73,6 +73,7 @@ Each task links to the rule, implementation and relevant checks in one guide. Us
 | [Export and check the Direct worker model](direct-worker.md) | [Reliability model](test-reliability-sender-projection.md), [Recovery control model](gated-test-dispatch-projection.md) |
 | [Prepare the independent stopped Azure sender](prepared-sender-standby.md) | [Historical combined draft evidence only](routing-draft-validation.md) |
 | [Stage an isolated stopped on-prem monitor](edge-pod.md) | [Historical durable source staging](edge-durable-staging.md) |
+| [Qualify the independent rootless monitor host confinement boundary (design only)](monitor-host-confinement.md) | [Independent role design](independent-roles.md) |
 | [Historical deployment-config transfer and independent native health evidence](edge-prepared-handoff.md) | [Independent stopped monitor](edge-pod.md) |
 | [Promote and verify a stopped hosted operator](hosted-operator-promotion.md) | [Release receipts](workflow-release-receipts.md) |
 | [Qualify read-only native workflow metadata](reviewed-test-promotion-native-smoke-plan.md) | [Read-only preview proposal](reviewed-test-preview-reconciliation.md), [Connector intent proposal](reviewed-test-promotion-intent-proposal.md) |
