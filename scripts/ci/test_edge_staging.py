@@ -5,10 +5,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from edge_handoff_store import Store, key
 from native_routing_stage_request import profile_plan, read_request
@@ -166,6 +167,40 @@ class EdgeStagingTests(unittest.TestCase):
                         self.assertTrue(any(edge.INDEPENDENT_IMAGE_LABEL in call.args[0] for call in calls))
                         self.assertFalse(any("invalid-historical-reference" in str(call) for call in calls))
                         self.assertFalse(any("Page-A" in str(call) or "Reader-A" in str(call) for call in calls))
+
+    def test_registered_context_uses_exact_existing_stager_plan_without_ambient_engine(self):
+        self.independent_settings()
+        raw = edge.MONITOR_RELEASES["TEST"].read_bytes()
+        record = json.loads(raw)
+        commands = []
+
+        def selected_call(args):
+            commands.append(tuple(args))
+            return self.response(["fictional", "--remote=false", *args], capture_output=True,
+                                 stdin=subprocess.DEVNULL).stdout.strip()
+
+        context = SimpleNamespace(
+            package=SimpleNamespace(summary={"monitorRecord": record, "monitorRecordSha256": hashlib.sha256(raw).hexdigest()}),
+            profile="both", identity_root=self.root,
+            invoke=selected_call, hold_daprd=Mock(), begin_stage=Mock(), end_stage=Mock(),
+            checked_daprd_path=Mock(return_value=self.binary), prepare_stopped_effects=Mock(), execute_stopped_effects=Mock(), stage_summary=Mock(return_value={"fictional": True}))
+        with patch.dict(os.environ, {"INTELLIMAN_EDGE_IDENTITY_ROOT": "/foreign",
+                                    "ROUTING_REFERENCES": "invalid-historical-reference"}), \
+                patch.object(edge.bindings, "route_settings", side_effect=AssertionError("sender reference read")), \
+                patch.object(edge.bindings, "route_sender_account", side_effect=AssertionError("sender reference read")):
+            self.assertEqual(edge.stage_registered_monitor(context, self.binary), {"fictional": True})
+        self.run.assert_not_called()
+        context.hold_daprd.assert_called_once_with(self.binary, edge.DAPR_SHA256)
+        context.begin_stage.assert_called_once_with(edge.__file__)
+        context.checked_daprd_path.assert_called_once_with(self.binary,edge.DAPR_SHA256)
+        context.end_stage.assert_called_once_with(True)
+        context.prepare_stopped_effects.assert_called_once_with(
+            self.binary, EDGE/"test/queues.yaml", SETTINGS_ID, ("pages-key","SCRAPECREATORS_API_KEY"))
+        context.execute_stopped_effects.assert_called_once_with()
+        self.assertFalse(any(cmd[0] in ("create","pod") for cmd in commands))
+        self.assertTrue(any(str(self.root/"intelliman-edge-test"/"bus"/"token") in cmd for cmd in commands))
+        self.assertFalse(any("/foreign" in " ".join(cmd) for cmd in commands))
+        self.assertIsNone(edge._NATIVE_MONITOR_CONTEXT.get())
 
     def test_independent_monitor_refuses_sender_fields_and_malformed_own_sources_before_create(self):
         cases = (
