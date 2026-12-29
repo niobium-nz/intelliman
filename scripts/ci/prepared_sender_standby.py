@@ -219,8 +219,9 @@ def scoped_app(scope, stage, role, app, revisions, managed_client, *, stopped):
     return p["runningStatus"]
 
 
-def native_template(template, stage):
-    """Private normalized current runtime shape, not a claim of selected match."""
+def native_template(template, stage, *, independent=False):
+    """Private normalized supplied runtime shape. The old callers retain legacy semantics."""
+    require(type(independent) is bool)
     require(isinstance(template, dict) and template.get("initContainers") in (None, [])
             and template.get("serviceBinds") in (None, []))
     scale = template["scale"]
@@ -252,7 +253,15 @@ def native_template(template, stage):
     secret(env, "WHATSAPP_SENDER_OPERATOR_KEY", "operator-key")
     secret(side, "WHATSAPP_SENDER_GUARD_KEY", "guard-key")
     mode = value(side, "INTELLIMAN_SENDER_MODE")
-    if "Intelliman__RoutingRevision" in env:
+    if independent:
+        # Explicit role-local v3 branch. Neither these names nor the retained
+        # legacy sub-map is a historical combined deployment revision.
+        require("Intelliman__RoutingRevision" not in env and "Intelliman__ConfigurationVersion" not in env
+                and value(env, "Intelliman__Relay__QueueContract") == "SourcePublicationV3")
+        revision = value(env, "Intelliman__SenderRoutingRevision")
+        require(re.fullmatch(r"[0-9A-Za-z_.-]{1,128}", revision) and mode == "standby"
+                and storage == "onboarding-sender-" + stage.lower())
+    elif "Intelliman__RoutingRevision" in env:
         revision = value(env, "Intelliman__RoutingRevision")
         require(REVISION.fullmatch(revision) and mode == "standby"
                 and storage == "onboarding-sender-" + stage.lower()

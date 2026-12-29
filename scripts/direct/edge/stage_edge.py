@@ -32,7 +32,7 @@ bindings = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bindings)
 
 
-def release_record(path, fields, *, missing, malformed):
+def parse_release_record(raw, fields, *, malformed):
     """Check the same exact immutable image and build identity for either role contract."""
     def unique(items):
         values = dict(items)
@@ -40,9 +40,7 @@ def release_record(path, fields, *, missing, malformed):
             raise ValueError("Duplicate release field.")
         return values
 
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(missing)
-    record = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    record = json.loads(raw, object_pairs_hook=unique)
     if (not isinstance(record, dict) or set(record) != fields
             or not all(type(record[k]) is int and 1 <= record[k] < 10**15 for k in ("run", "attempt"))
             or not all(isinstance(record[k], str) for k in ("source", "image", "image_id"))
@@ -53,7 +51,14 @@ def release_record(path, fields, *, missing, malformed):
     return record
 
 
+def release_record(path, fields, *, missing, malformed):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(missing)
+    return parse_release_record(path.read_bytes(), fields, malformed=malformed)
+
+
 RELEASE_FIELDS = {"source", "run", "attempt", "image", "image_id"}
+MAX_MONITOR_RELEASE_BYTES = 65536
 
 
 def release(environment="TEST", *, catalog=False):
@@ -66,15 +71,59 @@ def release(environment="TEST", *, catalog=False):
     return record["image"], record["image_id"].removeprefix("sha256:")
 
 
-def select_monitor_release(environment, image):
-    """Admit only a separately reviewed immutable monitor release for this stage."""
+def parse_monitor_release_record(raw, environment):
+    """Validate the selected role/environment/contract from the exact supplied bytes."""
     if environment not in MONITOR_RELEASES:
         raise ValueError("Invalid monitor environment.")
-    record = release_record(MONITOR_RELEASES[environment], RELEASE_FIELDS | {"role", "environment", "queueContract"},
-                            missing=f"Expected the independently qualified {environment} monitor release record.",
-                            malformed="Invalid independent monitor release record.")
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_MONITOR_RELEASE_BYTES:
+        raise ValueError("Invalid independent monitor release record.")
+    record = parse_release_record(raw, RELEASE_FIELDS | {"role", "environment", "queueContract"},
+                                  malformed="Invalid independent monitor release record.")
     if (record["role"] != "monitor" or record["environment"] != environment
-            or record["queueContract"] != INDEPENDENT_CONTRACT or record["image"] != image):
+            or record["queueContract"] != INDEPENDENT_CONTRACT):
+        raise ValueError("Use only the selected independently reviewed monitor release.")
+    return record
+
+
+def monitor_release_record(environment, *, expected_sha256=None):
+    """Read only bounded selected monitor bytes, optionally binding a verified fixture digest."""
+    if environment not in MONITOR_RELEASES:
+        raise ValueError("Invalid monitor environment.")
+    path = MONITOR_RELEASES[environment]
+    def epoch(value):
+        return (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    try:
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            parent_before = os.fstat(parent)
+            with os.fdopen(os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent), "rb") as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_MONITOR_RELEASE_BYTES:
+                    raise ValueError("Invalid independent monitor release record.")
+                raw = stream.read(MAX_MONITOR_RELEASE_BYTES + 1)
+                after = os.fstat(stream.fileno())
+                named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                parent_after = os.fstat(parent)
+                parent_named = path.parent.stat(follow_symlinks=False)
+                if (epoch(before) != epoch(after) or epoch(before) != epoch(named)
+                        or epoch(parent_before) != epoch(parent_after) or epoch(parent_before) != epoch(parent_named)
+                        or len(raw) != before.st_size):
+                    raise ValueError("Independent monitor release record changed during read.")
+        finally:
+            os.close(parent)
+    except OSError as exc:
+        raise ValueError(f"Expected the independently qualified {environment} monitor release record.") from exc
+    if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+            or hashlib.sha256(raw).hexdigest() != expected_sha256):
+        raise ValueError("Independent monitor release record differs from the selected fixture identity.")
+    return parse_monitor_release_record(raw, environment)
+
+
+def select_monitor_release(environment, image, *, expected_sha256=None):
+    """Admit only a separately reviewed immutable monitor release for this stage."""
+    record = monitor_release_record(environment, expected_sha256=expected_sha256)
+    if record["image"] != image:
         raise ValueError("Use only the selected independently reviewed monitor release.")
     return record["image"], record["image_id"].removeprefix("sha256:")
 
@@ -575,7 +624,7 @@ def azure(pod, purpose):
             "-e", "AZURE_FEDERATED_TOKEN_FILE=" + TOKEN_PATH]
 
 
-def stage(environment, profile, image, daprd, *, offline=False, queue_contract=None):
+def stage(environment, profile, image, daprd, *, offline=False, queue_contract=None, expected_monitor_release_sha256=None):
     if profile == "pages-trial":
         raise ValueError("Historical Page trial profile is retired; current product staging is continuous and never substitutes for a bounded trial.")
     reader_trial = profile == "reader-trial"
@@ -586,7 +635,9 @@ def stage(environment, profile, image, daprd, *, offline=False, queue_contract=N
     if queue_contract not in (None, INDEPENDENT_CONTRACT):
         raise ValueError("Unknown selected queue contract.")
     independent = queue_contract == INDEPENDENT_CONTRACT
-    approved, server_id = (select_monitor_release(environment, image) if independent
+    if not independent and expected_monitor_release_sha256 is not None:
+        raise ValueError("Historical staging cannot adopt an independent monitor release identity.")
+    approved, server_id = (select_monitor_release(environment, image, expected_sha256=expected_monitor_release_sha256) if independent
                            else select_release(environment, image))
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
