@@ -77,6 +77,11 @@ DEDICATED_VERSION_FIELDS = (
     ("conmon", ".Host.Conmon.Version"),
     ("crun", ".Host.OCIRuntime.Version"),
 )
+# Actual signed public Ubuntu containers-common distro configuration and the
+# pinned Podman 6.2.1 supported public config specify this exact singleton.
+# A dedicated override must not silently lose it, broaden it, or write a
+# host-level sysctl. Actual role policy/admission remains separately verified.
+DEDICATED_DEFAULT_SYSCTLS = ("net.ipv4.ping_group_range=0 0",)
 # Exact ordinary defaults from the pinned vendor common/config/default.go.
 # A supplied list can be stricter, never broaden the infra-container default.
 DEDICATED_DEFAULT_CAPS = frozenset((
@@ -508,12 +513,13 @@ def dedicated_configuration(containers_raw,storage_raw,paths,row):
         require(network.get("firewall_driver","") in ("","nftables"))
         _fields(containers,{"apparmor_profile":row["apparmorProfile"],"seccomp_profile":DEDICATED_SECCOMP,
                            "env_host":False,"env":[],"http_proxy":False,"devices":[],"volumes":[],"mounts":[],"annotations":[],"init":False,
-                           "privileged":False,"cgroupns":"private","cgroups":"enabled","ipcns":"shareable",
+                           "privileged":False,"default_sysctls":list(DEDICATED_DEFAULT_SYSCTLS),
+                           "cgroupns":"private","cgroups":"enabled","ipcns":"shareable",
                            "pidns":"private","utsns":"private","netns":"private","userns":""})
         # Preserve ordinary pinned namespace/default semantics rather than
         # inheriting a contradictory host/privileged/default read selector.
         _optional_fields(containers,{"init_path":"","base_hosts_file":"","cgroup_conf":[],
-                                      "default_sysctls":[],"prepare_volume_on_create":False,"label":True,
+                                      "prepare_volume_on_create":False,"label":True,
                                       "log_driver":"k8s-file","log_path":""})
         if "default_capabilities" in containers:
             caps=containers["default_capabilities"]
