@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from checked_release_pin import (FILES, MONITOR_FILES, MONITOR_CONTRACT, Native, choose, digest, main, normalized,
-                                 monitor_record, monitor_normalized, monitor_digest, proposal)
+                                 monitor_record, monitor_normalized, monitor_digest, proposal, SENDER_FILES,
+                                 role_normalized, role_digest, sender_record, declares_independent_contract,
+                                 INDEPENDENT_LABEL, SERVER_PROJECT)
 
 BASE, OLD, NEW = (c * 40 for c in "abc")
 OLD_RECORD = {"source": OLD, "run": 9, "attempt": 1,
@@ -197,6 +199,155 @@ class MonitorSelection(unittest.TestCase):
                 native.api.assert_not_called()
 
 
+class SenderSelection(unittest.TestCase):
+    rows = [{"id": 10, "run_number": 10, "run_attempt": 1, "head_sha": NEW}]
+
+    def native(self, *, current=None, ancestor=True, previous_number=9, declared=True, rows=None):
+        n = MonitorSelection().native(self.rows if rows is None else rows, ancestor=ancestor,
+                                      previous_number=previous_number)
+        n.sender_pin.return_value = current
+        n.sender_source_ancestor.return_value = ancestor
+        n.sender_contract_declared.return_value = declared
+        return n
+
+    @staticmethod
+    def role_record(record, target):
+        return record | {"role": "sender", "environment": SENDER_FILES[target][1],
+                         "queueContract": MONITOR_CONTRACT}
+
+    def select(self, n, target, *, requested="optional", profile="optional", run="10", source=NEW, record=NEW_RECORD):
+        with patch("checked_release_pin.Path.read_bytes", side_effect=AssertionError("legacy pin read")), \
+             patch("checked_release_pin.selected_publication", return_value={"ready":True,"artifact_id":123,
+                  "artifact_digest":"sha256:"+"4"*64}), \
+             patch("checked_release_pin.prepare_archive", return_value={"profile":profile,"record":record}):
+            return choose(requested, BASE, n, target=target, origin_run=run, origin_source=source)
+
+    def test_sender_current_own_role_only_and_bound_origin(self):
+        for target in SENDER_FILES:
+            for prior in (None, OLD_RECORD, NEW_RECORD):
+                with self.subTest(target=target, prior=prior):
+                    old = None if prior is None else self.role_record(prior, target)
+                    n = self.native(current=None if old is None else role_normalized(old, target))
+                    plan = self.select(n, target)
+                    record = self.role_record(NEW_RECORD, target)
+                    self.assertEqual(plan, {"target":target,"profile":"optional","path":SENDER_FILES[target][0],
+                        "base":BASE,"record":record,"recordSha256":role_digest(record,target),
+                        "currentRecordPresent":old is not None,
+                        "currentRecordSha256":None if old is None else role_digest(old,target),"changed":old!=record})
+                    n.sender_pin.assert_called_once_with(SENDER_FILES[target][0], BASE)
+                    n.sender_contract_declared.assert_called_once_with(NEW, BASE)
+                    n.monitor_pin.assert_not_called(); n.monitor_source_ancestor.assert_not_called()
+                    n.source_ancestor.assert_not_called(); n.registry.assert_called_once_with(NEW_RECORD)
+                    if old is not None:n.sender_source_ancestor.assert_called_once_with(old["source"], NEW)
+                    result = proposal(plan, BASE, origin_run="10", origin_source=NEW)
+                    self.assertEqual(result["record"],record)
+                    self.assertFalse(result["activation"]);self.assertFalse(result["repositoryMutation"])
+
+    def test_invalid_origin_or_profile_refuses_before_any_selection(self):
+        for kwargs in ({"requested":"ordinary"},{"run":""},{"source":""},{"run":"0"},{"run":"00010"},
+                       {"run":"1000000000000000"},{"source":NEW.upper()},{"source":"missing"}):
+            n=self.native()
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):self.select(n,"sender-test",**kwargs)
+            n.sender_pin.assert_not_called();n.api.assert_not_called();n.registry.assert_not_called()
+
+    def test_wrong_current_role_or_noncanonical_owned_bytes_refuse(self):
+        target="sender-test";old=self.role_record(OLD_RECORD,target)
+        for raw in (role_normalized(old,target)+b" ", json.dumps(old).encode(), b"{}", b"null",
+                    monitor_normalized(MonitorSelection.role_record(OLD_RECORD,"monitor-test"),"monitor-test"),
+                    role_normalized(self.role_record(OLD_RECORD,"sender-prod"),"sender-prod"),
+                    json.dumps(dict(old,**{"Role":"sender"})).encode(),
+                    json.dumps(dict(old,run=True)).encode(),json.dumps(dict(old,attempt=2)).encode(),
+                    json.dumps(old).replace('"role": "sender"','"role": "monitor", "role": "sender"').encode()):
+            n=self.native(current=raw)
+            with self.subTest(raw=raw[:30]),self.assertRaises(ValueError):self.select(n,target)
+            n.api.assert_not_called();n.monitor_pin.assert_not_called()
+
+    def test_wrong_origin_or_declaration_or_old_release_does_not_fallback(self):
+        target="sender-prod"; old=role_normalized(self.role_record(OLD_RECORD,target),target)
+        for n,kwargs in ((self.native(),{"run":"9"}),(self.native(),{"source":OLD}),
+                         (self.native(declared=False),{}),(self.native(current=old,ancestor=False),{}),
+                         (self.native(current=old,previous_number=11),{}),(self.native(),{"profile":"ordinary"})):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):self.select(n,target,**kwargs)
+            n.registry.assert_not_called();n.monitor_pin.assert_not_called()
+        # A newer selected eligible source may not be bypassed to honor an older requested origin.
+        n=self.native(rows=[{"id":10,"run_number":10,"run_attempt":1,"head_sha":NEW},
+                            {"id":9,"run_number":9,"run_attempt":1,"head_sha":OLD}])
+        with self.assertRaises(ValueError):self.select(n,target,run="9",source=OLD)
+        n.registry.assert_not_called();self.assertFalse(any("runs/9/" in str(a) for a in n.api.call_args_list))
+
+    def test_sender_proposal_requires_own_path_profile_and_exact_bound_origin(self):
+        valid=self.select(self.native(),"sender-test")
+        for plan,run,source in ((valid,"",""),(valid,"10",""),(valid,"9",NEW),(valid,"10",OLD),
+                    (dict(valid,profile="ordinary"),"10",NEW),(dict(valid,path=FILES["optional"]),"10",NEW),
+                    (dict(valid,target="sender-prod"),"10",NEW),
+                    (dict(valid,record=dict(valid["record"],role="monitor")),"10",NEW)):
+            with self.assertRaises(ValueError):proposal(plan,BASE,origin_run=run,origin_source=source)
+
+    def test_only_public_proposal_artifact_for_sender_target(self):
+        target="sender-test";result=self.select(self.native(),target)
+        for run,source,good in (("10",NEW,True),("",NEW,False),("10","",False)):
+            with self.subTest(good=good,run=run),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);env=dict(GITHUB_REPOSITORY="niobium-nz/intelliman",GITHUB_REF="refs/heads/main",
+                    GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",GITHUB_REF_PROTECTED="true",
+                    GITHUB_SHA=BASE,PROFILE="optional",TARGET=target,RUNNER_TEMP=directory,
+                    GITHUB_STEP_SUMMARY=str(root/"summary"),BOUND_ORIGIN_RUN=run,BOUND_ORIGIN_SOURCE=source)
+                native=MagicMock();native.current_head.return_value=BASE
+                with patch.dict(os.environ,env,clear=True),patch("checked_release_pin.Native",return_value=native), \
+                     patch("checked_release_pin.exec_checked",return_value=(BASE+"\n").encode()), \
+                     patch("checked_release_pin.choose",return_value=result) as choose_record:
+                    if good:
+                        main()
+                        self.assertEqual(proposal(result,BASE,origin_run=run,origin_source=source),
+                            json.loads((root/"checked-release-proposal.json").read_text()))
+                        choose_record.assert_called_once_with("optional",BASE,native,target=target,origin_run=run,origin_source=source)
+                    else:
+                        with self.assertRaises(ValueError):main()
+                        choose_record.assert_not_called();self.assertFalse((root/"checked-release-proposal.json").exists())
+                self.assertFalse((root/SENDER_FILES[target][0]).exists())
+
+
+class SourceDeclaration(unittest.TestCase):
+    def test_only_exact_unconditional_known_label_as_source_declaration(self):
+        label=f'<ContainerLabel Include="{INDEPENDENT_LABEL}" Value="3" />'
+        def project(value):return f"<Project><ItemGroup>{value}</ItemGroup></Project>".encode()
+        self.assertTrue(declares_independent_contract(project(label)))
+        actual=Path(__file__).resolve().parents[2]/SERVER_PROJECT
+        self.assertTrue(declares_independent_contract(actual.read_bytes()))
+        for text in (label.replace('Value="3"','Value="2"'),label.replace("ContainerLabel","containerlabel"),
+                     label.replace("Include=","include="),label.replace('Value="3"','Value="3" Condition="false"'),
+                     label+label,label+f'<ContainerLabel Remove="{INDEPENDENT_LABEL}" />'):
+            with self.assertRaises(ValueError):declares_independent_contract(project(text))
+        for raw in (b"<Project/>",b"<Project",project(label).replace(b"<ItemGroup>",b'<ItemGroup Condition="false">'),
+                  b"<!DOCTYPE Project>"+project(label),project(label).decode().encode("utf-16"),b"x"*65537):
+            with self.assertRaises(ValueError):declares_independent_contract(raw)
+
+
+    def test_indirect_same_document_label_operations_are_not_ignored(self):
+        label=f'<ContainerLabel Include="{INDEPENDENT_LABEL}" Value="3" />'
+        def project(value):return f"<Project><ItemGroup>{label}{value}</ItemGroup></Project>".encode()
+        for value in (
+            '<ContainerLabel Remove="*" />','<ContainerLabel Update="*" Value="4" />',
+            f'<ContainerLabel Remove="other/../{INDEPENDENT_LABEL}" />',
+            '<ContainerLabel Remove="nz.co.niobium.*" />','<ContainerLabel Include="$(LabelName)" Value="2" />',
+            '<ContainerLabel Remove="@(Labels)" />','<ContainerLabel Update="%(Identity)" Value="2" />',
+            '<ContainerLabel Include="other;second" Value="2" />','<ContainerLabel Include="other%3Bsecond" Value="2" />',
+            '<ContainerLabel Include="other" Exclude="*" Value="2" />',
+            '<ContainerLabel Include="other" Remove="another" />','<ContainerLabel include="another" Value="2" />',
+            '<ContainerLabel xmlns="urn:ambiguous" Remove="*" />','<ContainerLabel><Value>4</Value></ContainerLabel>',
+            f'<ContainerLabel Include="{INDEPENDENT_LABEL}"><Value>4</Value></ContainerLabel>',
+            '<ContainerLabel Remove="other" MatchOnMetadata="Value" />'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                declares_independent_contract(project(value))
+        raw=f'<Project><ItemGroup>{label}</ItemGroup><ItemDefinitionGroup><ContainerLabel><Value>4</Value></ContainerLabel></ItemDefinitionGroup></Project>'
+        with self.assertRaises(ValueError):declares_independent_contract(raw.encode())
+        raw=f'<Project><ItemGroup>{label}</ItemGroup><Target Name="After"><ItemGroup><ContainerLabel><Value>4</Value></ContainerLabel></ItemGroup></Target></Project>'
+        with self.assertRaises(ValueError):declares_independent_contract(raw.encode())
+        self.assertTrue(declares_independent_contract(project(
+            '<ContainerLabel Include="unrelated.label" Value="foreign" Condition="false" />'
+            '<ContainerLabel Remove="other.label" />'
+            '<ContainerLabel Update="another.label"><Value>ordinary unrelated metadata</Value></ContainerLabel>')))
+
+
 class NativeMonitorCustody(unittest.TestCase):
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory()
@@ -309,6 +460,43 @@ class NativeMonitorCustody(unittest.TestCase):
             with self.assertRaises(ValueError):Native().monitor_pin(str(self.path),head)
 
 
+class NativeSenderCustody(unittest.TestCase):
+    # Reuse the same isolated fictional checkout helpers, not the test count.
+    setUp = NativeMonitorCustody.setUp
+    git = NativeMonitorCustody.git
+    commit = NativeMonitorCustody.commit
+    def test_new_sender_selected_paths_reuse_exact_custody_without_fallback(self):
+        head=self.git("rev-parse","HEAD").decode().strip()
+        for target in SENDER_FILES:
+            path=Path(SENDER_FILES[target][0])
+            record=SenderSelection.role_record(NEW_RECORD,target)
+            raw=role_normalized(record,target)
+            self.assertIsNone(Native().sender_pin(str(path),head))
+            path.write_bytes(raw)
+            with self.assertRaises(ValueError):Native().sender_pin(str(path),head)
+            self.git("add",str(path));path.unlink()
+            with self.assertRaises(ValueError):Native().sender_pin(str(path),head)
+            path.write_bytes(raw);head=self.commit()
+            self.assertEqual(Native().sender_pin(str(path),head),raw)
+            path.unlink();path.symlink_to(Path(FILES["optional"]).name)
+            with self.assertRaises(OSError):Native().sender_pin(str(path),head)
+            path.unlink();path.write_bytes(raw)
+            self.assertEqual(Native().sender_pin(str(path),head),raw)
+            with self.assertRaises(ValueError):Native().monitor_pin(str(path),head)
+        for path in (FILES["optional"],MONITOR_FILES["monitor-test"][0],"scripts/ci/custom.json"):
+            with self.assertRaises(ValueError):Native().sender_pin(path,head)
+
+    def test_sender_declaration_bound_to_exact_original_source_and_head(self):
+        project=Path(SERVER_PROJECT);project.parent.mkdir(parents=True)
+        raw=f'<Project><ItemGroup><ContainerLabel Include="{INDEPENDENT_LABEL}" Value="3" /></ItemGroup></Project>'.encode()
+        project.write_bytes(raw);source=self.commit()
+        Path("unrelated.txt").write_text("fictional");head=self.commit()
+        self.assertTrue(Native().sender_contract_declared(source,head))
+        project.write_bytes(raw.replace(b'Value="3"',b'Value="2"'));wrong=self.commit()
+        for first,last in ((source,wrong),(wrong,head)):
+            with self.assertRaises(ValueError):Native().sender_contract_declared(first,last)
+
+
 class ReviewProposal(unittest.TestCase):
     def test_only_exact_base_profile_record_and_optional_origin_pair(self):
         got=proposal(plan(),BASE,origin_run="10",origin_source=NEW)
@@ -369,7 +557,7 @@ class ReviewProposal(unittest.TestCase):
             self.assertNotIn("test_candidate_sha",text)
         self.assertIn("github.ref_protected",image)
         self.assertIn("checked-release-proposal.json",preview)
-        self.assertIn("options: [legacy, monitor-test, monitor-prod]",preview)
+        self.assertIn("options: [legacy, monitor-test, monitor-prod, sender-test, sender-prod]",preview)
         self.assertIn("TARGET: ${{ inputs.target }}",preview)
         self.assertIn("actions: read",preview)
         self.assertIn("contents: read",preview)
