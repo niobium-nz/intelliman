@@ -28,6 +28,9 @@ on:
       - scripts/ci/test_native_edge.py
       - scripts/ci/test_prepare_reader.py
       - scripts/ci/package_native_health.py
+      - scripts/ci/package_independent_monitor.py
+      - scripts/ci/test_package_independent_monitor.py
+      - scripts/ci/test_independent_monitor_native_admission.py
       - scripts/ci/test_package_native_health.py
       - scripts/ci/edge_control.py
       - scripts/ci/edge_handoff.py
@@ -284,6 +287,52 @@ jobs:
         with:
           name: native-health-test-source-${{ github.sha }}
           path: ${{ runner.temp }}/native-health-source
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+
+  independent-monitor-package:
+    name: Retain checked independent TEST monitor public source package
+    needs: stage
+    if: >-
+      needs.stage.result == 'success' && github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' && inputs.independent_monitor && !inputs.operator_engine &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - name: Require protected disposable hosted first-attempt fixture
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$EDGE_RUNNER" = github-hosted
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF_PROTECTED" = true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check and retain the fixed public monitor-only package (no installation)
+        env:
+          INDEPENDENT_MONITOR_PACKAGE: 'true'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          PYTHONPATH=scripts/ci python3 -B -m unittest test_package_independent_monitor test_independent_monitor_native_admission
+          out="$RUNNER_TEMP/independent-monitor-source"
+          mkdir -m 700 "$out"
+          python3 -B -E -s scripts/ci/package_independent_monitor.py "$out/intelliman-monitor-test.tar.gz" > "$out/receipt.json"
+          (cd "$out" && sha256sum intelliman-monitor-test.tar.gz > SHA256SUMS)
+          cat "$out/receipt.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: independent-monitor-test-source-${{ github.sha }}
+          path: ${{ runner.temp }}/independent-monitor-source
           if-no-files-found: error
           retention-days: 30
           compression-level: 0

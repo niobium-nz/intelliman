@@ -24,7 +24,9 @@
       "scripts/ci/independent_sender_policy.py",
       "scripts/ci/independent_sender_native.py",
       "scripts/ci/compile_independent_sender_model.py",
-      "scripts/direct/edge/stage_edge.py"
+      "scripts/direct/edge/stage_edge.py",
+      "scripts/ci/package_independent_monitor.py",
+      "scripts/direct/edge/independent_monitor_native_admission.py"
     ],
     "tests": [
       "tests/Intelliman.Core.Tests/IndependentQueueContractTests.cs",
@@ -32,7 +34,9 @@
       "tests/Intelliman.Server.Tests/DirectDispatchTests.cs",
       "scripts/ci/test_independent_sender_policy.py",
       "scripts/ci/test_independent_sender_native.py",
-      "scripts/ci/test_edge_staging.py"
+      "scripts/ci/test_edge_staging.py",
+      "scripts/ci/test_package_independent_monitor.py",
+      "scripts/ci/test_independent_monitor_native_admission.py"
     ]
   },
   {

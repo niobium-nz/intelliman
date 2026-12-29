@@ -1,6 +1,7 @@
 """IM-111 (#17). Stage a stopped rootless Edge pod. Never start or remove it here."""
 
 import argparse
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -138,7 +139,13 @@ def select_release(environment, image):
     return approved, image_id
 
 
+_NATIVE_MONITOR_CONTEXT = ContextVar("independent_monitor_native_context", default=None)
+
+
 def podman(*args):
+    selected_context = _NATIVE_MONITOR_CONTEXT.get()
+    if selected_context is not None:
+        return selected_context.invoke(args)
     result = subprocess.run(["podman", "--remote=false", *args], check=True,
                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
     return result.stdout.strip()
@@ -168,7 +175,9 @@ READER_TRIAL_ASSERTION_MAX_AGE = 4 * 60
 
 def identity_dir(pod, purpose):
     # Bind a directory, not a single inode. The issuer can rotate its file by rename.
-    root = Path(os.environ.get("INTELLIMAN_EDGE_IDENTITY_ROOT", os.environ.get("XDG_RUNTIME_DIR", "")))
+    selected_context = _NATIVE_MONITOR_CONTEXT.get()
+    root = (selected_context.identity_root if selected_context is not None else
+            Path(os.environ.get("INTELLIMAN_EDGE_IDENTITY_ROOT", os.environ.get("XDG_RUNTIME_DIR", ""))))
     return root / pod / purpose
 
 
@@ -625,6 +634,14 @@ def azure(pod, purpose):
 
 
 def stage(environment, profile, image, daprd, *, offline=False, queue_contract=None, expected_monitor_release_sha256=None):
+    selected_context = _NATIVE_MONITOR_CONTEXT.get()
+    if selected_context is not None:
+        selected = selected_context.package.summary
+        if (environment != "TEST" or profile != selected_context.profile or offline
+                or profile not in ("pages","reader","both") or queue_contract != INDEPENDENT_CONTRACT
+                or image != selected["monitorRecord"]["image"]
+                or expected_monitor_release_sha256 != selected["monitorRecordSha256"]):
+            raise ValueError("Expected exact registered independent TEST stage.")
     if profile == "pages-trial":
         raise ValueError("Historical Page trial profile is retired; current product staging is continuous and never substitutes for a bounded trial.")
     reader_trial = profile == "reader-trial"
@@ -641,7 +658,8 @@ def stage(environment, profile, image, daprd, *, offline=False, queue_contract=N
                            else select_release(environment, image))
     suffix = environment.lower()
     pod = "intelliman-edge-" + suffix
-    binary = checked_binary(daprd)
+    binary = (selected_context.checked_daprd_path(daprd, DAPR_SHA256) if selected_context is not None
+              else checked_binary(daprd))
     if ":" in str(binary):
         raise ValueError("Invalid daprd mount path.")
     component = checked_queue_component(Path(__file__).resolve().parent / suffix / "queues.yaml")
@@ -679,62 +697,66 @@ def stage(environment, profile, image, daprd, *, offline=False, queue_contract=N
     if reader_trial:
         trial_mounts = reader_trial_files()
 
-    # Do not replace a pod or clean up after an uncertain write. The operator can
-    # inspect the stopped pod and reconcile it without losing reader credentials.
-    network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
-    podman("pod", "create", "--name", pod, "--share=net", "--network=" + network)
-    create = ["create", "--pod", pod, *COMMON]
-    # With no external interface, Dapr cannot select an outbound host address.
-    host = ["-e", "DAPR_HOST_IP=127.0.0.1"] if offline else []
-    podman(*create, "--name", pod + "-dapr", "--user=1654:1654", *host,
-           "--volume", f"{binary}:/opt/daprd:ro",
-           "--volume", f"{component}:/opt/components/queues.yaml:ro",
-           *azure(pod, "bus"), "--entrypoint=/opt/daprd", image,
-           "--app-id", pod, "--dapr-listen-addresses", "127.0.0.1",
-           "--resources-path", "/opt/components", "--enable-metrics=false")
+    if selected_context is not None:
+        selected_context.prepare_stopped_effects(binary, component, settings_id, page_credential)
+        selected_context.execute_stopped_effects()
+    else:
+        # Do not replace a pod or clean up after an uncertain write. The operator can
+        # inspect the stopped pod and reconcile it without losing reader credentials.
+        network = "none" if offline else "pasta:-t,none,-u,none,-T,none,-U,none"
+        podman("pod", "create", "--name", pod, "--share=net", "--network=" + network)
+        create = ["create", "--pod", pod, *COMMON]
+        # With no external interface, Dapr cannot select an outbound host address.
+        host = ["-e", "DAPR_HOST_IP=127.0.0.1"] if offline else []
+        podman(*create, "--name", pod + "-dapr", "--user=1654:1654", *host,
+               "--volume", f"{binary}:/opt/daprd:ro",
+               "--volume", f"{component}:/opt/components/queues.yaml:ro",
+               *azure(pod, "bus"), "--entrypoint=/opt/daprd", image,
+               "--app-id", pod, "--dapr-listen-addresses", "127.0.0.1",
+               "--resources-path", "/opt/components", "--enable-metrics=false")
 
-    watcher = []
-    if page_credential:
-        watcher.append(secret(pod, *page_credential))
-    if reader_trial:
-        podman(*create, "--name", pod + "-reader-gate", "--user=1654:1654", *trial_mounts,
-               "--secret=" + reader_trial_id + ",type=env,target=INTELLIMAN_READER_TRIAL",
-               secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
-               secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY"),
-               "-e", "INTELLIMAN_READER_TRIAL_STAGE=TEST", "--entrypoint=/usr/local/bin/node", WAHA,
-               "/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs")
-    if reader:
-        watcher.extend([secret(pod, "reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
-                        secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
-                        secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
-        hook_port = 8088 if reader_trial else 8080
-        podman(*create, "--name", pod + "-reader",
-               "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
-               secret(pod, "reader-key-hash", "WAHA_API_KEY"), secret(pod, "reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
-               "-e", "WHATSAPP_DEFAULT_ENGINE=NOWEB", "-e", "WAHA_LOCAL_STORE_BASE_DIR=/app/.sessions",
-               "-e", "WAHA_NAMESPACE=metadata", "-e", "WAHA_PRINT_QR=False",
-               "-e", "WAHA_WORKER_RESTART_SESSIONS=False", "-e", "WHATSAPP_RESTART_ALL_SESSIONS=False",
-               "-e", "WAHA_DASHBOARD_ENABLED=False", "-e", "WHATSAPP_SWAGGER_ENABLED=False",
-               "-e", f"WHATSAPP_HOOK_URL=http://127.0.0.1:{hook_port}/events/whatsapp/reader",
-               "-e", "WHATSAPP_HOOK_EVENTS=message", "-e", "WHATSAPP_HOOK_RETRIES_ATTEMPTS=0",
-               "--entrypoint=/usr/bin/tini", WAHA, "--", "flock", "--no-fork", "--nonblock",
-               "--conflict-exit-code", "73", "/app/.sessions/.owner", "/entrypoint.sh")
+        watcher = []
+        if page_credential:
+            watcher.append(secret(pod, *page_credential))
+        if reader_trial:
+            podman(*create, "--name", pod + "-reader-gate", "--user=1654:1654", *trial_mounts,
+                   "--secret=" + reader_trial_id + ",type=env,target=INTELLIMAN_READER_TRIAL",
+                   secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
+                   secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY"),
+                   "-e", "INTELLIMAN_READER_TRIAL_STAGE=TEST", "--entrypoint=/usr/local/bin/node", WAHA,
+                   "/opt/intelliman/scripts/direct/edge/reader-trial-gate.cjs")
+        if reader:
+            watcher.extend([secret(pod, "reader-key", "WHATSAPP_READER_WAHA_API_KEY"),
+                            secret(pod, "reader-hook", "WHATSAPP_READER_WEBHOOK_KEY"),
+                            secret(pod, "reader-operator", "WHATSAPP_READER_OPERATOR_KEY")])
+            hook_port = 8088 if reader_trial else 8080
+            podman(*create, "--name", pod + "-reader",
+                   "--volume", f"{volume}:/app/.sessions:nocreate,nocopy",
+                   secret(pod, "reader-key-hash", "WAHA_API_KEY"), secret(pod, "reader-hook", "WHATSAPP_HOOK_HMAC_KEY"),
+                   "-e", "WHATSAPP_DEFAULT_ENGINE=NOWEB", "-e", "WAHA_LOCAL_STORE_BASE_DIR=/app/.sessions",
+                   "-e", "WAHA_NAMESPACE=metadata", "-e", "WAHA_PRINT_QR=False",
+                   "-e", "WAHA_WORKER_RESTART_SESSIONS=False", "-e", "WHATSAPP_RESTART_ALL_SESSIONS=False",
+                   "-e", "WAHA_DASHBOARD_ENABLED=False", "-e", "WHATSAPP_SWAGGER_ENABLED=False",
+                   "-e", f"WHATSAPP_HOOK_URL=http://127.0.0.1:{hook_port}/events/whatsapp/reader",
+                   "-e", "WHATSAPP_HOOK_EVENTS=message", "-e", "WHATSAPP_HOOK_RETRIES_ATTEMPTS=0",
+                   "--entrypoint=/usr/bin/tini", WAHA, "--", "flock", "--no-fork", "--nonblock",
+                   "--conflict-exit-code", "73", "/app/.sessions/.owner", "/entrypoint.sh")
 
-    storage = "https://intellimanstd" + suffix
-    podman(*create, "--name", pod + "-server", "--user=1654:1654",
-           f"--secret={settings_id},type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
-           *azure(pod, "storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
-           "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
-           "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
-           "-e", "Intelliman__PipelineMode=Direct", "-e", "Intelliman__Direct__Enabled=true",
-           "-e", "Intelliman__Dapr__PubSubName=intelliman-edge-queues", "-e", "DAPR_HTTP_PORT=3500",
-           "-e", f"Intelliman__Storage__ApplicationState={storage}.table.core.windows.net",
-           "-e", f"Intelliman__Storage__Media={storage}.blob.core.windows.net",
-           "-e", f"Intelliman__Watchers__FacebookPage__Enabled={str(pages).lower()}",
-           "-e", f"Intelliman__Watchers__FacebookPage__Polling__Enabled={str(pages).lower()}",
-           "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
-           "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
-           "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
+        storage = "https://intellimanstd" + suffix
+        podman(*create, "--name", pod + "-server", "--user=1654:1654",
+               f"--secret={settings_id},type=mount,target=/app/appsettings.Production.json,uid=1654,gid=1654,mode=0400",
+               *azure(pod, "storage"), "-e", "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential", *watcher,
+               "-e", "ASPNETCORE_ENVIRONMENT=Production", "-e", "ASPNETCORE_URLS=http://127.0.0.1:8080",
+               "-e", "Intelliman__Role=Edge", "-e", f"Intelliman__Environment={environment}",
+               "-e", "Intelliman__PipelineMode=Direct", "-e", "Intelliman__Direct__Enabled=true",
+               "-e", "Intelliman__Dapr__PubSubName=intelliman-edge-queues", "-e", "DAPR_HTTP_PORT=3500",
+               "-e", f"Intelliman__Storage__ApplicationState={storage}.table.core.windows.net",
+               "-e", f"Intelliman__Storage__Media={storage}.blob.core.windows.net",
+               "-e", f"Intelliman__Watchers__FacebookPage__Enabled={str(pages).lower()}",
+               "-e", f"Intelliman__Watchers__FacebookPage__Polling__Enabled={str(pages).lower()}",
+               "-e", f"Intelliman__Watchers__WhatsApp__Enabled={str(reader).lower()}",
+               "-e", f"Intelliman__Watchers__WhatsApp__Capture__Enabled={str(reader).lower()}",
+               "-e", "Intelliman__Watchers__WhatsApp__Waha__Port=3000", image)
     # Podman resolves the ID first but copies the data by name during create.
     # Recheck metadata only. Never start or replace a partially staged pod.
     name = pod + "-settings"
@@ -744,6 +766,34 @@ def stage(environment, profile, image, daprd, *, offline=False, queue_contract=N
         name = pod + "-reader-trial"
         if podman("secret", "inspect", "--format", "{{.ID}} {{.Spec.Name}}", name) != reader_trial_id + " " + name:
             raise ValueError("The private TEST rehearsal scope changed while staging.")
+
+
+def stage_registered_monitor(context, daprd):
+    """Internal stopped TEST stage seam for a separately admitted exact package.
+
+    No new operational CLI, registration, journal writer, private settings
+    acquisition or host intake is provided. Existing hosted/legacy paths remain
+    separate; real use still requires an independently authorized current method.
+    """
+    if _NATIVE_MONITOR_CONTEXT.get() is not None:
+        raise ValueError("Nested monitor native context refused.")
+    selected = context.package.summary
+    record = selected["monitorRecord"]
+    if (record["role"] != "monitor" or record["environment"] != "TEST"
+            or record["queueContract"] != INDEPENDENT_CONTRACT or context.profile not in ("pages", "reader", "both")):
+        raise ValueError("Expected exact independent TEST monitor context.")
+    context.hold_daprd(daprd, DAPR_SHA256)
+    context.begin_stage(__file__)
+    token = _NATIVE_MONITOR_CONTEXT.set(context)
+    succeeded = False
+    try:
+        stage("TEST", context.profile, record["image"], daprd, queue_contract=INDEPENDENT_CONTRACT,
+              expected_monitor_release_sha256=selected["monitorRecordSha256"])
+        succeeded = True
+    finally:
+        _NATIVE_MONITOR_CONTEXT.reset(token)
+        context.end_stage(succeeded)
+    return context.stage_summary()
 
 
 if __name__ == "__main__":
