@@ -141,21 +141,90 @@ class IndexAndPackage(unittest.TestCase):
             with self.assertRaises(m.Refused) as cm:
                 m.decoded_index(packed,m.pin(packed),m.pin(first),"index",30)
             self.assertEqual(cm.exception.code,"HostedProofDeadline")
+    def candidates(self,raw,pocket="noble",component="universe",arch="amd64"):
+        return m.index_candidates(raw,pocket,component,arch,m.time.monotonic()+30)
     def test_matching_package_index_row(self):
         name="uidmap";version,arch,*_=m.PACKAGES[name];raw=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
-        self.assertEqual(m.index_candidates(raw,"noble-security","main","amd64"),
+        self.assertEqual(self.candidates(raw,"noble-security","main","amd64")[0],
                          {name:{"path":m.exact_pool(name),"bytes":42,"sha256":"a"*64}})
     def test_wrong_version_arch_and_pool_path(self):
         name="uidmap";version,arch,*_=m.PACKAGES[name]
-        self.assertEqual(m.index_candidates(stanza(name,"other",arch,m.exact_pool(name),"a"*64,42),"noble-security","main","amd64"),{})
-        self.assertEqual(m.index_candidates(stanza(name,version,"arm64",m.exact_pool(name),"a"*64,42),"noble-security","main","amd64"),{})
+        self.assertEqual(self.candidates(stanza(name,"other",arch,m.exact_pool(name),"a"*64,42),"noble-security","main","amd64")[0],{})
+        self.assertEqual(self.candidates(stanza(name,version,"arm64",m.exact_pool(name),"a"*64,42),"noble-security","main","amd64")[0],{})
         with self.assertRaises(m.Refused):
-            m.index_candidates(stanza(name,version,arch,"pool/main/other.deb","a"*64,42),"noble-security","main","amd64")
+            self.candidates(stanza(name,version,arch,"pool/main/other.deb","a"*64,42),"noble-security","main","amd64")
     def test_duplicate_selected_row_and_case_alias_refused(self):
         name="conmon";version,arch,*_=m.PACKAGES[name]
         raw=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
         for data in (raw+raw,raw.replace(b"SHA256:",b"version: ignored\nSHA256:")):
-            with self.assertRaises(m.Refused):m.index_candidates(data,"noble","universe","amd64")
+            with self.assertRaises(m.Refused):self.candidates(data)
+    def test_long_unused_values_projection_without_full_value_copy(self):
+        name="conmon";version,arch,*_=m.PACKAGES[name]
+        base=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
+        large=m.MAX_PARAGRAPH+73
+        long_header=b"Unused-List: "+b"x"*large+b"\n"
+        long_cont=b" "+b"y"*(m.MAX_LINE+11)+b"\n"
+        raw=base.replace(b"Description:",long_header+long_cont+b"Description:")
+        class TrackedBytes(bytes):
+            def __getitem__(self,key):
+                if isinstance(key,slice) and len(range(*key.indices(len(self))))>m.MAX_LINE:
+                    raise AssertionError("Unused long value was copied")
+                return super().__getitem__(key)
+        large_unselected=b"Package: invented-other\n"+long_header+b"\n"
+        with self.assertRaises(m.Refused) as cm:list(m.paragraphs(raw,m.MAX_INDEX,"invented"))
+        self.assertEqual(cm.exception.code,"ControlLineLimit")
+        selected,stats=self.candidates(TrackedBytes(large_unselected+raw))
+        self.assertEqual(selected,{name:{"path":m.exact_pool(name),"bytes":42,"sha256":"a"*64}})
+        self.assertEqual(stats,{"stanzas":2,"ignoredLongLines":3,"largestIgnoredLongLineBytes":len(long_header)})
+    def test_projection_only_six_fields_and_no_final_lf(self):
+        fake=b"Package: invented\nVersion: 1\nArchitecture: all\nFilename: pool/x\nSize: 1\nSHA256: "+b"a"*64+b"\nIgnored: words\n continuation"
+        stats={"stanzas":0,"ignoredLongLines":0,"largestIgnoredLongLineBytes":0}
+        out=list(m.projected_index_rows(fake,"invented",m.time.monotonic()+30,stats))
+        self.assertEqual(set(out[0]),{b"package",b"version",b"architecture",b"filename",b"size",b"sha256"})
+        self.assertEqual(stats["stanzas"],1)
+        self.assertEqual(self.candidates(fake)[0],{})
+    def test_long_selected_simple_lines_and_continuations_refused(self):
+        name="conmon";version,arch,*_=m.PACKAGES[name]
+        raw=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
+        for field in (b"Package",b"Version",b"Architecture",b"Filename",b"Size",b"SHA256"):
+            with self.subTest(field=field):
+                with self.assertRaises(m.Refused) as cm:self.candidates(raw.replace(field+b":",field+b": "+b"x"*m.MAX_LINE,1))
+                self.assertEqual(cm.exception.code,"SelectedIndexLineLimit")
+                line=next(x for x in raw.splitlines() if x.startswith(field+b":"))
+                with self.assertRaises(m.Refused) as cm:self.candidates(raw.replace(line+b"\n",line+b"\n continuation\n",1))
+                self.assertEqual(cm.exception.code,"MultilineSelectedIndexField")
+    def test_ignored_duplicate_malformed_and_orphan_structure_refused(self):
+        name="conmon";version,arch,*_=m.PACKAGES[name]
+        raw=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
+        large=b"x"*(m.MAX_LINE+1)
+        for bad in (b"Unused-List: "+large+b"\nuNuSeD-LiSt: duplicate\n",
+                    b"Bad Name: "+large+b"\n",b"NoColon"+large+b"\n",b"#not-a-comment\n"):
+            with self.subTest(prefix=bad[:20]),self.assertRaises(m.Refused):self.candidates(raw.replace(b"Description:",bad+b"Description:"))
+        with self.assertRaises(m.Refused) as cm:self.candidates(b" "+large+b"\n"+raw)
+        self.assertEqual(cm.exception.code,"OrphanContinuation")
+        with self.assertRaises(m.Refused) as cm:self.candidates(b"Ignored-Only: "+large+b"\n\n"+raw)
+        self.assertEqual(cm.exception.code,"MissingOrMultilineField")
+    def test_projection_structural_and_global_input_limits(self):
+        raw=b"Package: invented\nIgnored: "+b"y"*10000+b"\n"
+        with patch.object(m,"MAX_PARAGRAPH",10):
+            with self.assertRaises(m.Refused) as cm:self.candidates(raw)
+            self.assertEqual(cm.exception.code,"ProjectedIndexParagraphLimit")
+        with patch.object(m,"MAX_INDEX",len(raw)-1):
+            with self.assertRaises(m.Refused) as cm:self.candidates(raw)
+            self.assertEqual(cm.exception.code,"InvalidControlBytes")
+        for bad in (raw+b"\r",raw+b"\x00"):
+            with self.assertRaises(m.Refused) as cm:self.candidates(bad)
+            self.assertEqual(cm.exception.code,"InvalidControlBytes")
+    def test_projected_index_deadline_during_scan_and_after_stanza(self):
+        raw=b"Package: invented\nIgnored: "+b"x"*(m.MAX_LINE+1)+b"\n\n"
+        for pass_before in (0,3,6,9):
+            with patch.object(m.time,"monotonic",side_effect=[1]*pass_before+[31]*30):
+                with self.assertRaises(m.Refused) as cm:m.index_candidates(raw,"noble","universe","amd64",30)
+                self.assertEqual(cm.exception.code,"HostedProofDeadline")
+    def test_unknown_continuation_cannot_become_selected_header(self):
+        raw=b"Package: invented\nIgnored: "+b"x"*(m.MAX_LINE+1)+b"\n Package: conmon\n\n"
+        self.assertEqual(self.candidates(raw)[0],{})
+        with self.assertRaises(m.Refused):self.candidates(raw.replace(b" Package:",b"Package:"))
     def test_conflicting_and_missing_exact_index_pins(self):
         rows={n:{"path":m.exact_pool(n),"bytes":42,"sha256":"a"*64} for n in m.PACKAGES}
         matched=m.reconcile_candidates({"first":rows,"second":rows});self.assertEqual(len(matched),6)
@@ -258,7 +327,13 @@ class CompleteFictionalAcquisition(unittest.TestCase):
                 for name,(version,pkg_arch,pkg_component,_,pockets,_) in packages.items():
                     if component==pkg_component and pocket in pockets:
                         b=debs[name];raw+=stanza(name,version,pkg_arch,m.exact_pool(name),m.sha(b),len(b))
-                self.assertTrue(raw);packed=lzma.compress(raw)
+                self.assertTrue(raw)
+                if (pocket,component,arch)==("noble","universe","amd64"):
+                    # Fully fictitious signed compressed/uncompressed metadata
+                    # now exercises the exact later projection on the full chain.
+                    long_line=b"Unused-List: "+b"x"*(m.MAX_PARAGRAPH+12)+b"\n"
+                    raw=raw.replace(b"Description:",long_line+b"Description:",1)
+                packed=lzma.compress(raw)
                 base=f"{component}/binary-{arch}/Packages"
                 all_hashes[pocket][base]=m.pin(raw);all_hashes[pocket][base+".xz"]=m.pin(packed)
                 downloads["dists/"+pocket+"/"+base+".xz"]=packed
@@ -285,6 +360,10 @@ class CompleteFictionalAcquisition(unittest.TestCase):
                 self.assertEqual(len(receipt["indexEvidence"]),7)
                 self.assertEqual(receipt["indexEvidence"]["noble-security.universe.all"]["observation"],"SeparateAllIndexNotInSignedRelease")
                 self.assertEqual(receipt["indexEvidence"]["noble.universe.amd64"]["xzFormat"],{"xzStreams":1,"xzPaddingBytes":0})
+                projection=receipt["indexEvidence"]["noble.universe.amd64"]["indexProjection"]
+                self.assertEqual(projection["ignoredLongLines"],1)
+                self.assertEqual(projection["largestIgnoredLongLineBytes"],len(long_line))
+                self.assertGreater(projection["stanzas"],0)
                 with patch.object(m,"FixedDownload",side_effect=AssertionError("supplied proof cannot use network")):
                     verified=m.verify_supplied_public_artifact(out,"abcde"*8,12)
                     self.assertTrue(verified["suppliedPublicArchiveEvidenceMatches"])

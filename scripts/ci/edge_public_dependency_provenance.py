@@ -318,11 +318,69 @@ def decoded_index(raw,packed,unpacked,label,deadline):
     deadline_check(deadline,label)
     return decoded,{"xzStreams":streams,"xzPaddingBytes":padding_bytes}
 
-def index_candidates(raw,pocket,component,index_arch):
+def projected_index_rows(raw,label,deadline,stats):
+    """Read only required simple fields, preserving full stanza structure.
+
+    The caller has authenticated the exact full decoded index. Debian control
+    values in unneeded fields have no useful generic physical-line cap; scan
+    their offsets without making value copies. Retain every normalized field
+    name for duplicate detection; the prior per-line/paragraph resource bounds
+    apply to selected lines and projected structural/retained bytes. The
+    signed whole-index byte budget and shared deadline also bound this scan.
+    This is not a general semantic validator of unused field values.
+    """
+    deadline_check(deadline,label)
+    require(isinstance(raw,bytes) and 0<len(raw)<=MAX_INDEX
+            and b"\r" not in raw and b"\x00" not in raw,"InvalidControlBytes",label)
+    deadline_check(deadline,label)
+    required={b"package",b"version",b"architecture",b"filename",b"size",b"sha256"}
+    row={};seen=set();current=None;projected=0;position=0;length=len(raw)
+    while position<length:
+        deadline_check(deadline,label)
+        start=position;end=raw.find(b"\n",start)
+        if end<0:end=length;position=length
+        else:position=end+1
+        line_bytes=position-start
+        deadline_check(deadline,label)
+        if start==end:
+            if seen:
+                stats["stanzas"]+=1
+                yield row
+                row={};seen=set();current=None;projected=0
+            continue
+        if raw[start] in (32,9):
+            require(current is not None,"OrphanContinuation",label)
+            require(current not in required,"MultilineSelectedIndexField",label)
+            # Only a continuation boundary, never its unused body, is held.
+            projected+=1
+        else:
+            # Bound the name scan/copy even when the ignored value is huge.
+            colon=raw.find(b":",start,min(end,start+MAX_LINE))
+            require(colon>=start,"InvalidOrDuplicateField",label)
+            key=raw[start:colon]
+            require(FIELD.fullmatch(key) and key.lower() not in seen,"InvalidOrDuplicateField",label)
+            current=key.lower();seen.add(current)
+            if current in required:
+                require(line_bytes<=MAX_LINE,"SelectedIndexLineLimit",label)
+                row[current]=raw[colon+1:end].lstrip(b" \t")
+                projected+=line_bytes
+            else:
+                projected+=len(key)+2
+        require(projected<=MAX_PARAGRAPH,"ProjectedIndexParagraphLimit",label)
+        if current not in required and line_bytes>MAX_LINE:
+            stats["ignoredLongLines"]+=1
+            stats["largestIgnoredLongLineBytes"]=max(stats["largestIgnoredLongLineBytes"],line_bytes)
+        deadline_check(deadline,label)
+    if seen:
+        stats["stanzas"]+=1
+        yield row
+    deadline_check(deadline,label)
+
+def index_candidates(raw,pocket,component,index_arch,deadline):
     label=f"{pocket}.{component}.{index_arch}"
     require((pocket,component,index_arch) in fixed_index_specs(),"UnexpectedIndexSelection",label)
-    selected={}
-    for row in paragraphs(raw,MAX_INDEX,label):
+    selected={};stats={"stanzas":0,"ignoredLongLines":0,"largestIgnoredLongLineBytes":0}
+    for row in projected_index_rows(raw,label,deadline,stats):
         name=field_value(row,"package",label);entry=PACKAGES.get(name)
         if entry is None:continue
         version,arch,wanted_component,_,pockets,_=entry
@@ -334,7 +392,9 @@ def index_candidates(raw,pocket,component,index_arch):
         require(size.isdigit() and len(size)<=10 and 0<int(size)<=MAX_DEB and HEX.fullmatch(digest),"InvalidSignedPackagePin",name)
         require(name not in selected,"DuplicateExactPackageIndexRow",name)
         selected[name]={"path":filename,"bytes":int(size),"sha256":digest}
-    return selected
+        deadline_check(deadline,label)
+    deadline_check(deadline,label)
+    return selected,stats
 
 def reconcile_candidates(indexes):
     result={}
@@ -639,11 +699,11 @@ def acquire(work,output,source,run,*,supplied_artifact=None,deadline=None):
         deadline_check(deadline,label)
         decoded,xz_shape=decoded_index(raw,packed,unpacked,label,deadline)
         deadline_check(deadline,label)
-        indexes[label]=index_candidates(decoded,pocket,component,arch)
+        indexes[label],projection=index_candidates(decoded,pocket,component,arch,deadline)
         deadline_check(deadline,label)
         retain(label+".Packages.xz",raw)
         index_receipts[label]={"signedCompressedPin":packed,"signedUncompressedPin":unpacked,
-            "xzFormat":xz_shape,"selectedExactPackages":sorted(indexes[label])}
+            "xzFormat":xz_shape,"indexProjection":projection,"selectedExactPackages":sorted(indexes[label])}
         del decoded
     deadline_check(deadline,"index-reconciliation")
     selected=reconcile_candidates(indexes);members={}
