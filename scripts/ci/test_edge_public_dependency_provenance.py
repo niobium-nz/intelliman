@@ -94,12 +94,53 @@ class SignatureAndRelease(unittest.TestCase):
         with self.assertRaises(m.Refused):m.release_rows(raw+raw.split(b"SHA256:\n")[1],"noble",STAMP)
 
 class IndexAndPackage(unittest.TestCase):
+    def decode(self,packed,plain,*,unpacked_pin=None):
+        return m.decoded_index(packed,m.pin(packed),m.pin(plain) if unpacked_pin is None else unpacked_pin,
+                               "index",m.time.monotonic()+30)
     def test_index_both_hashes_and_compression_complete(self):
         raw=b"Package: invented\n\n";packed=lzma.compress(raw)
-        self.assertEqual(m.decoded_index(packed,m.pin(packed),m.pin(raw),"index"),raw)
-        for value,expected in ((packed+b"x",m.pin(packed+b"x")),(packed+packed,m.pin(packed+packed)),(packed[:-1],m.pin(packed[:-1]))):
-            with self.assertRaises(m.Refused):m.decoded_index(value,expected,m.pin(raw),"index")
-        with self.assertRaises(m.Refused):m.decoded_index(packed,m.pin(packed),m.pin(raw+b"x"),"index")
+        self.assertEqual(self.decode(packed,raw),(raw,{"xzStreams":1,"xzPaddingBytes":0}))
+        with self.assertRaises(m.Refused):m.decoded_index(packed,m.pin(packed+b"x"),m.pin(raw),"index",m.time.monotonic()+30)
+        with self.assertRaises(m.Refused):self.decode(packed,raw+b"x")
+        with self.assertRaises(m.Refused):self.decode(packed,raw[:-1])
+        with self.assertRaises(m.Refused):self.decode(packed,raw,unpacked_pin={"bytes":len(raw),"sha256":"1"*64})
+    def test_documented_standalone_concatenation_and_padding(self):
+        first=b"Package: invented\n";second=b"Architecture: all\n\n"
+        a=lzma.compress(first);b=lzma.compress(second);empty=lzma.compress(b"")
+        for packed,plain,count,padding in ((a+b,first+second,2,0),(a+bytes(4),first,1,4),
+            (a+bytes(4)+b+bytes(8),first+second,2,12),(a+empty+b,first+second,3,0)):
+            with self.subTest(streams=count,padding=padding):
+                self.assertEqual(self.decode(packed,plain),(plain,{"xzStreams":count,"xzPaddingBytes":padding}))
+    def test_xz_chunk_boundaries_and_buffered_output(self):
+        first=b"split-"*40;second=b"next-"*20
+        packed=lzma.compress(first)+bytes(8)+lzma.compress(second)+bytes(4)
+        with patch.object(m,"XZ_CHUNK",7):
+            self.assertEqual(self.decode(packed,first+second),(first+second,{"xzStreams":2,"xzPaddingBytes":12}))
+    def test_xz_empty_or_nonzero_or_misaligned_padding_refused(self):
+        raw=b"invented";a=lzma.compress(raw);b=lzma.compress(b"next")
+        for packed in (bytes(4),bytes(4)+a,a+b"junk",a+bytes(1),a+bytes(2),a+bytes(3),
+                       a+bytes(5)+b,a+b"\x00\x00\x00\x01"+b,a+bytes(4)+b"junk"):
+            with self.subTest(packed=packed[-16:]),self.assertRaises(m.Refused):self.decode(packed,raw)
+    def test_xz_truncated_or_corrupt_later_stream_refused(self):
+        first=b"invented";second=b"next";a=lzma.compress(first);b=lzma.compress(second)
+        corrupt=bytearray(b);corrupt[-4]^=1
+        for packed in (a[:-4],a+b[:-4],a+bytes(corrupt),a+bytes(4)+b[:8]):
+            with self.subTest(packed=packed[-16:]),self.assertRaises(m.Refused):self.decode(packed,first+second)
+    def test_xz_signed_cumulative_expansion_and_stream_count_limits(self):
+        first=b"invented";second=b"next";packed=lzma.compress(first)+lzma.compress(second)
+        with self.assertRaises(m.Refused) as cm:self.decode(packed,first)
+        self.assertEqual(cm.exception.code,"IndexXzExpandedBeyondSignedLength")
+        with patch.object(m,"MAX_XZ_STREAMS",1):
+            with self.assertRaises(m.Refused) as cm:self.decode(packed,first+second)
+            self.assertEqual(cm.exception.code,"IndexXzStreamLimit")
+    def test_xz_signed_memory_and_deadline_limits(self):
+        first=b"invented";packed=lzma.compress(first)
+        with patch.object(m,"XZ_DECODER_MEMORY",1024):
+            with self.assertRaises(m.Refused):self.decode(packed,first)
+        with patch.object(m.time,"monotonic",side_effect=[1,1,1,1,31]):
+            with self.assertRaises(m.Refused) as cm:
+                m.decoded_index(packed,m.pin(packed),m.pin(first),"index",30)
+            self.assertEqual(cm.exception.code,"HostedProofDeadline")
     def test_matching_package_index_row(self):
         name="uidmap";version,arch,*_=m.PACKAGES[name];raw=stanza(name,version,arch,m.exact_pool(name),"a"*64,42)
         self.assertEqual(m.index_candidates(raw,"noble-security","main","amd64"),
@@ -243,6 +284,7 @@ class CompleteFictionalAcquisition(unittest.TestCase):
                 self.assertEqual((out/"receipt.json").read_bytes(),m.canonical(receipt))
                 self.assertEqual(len(receipt["indexEvidence"]),7)
                 self.assertEqual(receipt["indexEvidence"]["noble-security.universe.all"]["observation"],"SeparateAllIndexNotInSignedRelease")
+                self.assertEqual(receipt["indexEvidence"]["noble.universe.amd64"]["xzFormat"],{"xzStreams":1,"xzPaddingBytes":0})
                 with patch.object(m,"FixedDownload",side_effect=AssertionError("supplied proof cannot use network")):
                     verified=m.verify_supplied_public_artifact(out,"abcde"*8,12)
                     self.assertTrue(verified["suppliedPublicArchiveEvidenceMatches"])

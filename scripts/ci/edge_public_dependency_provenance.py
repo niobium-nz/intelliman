@@ -112,6 +112,11 @@ POCKETS=("noble","noble-security","noble-updates")
 MAX_RELEASE=2*1024*1024
 MAX_INDEX_XZ=64*1024*1024
 MAX_INDEX=256*1024*1024
+XZ_CHUNK=64*1024
+MAX_XZ_STREAMS=4096
+XZ_DECODER_MEMORY=128*1024*1024
+XZ_MAGIC=b"\xfd7zXZ\x00"
+XZ_PADDING=re.compile(rb"\x00*")
 MAX_DEB=32*1024*1024
 MAX_DATA_TAR=128*1024*1024
 MAX_CONTROL_TAR=2*1024*1024
@@ -258,16 +263,60 @@ def exact_digest(raw,expected,limit,code,label):
         type(expected["bytes"]) is int and 0<expected["bytes"]<=limit and HEX.fullmatch(expected["sha256"]) and
         len(raw)==expected["bytes"] and sha(raw)==expected["sha256"],code,label)
 
-def decoded_index(raw,packed,unpacked,label):
+def decoded_index(raw,packed,unpacked,label,deadline):
+    # Standalone XZ files permit concatenated complete streams and zero-byte
+    # padding between or after them (XZ format v1.2.1 sections 2 and 2.2).
+    # One LZMADecompressor handles exactly one stream. Never use a permissive
+    # tail-ignoring decoder, another source/format, or a size/hash relaxation.
+    deadline_check(deadline,label)
     exact_digest(raw,packed,MAX_INDEX_XZ,"CompressedIndexDigestMismatch",label)
-    require(type(unpacked["bytes"]) is int and 0<unpacked["bytes"]<=MAX_INDEX,"IndexUncompressedLimit",label)
+    require(isinstance(unpacked,dict) and set(unpacked)=={"bytes","sha256"}
+            and type(unpacked["bytes"]) is int and 0<unpacked["bytes"]<=MAX_INDEX
+            and isinstance(unpacked["sha256"],str) and HEX.fullmatch(unpacked["sha256"]),"IndexUncompressedLimit",label)
+    require(len(raw)%4==0,"IndexXzAlignmentRefused",label)
+    deadline_check(deadline,label)
+    out=bytearray();position=0;streams=0;padding_bytes=0
     try:
-        d=lzma.LZMADecompressor(format=lzma.FORMAT_XZ,memlimit=128*1024*1024)
-        out=d.decompress(raw,max_length=unpacked["bytes"]+1)
-        require(d.eof and not d.unused_data,"IndexCompressionNotSingleCompleteStream",label)
+        while position<len(raw):
+            deadline_check(deadline,label)
+            require(streams<MAX_XZ_STREAMS,"IndexXzStreamLimit",label)
+            start=position
+            require(position%4==0 and raw.startswith(XZ_MAGIC,position),"IndexXzStreamHeaderRefused",label)
+            d=lzma.LZMADecompressor(format=lzma.FORMAT_XZ,memlimit=XZ_DECODER_MEMORY)
+            while not d.eof:
+                deadline_check(deadline,label)
+                if d.needs_input:
+                    require(position<len(raw),"IndexXzIncompleteStream",label)
+                    next_position=min(len(raw),position+XZ_CHUNK)
+                    chunk=raw[position:next_position];position=next_position
+                else:chunk=b""
+                remaining=unpacked["bytes"]-len(out)
+                piece=d.decompress(chunk,max_length=min(XZ_CHUNK,remaining+1))
+                require(len(piece)<=remaining,"IndexXzExpandedBeyondSignedLength",label)
+                out.extend(piece)
+                deadline_check(deadline,label)
+                if not chunk and not piece and not d.needs_input and not d.eof:
+                    raise Refused("IndexXzDecoderNoProgress",label)
+            unused=d.unused_data
+            require(len(unused)<=position-start and raw[position-len(unused):position]==unused,"IndexXzUnusedInputMismatch",label)
+            position-=len(unused)
+            require(position>start and (position-start)%4==0
+                    and d.check in (lzma.CHECK_NONE,lzma.CHECK_CRC32,lzma.CHECK_CRC64,lzma.CHECK_SHA256)
+                    and lzma.is_check_supported(d.check),"IndexXzStreamEndRefused",label)
+            streams+=1;del d
+            # The next stream must begin on a four-byte boundary. Only actual
+            # zero padding is legal, including terminal padding after EOF.
+            pad_end=XZ_PADDING.match(raw,position).end()
+            pad_size=pad_end-position
+            require(pad_size%4==0,"IndexXzPaddingRefused",label)
+            position=pad_end;padding_bytes+=pad_size
+            deadline_check(deadline,label)
     except lzma.LZMAError:raise Refused("IndexCompressionRefused",label) from None
-    exact_digest(out,unpacked,MAX_INDEX,"UncompressedIndexDigestMismatch",label)
-    return out
+    require(streams>0 and position==len(raw),"IndexXzIncompleteStream",label)
+    decoded=bytes(out)
+    exact_digest(decoded,unpacked,MAX_INDEX,"UncompressedIndexDigestMismatch",label)
+    deadline_check(deadline,label)
+    return decoded,{"xzStreams":streams,"xzPaddingBytes":padding_bytes}
 
 def index_candidates(raw,pocket,component,index_arch):
     label=f"{pocket}.{component}.{index_arch}"
@@ -588,13 +637,13 @@ def acquire(work,output,source,run,*,supplied_artifact=None,deadline=None):
         require(0<packed["bytes"]<=MAX_INDEX_XZ and 0<unpacked["bytes"]<=MAX_INDEX,"SignedIndexByteBudget",label)
         raw=download.get("dists/"+pocket+"/"+base+".xz",packed["bytes"],label,packed["bytes"])
         deadline_check(deadline,label)
-        decoded=decoded_index(raw,packed,unpacked,label)
+        decoded,xz_shape=decoded_index(raw,packed,unpacked,label,deadline)
         deadline_check(deadline,label)
         indexes[label]=index_candidates(decoded,pocket,component,arch)
         deadline_check(deadline,label)
         retain(label+".Packages.xz",raw)
         index_receipts[label]={"signedCompressedPin":packed,"signedUncompressedPin":unpacked,
-            "selectedExactPackages":sorted(indexes[label])}
+            "xzFormat":xz_shape,"selectedExactPackages":sorted(indexes[label])}
         del decoded
     deadline_check(deadline,"index-reconciliation")
     selected=reconcile_candidates(indexes);members={}
