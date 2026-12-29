@@ -1,0 +1,55 @@
+name: Independent TEST monitor public dependency provenance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-dependency-provenance:
+    name: Verify exact public Ubuntu archive provenance against retained TEST sample
+    if: >-
+      github.repository == 'niobium-nz/intelliman' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Require protected disposable hosted first attempt
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$EDGE_RUNNER" = github-hosted
+          test "$GITHUB_REPOSITORY" = niobium-nz/intelliman
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" != 0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the exact checked-out source and fictional parser contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -W error -B -m unittest discover -s scripts/ci -p test_edge_public_dependency_provenance.py
+          python3 -O -W error -B -m unittest discover -s scripts/ci -p test_edge_public_dependency_provenance.py
+      - name: Acquire and verify one fixed public historical Ubuntu snapshot
+        env:
+          EDGE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I -S -B scripts/ci/edge_public_dependency_provenance.py --hosted-public-proof
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: independent-monitor-public-dependency-provenance-${{ github.sha }}
+          path: ${{ runner.temp }}/intelliman-public-dependency-provenance/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
