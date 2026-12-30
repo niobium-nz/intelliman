@@ -21,7 +21,7 @@ The owner has selected dedicated policy ownership as the intended basis for the 
 
 ## Positive acceptance checklist
 
-All applicable checks are necessary. The following stages are distinct; none substitutes a caller-supplied name/hash for independently sourced qualified evidence.
+All applicable checks are necessary. Apply the [minimum selected monitor configuration rule](independent-roles.md#minimum-selected-monitor-configuration-test-and-prod) to establish which optional capabilities are genuinely unused; this cannot remove an existing required control or accept missing/unknown evidence of an essential capability. The following stages are distinct; none substitutes a caller-supplied name/hash for independently sourced qualified evidence.
 
 | Stage | Required positive evidence | Present status |
 | --- | --- | --- |
