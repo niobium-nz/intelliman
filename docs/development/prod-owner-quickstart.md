@@ -1,6 +1,6 @@
 # PROD: configure the independent monitor and WhatsApp sender
 
-Follow the [independent monitor and sender design](independent-roles.md). No active production account linking, source polling, sending or configuration change is implied by this guide.
+Follow the [independent monitor and sender design](independent-roles.md) and [minimum selected monitor configuration](independent-roles.md#minimum-selected-monitor-configuration-test-and-prod). No active production account linking, source polling, sending or configuration change is implied by this guide.
 
 1. **On-prem message monitor:** choose the permitted WhatsApp source group and/or public Facebook Page, stable logical source alias, Page publication cutoff and any necessary reader account. The monitor owns its local reader session and source/provider settings. It publishes normalized content and legitimate media references to the existing Service Bus queue. It does not choose or need to know the sender, recipient groups or Azure release.
 2. **Azure WhatsApp sender:** independently choose the linked sending account, verified receiving groups and aliases, and that sender’s own source-to-receiving-group policy. The source identifier is the agreed message identity, not a copy of the monitor’s account or private settings. Use the existing [private operator](whatsapp-onboarding.md) only for separately authorized account setup; actual linked-account and receiving-phone evidence remain separate. The sender owns its own settings and release.
