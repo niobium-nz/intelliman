@@ -394,7 +394,7 @@ public sealed partial class DirectDispatchTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task MonitorPublishesNeutralThroughThePinnedQueueBeforeSenderExists(bool pages)
+    public async Task ColdSenderRoutesMixedNeutralBacklogWithoutEitherMonitor(bool includePageRoute)
     {
         MemoryFiles files = new();
         var queued = new ConcurrentQueue<JsonElement>();
@@ -410,17 +410,20 @@ public sealed partial class DirectDispatchTests
             });
             await sidecar.StartAsync();
             string port = new Uri(sidecar.Urls.Single()).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (pages) await PagePollingTests.PublishForRelayAsync(files, port, independent: true);
-            else await ReaderCaptureTests.PublishForRelayAsync(files, port, independent: true);
+            await PagePollingTests.PublishForRelayAsync(files, port, independent: true);
+            await ReaderCaptureTests.PublishForRelayAsync(files, port, independent: true);
         }
-        // The monitor's runtime and config are now gone. The simulated broker
+        // Both monitor hosts and their configurations are now gone. The simulated broker
         // retains only publications and the separate media store retains media.
-        Assert.AreEqual(pages ? 1 : 2, queued.Count);
+        Assert.AreEqual(3, queued.Count);
+        Assert.AreEqual(3, files.Count);
         var settings = Settings();
         settings.Remove("Intelliman:ConfigurationVersion");
         settings["Intelliman:Relay:QueueContract"] = "SourcePublicationV3";
         settings["Intelliman:SenderRoutingRevision"] = "selected-by-sender";
-        settings[$"Intelliman:SenderRoutes:{(pages ? "FacebookPage:page" : "WhatsApp:group")}:Destinations:0"] = "south";
+        settings["Intelliman:SenderRoutes:WhatsApp:group:Destinations:0"] = "south";
+        if (includePageRoute)
+            settings["Intelliman:SenderRoutes:FacebookPage:page:Destinations:0"] = "north";
         settings["Intelliman:Dapr:PublisherComponent"] = "intelliman-edge-queues";
         settings["Intelliman:Dapr:PublisherAppId"] = "intelliman-edge-test";
         using Supervisor guard = new();
@@ -429,17 +432,40 @@ public sealed partial class DirectDispatchTests
         using HttpClient client = app.CreateClient();
         Assert.IsNull(app.Services.GetService<SourceTracking>());
         Assert.IsNull(app.Services.GetService<PublicationOutbox>());
-        foreach (JsonElement body in queued)
+        // Deliver in a different order from capture. The MVP promises no ordering across posts.
+        foreach (JsonElement body in queued.Reverse())
         {
             CollectionAssert.AreEquivalent(new[] { "schemaVersion", "publicationId", "post" },
                 body.EnumerateObject().Select(field => field.Name).ToArray());
             Assert.AreEqual(3, body.GetProperty("schemaVersion").GetInt32());
             Assert.DoesNotContain("@g.us", body.GetRawText());
-            Assert.AreEqual("SUCCESS", await DeliverEnvelope(client, "intelliman-edge-test",
+            bool page = body.GetProperty("post").GetProperty("source").GetProperty("provider").GetString() == "FacebookPage";
+            string expected = page && !includePageRoute ? "RETRY" : "SUCCESS";
+            Assert.AreEqual(expected, await DeliverEnvelope(client, "intelliman-edge-test",
                 body.GetProperty("publicationId").GetString()!, "intelliman-edge-queues", "dispatchpostcommand", body));
         }
-        Assert.HasCount(2, guard.Sends);
-        Assert.IsTrue(guard.Sends.All(send => send.GetProperty("chatId").GetString() == "222@g.us"));
+
+        // Assert the complete recipient/content result, not just a callback success or send count.
+        var sends = guard.Sends;
+        Assert.HasCount(includePageRoute ? 4 : 2, sends);
+        var reader = sends.Where(send => send.GetProperty("chatId").GetString() == "222@g.us").ToArray();
+        Assert.HasCount(2, reader);
+        Assert.AreEqual("text 🌿", reader.Single(send => send.TryGetProperty("text", out _)).GetProperty("text").GetString());
+        AssertPhoto(reader.Single(send => send.TryGetProperty("file", out _)), "caption 🌿", 10);
+        var album = sends.Where(send => send.GetProperty("chatId").GetString() == "111@g.us").ToArray();
+        Assert.HasCount(includePageRoute ? 2 : 0, album);
+        if (includePageRoute)
+        {
+            AssertPhoto(album[0], "caption 🌿", 1);
+            AssertPhoto(album[1], "", 2);
+        }
+
+        static void AssertPhoto(JsonElement send, string caption, byte suffix)
+        {
+            Assert.AreEqual(caption, send.GetProperty("caption").GetString());
+            CollectionAssert.AreEqual(new byte[] { 255, 216, 255, suffix },
+                send.GetProperty("file").GetProperty("data").GetBytesFromBase64());
+        }
     }
 
     [TestMethod]
