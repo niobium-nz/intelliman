@@ -29,6 +29,8 @@ python3 -B -E -s scripts/ci/standby_candidate.py "$root/TEST" "$root/standby"
 python3 -B -E -s scripts/ci/prod_standby.py check-candidate "$root/standby"
 export_model "$root/pairing" PROD intelliman prod-pairing
 python3 -I -B scripts/ci/check_direct_model.py "$root"
+# The pinned PROD state export above has a separate TEST counterpart.
+export_model "$root/direct-state-test" TEST intelliman direct-state
 python3 -B -E -s scripts/ci/check_direct_parity.py "$root"
 
 check_common_export() {
