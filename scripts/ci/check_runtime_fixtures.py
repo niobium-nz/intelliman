@@ -18,6 +18,8 @@ DASHBOARD = "RealPrivateHttpSurfaceAuthenticatesBeforeScopedSdkReadsAndRendersRe
 REPLAY = "ActualPrivateHttpAndNiobiumSdkReplayCustodyAndConditionalClaim"
 ADMIN = "RealMappedRoleAndSdkPersistPartialOutcomeAcrossFreshHosts"
 PREPROCESS = "DispatchCustodyIsFrozenBeforeBrokerHandoffAndRecoveryNeverRewrites"
+COLD_RELAY = "ColdSenderRoutesMixedNeutralBacklogWithoutEitherMonitor"
+LEGACY_RELAY = "IndependentReceiverUsesExistingQueueAndPinnedLegacyGrammarWithoutMonitor"
 EXPECTED = {
     **{f"{OVERLAP} ({stage},{queue_first})": "DurableDispatchRuntimeTests"
        for stage in ("Test", "Prod") for queue_first in ("True", "False")},
@@ -34,6 +36,9 @@ EXPECTED = {
     REPLAY + ' (Prod,"PROD")': "ReplayOperatorEndpointTests",
     **{f'{ADMIN} ("{stage}")': "GroupAdminDurableCompositionTests" for stage in ("TEST", "PROD")},
     **{f"{PREPROCESS} ({cancel})": "PreprocessorRuntimeTests" for cancel in (False, True)},
+    **{f"{COLD_RELAY} ({include_page_route})": "DirectDispatchTests"
+       for include_page_route in (True, False)},
+    LEGACY_RELAY: "DirectDispatchTests",
 }
 READER = {name: "ReaderReadbackChecks" for name in (
     "PublicPagePreflightUsesThePinnedReaderAndOnlyTheExactOriginalPhoto",
@@ -104,7 +109,8 @@ def check(directory):
     return (f"{len(EXPECTED)} fictional runtime cases passed for #178, including a real one-minute timer, "
             "scoped notice queries, interrupted repair, overlapping queue and recovery claims, "
             "outbox recovery, delayed retry, dashboard access, replay, group administration and "
-            "scripted preprocessing. No native or provider evidence.\n\n"
+            "scripted preprocessing, independently queued original-content relay, and retained legacy "
+            "queue compatibility. No native or provider evidence.\n\n"
             f"Server TRX SHA-256 `{digest}`")
 
 

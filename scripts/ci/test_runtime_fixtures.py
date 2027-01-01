@@ -85,7 +85,9 @@ class RuntimeFixturesTests(unittest.TestCase):
 
     def test_aggregate_identifies_exact_report_and_excludes_raw_output(self):
         summary = self.verify()
-        self.assertTrue(summary.startswith("21 fictional runtime cases passed for #178"))
+        self.assertTrue(summary.startswith("24 fictional runtime cases passed for #178"))
+        self.assertIn("independently queued original-content relay", summary)
+        self.assertIn("retained legacy queue compatibility", summary)
         self.assertIn("No native or provider evidence.", summary)
         self.assertIn(hashlib.sha256(self.path.read_bytes()).hexdigest(), summary)
         self.assertNotIn("private", summary)
@@ -112,6 +114,39 @@ class RuntimeFixturesTests(unittest.TestCase):
                 with self.subTest(name=name, state="missing"), self.assertRaises(ValueError):
                     self.verify()
                 self.results.append(entry)
+
+    def test_independent_relay_routes_and_legacy_grammar_require_exact_fresh_cases(self):
+        # These exact existing MVP TestMethods are required, not merely any three
+        # passing tests or a report from the old monitor-only fixture.
+        names = (
+            "ColdSenderRoutesMixedNeutralBacklogWithoutEitherMonitor (True)",
+            "ColdSenderRoutesMixedNeutralBacklogWithoutEitherMonitor (False)",
+            "IndependentReceiverUsesExistingQueueAndPinnedLegacyGrammarWithoutMonitor",
+        )
+        for name in names:
+            result, = [item for item in self.results if item.get("testName") == name]
+            case, = [item for item in self.definitions if item.get("name") == name]
+            method = case.find("TestMethod")
+            for element, key, incorrect in (
+                    (result, "outcome", "NotExecuted"),
+                    (result, "outcome", "Failed"),
+                    (result, "testName", "MonitorPublishesNeutralThroughThePinnedQueueBeforeSenderExists"),
+                    (method, "className", "Intelliman.Server.Tests.Other"),
+                    (result, "executionId", "unrelated")):
+                original = element.get(key)
+                element.set(key, incorrect)
+                with self.subTest(name=name, attribute=key, incorrect=incorrect), self.assertRaises(ValueError):
+                    self.verify()
+                element.set(key, original)
+            self.results.remove(result)
+            with self.subTest(name=name, state="missing"), self.assertRaises(ValueError):
+                self.verify()
+            self.results.append(result)
+            self.results.append(result)
+            with self.subTest(name=name, state="duplicate"), self.assertRaises(ValueError):
+                self.verify()
+            self.results.remove(result)
+        self.verify()
 
     def test_both_queue_and_recovery_claim_orders_are_required_for_each_scope(self):
         for stage in ("Test", "Prod"):

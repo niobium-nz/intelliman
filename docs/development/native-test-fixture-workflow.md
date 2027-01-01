@@ -61,9 +61,22 @@ unit and coverage runs accelerate that delay by default.
 - [Scripted preprocessing](../../tests/Intelliman.Server.Tests/PreprocessorRuntimeTests.cs)
   exercises a failed and a cancelled broker handoff. Both recover the
   frozen output without another rewrite.
+- [Independent original-content relay and legacy compatibility](../../tests/Intelliman.Server.Tests/DirectDispatchTests.cs)
+  retain the current [independent monitor/sender design](independent-roles.md)
+  regressions in the same fresh receipt. The two cold-sender cases publish a
+  fictional Facebook album and WhatsApp text/photo with the sender absent,
+  dispose of both monitors, then consume the simulated backlog in reverse
+  order. They check exact recipient, Unicode content, image bytes/captions
+  and that an omitted Page route yields retry without a Facebook send or
+  blocking WhatsApp. The third case checks the existing neutral and retained
+  legacy queue grammar on the actual pinned application receiver with
+  fictional requests, including unknown publisher/component/topic rejection
+  and preservation of the previous legacy behavior. Neither simulated broker
+  retention nor fictional provider acceptance establishes actual #17/#18
+  installed separation or a real receiving-device result.
 
 The [receipt check](../../scripts/ci/check_runtime_fixtures.py) requires all
-21 passing cases in each build's fresh Server TRX, including the real-clock marker
+24 passing cases in each build's fresh Server TRX, including the real-clock marker
 and duration. Each verification artifact keeps `runtime-fixtures.md` with the
 TRX digest alongside the existing source revision and report. A missing,
 duplicate, skipped or accelerated result cannot qualify this check.
@@ -74,7 +87,7 @@ Table observations and versioned Blob reads. The same receipt checker
 requires the exact reader methods and passing results in a fresh, separate
 TRX. The job keeps only the aggregate and TRX digest in `reader-fixtures.md`
 beside the revision and removes the temporary reader report on exit. These
-cases do not count toward the 21 runtime cases or authored coverage.
+cases do not count toward the 24 runtime cases or authored coverage.
 
 These checks use in-process transports. Installed worker identities, grants,
 normal application events and provider outcomes still need separate evidence.
