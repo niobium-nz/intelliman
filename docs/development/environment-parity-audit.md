@@ -6,13 +6,44 @@
 Use the same application implementation, role contracts, configuration schema and enabled capabilities in equivalent TEST and PROD deployments. Isolate credentials, identities, resources and data by ownership. Compare paired fictional profiles and normalized compiled models. Check installed topology and actual behavior independently. Keep legacy wrappers, inactive proposals and withdrawn fixture designs outside evidence of deployed parity.
 <!-- /rule -->
 
-**Implementation**  [HostingFoundation.bicep](../../src/Intelliman.AppHost/HostingFoundation.bicep), [check_common_hosting_foundation.py](../../scripts/ci/check_common_hosting_foundation.py), [check_common_onboarding_catalog.py](../../scripts/ci/check_common_onboarding_catalog.py)
+**Implementation**  [HostingFoundation.bicep](../../src/Intelliman.AppHost/HostingFoundation.bicep), [check_common_hosting_foundation.py](../../scripts/ci/check_common_hosting_foundation.py), [check_common_onboarding_catalog.py](../../scripts/ci/check_common_onboarding_catalog.py), [check_direct_parity.py](../../scripts/ci/check_direct_parity.py)
 
-**Checks**  [test_common_hosting_foundation.py](../../scripts/ci/test_common_hosting_foundation.py), [test_common_onboarding_catalog.py](../../scripts/ci/test_common_onboarding_catalog.py), [test_common_edge_issuer.py](../../scripts/ci/test_common_edge_issuer.py)
+**Checks**  [test_common_hosting_foundation.py](../../scripts/ci/test_common_hosting_foundation.py), [test_common_onboarding_catalog.py](../../scripts/ci/test_common_onboarding_catalog.py), [test_common_edge_issuer.py](../../scripts/ci/test_common_edge_issuer.py), [test_direct_parity.py](../../scripts/ci/test_direct_parity.py)
 
 ## Changes since the audit
 
 The original findings below describe the inspected commit. Follow the implemented [relay and recovery](publication-recovery-runtime.md), [onboarding](whatsapp-onboarding.md), [administration](group-administration-operator.md), [invitation](invitation-consent-table-projection.md) and [Preprocessor](preprocessor-worker.md) paths for current admission checks. Shared hosted admission and model changes leave separate [Edge staging limits](edge-pod.md) and [native acceptance work](current-engineering-status.md). Do not recreate a TEST-only runtime gate from the historical observations.
+
+## Source model inventory on 1 January 2027 NZDT
+
+This source-only follow-up starts from protected main
+[`7cffe3f2`](https://github.com/niobium-nz/intelliman/commit/7cffe3f299c46c25e21e12b7f000dc5b516bae20).
+It classifies current export and fixture paths, not installed Azure resources.
+The original audit's literal TEST/PROD file list is not a list of live product
+variants to delete. The following distinctions matter to #185 and the outstanding
+MVP deployment evidence in #17:
+
+| Model family | Current source use and evidence boundary |
+| --- | --- |
+| Basic queue, private application storage and Direct tables | [AppHost composition](../../src/Intelliman.AppHost/AppHostComposition.cs) uses the same implementation with owning names in both environments. [DirectState.bicep](../../src/Intelliman.AppHost/DirectState.bicep) defines only the two application tables. The paired CI checks cover the complete compiled table resource model, its same-export bus/storage definitions and manifest, in addition to the existing Direct worker parity check. The original independent TEST and PROD table compilation pins remain unchanged. |
+| Common hosting, catalog, issuer, trust, notice, recovery and Preprocessor | The [common unbound models](common-hosting-foundation.md) and [shared Preprocessor export](preprocessor-worker.md#shared-preprocessor-export) have separate selected export modes. Both CI distributions exercise the same [paired offline checks](../../scripts/ci/verify_paired_exports.sh). These are source contracts, not proof that historical installed resources have migrated. |
+| TEST transport and sender PoC | The historical `TestHosting`, `TestFiles` and `TestSender` templates are explicit [AppHost trial options](apphost.md#provision-test-poc-services), not alternative ordinary PROD hosting models. Their retained tests and evidence must not be treated as present product parity. |
+| Historical onboarding host and catalog templates | [Verification CI](../../.github/workflows/verify.yml) still compiles the legacy TEST and PROD source for distinct retained contracts. The [catalog smoke fixture](../../scripts/ci/catalog_test_models.py) derives its own isolated test projection from the legacy PROD model. The existing [stopped hosted operator workflow](../../.github/workflows/install-hosted-operator.yml) instead uses the [common runtime migration and installed-state controller](onboarding-parity-migration.md). Do not replace or delete legacy templates solely because their names differ. |
+| Restricted historical Direct and foundation exports | The existing dedicated standby/pairing options, historical PROD foundation and earlier TEST/PROD issuer/federation models retain their exact documented compatibility and operational guards. Unbound common exports do not establish a valid migration or authorize replacement of an installed model. |
+
+The source audit found a specific gap in the previous compiled comparison:
+TEST and PROD `DirectState` outputs were individually pinned, but their
+complete table model was not checked together by the paired verification
+route. The new comparison retains both exact byte pins and allows only the
+owning account segment of the two exact table resource names and the
+compiler-derived template hash to differ. It does not change the table,
+storage, broker, application or deployment definitions. Cross-tier names,
+additional/missing/reordered tables, changed resource kinds/properties and other
+compiled or manifest drift are not equivalence.
+
+The remaining #185 installed-role, configuration and migration evidence is
+separate. Do not use a successful offline comparison to claim installed
+TEST/PROD equivalence, remove an existing compatibility path or accept #17.
 
 ## Original audit
 

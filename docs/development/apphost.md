@@ -120,6 +120,15 @@ done
 
 Inspect the compiled [Azure table resources](https://learn.microsoft.com/en-us/azure/templates/microsoft.storage/2024-01-01/storageaccounts/tableservices/tables) before a release. Only two child resources with empty properties may be present. The existing storage account and default table service are references. For Bicep 0.49.2 on Linux x64, the reviewed TEST hash is pinned in [the bootstrap script](../../scripts/ci/azure_state.py). PROD export is for inspection only.
 
+Both ordinary and optional [verification CI](../../scripts/ci/verify_paired_exports.sh)
+compile separate TEST and PROD Direct-state exports, retain the existing exact
+TEST and PROD table hashes and [compare their complete compiled models](../../scripts/ci/check_direct_parity.py).
+Only the owning storage account in the two table names and the derived compiler
+hash may differ in the table template. The same-export bus/storage definitions
+and manifest are checked for parity as well. This is an offline regression check,
+not a claim that the configured environments contain those tables or that their
+runtime permissions/behavior are equivalent. See the [source inventory](environment-parity-audit.md#source-model-inventory-on-1-january-2027-nzdt).
+
 Use the [TEST services workflow](../../.github/workflows/azure-test-services.yml) on reviewed protected main with a blank queue run. The state operations use the same TEST environment and deployment concurrency group. They transfer only the compiled TEST state definition. No queue data access, role assignments, operator secrets or session actions are involved.
 
 | Operation | Expected result |

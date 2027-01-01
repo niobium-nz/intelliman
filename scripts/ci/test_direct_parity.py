@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from check_direct_parity import check_infrastructure, check_manifests, check_worker
+from check_direct_parity import check_infrastructure, check_manifests, check_state, check_worker
 
 
 def compiled(stamp, **fields):
@@ -24,7 +24,38 @@ def infrastructure(prefix, stage):
                     outputs={"label": "unchanged"}, properties={"disableLocalAuth": True})
 
 
+def state(stage):
+    return compiled("1" if stage == "test" else "2", resources=[
+        {"type": "Microsoft.Storage/storageAccounts/tableServices/tables", "apiVersion": "2024-01-01",
+         "name": f"[format('{{0}}/{{1}}/{{2}}', 'intellimanstd{stage}', 'default', '{table}')]",
+         "properties": {}}
+        for table in ("SourceObservations", "FacebookPollProgress")])
+
+
 class DirectParityTests(unittest.TestCase):
+    def test_compare_exact_two_table_model_with_only_owning_account_difference(self):
+        test, prod = state("test"), state("prod")
+        original = deepcopy((test, prod))
+        check_state(test, prod)
+        self.assertEqual((test, prod), original)
+        for model, other in ((test, prod), (prod, test)):
+            for change in (
+                dict(name=other["resources"][0]["name"]),
+                dict(name=model["resources"][1]["name"]),
+                dict(type="Microsoft.Storage/storageAccounts"),
+                dict(apiVersion="2023-01-01"),
+                dict(properties={"unexpected": True}),
+            ):
+                with self.subTest(change=change), patch.dict(model["resources"][0], change), self.assertRaises(ValueError):
+                    check_state(test, prod)
+            for change in (dict(resources=[]), dict(resources=list(reversed(model["resources"]))),
+                           dict(resources=[*model["resources"], deepcopy(model["resources"][0])]),
+                           dict(outputs={"extra": {"value": "unexpected"}})):
+                with self.subTest(change=change), patch.dict(model, change), self.assertRaises(ValueError):
+                    check_state(test, prod)
+        with patch.dict(test["metadata"]["_generator"], templateHash=""), self.assertRaises(ValueError):
+            check_state(test, prod)
+
     def test_only_change_owner_and_mount(self):
         test = worker("TEST", "im102-sender")
         prod = worker("PROD", "direct-sender-prod")
