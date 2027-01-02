@@ -24,6 +24,8 @@ _MAX_FILES = 1024
 _MAX_FILE = 1024 * 1024
 _MAX_TOTAL = 16 * 1024 * 1024
 _GIT = "/usr/bin/git"
+_BOOTSTRAP_FAILURE_STAGES = frozenset({"bootstrap-context", "bootstrap-event", "bootstrap-checkout",
+    "bootstrap-checkout-status", "bootstrap-native", "bootstrap-recheck", "bootstrap-observation", "bootstrap-categorical"})
 _GIT_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C", "LC_ALL": "C",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0",
             "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
@@ -224,34 +226,61 @@ def _propagate(env, temp):
         os.close(directory)
 
 
+class _EntryFailure(ValueError):
+    def __init__(self, stage):
+        super().__init__(_FAILURE)
+        self.stage = stage
+
+
+def _failure_category(category,bootstrap,failure):
+    if (category == "entry-bootstrap" and bootstrap is not None
+            and type(failure) is bootstrap._StageFailure and type(failure.stage) is str
+            and failure.stage in _BOOTSTRAP_FAILURE_STAGES):
+        return failure.stage
+    return category
+
+
 def _main(stage, env):
-    _need(stage in ("preflight", "observe") and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
-    root, temp, source, run = _root_context(env)
-    ci = root / "scripts/ci"
-    originals = _closure(ci, _inventory(root, source))
-    # Never add a checkout directory to sys.path. Only the frozen original
-    # checked module bytes are available for project imports; stdlib remains
-    # on the isolated interpreter's normal path, without source/pycache races.
-    _need(str(ci) not in sys.path)
-    loader = _ExactLoader(ci, originals)
-    sys.meta_path.insert(0, loader)
+    category = "entry-context"
+    bootstrap = None
     try:
-        import poc_operator_historical_bootstrap as bootstrap
-        _need(Path(bootstrap.__file__) == ci / "poc_operator_historical_bootstrap.py")
-        if stage == "preflight":
-            scoped = _new_home(env, temp, run)
-            _need(bootstrap._preflight(scoped) is True)
-            _propagate(scoped, temp)
-        else:
-            result = bootstrap._run(dict(env))
-            print(json.dumps(result, sort_keys=True, separators=(",", ":")))
-    finally:
-        sys.meta_path.remove(loader)
+        _need(stage in ("preflight", "observe") and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
+        root, temp, source, run = _root_context(env)
+        ci = root / "scripts/ci"
+        category = "entry-inventory";expected = _inventory(root, source)
+        category = "entry-closure";originals = _closure(ci, expected)
+        # Never add a checkout directory to sys.path. Only the frozen original
+        # checked module bytes are available for project imports.
+        category = "entry-import"
+        _need(str(ci) not in sys.path)
+        loader = _ExactLoader(ci, originals)
+        sys.meta_path.insert(0, loader)
+        try:
+            import poc_operator_historical_bootstrap as bootstrap
+            _need(Path(bootstrap.__file__) == ci / "poc_operator_historical_bootstrap.py")
+            if stage == "preflight":
+                category = "entry-private-home";scoped = _new_home(env, temp, run)
+                category = "entry-bootstrap";_need(bootstrap._preflight(scoped) is True)
+                category = "entry-command-file";_propagate(scoped, temp)
+            else:
+                category = "entry-bootstrap";result = bootstrap._run(dict(env))
+                category = "entry-output";print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        finally:
+            sys.meta_path.remove(loader)
+        return
+    except Exception as failure:
+        # Only an exact trusted private bootstrap exception may supply a
+        # category; never include raw exception text or environment values.
+        category = _failure_category(category,bootstrap,failure)
+    del env
+    raise _EntryFailure(category) from None
 
 
 if __name__ == "__main__":
     try:
         _need(len(sys.argv) == 2)
         _main(sys.argv[1], dict(os.environ))
+    except _EntryFailure as refused:
+        sys.exit(_FAILURE + " Stage: " + refused.stage + ".")
     except Exception:
-        sys.exit(_FAILURE)
+        sys.exit(_FAILURE + " Stage: entry-context.")

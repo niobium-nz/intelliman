@@ -131,6 +131,17 @@ class PrivateRunnerTests(PrivateFixtureTests):
                 directory.assert_not_called()
 
 
+class FailureCategoryTests(unittest.TestCase):
+    def test_only_exact_closed_bootstrap_category_forwarded(self):
+        import poc_operator_historical_bootstrap as bootstrap
+        for name in entry._BOOTSTRAP_FAILURE_STAGES:
+            self.assertEqual(entry._failure_category("entry-bootstrap",bootstrap,bootstrap._StageFailure(name)),name)
+        for error in (ValueError("fictional private error"),bootstrap._StageFailure("fictional private error"),
+                      bootstrap._StageFailure({"fictional":"private"})):
+            self.assertEqual(entry._failure_category("entry-bootstrap",bootstrap,error),"entry-bootstrap")
+        self.assertEqual(entry._failure_category("entry-import",bootstrap,bootstrap._StageFailure("bootstrap-native")),"entry-import")
+
+
 class WorkflowTests(unittest.TestCase):
     def test_exact_manual_only_fixed_source_and_full_checkout(self):
         s = _WORKFLOW.read_text()

@@ -167,3 +167,35 @@ activation and source/role/policy gate before any historical-only diagnostic.
 [Invented loader/workflow regressions](../../scripts/ci/test_poc_operator_historical_entry.py)
 cover exact tracked source, rejected shadows, immutable imports, owner-only
 runner propagation and the unchanged legacy branch.
+
+
+### Historical preflight checkout correction (2 January 2027 NZDT)
+
+The owner-authorized one historical-only attempt [53273656416](https://github.com/niobium-nz/intelliman/actions/runs/53273656416)
+ran exact protected main `8be334f42527790f6a07eed53696a1e239f499a5`.
+Its checkout passed but the pre-login entry returned the fixed unconfirmed
+category. Azure login and inventory were skipped. This is not evidence
+of the saved account, group, or actual operator state. No retry.
+
+A fresh disposable full local checkout of the same exact tree reproduced
+a distinct local blocker: Git reports 51 working-tree-only C# modifications
+under the existing `text eol=crlf` attributes, although all 51 ordinary
+files contain the exact raw original CRLF Git blob bytes and the index is
+unchanged. The historical preflight and historical caller use the same
+[private checkout verification](../../scripts/ci/poc_operator_checkout_status.py).
+Every nonempty status must be a bounded, ordinary ` M` C# path under `src`
+or `tests`, with exact index and immutable HEAD blob identities and the
+original attributes, held regular owner-controlled no-alias files, direct
+raw equality with the original CRLF blobs, and repeated status/index/raw
+checks, with one exact local Linux `core.filemode=true` at each fence. A true
+change, staged/untracked/ignored/other status, normalized-only
+comparison, unknown attribute, or alias refuses. There is no Git reset,
+normalization, blanket dirty-source waiver or runtime rule change. Other
+operator paths keep their existing behavior. This establishes the exact
+local reproduced defect, not certainty of the original hosted guard that
+failed. New bounded allowlisted failure-stage categories distinguish entry
+context/inventory/closure/import, private home/command file, and bootstrap
+context/event/checkout/native/recheck/observation or categorical output.
+They never include errors, paths, raw content, or credentials. A separate
+reviewed and explicitly authorized new native execution would be needed
+to check actual state; no actual observation is claimed by this correction.
