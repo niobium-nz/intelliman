@@ -324,8 +324,34 @@ class _Metadata:
         return self.get("/"+path)
 
 
+class _BootstrapMetadata:
+    """Separate closed current-job identity/approval discovery only."""
+    def __init__(self, source, run_id, token, deadline):
+        _require(_hex(source,40) and _id(run_id) and type(token) is str
+                 and 0<len(token)<=4096 and _BEARER.fullmatch(token))
+        self.source, self.run_id, self.token, self.deadline = source,run_id,token,deadline
+        self.count = 0
+
+    def _allowed(self,path):
+        route = f"/actions/runs/{self.run_id}"
+        exact = {"", "/branches/main", "/actions/workflows/onboarding-operator-window.yml",
+                 route,route+"/attempts/1",route+"/attempts/1/jobs?per_page=100",route+"/approvals",
+                 "/environments/test","/environments/test/deployment-branch-policies"}
+        exact.update("/contents/"+file+"?ref="+self.source for file in (_RELEASE,_WORKFLOW,RECIPE,*(path for _,path in MODULES)))
+        return type(path) is str and path in exact
+
+    def get(self,path):
+        _require(self.count<60 and self._allowed(path))
+        self.count += 1
+        return _metadata(path,self.token,self.deadline,self)
+
+    def fetch(self,path):
+        _require(type(path) is str and not path.startswith("/"))
+        return self.get("/"+path)
+
+
 def _metadata(path, token, deadline, plan):
-    _require(type(plan) is _Metadata and plan._allowed(path) and token == plan.token
+    _require(type(plan) in (_Metadata,_BootstrapMetadata) and plan._allowed(path) and token == plan.token
              and type(token) is str and 0 < len(token) <= 4096 and _BEARER.fullmatch(token) is not None)
     _require("SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
