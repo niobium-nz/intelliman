@@ -45,10 +45,16 @@ _JOB = "Manage only the same-environment authenticated operator window"
 _TITLE = "Onboarding operator (test / inspect-native-inventory)"
 _HISTORICAL_OPERATION = "inspect-historical-native-inventory"
 _HISTORICAL_TITLE = "Onboarding operator (test / inspect-historical-native-inventory)"
+_RECONCILE_OPERATION = "reconcile-historical-stopped"
+_RECONCILE_TITLE = "Hosted operator installation (test / reconcile-historical-stopped)"
+_INSTALL_WORKFLOW_NAME = "Install stopped hosted onboarding operator"
+_INSTALL_JOB = "Install or verify exact stopped hosted operator"
 _STEPS = ("Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
           "Confirm exact source and installed hosted-operator inputs",
           "Run azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906",
           "Inspect or manage the exact operator window")
+_INSTALL_STEPS = (_STEPS[0], "Verify existing checked public image and one-time identity configuration",
+                  _STEPS[2], "Apply only exact stopped operator upgrade")
 _RELEASE = "scripts/ci/catalog-release.json"
 _PUBLICATION = ".github/workflows/server-image.yml"
 _INSTALL = ".github/workflows/install-hosted-operator.yml"
@@ -332,22 +338,24 @@ class _Metadata:
 
 class _BootstrapMetadata:
     """Separate closed current-job identity/approval discovery only."""
-    def __init__(self, source, run_id, token, deadline):
-        _require(_hex(source,40) and _id(run_id) and type(token) is str
+    def __init__(self, source, run_id, token, deadline, reconciliation=False):
+        _require(type(reconciliation) is bool and _hex(source,40) and _id(run_id) and type(token) is str
                  and 0<len(token)<=4096 and _BEARER.fullmatch(token))
         self.source, self.run_id, self.token, self.deadline = source,run_id,token,deadline
+        self.reconciliation = reconciliation
         self.count = 0
 
     def _allowed(self,path):
         route = f"/actions/runs/{self.run_id}"
-        exact = {"", "/branches/main", "/actions/workflows/onboarding-operator-window.yml",
+        workflow = _INSTALL if self.reconciliation else _WORKFLOW
+        exact = {"", "/branches/main", "/actions/workflows/"+workflow.rsplit("/",1)[1],
                  route,route+"/attempts/1",route+"/attempts/1/jobs?per_page=100",route+"/approvals",
                  "/environments/test","/environments/test/deployment-branch-policies"}
-        exact.update("/contents/"+file+"?ref="+self.source for file in (_RELEASE,_WORKFLOW,RECIPE,*(path for _,path in MODULES)))
+        exact.update("/contents/"+file+"?ref="+self.source for file in (_RELEASE,workflow,RECIPE,*(path for _,path in MODULES)))
         return type(path) is str and path in exact
 
     def get(self,path):
-        _require(self.count<60 and self._allowed(path))
+        _require(self.count<(180 if self.reconciliation else 60) and self._allowed(path))
         self.count += 1
         return _metadata(path,self.token,self.deadline,self)
 
@@ -356,8 +364,50 @@ class _BootstrapMetadata:
         return self.get("/"+path)
 
 
-def _metadata(path, token, deadline, plan):
-    _require(type(plan) in (_Metadata,_BootstrapMetadata) and plan._allowed(path) and token == plan.token
+class _RecoveryMetadata:
+    """Distinct exact current checked publication and two fixed anchor GETs."""
+    def __init__(self, expected, record, token, deadline):
+        from poc_operator_historical_prior import _PREDECESSOR, _routes
+        self.expected,self.record,self.token,self.deadline=expected,dict(record),token,deadline
+        route=f"/actions/runs/{record['run']}"
+        current={route,route+"/attempts/1",route+"/attempts/1/jobs?per_page=100",
+                 "/contents/scripts/ci?ref="+record["source"],
+                 "/contents/"+MARKER+"?ref="+record["source"]}
+        current.update("/contents/"+path+"?ref="+expected.source_commit for path in (RECIPE,*(p for _,p in MODULES)))
+        self.anchor_paths=_routes(_PREDECESSOR)|_routes(_HISTORY)
+        self.paths=frozenset(current)|self.anchor_paths
+        self.count=0
+
+    def _allowed(self,path):
+        return type(path) is str and path in self.paths
+
+    def get(self,path,*,original=False):
+        _require(self.count<120 and self._allowed(path) and type(original) is bool
+                 and (not original or path in self.anchor_paths))
+        self.count+=1
+        if original:
+            return _metadata(path,self.token,self.deadline,self,original=True)
+        return _metadata(path,self.token,self.deadline,self)
+
+    def fetch(self,path):
+        _require(type(path) is str and not path.startswith("/"))
+        return self.get("/"+path)
+
+    def anchors(self):
+        # Exactly one acquired original body per named fixed route per fence.
+        from poc_operator_historical_prior import _MAX_TOTAL,_MAX_NODES
+        values={};total=nodes=0
+        for path in sorted(self.anchor_paths):
+            _require(total<_MAX_TOTAL and nodes<_MAX_NODES)
+            raw=self.get(path,original=True);total+=len(raw);nodes+=_preflight(raw)
+            _require(total<=_MAX_TOTAL and nodes<=_MAX_NODES)
+            values[path]=raw
+        return values
+
+
+def _metadata(path, token, deadline, plan, *, original=False):
+    _require(type(original) is bool and (not original or type(plan) is _RecoveryMetadata)
+             and type(plan) in (_Metadata,_BootstrapMetadata,_RecoveryMetadata) and plan._allowed(path) and token == plan.token
              and type(token) is str and 0 < len(token) <= 4096 and _BEARER.fullmatch(token) is not None)
     _require("SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -420,7 +470,7 @@ def _metadata(path, token, deadline, plan):
                     _require(len(raw)<=_MAX_METADATA)
             _remaining(deadline)
             _require(bool(raw) and (not lengths or len(raw)==int(lengths[0])))
-        return _strict_json(bytes(raw))
+        return bytes(raw) if original else _strict_json(bytes(raw))
     finally:
         connection.close()
 
@@ -720,6 +770,10 @@ def _identity(expected,bearer,deadline):
 
 def _capture_receipts(scope,result):
     """Reconcile immutable in-process receipt identities, not a second GET."""
+    return _replay_receipts(scope,result,False)
+
+
+def _replay_receipts(scope,result,include_projection=True):
     _require(type(result) is inventory._UnqualifiedInventory
              and result.observation_scope_sha256==inventory._scope_digest(scope)
              and result.terminal_category in ("nonempty-final","terminal-empty-after-full")
@@ -797,7 +851,12 @@ def _capture_receipts(scope,result):
             _require(inventory.power(desired,observed,model)==("Stopped",0,selected))
             validated = inventory.validate(desired,policy,observed,model,stopped=True)
             _require(validated["privateRevision"]==selected and validated["privateHost"]==model.stable_host)
-    return tags
+    # Recovery-only caller additionally binds the full exact stopped model
+    # across independent complete pre/post observations. The old diagnostic
+    # still returns tags only and has no new route or operation.
+    if not include_projection:
+        return tags
+    return tags, _digest("replayed-stopped-model",[projection,auth,rows,point]), frozenset(ids)
 
 
 def _installed(plan,record,model,tags):

@@ -26,7 +26,7 @@ from poc_operator_checkout_status import CheckoutStatusError, verify_historical_
 _ROOT = Path(__file__).resolve().parents[2]
 _FAILURE = "Protected TEST historical operator bootstrap is unconfirmed."
 _KEYS = caller._ENV_KEYS + ("GITHUB_WORKSPACE","RUNNER_TEMP","GITHUB_EVENT_PATH","GITHUB_ACTOR_ID",
-                            "GITHUB_REF_TYPE")
+                            "GITHUB_REF_TYPE","RECONCILE_FAILED_INSTALL_RUN")
 _MAX_EVENT = 512*1024
 _DEADLINE = 720
 
@@ -55,18 +55,23 @@ def _dir(path, private=False):
     return (info.st_dev,info.st_ino,info.st_uid,info.st_mode)
 
 
-def _context(env):
+def _context(env,reconciliation=False):
+    _require(type(reconciliation) is bool)
     source = env.get("GITHUB_SHA")
+    workflow = caller._INSTALL if reconciliation else caller._WORKFLOW
     fixed = {"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":caller._REPO,
              "GITHUB_REPOSITORY_ID":str(caller._REPO_ID),"GITHUB_REF":"refs/heads/main",
              "GITHUB_REF_TYPE":"branch","GITHUB_REF_PROTECTED":"true","GITHUB_WORKFLOW_SHA":source,
-             "GITHUB_WORKFLOW_REF":caller._REPO+"/"+caller._WORKFLOW+"@refs/heads/main",
-             "GITHUB_RUN_ATTEMPT":"1","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_JOB":"window",
+             "GITHUB_WORKFLOW_REF":caller._REPO+"/"+workflow+"@refs/heads/main",
+             "GITHUB_RUN_ATTEMPT":"1","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_JOB":("install" if reconciliation else "window"),
              "GITHUB_SERVER_URL":"https://github.com","GITHUB_API_URL":"https://api.github.com",
              "STAGE":"TEST","RESOURCE_GROUP":caller._GROUP,"LOCATION":caller._REGION,
-             "AZURE_RESOURCE_PREFIX":"intelliman","OPERATION":caller._HISTORICAL_OPERATION,
-             "WINDOW_MINUTES":"30","EXPECTED_PARENT_SOURCE":source,"ORIGINATING_RUN_ID":"",
-             "SELECTED_ENVIRONMENT":"test","ONBOARDING_STABLE_HOSTNAME":caller._STABLE}
+             "AZURE_RESOURCE_PREFIX":"intelliman","OPERATION":(caller._RECONCILE_OPERATION if reconciliation else caller._HISTORICAL_OPERATION),
+             "EXPECTED_PARENT_SOURCE":source,"SELECTED_ENVIRONMENT":"test","ONBOARDING_STABLE_HOSTNAME":caller._STABLE}
+    if reconciliation:
+        fixed["RECONCILE_FAILED_INSTALL_RUN"]=""
+    else:
+        fixed.update(WINDOW_MINUTES="30",ORIGINATING_RUN_ID="")
     _require(caller._hex(source,40) and all(env.get(k)==v for k,v in fixed.items())
              and not env.get("TEST_CANDIDATE_SHA")
              and all(type(env.get(k)) is str and origin.identifier(env[k]) and _id(int(env[k]))
@@ -95,7 +100,7 @@ def _context(env):
     return source,run_id,int(env["GITHUB_ACTOR_ID"]),ids,principals,dirs
 
 
-def _event(env,context):
+def _event(env,context,reconciliation=False):
     source,_,actor,_,_,dirs = context
     # Open only the fixed runner-owned event under its already verified
     # directory. No path substitution, symlink or private file discovery.
@@ -124,17 +129,20 @@ def _event(env,context):
     _require(_dir(path.parent)==dirs[2])
     raw = bytes(data);value = caller._strict_json(raw)
     _require(type(value) is dict and value.get("ref") in ("main","refs/heads/main")
-             and value.get("workflow")==caller._WORKFLOW and _same_repo(value.get("repository"))
+             and value.get("workflow")== (caller._INSTALL if reconciliation else caller._WORKFLOW) and _same_repo(value.get("repository"))
              and origin.user_id(value.get("sender"))==actor)
     inputs = value.get("inputs")
-    fixed = {"target_environment":"test","operation":caller._HISTORICAL_OPERATION,
-             "window_minutes":"30","expected_source":source}
-    _require(type(inputs) is dict and set(inputs) in (set(fixed),set(fixed)|{"originating_run_id"})
-             and all(inputs.get(k)==v for k,v in fixed.items()) and inputs.get("originating_run_id","")=="")
+    fixed = {"target_environment":"test","operation":caller._RECONCILE_OPERATION if reconciliation else caller._HISTORICAL_OPERATION,
+             "expected_source":source}
+    omitted="failed_install_run" if reconciliation else "originating_run_id"
+    if not reconciliation:
+        fixed["window_minutes"]="30"
+    _require(type(inputs) is dict and set(inputs) in (set(fixed),set(fixed)|{omitted})
+             and all(inputs.get(k)==v for k,v in fixed.items()) and inputs.get(omitted,"")=="")
     return _sha(raw),epoch(before)
 
 
-def _checkout(env,context,deadline):
+def _checkout(env,context,deadline,reconciliation=False):
     source = context[0]
     git = _trusted_executable("/usr/bin/git")
     _trusted_executable("/usr/bin/az")
@@ -173,13 +181,17 @@ def _checkout(env,context,deadline):
         body = run("show",source+":"+path)
         _require(type(body) is bytes and 0<len(body)<=maximum and run("rev-parse",source+":"+path)==(git_digest(body)+"\n").encode())
         return body
-    workflow = blob(caller._WORKFLOW,65536)
+    workflow = blob(caller._INSTALL if reconciliation else caller._WORKFLOW,65536)
     raw = blob(caller._RELEASE,caller.MAX_RECORD)
     caller._strict_json(raw);record = caller.publication(raw)
     _require(raw==(json.dumps(record,indent=2,sort_keys=True)+"\n").encode() and record["attempt"]==1
              and _id(record["run"]) and record["run"]!=context[1] and caller._hex(record["source"],40)
              and record["image"].split("@")[1]!="sha256:"+"0"*64 and record["image_id"]!="sha256:"+"0"*64)
-    for ref in (source,record["source"],caller._HISTORY.install_source,caller._HISTORY.publication_source):
+    refs=(source,record["source"],caller._HISTORY.install_source,caller._HISTORY.publication_source)
+    if reconciliation:
+        from poc_operator_historical_prior import _PREDECESSOR
+        refs+=(_PREDECESSOR.install_source,_PREDECESSOR.publication_source)
+    for ref in refs:
         _require(run("cat-file","-t",ref)==b"commit\n" and run("merge-base","--is-ancestor",ref,source)==b"")
     _require(run("diff","--quiet","--no-ext-diff","--no-textconv",record["source"],source,"--",*caller.INPUTS)==b"")
     files = {path:blob(path,256*1024) for path in (RECIPE,*(p for _,p in MODULES))}
@@ -198,33 +210,41 @@ def _native(context,local,plan,prelogin=False):
     source,run_id,actor,_,_,_ = context
     workflow_blob,raw,vendor = local
     _require(type(plan) is caller._BootstrapMetadata and plan.source==source and plan.run_id==run_id)
+    reconciliation=plan.reconciliation
+    workflow_path=caller._INSTALL if reconciliation else caller._WORKFLOW
+    workflow_name=caller._INSTALL_WORKFLOW_NAME if reconciliation else caller._WORKFLOW_NAME
+    job_name=caller._INSTALL_JOB if reconciliation else caller._JOB
+    title=caller._RECONCILE_TITLE if reconciliation else caller._HISTORICAL_TITLE
+    required_steps=caller._INSTALL_STEPS if reconciliation else caller._STEPS
     repo = plan.get("")
     _require(_same_repo(repo) and repo.get("default_branch")=="main")
     def branch():
         value = plan.get("/branches/main")
         caller.verify_branch(source,value);_require(value.get("name")=="main")
     branch()
-    _require(git_digest(caller._blob(plan,caller._WORKFLOW,source,65536))==workflow_blob
+    _require(git_digest(caller._blob(plan,workflow_path,source,65536))==workflow_blob
              and caller._blob(plan,caller._RELEASE,source,caller.MAX_RECORD)==raw
              and verified_vendor_sha256(source,plan.fetch)==vendor)
-    workflow = plan.get("/actions/workflows/onboarding-operator-window.yml")
-    _require(type(workflow) is dict and _id(workflow.get("id")) and workflow.get("name")==caller._WORKFLOW_NAME
-             and workflow.get("path")==caller._WORKFLOW and workflow.get("state")=="active")
+    workflow = plan.get("/actions/workflows/"+workflow_path.rsplit("/",1)[1])
+    _require(type(workflow) is dict and _id(workflow.get("id")) and workflow.get("name")==workflow_name
+             and workflow.get("path")==workflow_path and workflow.get("state")=="active")
     workflow_id = workflow["id"]
+    if reconciliation:
+        _require(workflow_id==caller._HISTORY.install_workflow_id)
     path = f"/actions/runs/{run_id}"
     def run(value):
-        _require(origin.dispatch_actor(value,run_id,workflow_id,caller._HISTORICAL_TITLE,source,caller._REPO_ID)==actor
+        _require(origin.dispatch_actor(value,run_id,workflow_id,title,source,caller._REPO_ID,workflow=workflow_path)==actor
                  and value.get("status")=="in_progress" and "conclusion" in value and value["conclusion"] is None)
     run(plan.get(path));run(plan.get(path+"/attempts/1"))
     jobs = caller._jobs(plan.get(path+"/attempts/1/jobs?per_page=100"))
     _require(len(jobs)==1)
     job = jobs[0]
     _require(_id(job.get("run_id")) and job["run_id"]==run_id and type(job.get("run_attempt")) is int and job["run_attempt"]==1
-             and job.get("head_sha")==source and job.get("head_branch")=="main" and job.get("name")==caller._JOB
-             and job.get("workflow_name")==caller._HISTORICAL_TITLE and job.get("status")=="in_progress"
+             and job.get("head_sha")==source and job.get("head_branch")=="main" and job.get("name")==job_name
+             and job.get("workflow_name")==title and job.get("status")=="in_progress"
              and "conclusion" in job and job["conclusion"] is None)
     steps = caller._steps(job)
-    expected = caller._STEPS[:2] if prelogin else caller._STEPS
+    expected = required_steps[:2] if prelogin else required_steps
     selected = [caller._one_step(steps,name) for name in expected]
     _require([s["number"] for s in selected]==sorted(s["number"] for s in selected)
              and all(s.get("status")=="completed" and s.get("conclusion")=="success" for s in selected[:-1])
@@ -232,7 +252,7 @@ def _native(context,local,plan,prelogin=False):
              and [s for s in steps if s.get("status")=="in_progress"]==[selected[-1]])
     if prelogin:
         _require(all(s.get("status") in ("queued","pending") and s.get("conclusion") is None and s["number"]>selected[-1]["number"]
-                     for s in steps if s["name"] in caller._STEPS[2:]))
+                     for s in steps if s["name"] in required_steps[2:]))
     reviews = plan.get(path+"/approvals")
     target = plan.get("/environments/test")
     branches = plan.get("/environments/test/deployment-branch-policies")
@@ -244,19 +264,19 @@ def _native(context,local,plan,prelogin=False):
     return workflow_id,job["id"],tuple(s["number"] for s in selected),caller._digest("bootstrap-native-gate",[target,branches,reviews])
 
 
-def _preflight(env):
+def _preflight(env,reconciliation=False):
     """Later workflow's pre-login check. No Azure command or read."""
     stage = "bootstrap-context"
     try:
         snapshot = _snapshot(env);deadline = time.monotonic()+_DEADLINE
-        context = _context(snapshot)
-        stage = "bootstrap-event";event = _event(snapshot,context)
-        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline)
-        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
+        context = _context(snapshot,reconciliation)
+        stage = "bootstrap-event";event = _event(snapshot,context,reconciliation)
+        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline,reconciliation)
+        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline,reconciliation)
         _native(context,local,plan,prelogin=True)
         stage = "bootstrap-recheck"
-        _require(_snapshot(env)==snapshot and _context(snapshot)==context and _event(snapshot,context)==event
-                 and _checkout(snapshot,context,deadline)==local)
+        _require(_snapshot(env)==snapshot and _context(snapshot,reconciliation)==context and _event(snapshot,context,reconciliation)==event
+                 and _checkout(snapshot,context,deadline,reconciliation)==local)
         return True
     except CheckoutStatusError:
         stage = "bootstrap-checkout-status"
@@ -284,15 +304,15 @@ def _categorical(result,expected):
               "terminal_category","revision_count","observed_replica_count","response_count","historical_receipt_category",*flags)}
 
 
-def _run(env):
+def _run(env,reconciliation=False):
     """Later exact native management step, one private historical call only."""
     stage = "bootstrap-context"
     try:
         snapshot = _snapshot(env);deadline = time.monotonic()+_DEADLINE
-        context = _context(snapshot)
-        stage = "bootstrap-event";event = _event(snapshot,context)
-        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline)
-        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
+        context = _context(snapshot,reconciliation)
+        stage = "bootstrap-event";event = _event(snapshot,context,reconciliation)
+        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline,reconciliation)
+        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline,reconciliation)
         first = _native(context,local,plan)
         source,run_id,actor,ids,principals,_ = context
         expected = caller._ExpectedInvocation(source,local[0],first[0],run_id,first[1],_sha(local[1]),local[2],
@@ -300,14 +320,27 @@ def _run(env):
                 *ids,principals,snapshot["AZURE_CONFIG_DIR"],snapshot["HOME"])
         def unchanged():
             _remaining(deadline)
-            _require(_snapshot(env)==snapshot and _context(snapshot)==context and _event(snapshot,context)==event)
-        stage = "bootstrap-recheck"
-        unchanged();_require(_checkout(snapshot,context,deadline)==local and _native(context,local,plan)==first);unchanged()
+            _require(_snapshot(env)==snapshot and _context(snapshot,reconciliation)==context and _event(snapshot,context,reconciliation)==event)
+        def fence():
+            unchanged()
+            _require(_checkout(snapshot,context,deadline,reconciliation)==local and _native(context,local,plan)==first)
+            unchanged()
+        stage = "bootstrap-recheck";fence()
         # No generic current model or retry. All protected source/actor/policy
         # and independent checked catalog pins remain separate from the sample.
+        if reconciliation:
+            from poc_operator_historical_reconcile import _execute,_RecoveryResult
+            stage = "bootstrap-reconciliation"
+            result = _execute(expected,local[1],snapshot["GH_TOKEN"],deadline,fence)
+            stage = "bootstrap-recheck";fence()
+            stage = "bootstrap-categorical"
+            _require(type(result) is _RecoveryResult and result.source_commit==source and result.run_id==run_id
+                     and _id(result.revision_count) and result.revision_count<=caller.inventory._MAX_REVISIONS)
+            return {k:getattr(result,k) for k in ("source_commit","run_id","status","revision_count",
+                    "observed_replica_count","recovery_receipt_written","install_qualified","promotion_qualified",
+                    "operator_start_requested","actual_continuity_verified","actual_binding_verified","authority_verified")}
         stage = "bootstrap-observation";result = caller._call_historical(expected,local[1],dict(snapshot))
-        stage = "bootstrap-recheck"
-        unchanged();_require(_checkout(snapshot,context,deadline)==local and _native(context,local,plan)==first);unchanged()
+        stage = "bootstrap-recheck";fence()
         stage = "bootstrap-categorical";return _categorical(result,expected)
     except CheckoutStatusError:
         stage = "bootstrap-checkout-status"

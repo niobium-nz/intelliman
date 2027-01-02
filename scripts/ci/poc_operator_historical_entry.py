@@ -19,13 +19,14 @@ import uuid
 
 _FAILURE = "Protected TEST historical operator entry is unconfirmed."
 _OPERATION = "inspect-historical-native-inventory"
+_RECONCILE = "reconcile-historical-stopped"
 _ENTRY = "poc_operator_historical_entry.py"
 _MAX_FILES = 1024
 _MAX_FILE = 1024 * 1024
 _MAX_TOTAL = 16 * 1024 * 1024
 _GIT = "/usr/bin/git"
 _BOOTSTRAP_FAILURE_STAGES = frozenset({"bootstrap-context", "bootstrap-event", "bootstrap-checkout",
-    "bootstrap-checkout-status", "bootstrap-native", "bootstrap-recheck", "bootstrap-observation", "bootstrap-categorical"})
+    "bootstrap-checkout-status", "bootstrap-native", "bootstrap-recheck", "bootstrap-observation", "bootstrap-reconciliation", "bootstrap-categorical"})
 _GIT_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C", "LC_ALL": "C",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0",
             "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
@@ -73,12 +74,18 @@ def _root_context(env):
     source, run = env.get("GITHUB_SHA"), env.get("GITHUB_RUN_ID")
     _need(type(source) is str and re.fullmatch(r"[0-9a-f]{40}", source) and
           type(run) is str and re.fullmatch(r"[1-9][0-9]{0,17}", run))
+    reconciliation=env.get("OPERATION")==_RECONCILE
+    workflow=".github/workflows/install-hosted-operator.yml" if reconciliation else ".github/workflows/onboarding-operator-window.yml"
     fixed = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "niobium-nz/intelliman",
              "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true", "GITHUB_RUN_ATTEMPT": "1",
-             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_JOB": "window", "GITHUB_WORKFLOW_SHA": source,
-             "GITHUB_WORKFLOW_REF": "niobium-nz/intelliman/.github/workflows/onboarding-operator-window.yml@refs/heads/main",
-             "STAGE": "TEST", "SELECTED_ENVIRONMENT": "test", "OPERATION": _OPERATION,
-             "EXPECTED_PARENT_SOURCE": source, "WINDOW_MINUTES": "30", "ORIGINATING_RUN_ID": ""}
+             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_JOB": ("install" if reconciliation else "window"), "GITHUB_WORKFLOW_SHA": source,
+             "GITHUB_WORKFLOW_REF": "niobium-nz/intelliman/"+workflow+"@refs/heads/main",
+             "STAGE": "TEST", "SELECTED_ENVIRONMENT": "test", "OPERATION": (_RECONCILE if reconciliation else _OPERATION),
+             "EXPECTED_PARENT_SOURCE": source}
+    if reconciliation:
+        fixed["RECONCILE_FAILED_INSTALL_RUN"]=""
+    else:
+        fixed.update(WINDOW_MINUTES="30",ORIGINATING_RUN_ID="")
     _need(all(env.get(k) == v for k, v in fixed.items()))
     root = Path(env["GITHUB_WORKSPACE"])
     _need(root == Path.cwd() and root.name == root.parent.name == "intelliman")
@@ -244,7 +251,9 @@ def _main(stage, env):
     category = "entry-context"
     bootstrap = None
     try:
-        _need(stage in ("preflight", "observe") and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
+        reconciliation=env.get("OPERATION")==_RECONCILE
+        _need(stage in ("preflight", "reconcile" if reconciliation else "observe")
+              and sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
         root, temp, source, run = _root_context(env)
         ci = root / "scripts/ci"
         category = "entry-inventory";expected = _inventory(root, source)
@@ -260,10 +269,10 @@ def _main(stage, env):
             _need(Path(bootstrap.__file__) == ci / "poc_operator_historical_bootstrap.py")
             if stage == "preflight":
                 category = "entry-private-home";scoped = _new_home(env, temp, run)
-                category = "entry-bootstrap";_need(bootstrap._preflight(scoped) is True)
+                category = "entry-bootstrap";_need((bootstrap._preflight(scoped,True) if reconciliation else bootstrap._preflight(scoped)) is True)
                 category = "entry-command-file";_propagate(scoped, temp)
             else:
-                category = "entry-bootstrap";result = bootstrap._run(dict(env))
+                category = "entry-bootstrap";result = bootstrap._run(dict(env),True) if reconciliation else bootstrap._run(dict(env))
                 category = "entry-output";print(json.dumps(result, sort_keys=True, separators=(",", ":")))
         finally:
             sys.meta_path.remove(loader)

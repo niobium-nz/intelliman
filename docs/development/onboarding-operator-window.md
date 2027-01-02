@@ -237,3 +237,42 @@ provenance, or authority. The tag projection must eventually come from
 the existing fixed original native readback; no modeled tag may be treated
 as actual. No new workflow, role, mutation, receipt, retry, account, group,
 provider or release operation is authorized by this source.
+
+
+### Distinct historical-only stopped recovery source
+
+The [fixed historical recovery source](../../scripts/ci/poc_operator_historical_reconcile.py)
+is a distinct manual TEST choice of the existing stopped installer, not a
+repeat of either owner-authorized diagnostic or the failed installer. It
+uses the existing immutable historical loader and private current native
+actor/source/role, policy, checked catalog and first-attempt gates. No
+caller-supplied old source, run, image, app, account, or alternate path is
+accepted. The actual before model and all existing provenance tags must
+match the exact independent historical target and successful predecessor
+described above. Two fresh complete same-route stopped inventories, exact
+active point and empty replica collections, source and managed identity,
+auth, ingress, storage layout and no lease are sampled; the last exact
+native tag point precedes the only permitted selective tag Merge. The
+historical target does not replace the fresh current catalog.
+
+The [receipt reopen source](../../scripts/ci/poc_operator_historical_reopen.py)
+requires the actual successful exact protected recovery operation,
+original immutable recovery source (complete transitive repository import
+closure and checked-release shell) and the independently fixed failed and
+successful predecessor anchors. The resulting receipt is recovery-only:
+the ordinary current catalog at the new receipt run is not evidence of
+what was recovered. Ordinary open, installation/promotion acceptance and
+saved-account/group verification are not established by recovery. Unknown
+or mismatched original tags, receipt response, native custody or post
+model leave the operation unconfirmed without retry or fallback. The
+bounded pre/post observations do not prove continuous or atomic absence.
+
+This is reviewed-source preparation only; no actual recovery, tag write,
+start, QR, account/group, provider call or source promotion has been
+performed or authorized. The new executing choice requires separate
+explicit activation authorization and current native gates. The
+[intercepted regressions](../../scripts/ci/test_poc_operator_historical_reconcile.py)
+exercise the exact single tag transport, refusal before write, ambiguous
+response without retry, complete postread, protected installer admission
+and distinct successful receipt reopening; invented results are not
+actual native proof.

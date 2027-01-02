@@ -13,7 +13,7 @@ on:
       operation:
         description: Preview or install the checked stopped operator upgrade; stopped reconciliation
         type: choice
-        options: [preview, install, reconcile-stopped]
+        options: [preview, install, reconcile-stopped, reconcile-historical-stopped]
         default: preview
         required: true
       failed_install_run:
@@ -38,7 +38,9 @@ jobs:
       github.repository == 'niobium-nz/intelliman' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.run_attempt == 1 &&
       (inputs.target_environment == 'test' || inputs.target_environment == 'prod') &&
-      (inputs.expected_source == '' || inputs.expected_source == github.sha)
+      (inputs.expected_source == '' || inputs.expected_source == github.sha) &&
+      (inputs.operation != 'reconcile-historical-stopped' ||
+        (inputs.target_environment == 'test' && inputs.expected_source == github.sha && inputs.failed_install_run == ''))
     name: Install or verify exact stopped hosted operator
     environment: ${{ inputs.target_environment }}
     runs-on: ubuntu-24.04
@@ -53,6 +55,7 @@ jobs:
       AZURE_RESOURCE_PREFIX: intelliman
       STAGE: ${{ inputs.target_environment == 'prod' && 'PROD' || 'TEST' }}
       OPERATION: ${{ inputs.operation }}
+      SELECTED_ENVIRONMENT: ${{ inputs.target_environment }}
       EXPECTED_PARENT_SOURCE: ${{ inputs.expected_source }}
       RECONCILE_FAILED_INSTALL_RUN: ${{ inputs.failed_install_run }}
       EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
@@ -85,12 +88,26 @@ jobs:
           case "$OPERATION" in
             preview|install) [[ -z "$RECONCILE_FAILED_INSTALL_RUN" ]] ;;
             reconcile-stopped) [[ "$RECONCILE_FAILED_INSTALL_RUN" =~ ^[1-9][0-9]{0,17}$ ]] ;;
+            reconcile-historical-stopped)
+              test "$STAGE" = TEST
+              test "$SELECTED_ENVIRONMENT" = test
+              test "$EXPECTED_PARENT_SOURCE" = "$GITHUB_SHA"
+              test -z "$RECONCILE_FAILED_INSTALL_RUN"
+              [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+              ;;
             *) exit 1 ;;
           esac
           bash scripts/ci/check_release.sh catalog
           if [[ -z "$ONBOARDING_ENTRA_CLIENT_ID" || -z "$ONBOARDING_OPERATOR_OBJECT_IDS" ]]; then
             echo 'One-time native operator identity configuration is not complete. Run the read-only prerequisite workflow; no Azure sign-in attempted.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
+          fi
+          if [[ "$OPERATION" == reconcile-historical-stopped ]]; then
+            umask 077
+            test "$(command -v az)" = /usr/bin/az
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+              /usr/bin/git --no-replace-objects --no-pager cat-file blob "$GITHUB_SHA:scripts/ci/poc_operator_historical_entry.py" | \
+              /usr/bin/python3 -I -S -B - preflight
           fi
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -104,4 +121,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/hosted_operator_install.py
+          if [[ "$OPERATION" == reconcile-historical-stopped ]]; then
+            [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+            test "$(command -v az)" = /usr/bin/az
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+              /usr/bin/git --no-replace-objects --no-pager cat-file blob "$GITHUB_SHA:scripts/ci/poc_operator_historical_entry.py" | \
+              /usr/bin/python3 -I -S -B - reconcile
+          else
+            python3 -B -E -s scripts/ci/hosted_operator_install.py
+          fi

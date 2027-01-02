@@ -198,3 +198,29 @@ reported native authentication verified, Stopped, zero replicas, no owned
 window and no deadline. Both were first attempts. This observation applies
 to that instant only. It does not demonstrate a pause and restore, an early
 close during cancellation, a current install or stopped PROD composition.
+
+
+#### Fixed TEST historical recovery receipt
+
+The separately reviewed historical-only `reconcile-historical-stopped`
+choice is not a generic old-release selector and is never a successful
+installation. It is pinned to the original failed historical model and
+the independently retained exact successful predecessor; the fresh
+current checked catalog remains distinct. Only an actual eligible
+protected first attempt with fresh complete stopped original evidence
+and the exact existing predecessor tag trio can perform the one
+selective receipt-only app tag Merge. There is no retry, template,
+power, auth, ingress, storage, account or provider mutation. Exact
+postread and unchanged unrelated tags are mandatory. The immutable
+[reopening verifier](../../scripts/ci/poc_operator_historical_reopen.py)
+maps this distinguished successful native operation only to the existing
+`reconcile-stopped` recovery kind, never `install`. A recovery-only
+old receipt may qualify the prior model of a later independently
+eligible distinct current checked stopped upgrade; it cannot open the
+old operator, promote or satisfy the actual TEST saved-link gate.
+
+No actual new executing choice has been dispatched. Source merge and CI
+are not activation authority; the actual new operation requires
+separate explicit authorization, independent current native readbacks
+and a genuine successful workflow outcome. Preserve all ordinary
+TEST/PROD install, promotion and window controls.

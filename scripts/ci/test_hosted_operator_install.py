@@ -153,7 +153,9 @@ class NativeInstallTests(unittest.TestCase):
 
     def test_retired_origin_modes_and_temporary_binding_are_absent_from_workflow(self):
         workflow=(Path(__file__).resolve().parents[2]/".github/workflows/install-hosted-operator.yml").read_text()
-        self.assertIn("options: [preview, install, reconcile-stopped]",workflow)
+        self.assertIn("options: [preview, install, reconcile-stopped, reconcile-historical-stopped]",workflow)
+        self.assertIn("inputs.target_environment == 'test' && inputs.expected_source == github.sha && inputs.failed_install_run == ''",workflow)
+        self.assertIn('/usr/bin/python3 -I -S -B - reconcile',workflow)
         self.assertIn("environment: ${{ inputs.target_environment }}",workflow)
         for retired in ("preview-origin-repair","repair-origin","repair_preview_run","repair_preview_commitment",
                         "HOSTED_ORIGIN_REPAIR_RECEIPT_KEY","ORIGIN_REPAIR_COMMITMENT_KEY"):
