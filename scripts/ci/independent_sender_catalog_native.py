@@ -15,9 +15,10 @@ import independent_sender_catalog_transport as transport
 _STEPS=(*_ORIGINAL_STEPS[:2],"Collect independent TEST sender catalog readback")
 
 
-def _native(expected, token, deadline):
+def _native(expected, token, deadline, *, prelogin=False):
     # Separate fixed catalog-only path. No modification, fallback or new
     # execution in the original management-only historical dependency.
+    _require(type(prelogin) is bool)
     catalog_actor=(expected.actor_id,expected.actor_login)
     def get(path):
         _remaining(deadline)
@@ -73,14 +74,30 @@ def _native(expected, token, deadline):
     _require(all(type(item) is dict and type(item.get("name")) is str and _id(item.get("number")) for item in steps)
              and len({item["number"] for item in steps}) == len(steps))
     matches = [[step for step in steps if step["name"] == name] for name in _STEPS]
-    _require(all(len(items) == 1 for items in matches))
-    pre, login, current = (items[0] for items in matches)
-    _require([item["number"] for item in steps] == sorted(item["number"] for item in steps)
-             and pre["number"] < login["number"] < current["number"]
-             and steps.index(pre) < steps.index(login) < steps.index(current)
-             and all(item.get("status") == "completed" and item.get("conclusion") == "success" for item in (pre, login))
-             and current.get("status") == "in_progress" and "conclusion" in current and current["conclusion"] is None
-             and [item for item in steps if item.get("status") == "in_progress"] == [current])
+    _require([item["number"] for item in steps] == sorted(item["number"] for item in steps) and len(matches[0])==1)
+    pre=matches[0][0]
+    # The new catalog workflow independently requires the exact pinned
+    # actual checkout step before its own fixed source preflight.
+    checked=[step for step in steps if step["name"]=="Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"]
+    _require(len(checked)==1 and checked[0]["number"]<pre["number"] and checked[0].get("status")=="completed" and checked[0].get("conclusion")=="success")
+    if prelogin:
+        # Later pending steps may not yet have native entries; the exact
+        # original workflow blob and current actual preflight are required.
+        _require(pre.get("status")=="in_progress" and "conclusion" in pre and pre["conclusion"] is None
+                 and [step for step in steps if step.get("status")=="in_progress"]==[pre]
+                 and all(len(items)<=1 for items in matches[1:]))
+        for items in matches[1:]:
+            if items:_require(items[0]["number"]>pre["number"] and items[0].get("status") in ("queued","pending") and items[0].get("conclusion") is None)
+        if matches[1] and matches[2]:_require(matches[1][0]["number"]<matches[2][0]["number"])
+        login=matches[1][0] if matches[1] else None;current=matches[2][0] if matches[2] else None
+    else:
+        _require(all(len(items) == 1 for items in matches))
+        login, current = matches[1][0],matches[2][0]
+        _require(pre["number"] < login["number"] < current["number"]
+                 and steps.index(pre) < steps.index(login) < steps.index(current)
+                 and all(item.get("status") == "completed" and item.get("conclusion") == "success" for item in (pre, login))
+                 and current.get("status") == "in_progress" and "conclusion" in current and current["conclusion"] is None
+                 and [item for item in steps if item.get("status") == "in_progress"] == [current])
     # The new catalog route also independently re-observes the actual
     # existing protected TEST native environment policy and exact current
     # first-attempt approval rows at each fence. Never a role grant or
@@ -100,5 +117,5 @@ def _native(expected, token, deadline):
     final_branch = get("/branches/main")
     verify_branch(expected.source_commit, final_branch)
     _require(final_branch.get("name") == "main")
-    identity=(expected.workflow_id, expected.run_id, expected.job_id, pre["number"], login["number"], current["number"])
+    identity=(expected.workflow_id, expected.run_id, expected.job_id, pre["number"], login["number"] if login else None, current["number"] if current else None)
     return identity+(policy,)

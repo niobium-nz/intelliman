@@ -44,6 +44,8 @@ class Fiction:
         for run in (self.old.run,self.old.latest):run.update({"actor":self.actor.copy(),"triggering_actor":self.actor.copy(),
              "display_title":"Independent TEST sender catalog readback","name":"Independent TEST sender catalog readback","head_commit":{"id":old.SHA}})
         self.old.job["steps"][-1]["name"]=caller._STEPS[-1]
+        for step in self.old.job["steps"]:step["number"]+=1
+        self.old.job["steps"].insert(0,{"name":"Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803","number":1,"status":"completed","conclusion":"success"})
         self.old.job["workflow_name"]="Independent TEST sender catalog readback"
         self.old.routes.update({"/actions/runs/22/approvals":[],"/environments/test":{"name":"test","id":44,
             "deployment_branch_policy":{"protected_branches":False,"custom_branch_policies":True},"protection_rules":[{"type":"branch_policy"}]},
