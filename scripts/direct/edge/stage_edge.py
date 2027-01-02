@@ -2,10 +2,12 @@
 
 import argparse
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -483,6 +485,100 @@ def independent_monitor_sources(raw, pages, reader):
                 selected = next(iter(accounts))
             if selected not in accounts:
                 raise ValueError("Select the owning reader account.")
+
+
+@dataclass(frozen=True, slots=True)
+class _UnqualifiedMonitorLogicalRoster:
+    _logical: tuple[tuple[str, str], ...] = field(repr=False)
+
+    def private_roster(self): return self._logical
+
+    @property
+    def actual_provenance_verified(self): return False
+
+    @property
+    def actual_currentness_verified(self): return False
+
+    @property
+    def actual_custody_verified(self): return False
+
+    @property
+    def actual_approval_verified(self): return False
+
+    @property
+    def actual_provider_membership_verified(self): return False
+
+    @property
+    def authority_verified(self): return False
+
+
+def project_independent_test_source_roster(raw, *, environment, profile, selected_reader_account):
+    """Pure supplied-byte TEST both-source logical roster, no actual read.
+
+    A future separately qualified owning monitor custodian supplies the
+    already allowed original bytes and independently selected role/profile
+    and reader account. Never invoke Podman, keep a physical source/account
+    value, consult sender settings or emit this private candidate publicly.
+    The existing native stopped-stage path is not called or modified here.
+    """
+    try:
+        return _project_independent_test_source_roster(raw,environment,profile,selected_reader_account)
+    except Exception:
+        pass
+    del raw,selected_reader_account
+    raise ValueError("Independent TEST monitor logical source roster is unconfirmed.") from None
+
+
+def _project_independent_test_source_roster(raw,environment,profile,selected_reader_account):
+    if (type(raw) is not bytes or not 0 < len(raw) <= 65536 or type(environment) is not str or environment != "TEST" or type(profile) is not str or profile != "both"
+            or type(selected_reader_account) is not str or not bindings.matches(r"[0-9A-Za-z_.-]{1,128}",selected_reader_account)):
+        raise ValueError("scope")
+    def finite(value):
+        result=float(value)
+        if not math.isfinite(result):raise ValueError("number")
+        return result
+    def constant(_):raise ValueError("constant")
+    def section(value):
+        if type(value) is not dict:raise ValueError("object")
+        return configuration_object(value.items())
+    # Exact original duplicate-key parser for logical key spelling, and
+    # the same recursive folded path guard as the ordinary monitor stage.
+    text=raw.decode("utf-8")
+    folded=json.loads(text,object_pairs_hook=configuration_object,parse_float=finite,parse_constant=constant)
+    original=json.loads(text,object_pairs_hook=bindings.unique,parse_float=finite,parse_constant=constant)
+    if set(section(folded))!={"intelliman"}:raise ValueError("root")
+    root=folded["intelliman"];relay=root["relay"]
+    # Native stage independently chooses exact TEST/Edge/both using
+    # explicit environment bindings. Reject contradictory supplied
+    # declarations, never infer actual deployed role from this body.
+    if (root.get("environment","TEST")!="TEST" or root.get("role","Edge")!="Edge"
+            or relay.get("queuecontract")!=INDEPENDENT_CONTRACT or relay.get("enabled",True) is not True
+            or any(source_features(root,"intelliman-edge-test",True,True,False).values())):
+        raise ValueError("role")
+    watches=section(section(section(original)["intelliman"])["watchers"])
+    page=section(watches["facebookpage"]);reader=section(watches["whatsapp"])
+    for watcher,child in ((page,"polling"),(reader,"capture")):
+        if watcher.get("enabled",True) is not True or section(watcher.get(child,{})).get("enabled",True) is not True:
+            raise ValueError("profile")
+    trial=page.get("trialenabled",False)
+    if "trialpostid" in page or not (trial is False or type(trial) is str and trial.strip().lower()=="false"):
+        raise ValueError("trial")
+    independent_monitor_sources(original,True,True)
+    def singleton(watcher):
+        rows=watcher["sources"]
+        if type(rows) is not dict or len(rows)!=1:raise ValueError("selection")
+        key,record=next(iter(rows.items()))
+        # Existing .NET/source grammar plus no nested environment key
+        # ambiguity when the chosen logical key is later mapped privately.
+        if not bindings.matches(r"[0-9A-Za-z_.-]{1,128}",key) or "__" in key or key.endswith("_"):
+            raise ValueError("logical identity")
+        return key,section(record)
+    page_key,_=singleton(page);reader_key,source=singleton(reader)
+    account=source.get("accountalias",reader.get("accountalias"))
+    selected=section(reader.get("runtime",{})).get("accountalias",reader.get("accountalias"))
+    if selected is None:selected=account  # one exact independently owned reader source only
+    if account!=selected_reader_account or selected!=selected_reader_account:raise ValueError("reader selection")
+    return _UnqualifiedMonitorLogicalRoster((("FacebookPage",page_key),("WhatsApp",reader_key)))
 
 
 def checked_settings(pod, pages, reader, reader_trial=False, *, queue_contract=None):
