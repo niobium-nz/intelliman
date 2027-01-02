@@ -200,3 +200,47 @@ closes the exact operator and verifies zero replicas even if renewal is not
 confirmed. The operation never links accounts, starts a relay, changes DNS or
 retries an uncertain certificate write. Future actual renewal still needs its
 own expiry readback; offline maintenance tests do not establish it.
+
+## Prospective original-byte TEST operator inventory for existing account reuse
+
+The existing [saved TEST account and receiving alias](https://github.com/niobium-nz/intelliman/issues/171#issuecomment-8011832161)
+and the later [linked groups-only result](https://github.com/niobium-nz/intelliman/actions/runs/52178985344)
+were verified historically. The later incomplete native revision observation
+remains refused and does not prove the old account or group is lost. The owner
+selected reuse where current supported evidence permits; do not re-pair or
+replace a group merely because the operator's current release is unverified.
+
+The immutable [2025-07-01 ARM revisions schema](https://github.com/Azure/azure-rest-api-specs/blob/b2965096067d6f8374b5485b0568fd36e7c9d099/specification/app/resource-manager/Microsoft.App/ContainerApps/stable/2025-07-01/ContainerAppsRevisions.json)
+defines a required array without a minimum item count and an optional next
+link. The API's [generated Go client v4.0.0](https://github.com/Azure/azure-sdk-for-go/blob/sdk/resourcemanager/appcontainers/armappcontainers/v4.0.0/sdk/resourcemanager/appcontainers/armappcontainers/containerappsrevisions_client.go)
+follows its next links without a nonempty-page requirement. An empty terminal
+page can therefore be a protocol-consistent response; the former parsed
+prefix is not independently qualified evidence of that condition.
+
+[The private prospective TEST operator native collector](../../scripts/ci/poc_operator_native_inventory.py)
+retains bounded original bytes and distinct native request/role/parent
+references of the exact unfiltered same-app revision chain. In addition to
+an ordinary nonempty final page it recognizes only a single explicit empty
+terminal array with no next link after complete nonempty equal-page-size
+predecessors and the exact validated provider continuation. Empty first,
+continuing, short-prefix, ambiguous or unsupported bodies still refuse.
+All observed rows must be scope-valid and unique; the same selected active
+latest/ready revision is checked separately and every row has a separately
+bound explicit empty native replica collection. Exact desired, role, auth
+and tag observations before and after preserve the existing full stopped
+operator validator and no-lease requirement. Observations are sampled, not
+atomic. A native request or a self-consistent supplied context cannot itself
+prove current completeness, installed immutable release, role custody,
+account binding or action authority.
+
+This is source only with [invented intercepted response tests](../../scripts/ci/test_poc_operator_native_inventory.py).
+The original global revision collector, past diagnostic and all current
+operator/installer/window controls are unchanged. No new workflow/entry
+point, actual native call, power operation, provider access, credential,
+private transfer, account/group read or accepted stopped release is
+authorized. A later independently qualified current read must also verify
+the exact immutable installed release/receipt, current role and native
+custody; a missing receipt after an uncertain earlier install requires
+reconciliation, not another install. Only after that may the ordinary
+protected no-send saved-account verification be considered. The hosted
+raw binding export remains unavailable and #215 is separate.
