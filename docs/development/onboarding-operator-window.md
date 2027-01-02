@@ -35,3 +35,31 @@ Native operations are the [single app Start/Stop actions](https://learn.microsof
 A hard runner loss cannot itself prove the app stopped. The durable lease and protected reconciliation avoid an unverified automatic retry, and the result remains unconfirmed until readback. The one-time host setup and an actual isolated TEST hosted-browser/stop exercise remain prerequisites before replacing the previous owner quickstart.
 
 A partial or failed install receipt never falls back to a latest image. The controller verifies the exact successful same-stage installer run and immutable `catalog-release.json` from that run's source before opening. No operator image/hash variable maintenance is required for a newly installed receipt.
+
+### Prospective current operator read-only caller
+
+For [#175](https://github.com/niobium-nz/intelliman/issues/175), the private
+[poc_operator_native_caller.py](../../scripts/ci/poc_operator_native_caller.py)
+is a source-only prerequisite for checking the prior TEST account/group setup
+without an account action. The existing workflow **does not yet expose**
+`inspect-native-inventory`. A separate reviewed integration would require
+the exact current protected manual TEST first-attempt identity, independent
+invocation and private authorized OIDC context, and a clean full-history
+checkout; the current shallow sparse checkout alone cannot prove release
+ancestry. The caller rechecks the protected current catalog selection,
+immutable publication/source and vendor/schema independently of the app's
+observed desired image, and uses fixed same-role read-only native metadata
+and the original-byte operator inventory collector once. No old incomplete
+prefix, failed run, startup, account/QR/send, secret export or alternate
+operation qualifies from this path.
+
+Matching current sampled stopped model and verified source of a successful
+installed receipt are distinct. Missing, stale or failed provenance stays
+unconfirmed; a verified reconciliation is separately classified stopped-only,
+never successful installation or promotion. Raw originals remain private
+in-process; the returned candidate contains only bounded categories/counts
+and public source/run identity, all actual/authority flags remain false.
+An independently verified real execution is still required; source tests
+are invented only. The existing stopped-release and linked-account gates,
+including the unavailable hosted raw export, are unchanged. No workflow
+activation or operation is authorized by this source.
