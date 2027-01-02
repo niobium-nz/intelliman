@@ -102,10 +102,19 @@ def installed_release_metadata(tags, stage, fetch=gh, *, report_phase=lambda _: 
     source, run_key, vendor = (tags[key] for key in KEYS)
     require(re.fullmatch(r"[a-f0-9]{40}", source) and re.fullmatch(r"[1-9][0-9]{0,17}/1", run_key)
             and re.fullmatch(r"[a-f0-9]{64}", vendor))
-    value, _, kind = release_attempt(int(run_key.split("/")[0]), stage, fetch, source=source, report_phase=report_phase)
+    run_id=int(run_key.split("/")[0])
+    operations=("install","reconcile-stopped","reconcile-historical-stopped") if stage=="TEST" else ("install","reconcile-stopped")
+    value, _, kind = release_attempt(run_id, stage, fetch, source=source, operations=operations, report_phase=report_phase)
     report_phase("installed-provenance-vendor")
     verified_vendor = verified_vendor_sha256(source,fetch)
     require(vendor == verified_vendor)
+    if kind=="reconcile-historical-stopped":
+        # Distinct fixed historical recovery does not identify its model
+        # from the fresh checked catalog of the recovery run.
+        require(stage=="TEST")
+        from poc_operator_historical_reopen import reopen
+        value=reopen(source,run_id,verified_vendor,value,fetch)
+        kind="reconcile-stopped"
     return value, verified_vendor, kind
 
 

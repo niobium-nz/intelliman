@@ -74,10 +74,10 @@ def verify_approvals(stage, runs, fetch):
                 and targets[0].get("name") == name and positive(targets[0].get("id")) and targets[0]["id"] == target["id"])
 
 
-def dispatch_actor(run, run_id, workflow_id, title, source, repo_id):
-    require(isinstance(run, dict) and positive(run.get("id")) and run["id"] == int(run_id)
+def dispatch_actor(run, run_id, workflow_id, title, source, repo_id, *, workflow=WORKFLOW):
+    require(workflow in (WORKFLOW,".github/workflows/install-hosted-operator.yml") and isinstance(run, dict) and positive(run.get("id")) and run["id"] == int(run_id)
             and positive(run.get("workflow_id")) and run["workflow_id"] == workflow_id
-            and positive(run.get("run_attempt")) and run["run_attempt"] == 1 and run.get("path") == WORKFLOW
+            and positive(run.get("run_attempt")) and run["run_attempt"] == 1 and run.get("path") == workflow
             and run.get("event") == "workflow_dispatch" and run.get("display_title") == run.get("name") == title
             and run.get("head_branch") == "main" and run.get("head_sha") == source
             and isinstance(run.get("head_commit"), dict) and run["head_commit"].get("id") == source)
