@@ -18,6 +18,7 @@
       "sender same-byte composition",
       "sender native readback producer",
       "sender policy source producer",
+      "sender protected native caller",
       "legacy queue compatibility",
       "private routing draft",
       "prepared revision",
@@ -37,6 +38,7 @@
       "scripts/ci/independent_sender_same_bytes.py",
       "scripts/ci/independent_sender_native_producer.py",
       "scripts/ci/independent_sender_policy_source.py",
+      "scripts/ci/independent_sender_native_caller.py",
       "scripts/ci/compile_independent_sender_model.py",
       "scripts/direct/edge/stage_edge.py",
       "scripts/ci/package_independent_monitor.py",
@@ -55,6 +57,7 @@
       "scripts/ci/test_independent_sender_same_bytes.py",
       "scripts/ci/test_independent_sender_native_producer.py",
       "scripts/ci/test_independent_sender_policy_source.py",
+      "scripts/ci/test_independent_sender_native_caller.py",
       "scripts/ci/test_edge_staging.py",
       "scripts/ci/test_package_independent_monitor.py",
       "scripts/ci/test_independent_monitor_native_admission.py"
