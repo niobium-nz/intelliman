@@ -21,6 +21,7 @@ from independent_sender_native_caller import (
 )
 from independent_sender_native_receipts import _sha
 from onboarding_vendor_provenance import RECIPE, MODULES, git_digest, verified_vendor_sha256
+from poc_operator_checkout_status import CheckoutStatusError, verify_historical_checkout_status
 
 _ROOT = Path(__file__).resolve().parents[2]
 _FAILURE = "Protected TEST historical operator bootstrap is unconfirmed."
@@ -28,6 +29,12 @@ _KEYS = caller._ENV_KEYS + ("GITHUB_WORKSPACE","RUNNER_TEMP","GITHUB_EVENT_PATH"
                             "GITHUB_REF_TYPE")
 _MAX_EVENT = 512*1024
 _DEADLINE = 720
+
+
+class _StageFailure(ValueError):
+    def __init__(self, stage):
+        super().__init__(_FAILURE)
+        self.stage = stage
 
 
 def _require(value):
@@ -132,7 +139,7 @@ def _checkout(env,context,deadline):
     git = _trusted_executable("/usr/bin/git")
     _trusted_executable("/usr/bin/az")
     args_env = _basic_env(env["HOME"]) | {"GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull,
-                 "GIT_OPTIONAL_LOCKS":"0","GIT_NO_LAZY_FETCH":"1","GIT_ALLOW_PROTOCOL":""}
+                 "GIT_OPTIONAL_LOCKS":"0","GIT_NO_LAZY_FETCH":"1","GIT_ALLOW_PROTOCOL":"","GIT_ATTR_NOSYSTEM":"1","GIT_NO_REPLACE_OBJECTS":"1"}
     def run(*args):
         return _bounded_command((git,"--no-replace-objects",*args),args_env,deadline)
     gitdir = _ROOT/".git"
@@ -149,7 +156,7 @@ def _checkout(env,context,deadline):
         key = name.casefold()
         _require(not key.startswith(("include","filter.","diff.","url."))
                  and key not in {"core.worktree","core.fsmonitor","core.ignorestat","core.sparsecheckoutcone",
-                                 "extensions.partialclone","extensions.worktreeconfig"}
+                                 "extensions.partialclone","extensions.worktreeconfig","core.attributesfile"}
                  and not key.endswith((".promisor",".partialclonefilter",".extraheader")))
         if key=="core.sparsecheckout":
             _require(run("config","--local","--get-all","core.sparsecheckout")==b"false\n")
@@ -161,9 +168,7 @@ def _checkout(env,context,deadline):
               "objects/info/alternates","objects/info/http-alternates")) and
              not any((gitdir/"objects/pack").glob("*.promisor")) and
              run("for-each-ref","--format=%(refname)","refs/replace")==b"")
-    listed = run("ls-files","-v","-z").split(b"\0")
-    _require(listed[-1]==b"" and bool(listed[:-1]) and all(v.startswith(b"H ") for v in listed[:-1]))
-    _require(run("-c","core.fsmonitor=false","status","--porcelain=v1","--untracked-files=all","--ignored=matching")==b"")
+    verify_historical_checkout_status(_ROOT,source,run)
     def blob(path,maximum):
         body = run("show",source+":"+path)
         _require(type(body) is bytes and 0<len(body)<=maximum and run("rev-parse",source+":"+path)==(git_digest(body)+"\n").encode())
@@ -241,18 +246,24 @@ def _native(context,local,plan,prelogin=False):
 
 def _preflight(env):
     """Later workflow's pre-login check. No Azure command or read."""
+    stage = "bootstrap-context"
     try:
         snapshot = _snapshot(env);deadline = time.monotonic()+_DEADLINE
-        context = _context(snapshot);event = _event(snapshot,context);local = _checkout(snapshot,context,deadline)
-        plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
+        context = _context(snapshot)
+        stage = "bootstrap-event";event = _event(snapshot,context)
+        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline)
+        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
         _native(context,local,plan,prelogin=True)
+        stage = "bootstrap-recheck"
         _require(_snapshot(env)==snapshot and _context(snapshot)==context and _event(snapshot,context)==event
                  and _checkout(snapshot,context,deadline)==local)
         return True
+    except CheckoutStatusError:
+        stage = "bootstrap-checkout-status"
     except Exception:
         pass
     del env
-    raise ValueError(_FAILURE) from None
+    raise _StageFailure(stage) from None
 
 
 def _categorical(result,expected):
@@ -275,10 +286,13 @@ def _categorical(result,expected):
 
 def _run(env):
     """Later exact native management step, one private historical call only."""
+    stage = "bootstrap-context"
     try:
         snapshot = _snapshot(env);deadline = time.monotonic()+_DEADLINE
-        context = _context(snapshot);event = _event(snapshot,context);local = _checkout(snapshot,context,deadline)
-        plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
+        context = _context(snapshot)
+        stage = "bootstrap-event";event = _event(snapshot,context)
+        stage = "bootstrap-checkout";local = _checkout(snapshot,context,deadline)
+        stage = "bootstrap-native";plan = caller._BootstrapMetadata(context[0],context[1],snapshot["GH_TOKEN"],deadline)
         first = _native(context,local,plan)
         source,run_id,actor,ids,principals,_ = context
         expected = caller._ExpectedInvocation(source,local[0],first[0],run_id,first[1],_sha(local[1]),local[2],
@@ -287,13 +301,17 @@ def _run(env):
         def unchanged():
             _remaining(deadline)
             _require(_snapshot(env)==snapshot and _context(snapshot)==context and _event(snapshot,context)==event)
+        stage = "bootstrap-recheck"
         unchanged();_require(_checkout(snapshot,context,deadline)==local and _native(context,local,plan)==first);unchanged()
         # No generic current model or retry. All protected source/actor/policy
         # and independent checked catalog pins remain separate from the sample.
-        result = caller._call_historical(expected,local[1],dict(snapshot))
+        stage = "bootstrap-observation";result = caller._call_historical(expected,local[1],dict(snapshot))
+        stage = "bootstrap-recheck"
         unchanged();_require(_checkout(snapshot,context,deadline)==local and _native(context,local,plan)==first);unchanged()
-        return _categorical(result,expected)
+        stage = "bootstrap-categorical";return _categorical(result,expected)
+    except CheckoutStatusError:
+        stage = "bootstrap-checkout-status"
     except Exception:
         pass
     del env
-    raise ValueError(_FAILURE) from None
+    raise _StageFailure(stage) from None

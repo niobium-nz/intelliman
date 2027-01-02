@@ -120,6 +120,9 @@ class Fixture:
                 assert args[7:]==caller.INPUTS
                 if self.git_changed: raise ValueError("fictional build changed")
                 return b""
+            if args==("config","--local","--no-includes","--null","--name-only","--list"):return b"core.filemode\0"
+            if args==("config","--local","--no-includes","--get-all","core.filemode"):return b"true\n"
+            if args==("ls-files","-v","-z"):return b"H scripts/ci/fictional.py\0"
             if args[:3]==("-c","core.fsmonitor=false","status"): return self.git_dirty
             raise AssertionError("Unexpected Git command")
         assert argv[0]=="/usr/bin/az"

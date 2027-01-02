@@ -30,6 +30,7 @@ from onboarding_vendor_provenance import RECIPE, MODULES, git_digest, verified_v
 from release_freshness import INPUTS
 from standby_candidate import publication
 import poc_operator_native_inventory as inventory
+from poc_operator_checkout_status import verify_historical_checkout_status
 
 _REPO = "niobium-nz/intelliman"
 _REPO_ID = 1495945697
@@ -260,7 +261,7 @@ def _validate_env(expected, env, historical=False):
     return token, home, config
 
 
-def _verify_checkout(expected, raw, record, deadline):
+def _verify_checkout(expected, raw, record, deadline, historical=False):
     env = _basic_env(expected.isolated_home) | {"GIT_CONFIG_NOSYSTEM":"1",
            "GIT_CONFIG_GLOBAL":os.devnull, "GIT_OPTIONAL_LOCKS":"0",
            "GIT_NO_LAZY_FETCH":"1", "GIT_ALLOW_PROTOCOL":""}
@@ -278,7 +279,12 @@ def _verify_checkout(expected, raw, record, deadline):
     _require(run("merge-base","--is-ancestor",record["source"],expected.source_commit) == b"")
     _require(run("diff","--quiet","--no-ext-diff","--no-textconv",record["source"],
                  expected.source_commit,"--",*INPUTS) == b"")
-    _require(run("-c","core.fsmonitor=false","status","--porcelain=v1","--untracked-files=all") == b"")
+    if historical:
+        env["GIT_ATTR_NOSYSTEM"] = "1"
+        env["GIT_NO_REPLACE_OBJECTS"] = "1"
+        verify_historical_checkout_status(Path(__file__).resolve().parents[2],expected.source_commit,run)
+    else:
+        _require(run("-c","core.fsmonitor=false","status","--porcelain=v1","--untracked-files=all") == b"")
 
 
 class _Metadata:
@@ -828,7 +834,7 @@ def _observe(expected,raw,env,historical=False):
         _remaining(deadline)
     plan = _Metadata(expected,record,checked[0],deadline,historical)
     unchanged()
-    _verify_checkout(expected,raw,record,deadline)
+    _verify_checkout(expected,raw,record,deadline,historical)
     native = _native(expected,plan,raw)
     published = _checked_publication(plan,record)
     _require(verified_vendor_sha256(expected.source_commit,plan.fetch)==expected.vendor_sha256)
@@ -868,7 +874,7 @@ def _observe(expected,raw,env,historical=False):
     _require(_account(expected,deadline)==account and _native(expected,plan,raw)==native
              and _checked_publication(plan,record)==published
              and verified_vendor_sha256(expected.source_commit,plan.fetch)==expected.vendor_sha256)
-    _verify_checkout(expected,raw,record,deadline)
+    _verify_checkout(expected,raw,record,deadline,historical)
     if historical:
         _require(_historical_checkout(expected,record,deadline)==(historical_raw,selected)
                  and _historical_metadata(expected,plan,historical_raw,selected)==historical_native)

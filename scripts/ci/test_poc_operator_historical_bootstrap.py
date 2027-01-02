@@ -49,7 +49,7 @@ class NativeFixture(Fixture):
         for p,raw in self.files.items():self.routes["/contents/"+p+"?ref="+SHA]=blob(p,raw)
         self.vendor_sha=verified_vendor_sha256(SHA,lambda path:self.routes["/"+path])
         self.config_names=b"core.repositoryformatversion\0core.filemode\0"
-        self.sparse=b"false\n";self.replaced=b"";self.index=b"H scripts/ci/fictional.py\0"
+        self.sparse=b"false\n";self.filemode=b"true\n";self.replaced=b"";self.index=b"H scripts/ci/fictional.py\0"
         self.calls=[];self.mutate=lambda:None
 
     def write_event(self):
@@ -78,6 +78,7 @@ class NativeFixture(Fixture):
         if a[:2]==("config","--local"):
             if a[2:]==("--no-includes","--null","--name-only","--list"):return self.config_names
             if a[2:]==("--get-all","core.sparsecheckout"):return self.sparse
+            if a[2:]==("--no-includes","--get-all","core.filemode"):return self.filemode
         if a[0]=="for-each-ref":return self.replaced
         if a==("ls-files","-v","-z"):return self.index
         if a[:3]==("-c","core.fsmonitor=false","status"):return self.git_dirty
@@ -123,6 +124,16 @@ class BootstrapTests(unittest.TestCase):
         self.assertIsNone(exc.exception.__context__);self.assertIsNone(exc.exception.__cause__)
         self.assertEqual(len(f.calls),int(called))
 
+    def test_fixed_refusal_category_without_private_exception_text(self):
+        for mutate,stage in ((lambda f:f.env.update(STAGE="PROD"),"bootstrap-context"),
+                             (lambda f:f.event.update(ref="other"),"bootstrap-event"),
+                             (lambda f:setattr(f,"git_dirty",b"?? fictional-private\0"),"bootstrap-checkout-status"),
+                             (lambda f:f.target.update(name="prod"),"bootstrap-native")):
+            f=self.fixture();f.preparing();mutate(f);f.write_event()
+            with self.assertRaises(bootstrap._StageFailure) as exc:f.invoke(True)
+            self.assertEqual(exc.exception.stage,stage);self.assertEqual(str(exc.exception),bootstrap._FAILURE)
+            self.assertIsNone(exc.exception.__cause__);self.assertIsNone(exc.exception.__context__);self.assertEqual(f.calls,[])
+
     def test_private_preflight_active_confirmation_before_login_only(self):
         f=self.fixture();f.preparing();self.assertIs(f.invoke(True),True);self.assertEqual(f.calls,[])
         f.event["inputs"].pop("originating_run_id");f.write_event();self.assertIs(f.invoke(True),True)
@@ -162,7 +173,7 @@ class BootstrapTests(unittest.TestCase):
         f=self.fixture();p=f.event_path;p.with_name("other.json").hardlink_to(p);self.refuse(f)
 
     def test_complete_local_git_not_partial_sparse_replaced_or_detached_pin(self):
-        for attr,bad in (("git_shallow",True),("git_dirty",b"?? fictional\n"),("git_ancestor",False),("git_changed",True),
+        for attr,bad in (("git_shallow",True),("filemode",b"false\n"),("git_dirty",b"?? fictional\n"),("git_ancestor",False),("git_changed",True),
                          ("config_names",b"remote.origin.promisor\0"),("config_names",b"extensions.partialclone\0"),
                          ("config_names",b"filter.foo.clean\0"),("replaced",b"refs/replace/fictional\n"),
                          ("index",b"S hidden\0"),("index",b"h hidden\0")):
