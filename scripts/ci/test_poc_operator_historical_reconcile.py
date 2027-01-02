@@ -196,6 +196,31 @@ class RecoveryTests(unittest.TestCase):
             f=self.fixture();mutate(f)
             with self.assertRaises(ValueError):f.reopen()
 
+    def test_reopen_accepts_large_exact_original_source_content_only(self):
+        path="scripts/ci/azure_activation.py"
+        route="/contents/"+path+"?ref="+SHA
+        # Native recovery closure contains real source blobs above the
+        # generic ARM metadata string bound; use invented source here.
+        body=b"# invented large original source\n"+b"x"*30000
+        f=self.fixture();f.pins[path]=(native.git_digest(body),native._sha(body))
+        value=blob(path,body);content=value["content"]
+        value["content"]="\n".join(content[i:i+60] for i in range(0,len(content),60))+"\n"
+        f.routes[route]=value
+        self.assertEqual(f.reopen().install_kind,"reconcile-stopped")
+        with self.assertRaises(ValueError):native._strict_json(raw_json(value))
+        for mutate in (lambda v:v.update(Content=v["content"]),
+                       lambda v:v.update(unrelated="x"*30000),
+                       lambda v:v.update(path="scripts/ci/other.py"),
+                       lambda v:v.update(size=256*1024+1),
+                       lambda v:v.update(size=v["size"]+1),
+                       lambda v:v.update(content="!"+v["content"][1:]),
+                       lambda v:v.update(**blob(path,body[:-1]+b"z"))):
+            wrong=deepcopy(value);mutate(wrong);f.routes[route]=wrong
+            with self.assertRaises(ValueError):f.reopen()
+        f.routes[route]=value
+        f.routes["/actions/runs/22"]["content"]="x"*30000
+        with self.assertRaises(ValueError):f.reopen()
+
     def test_exact_source_pin_inventory_is_closed_over_conservative_repository_imports(self):
         root=Path(__file__).resolve().parents[2]
         modules={f.stem:f for f in (root/"scripts/ci").glob("*.py")}

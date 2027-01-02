@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "root=$(git rev-parse --show-toplevel) && python3 -I -S -B -c 'import hashlib, pathlib, sys\npath, expected = sys.argv[1:3]\nsource = pathlib.Path(path).read_bytes()\nif hashlib.sha256(source).hexdigest() != expected:\n    sys.exit(\"Helper changed. Review and regenerate hooks before trusting them.\")\nsys.argv[:3] = [path]\nexec(compile(source, path, \"exec\"), {\"__name__\": \"__main__\", \"__file__\": path})\n' \"$root/scripts/doc_context.py\" 4930feb35c6057b108166312cd1cbc53e07ab5e78e71b4f5acc744b9e407fd8a --hook e906e8b2b52da810e9495b3a758b63476a4720270c8990695969ceb21cca061a",
+            "command": "root=$(git rev-parse --show-toplevel) && python3 -I -S -B -c 'import hashlib, pathlib, sys\npath, expected = sys.argv[1:3]\nsource = pathlib.Path(path).read_bytes()\nif hashlib.sha256(source).hexdigest() != expected:\n    sys.exit(\"Helper changed. Review and regenerate hooks before trusting them.\")\nsys.argv[:3] = [path]\nexec(compile(source, path, \"exec\"), {\"__name__\": \"__main__\", \"__file__\": path})\n' \"$root/scripts/doc_context.py\" 4930feb35c6057b108166312cd1cbc53e07ab5e78e71b4f5acc744b9e407fd8a --hook c85b96db8d59dd8f4ec749626749e6f849a4fa26f88ff9e462f379e3b513f330",
             "timeout": 5
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "root=$(git rev-parse --show-toplevel) && python3 -I -S -B -c 'import hashlib, pathlib, sys\npath, expected = sys.argv[1:3]\nsource = pathlib.Path(path).read_bytes()\nif hashlib.sha256(source).hexdigest() != expected:\n    sys.exit(\"Helper changed. Review and regenerate hooks before trusting them.\")\nsys.argv[:3] = [path]\nexec(compile(source, path, \"exec\"), {\"__name__\": \"__main__\", \"__file__\": path})\n' \"$root/scripts/doc_context.py\" 4930feb35c6057b108166312cd1cbc53e07ab5e78e71b4f5acc744b9e407fd8a --hook e906e8b2b52da810e9495b3a758b63476a4720270c8990695969ceb21cca061a",
+            "command": "root=$(git rev-parse --show-toplevel) && python3 -I -S -B -c 'import hashlib, pathlib, sys\npath, expected = sys.argv[1:3]\nsource = pathlib.Path(path).read_bytes()\nif hashlib.sha256(source).hexdigest() != expected:\n    sys.exit(\"Helper changed. Review and regenerate hooks before trusting them.\")\nsys.argv[:3] = [path]\nexec(compile(source, path, \"exec\"), {\"__name__\": \"__main__\", \"__file__\": path})\n' \"$root/scripts/doc_context.py\" 4930feb35c6057b108166312cd1cbc53e07ab5e78e71b4f5acc744b9e407fd8a --hook c85b96db8d59dd8f4ec749626749e6f849a4fa26f88ff9e462f379e3b513f330",
             "timeout": 5
           }
         ]

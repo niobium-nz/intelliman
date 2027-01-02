@@ -259,7 +259,11 @@ The [receipt reopen source](../../scripts/ci/poc_operator_historical_reopen.py)
 requires the actual successful exact protected recovery operation,
 original immutable recovery source (complete transitive repository import
 closure and checked-release shell) and the independently fixed failed and
-successful predecessor anchors. The resulting receipt is recovery-only:
+successful predecessor anchors. Only the exact original recovery-source
+file responses admit separately bounded base64 content; the original
+file bytes must match the independent Git blob and SHA256 pins. Generic
+metadata and original ARM limits are unchanged. The resulting receipt is
+recovery-only:
 the ordinary current catalog at the new receipt run is not evidence of
 what was recovered. Ordinary open, installation/promotion acceptance and
 saved-account/group verification are not established by recovery. Unknown
@@ -267,12 +271,25 @@ or mismatched original tags, receipt response, native custody or post
 model leave the operation unconfirmed without retry or fallback. The
 bounded pre/post observations do not prove continuous or atomic absence.
 
-This is reviewed-source preparation only; no actual recovery, tag write,
-start, QR, account/group, provider call or source promotion has been
-performed or authorized. The new executing choice requires separate
-explicit activation authorization and current native gates. The
-[intercepted regressions](../../scripts/ci/test_poc_operator_historical_reconcile.py)
-exercise the exact single tag transport, refusal before write, ambiguous
-response without retry, complete postread, protected installer admission
-and distinct successful receipt reopening; invented results are not
-actual native proof.
+After separate explicit authorization, actual first-attempt protected
+TEST recovery [53297001089](https://github.com/niobium-nz/intelliman/actions/runs/53297001089)
+on source `0251b2b58000c9b257d8c0d3a3a91b3250d6eff2` completed.
+Categorical native output confirmed one recovery receipt, 20 revisions,
+zero observed replicas and `reconciled-stopped-only`; installation,
+promotion, start, continuity, binding and authority remain false. No
+account/group, QR or real message operation occurred. This does not
+establish that the old saved setup remains current. The existing ordinary
+window requires a separate genuine current installation, not a recovery
+receipt. The fresh catalog is a distinct independently checked image.
+
+The ordinary TEST/common installer now has a prospective
+[original-byte revision list](../../scripts/ci/poc_operator_install_revision_pages.py)
+to address the independently observed terminal-empty-after-full shape
+without promoting a previous incomplete prefix or excluding positive
+transitional replicas. It is used only by existing ordinary TEST preview
+and install, preserving their separate policy/lineage/containment and the
+unchanged ordinary window, PROD, legacy and historical recovery. The
+[intercepted recovery regressions](../../scripts/ci/test_poc_operator_historical_reconcile.py)
+and [ordinary list regressions](../../scripts/ci/test_poc_operator_install_revision_pages.py)
+are invented source tests; no new actual upgrade or account operation is
+established.
