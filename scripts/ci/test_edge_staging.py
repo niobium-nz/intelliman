@@ -152,6 +152,50 @@ class EdgeStagingTests(unittest.TestCase):
                 "WhatsApp": {"Sources": {"Reader-A": {"AccountAlias": "reader", "GroupId": "456@g.us"}}}}}}
         return self.settings["Intelliman"]
 
+    def test_pure_independent_test_logical_roster_preserves_original_keys_and_no_native_or_sender_read(self):
+        root=self.independent_settings();root.update(Environment="TEST",Role="Edge")
+        root["Watchers"]["WhatsApp"]["Runtime"]={"AccountAlias":"reader"}
+        self.run.reset_mock()
+        with patch.object(edge,"podman",side_effect=AssertionError("actual monitor read")) as command,                 patch.object(edge.bindings,"route_settings",side_effect=AssertionError("sender read")),                 patch.object(edge.bindings,"route_sender_account",side_effect=AssertionError("sender read")):
+            result=edge.project_independent_test_source_roster(json.dumps(self.settings).encode(),environment="TEST",profile="both",selected_reader_account="reader")
+        self.assertEqual(result.private_roster(),(("FacebookPage","Page-A"),("WhatsApp","Reader-A")))
+        for name in ("actual_provenance_verified","actual_currentness_verified","actual_custody_verified","actual_approval_verified","actual_provider_membership_verified","authority_verified"):
+            self.assertIs(getattr(result,name),False)
+        for private in ("Page-A","Reader-A","reader","123","456@g.us"):
+            self.assertNotIn(private,repr(result))
+        self.run.assert_not_called();command.assert_not_called()
+
+    def test_pure_roster_refuses_legacy_trial_ambiguous_sources_and_wrong_independent_reader(self):
+        def reject(raw,**changes):
+            args={"environment":"TEST","profile":"both","selected_reader_account":"reader",**changes}
+            with self.assertRaisesRegex(ValueError,"^Independent TEST monitor logical source roster is unconfirmed[.]$") as err:
+                edge.project_independent_test_source_roster(raw,**args)
+            self.assertIsNone(err.exception.__cause__);self.assertIsNone(err.exception.__context__)
+        self.independent_settings();raw=json.dumps(self.settings).encode()
+        for changes in ({"environment":"PROD"},{"profile":"pages"},{"profile":"reader"},{"selected_reader_account":"different"}):reject(raw,**changes)
+        mutations=(lambda r:r.update(Environment="PROD"),lambda r:r.update(Role="Sender"),lambda r:r.update(Routes={}),
+            lambda r:r["Relay"].update(QueueContract="legacy"),lambda r:r["Relay"].update(Enabled=False),
+            lambda r:r["Relay"].update(HistoryRecovery={"Enabled":True}),
+            lambda r:r["Watchers"]["FacebookPage"].update(TrialEnabled=True),
+            lambda r:r["Watchers"]["FacebookPage"].update(TrialPostId="invented"),
+            lambda r:r["Watchers"]["FacebookPage"].update(Enabled=False),
+            lambda r:r["Watchers"]["WhatsApp"].update(Capture={"Enabled":False}),
+            lambda r:r["Watchers"]["WhatsApp"].update(Runtime={"AccountAlias":"different"}),
+            lambda r:r["Watchers"]["FacebookPage"]["Sources"]["Page-A"].update(PageId="bad"),
+            lambda r:r["Watchers"]["WhatsApp"]["Sources"]["Reader-A"].update(GroupId="bad"),
+            lambda r:r["Watchers"]["FacebookPage"]["Sources"].update({"Extra":{"PageId":"124","WatchStartUtc":"2026-12-01T00:00:00Z"}}),
+            lambda r:r["Watchers"]["WhatsApp"]["Sources"].update({"Extra":{"AccountAlias":"reader","GroupId":"457@g.us"}}),
+            lambda r:r["Watchers"]["WhatsApp"]["Sources"].update({"reader-a":{"AccountAlias":"reader","GroupId":"457@g.us"}}),
+            lambda r:r["Watchers"]["FacebookPage"]["Sources"].update({"Bad__Key":r["Watchers"]["FacebookPage"]["Sources"].pop("Page-A")}),
+            lambda r:r["Watchers"]["FacebookPage"]["Sources"].update({"Bad_":r["Watchers"]["FacebookPage"]["Sources"].pop("Page-A")}))
+        for change in mutations:
+            root=self.independent_settings();change(root);reject(json.dumps(self.settings).encode())
+        for bad in (b"",b"x"*65537,b"\xff",raw.replace(b'"PageId": "123"',b'"PageId":"123","pageid":"124"'),
+                    raw.replace(b'"PageId": "123"',b'"PageId":"123","PageId":"123"'),
+                    raw.replace(b'"PageId": "123"',b'"PageId":"123","other":NaN'),
+                    raw.replace(b'"PageId": "123"',b'"PageId":"123","other":1e999')):reject(bad)
+        self.run.assert_not_called()
+
     def test_independent_monitor_stages_without_sender_reference_even_if_environment_is_poisoned(self):
         self.independent_settings()
         with patch.dict(os.environ, {"ROUTING_REFERENCES": "invalid-historical-reference"}), \
