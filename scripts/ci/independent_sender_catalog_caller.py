@@ -21,13 +21,14 @@ from independent_sender_native_receipts import _resource_identity, _sha
 from independent_sender_native_producer import _BEARER
 import independent_sender_native_caller as native
 import independent_sender_catalog_checkout as checkout
+import independent_sender_catalog_native as catalog_native
 import independent_sender_catalog_binding as binding
 import independent_sender_catalog_role as role
 import independent_sender_catalog_transport as transport
 
 _FAILURE = "Independent protected TEST sender catalog caller is unconfirmed."
 _OPERATION = "collect-sender-catalog"
-_STEPS = (*native._STEPS[:2], "Collect independent TEST sender catalog readback")
+_STEPS = catalog_native._STEPS
 _EXTRA_ENV = ("GITHUB_REF_TYPE", "GITHUB_ACTOR", "GITHUB_ACTOR_ID", "GITHUB_TRIGGERING_ACTOR",
               "GITHUB_WORKSPACE", "RUNNER_TEMP", "GITHUB_EVENT_PATH", "INTELLIMAN_SENDER_NATIVE_OPERATION",
               "INTELLIMAN_SENDER_CATALOG_INTENT_SHA256")
@@ -192,8 +193,7 @@ def _bound(deadline):
 
 
 def _native(expected,token,deadline):
-    return native._native_scope(expected,token,deadline,_STEPS,transport._native_metadata,
-                                catalog_actor=(expected.actor_id,expected.actor_login))
+    return catalog_native._native(expected,token,deadline)
 
 
 def _storage_bearer(expected,deadline):

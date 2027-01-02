@@ -115,6 +115,15 @@ class CallerTests(unittest.TestCase):
                 self.assertNotIn(raw,repr(result))
             before=f.calls.copy();self.reject(run);self.assertEqual(f.calls,before)
 
+    def test_catalog_native_scope_never_uses_historical_management_entry(self):
+        f=Fiction(self)
+        with ExitStack() as stack:
+            run=f.open(stack)
+            old_entry=stack.enter_context(patch.object(native,"_native",side_effect=AssertionError("historical management entry")))
+            old_metadata=stack.enter_context(patch.object(native,"_metadata",side_effect=AssertionError("historical management transport")))
+            result=run();old_entry.assert_not_called();old_metadata.assert_not_called()
+            self.assertEqual(result.private_binding(),f.capture.binding.private_binding());self.assertEqual(f.calls.count("table"),1)
+
     def test_prepermission_wrong_historical_body_or_actor_never_storage(self):
         for ch in (md._comment("invented wrong body"),md._comment(md._BODY,author_association="MEMBER")):
             f=Fiction(self);f.history=ch

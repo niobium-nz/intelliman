@@ -44,6 +44,7 @@
       "scripts/ci/independent_sender_catalog_transport.py",
       "scripts/ci/independent_sender_catalog_checkout.py",
       "scripts/ci/independent_sender_catalog_caller.py",
+      "scripts/ci/independent_sender_catalog_native.py",
       "scripts/ci/compile_independent_sender_model.py",
       "scripts/direct/edge/stage_edge.py",
       "scripts/ci/package_independent_monitor.py",
