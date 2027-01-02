@@ -12,6 +12,7 @@
       "role-local configuration",
       "sender-owned policy",
       "sender evidence ownership",
+      "sender native receipt assembly",
       "legacy queue compatibility",
       "private routing draft",
       "prepared revision",
@@ -25,6 +26,7 @@
       "scripts/ci/independent_sender_policy.py",
       "scripts/ci/independent_sender_native.py",
       "scripts/ci/independent_sender_evidence_contract.py",
+      "scripts/ci/independent_sender_native_receipts.py",
       "scripts/ci/compile_independent_sender_model.py",
       "scripts/direct/edge/stage_edge.py",
       "scripts/ci/package_independent_monitor.py",
@@ -37,6 +39,7 @@
       "scripts/ci/test_independent_sender_policy.py",
       "scripts/ci/test_independent_sender_native.py",
       "scripts/ci/test_independent_sender_evidence_contract.py",
+      "scripts/ci/test_independent_sender_native_receipts.py",
       "scripts/ci/test_edge_staging.py",
       "scripts/ci/test_package_independent_monitor.py",
       "scripts/ci/test_independent_monitor_native_admission.py"
