@@ -110,8 +110,19 @@ def _cursor_valid(cursor):
                                   if value is not None}) == cursor))
 
 
-def _request(kind, *, subscription=None, expected=None, phase=None, cursor=None):
+def _request(kind, *, subscription=None, expected=None, phase=None, cursor=None, native_path=None):
     # Fixed route construction, never a caller-supplied URL or request path.
+    if kind == "native":
+        # Only the already documented protected sender caller's exact native
+        # repo, branch, workflow blob/definition and current first-attempt
+        # run/jobs routes. No general GitHub path or non-GET operation.
+        _require(subscription is expected is phase is cursor is None and type(native_path) is str
+                 and (native_path in ("", "/branches/main", "/actions/workflows/independent-sender-native-readback.yml",
+                                      "/environments/test", "/environments/test/deployment-branch-policies")
+                      or re.fullmatch(r"/contents/\.github/workflows/independent-sender-native-readback\.yml\?ref=[a-f0-9]{40}", native_path) is not None
+                      or re.fullmatch(r"/actions/runs/[1-9][0-9]{0,17}(?:/approvals|/attempts/1(?:/jobs\?per_page=100)?)?", native_path) is not None))
+        return role._GITHUB_HOST, role._REPO + native_path
+    _require(native_path is None)
     if kind == "historical":
         _require(subscription is expected is phase is cursor is None)
         return role._GITHUB_HOST, role._COMMENT_PATH
@@ -144,17 +155,17 @@ def _header_pairs(response):
 
 def _read_wire_child(kind, bearer, deadline, **coordinates):
     host, path = _request(kind, **coordinates)
-    _token(bearer, 4096 if kind == "historical" else 16384)
+    _token(bearer, 4096 if kind in ("historical", "native") else 16384)
     _require("SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs(ssl.Purpose.SERVER_AUTH)
     _require(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
              and context.keylog_filename is None)
     connection = http.client.HTTPSConnection(host, timeout=_remaining(deadline), context=context)
-    client_id = None if kind == "historical" else str(uuid.uuid4())
+    client_id = None if kind in ("historical", "native") else str(uuid.uuid4())
     headers = {"Authorization": "Bearer " + bearer, "Accept": "application/json",
                "Accept-Encoding": "identity"}
-    if kind == "historical":
+    if kind in ("historical", "native"):
         headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
                         "User-Agent": "intelliman-independent-sender"})
     else:
@@ -172,7 +183,7 @@ def _read_wire_child(kind, bearer, deadline, **coordinates):
         with connection.getresponse() as response:
             _remaining(deadline)
             pairs, values = _header_pairs(response)
-            if kind == "historical":
+            if kind in ("historical", "native"):
                 _require("link" not in values)
             encodings = values.get("content-encoding", [])
             _require(encodings == [] if kind == "table" else encodings in ([], ["identity"]))
@@ -188,7 +199,7 @@ def _read_wire_child(kind, bearer, deadline, **coordinates):
                 catalog._content_type(values.get("content-type", [""])[0])
             else:
                 media = values.get("content-type", [])
-                allowed = r"application/(?:json|vnd\.github\+json)" if kind == "historical" else r"application/json"
+                allowed = r"application/(?:json|vnd\.github\+json)" if kind in ("historical", "native") else r"application/json"
                 _require(len(media) == 1 and re.fullmatch(allowed + r"(?:\s*;\s*charset\s*=\s*(?:utf-8|\"utf-8\"))?",
                                                          media[0], re.I | re.ASCII) is not None)
             lengths = values.get("content-length", [])
@@ -210,7 +221,7 @@ def _read_wire_child(kind, bearer, deadline, **coordinates):
             else:
                 # Existing GitHub metadata transport supports bounded,
                 # trailer-free chunk framing. Table/ARM remain strict length.
-                _require(kind == "historical" and transfers == ["chunked"] and response.chunked
+                _require(kind in ("historical", "native") and transfers == ["chunked"] and response.chunked
                          and response.fp is not None)
                 stream = response.fp
                 for _ in range(4096):
@@ -421,11 +432,24 @@ def _read_wire(kind, bearer, deadline, **coordinates):
     # The earlier request budget is independent of the caller's global
     # deadline, not a resettable timeout per socket call.
     _request(kind, **coordinates)
-    _token(bearer, 4096 if kind == "historical" else 16384)
+    _token(bearer, 4096 if kind in ("historical", "native") else 16384)
     _require("SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ)
     _remaining(deadline)
     request_deadline = min(deadline, time.monotonic() + _TIMEOUT)
     return _supervise(request_deadline, lambda bound: _read_wire_child(kind, bearer, bound, **coordinates))
+
+
+def _native_metadata(path, bearer, deadline):
+    """Fixed native GitHub metadata, original complete wire under hard bound."""
+    try:
+        wire = _read_wire("native", bearer, deadline, native_path=path)
+        # Use the existing independently reviewed native strict JSON parser.
+        # No supplied metadata is promoted or output by the transport.
+        from independent_sender_native_caller import _json
+        return _json(wire.body)
+    except Exception:
+        pass
+    raise ValueError(_FAILURE) from None
 
 
 def _historical(bearer, deadline):

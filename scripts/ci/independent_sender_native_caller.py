@@ -360,9 +360,17 @@ def _same_repo(value):
 
 
 def _native(expected, token, deadline):
+    # Existing management-only path is unchanged. The separate catalog caller
+    # has its own fixed step and actor/owner-intent source requirements.
+    return _native_scope(expected, token, deadline, _STEPS, _metadata)
+
+
+def _native_scope(expected, token, deadline, steps_expected, read_metadata, *, catalog_actor=None):
+    _require(steps_expected in (_STEPS, (_STEPS[0], _STEPS[1], "Collect independent TEST sender catalog readback"))
+             and (catalog_actor is None) == (steps_expected == _STEPS))
     def get(path):
         _remaining(deadline)
-        return _metadata(path, token, deadline)
+        return read_metadata(path, token, deadline)
     repo = get("")
     _require(_same_repo(repo) and repo.get("default_branch") == "main")
     branch = get("/branches/main")
@@ -390,6 +398,12 @@ def _native(expected, token, deadline):
                  and type(run.get("run_attempt")) is int and run["run_attempt"] == 1
                  and run.get("status") == "in_progress" and "conclusion" in run and run["conclusion"] is None
                  and _same_repo(run.get("repository")) and _same_repo(run.get("head_repository")))
+        if catalog_actor is not None:
+            _require(run.get("display_title") == run.get("name") == "Independent TEST sender catalog readback"
+                     and type(run.get("head_commit")) is dict and run["head_commit"].get("id")==expected.source_commit)
+            for actor in (run.get("actor"), run.get("triggering_actor")):
+                _require(type(actor) is dict and _id(actor.get("id")) and actor["id"] == catalog_actor[0]
+                         and actor.get("login") == catalog_actor[1] and actor.get("type") == "User")
     # A historical attempt alone cannot establish the currently active run.
     # Both fixed routes must attest the same independently expected first
     # attempt, source and active context at every native fence.
@@ -408,7 +422,7 @@ def _native(expected, token, deadline):
     steps = job["steps"]
     _require(all(type(item) is dict and type(item.get("name")) is str and _id(item.get("number")) for item in steps)
              and len({item["number"] for item in steps}) == len(steps))
-    matches = [[step for step in steps if step["name"] == name] for name in _STEPS]
+    matches = [[step for step in steps if step["name"] == name] for name in steps_expected]
     _require(all(len(items) == 1 for items in matches))
     pre, login, current = (items[0] for items in matches)
     _require([item["number"] for item in steps] == sorted(item["number"] for item in steps)
@@ -417,12 +431,29 @@ def _native(expected, token, deadline):
              and all(item.get("status") == "completed" and item.get("conclusion") == "success" for item in (pre, login))
              and current.get("status") == "in_progress" and "conclusion" in current and current["conclusion"] is None
              and [item for item in steps if item.get("status") == "in_progress"] == [current])
+    policy=None
+    if catalog_actor is not None:
+        # The new catalog route also independently re-observes the actual
+        # existing protected TEST native environment policy and exact current
+        # first-attempt approval rows at each fence. Never a role grant or
+        # substitute for the independently retained actual owner decision.
+        from cancelled_window_origin import verify_approvals
+        _require(job.get("workflow_name")=="Independent TEST sender catalog readback")
+        reviews=get(current_run_path+"/approvals")
+        target=get("/environments/test")
+        branches=get("/environments/test/deployment-branch-policies")
+        def approval_fetch(path):
+            _require(path in ("environments/test","environments/test/deployment-branch-policies"))
+            return target if path=="environments/test" else branches
+        verify_approvals("TEST",((catalog_actor[0],reviews),),approval_fetch)
+        policy=_digest("catalog-native-policy",(target,branches,reviews))
     # Only exact stable public identity, not an independently qualified receipt.
     exact_run(get(current_run_path))
     final_branch = get("/branches/main")
     verify_branch(expected.source_commit, final_branch)
     _require(final_branch.get("name") == "main")
-    return (expected.workflow_id, expected.run_id, expected.job_id, pre["number"], login["number"], current["number"])
+    identity=(expected.workflow_id, expected.run_id, expected.job_id, pre["number"], login["number"], current["number"])
+    return identity if catalog_actor is None else identity+(policy,)
 
 
 def _az(expected, operation, deadline):

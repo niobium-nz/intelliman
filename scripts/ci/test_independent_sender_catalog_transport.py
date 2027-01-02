@@ -122,6 +122,23 @@ class TransportTests(unittest.TestCase):
             self.assertNotIn("x-ms-client-request-id", conn.calls[0][2])
             self.assertEqual(remaining, [])
 
+    def test_fixed_native_metadata_original_length_chunk_and_refusal(self):
+        body=b'{"invented":true}'
+        chunked=_encode(200,(("Content-Type","application/vnd.github+json"),("Transfer-Encoding","chunked")),
+                        format(len(body),"x").encode()+b"\r\n"+body+b"\r\n0\r\n\r\n")
+        for wire in (_metadata_wire(body),chunked):
+            mock,calls,remaining=self.mock(wire)
+            with patch.dict(os.environ,{},clear=True),mock:
+                self.assertEqual(transport._native_metadata("/branches/main",_FICTIONAL,self.deadline),{"invented":True})
+            host,conn=calls[0];self.assertEqual(host,"api.github.com");self.assertTrue(conn.closed)
+            self.assertEqual(conn.calls[0][:2],("GET","/repos/niobium-nz/intelliman/branches/main"))
+            self.assertNotIn("x-ms-client-request-id",conn.calls[0][2]);self.assertEqual(remaining,[])
+        mock,calls,remaining=self.mock(_metadata_wire(body,headers=(("Link","<next>"),)))
+        with patch.dict(os.environ,{},clear=True),mock:self.refusal(lambda:transport._native_metadata("/branches/main",_FICTIONAL,self.deadline))
+        self.assertEqual(len(calls),1);self.assertEqual(remaining,[])
+        with patch.object(transport.http.client,"HTTPSConnection") as connect:
+            self.refusal(lambda:transport._native_metadata("/branches/other",_FICTIONAL,self.deadline));connect.assert_not_called()
+
     def test_exact_permission_metadata_get_original_response(self):
         invented = _arm()
         mock, calls, remaining = self.mock(_metadata_wire(invented.body))
