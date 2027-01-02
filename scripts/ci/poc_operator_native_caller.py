@@ -18,7 +18,7 @@ import uuid
 from azure_test_source_admission import protected_context, verify_branch
 from checked_release_pin import MAX_RECORD
 from hosted_operator_policy import Expected, exact_operator_ids
-from hosted_release import KEYS, failed_install_record, installed_release_record
+from hosted_release import KEYS, failed_install_record, installed_release_record, release_attempt
 from independent_sender_native_caller import (
     _account, _az, _basic_env, _bounded_command, _directory, _guid, _id,
     _remaining, _same_repo, _trusted_executable,
@@ -551,9 +551,12 @@ def _checked_publication(plan,record):
 
 
 def _historical_checkout(expected, current, deadline):
-    # Independently reopen the exact original Git objects, never execute
-    # them. Current freshness is already verified by _verify_checkout.
-    h = _HISTORY
+    return _anchored_checkout(expected,current,deadline,_HISTORY)
+
+
+def _anchored_checkout(expected, current, deadline, h):
+    # Independently reopen the exact fixed original Git objects, never
+    # execute them. The ordinary current freshness check remains separate.
     _require(h.install_run not in (expected.run_id,current["run"],h.publication_run)
              and h.publication_run not in (expected.run_id,current["run"])
              and h.publication_source != current["source"])
@@ -584,23 +587,31 @@ def _historical_checkout(expected, current, deadline):
 
 
 def _historical_failed_run(value):
-    h = _HISTORY
+    return _anchored_run(value,_HISTORY,"failure")
+
+
+def _anchored_run(value,h,decision):
     _require(type(value) is dict and _id(value.get("id")) and value["id"]==h.install_run
              and _id(value.get("workflow_id")) and value["workflow_id"]==h.install_workflow_id
              and value.get("path")==_INSTALL and value.get("head_branch")=="main"
              and value.get("head_sha")==h.install_source and value.get("event")=="workflow_dispatch"
              and value.get("display_title")=="Hosted operator installation (test / install)"
              and type(value.get("run_attempt")) is int and value["run_attempt"]==1
-             and value.get("status")=="completed" and value.get("conclusion")=="failure"
+             and value.get("status")=="completed" and value.get("conclusion")==decision
              and _same_repo(value.get("repository")) and _same_repo(value.get("head_repository")))
-    return (h.install_run,h.install_source,h.install_workflow_id,1,"failure")
+    return (h.install_run,h.install_source,h.install_workflow_id,1,decision)
 
 
 def _historical_metadata(expected,plan,raw,record):
-    h = _HISTORY
-    _require(plan.historical and _sha(raw)==h.release_sha256 and git_digest(raw)==h.release_blob)
+    return _anchored_metadata(expected,plan,raw,record,_HISTORY,False)
+
+
+def _anchored_metadata(expected,plan,raw,record,h,successful):
+    _require(plan.historical and type(successful) is bool
+             and _sha(raw)==h.release_sha256 and git_digest(raw)==h.release_blob)
+    decision = "success" if successful else "failure"
     path = f"/actions/runs/{h.install_run}"
-    original = _historical_failed_run(plan.get(path))
+    original = _anchored_run(plan.get(path),h,decision)
     # This per-fence cache holds only independently fetched original public
     # metadata. Repeated semantic checks cannot add routes or re-observe ARM.
     seen = {}
@@ -613,7 +624,7 @@ def _historical_metadata(expected,plan,raw,record):
         @staticmethod
         def fetch(path):
             return Read.get("/"+path)
-    _require(_historical_failed_run(Read.get(path+"/attempts/1"))==original)
+    _require(_anchored_run(Read.get(path+"/attempts/1"),h,decision)==original)
     jobs = _jobs(Read.get(path+"/attempts/1/jobs?per_page=100"))
     _require(len(jobs)==1)
     job = jobs[0]
@@ -621,20 +632,24 @@ def _historical_metadata(expected,plan,raw,record):
              and job.get("name")=="Install or verify exact stopped hosted operator"
              and type(job.get("run_attempt")) is int and job["run_attempt"]==1
              and job.get("head_sha")==h.install_source and job.get("head_branch")=="main"
-             and job.get("status")=="completed" and job.get("conclusion")=="failure")
+             and job.get("status")=="completed" and job.get("conclusion")==decision)
     steps = _steps(job)
     required = (_STEPS[0],"Verify existing checked public image and one-time identity configuration",
                 _STEPS[2],"Apply only exact stopped operator upgrade")
     found = [_one_step(steps,name) for name in required]
     _require([step["number"] for step in found]==sorted(step["number"] for step in found)
              and all(step.get("status")=="completed" and step.get("conclusion")==decision
-                     for step,decision in zip(found,("success","success","success","failure"))))
+                     for step,decision in zip(found,("success","success","success",decision))))
     _require(_blob(Read,_RELEASE,h.install_source,MAX_RECORD)==raw
              and git_digest(_blob(Read,_INSTALL,h.install_source,65536))==h.install_workflow_blob)
     for file,blob in h.vendor_blobs:
         _require(git_digest(_blob(Read,file,h.install_source,256*1024))==blob)
-    _require(verified_vendor_sha256(h.install_source,Read.fetch)==expected.vendor_sha256
-             and failed_install_record(h.install_run,"TEST",record,expected.vendor_sha256,Read.fetch)==h.install_source)
+    _require(verified_vendor_sha256(h.install_source,Read.fetch)==expected.vendor_sha256)
+    if successful:
+        _require(release_attempt(h.install_run,"TEST",Read.fetch,source=h.install_source,
+                                 operations=("install",))==(record,h.install_source,"install"))
+    else:
+        _require(failed_install_record(h.install_run,"TEST",record,expected.vendor_sha256,Read.fetch)==h.install_source)
     published = _checked_publication(Read,record)
     publication_path = f"/actions/runs/{h.publication_run}"
     def prior_publication(value):
@@ -653,7 +668,7 @@ def _historical_metadata(expected,plan,raw,record):
              and all(j.get("name")==name for j in published_jobs
                      for jid,name in zip(h.publication_jobs,("Build and check all three roles","Publish the tested image to Docker Hub"))
                      if j["id"]==jid))
-    _require(_historical_failed_run(plan.get(path))==original)
+    _require(_anchored_run(plan.get(path),h,decision)==original)
     return (original,h.install_job,tuple(step["number"] for step in found),h.install_workflow_blob,
             h.release_sha256,h.release_blob,published,h.publication_workflow_id,h.publication_jobs,
             expected.vendor_sha256)

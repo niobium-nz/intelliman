@@ -199,3 +199,41 @@ context/event/checkout/native/recheck/observation or categorical output.
 They never include errors, paths, raw content, or credentials. A separate
 reviewed and explicitly authorized new native execution would be needed
 to check actual state; no actual observation is claimed by this correction.
+
+
+### Fixed predecessor qualification after the historical diagnostic
+
+The corrected owner-authorized native read-only check
+[53287957163](https://github.com/niobium-nz/intelliman/actions/runs/53287957163)
+on protected main `880ad8e7` completed. The narrow same-route terminal
+empty after full inventory contained 20 revisions, 29 bounded original
+responses and zero observed replicas. Only the historical attempted model
+was a stopped candidate; historical installed receipt was not confirmed.
+The current selected model, installed receipt, currentness, continuity,
+completeness, binding and authority were not established. No further
+diagnostic or account/group/power action was performed.
+
+The separately retained successful stopped predecessor
+[52251896118](https://github.com/niobium-nz/intelliman/actions/runs/52251896118)
+and distinct failed historical installation
+[52262432113](https://github.com/niobium-nz/intelliman/actions/runs/52262432113)
+are independently fixed native/source/publication anchors. The latter
+reached the historical template write/readback but not the stopped ingress
+recheck or receipt write. Neither identifies the actual current tags. The
+fresh current checked catalog is distinct from both historical targets.
+
+The private [supplied predecessor candidate](../../scripts/ci/poc_operator_historical_prior.py)
+reuses the strict historical immutable checkout and native publication/job
+qualification. It accepts only exact bounded original metadata for both
+fixed anchors, reconstructs their pinned vendor bytes and requires all
+three actual supplied existing standard tag values to equal the successful
+predecessor. Missing, aliased, competing or failed-origin tags refuse.
+Neither observed image nor provided tags can select a source. The separately
+pinned current record must be distinct. The old historical diagnostic and
+ordinary installed-release/window paths remain unchanged. Invented
+[qualification regressions](../../scripts/ci/test_poc_operator_historical_prior.py)
+do not establish actual live tags, current native context, stopped-release
+provenance, or authority. The tag projection must eventually come from
+the existing fixed original native readback; no modeled tag may be treated
+as actual. No new workflow, role, mutation, receipt, retry, account, group,
+provider or release operation is authorized by this source.
