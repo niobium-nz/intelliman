@@ -219,8 +219,50 @@ old receipt may qualify the prior model of a later independently
 eligible distinct current checked stopped upgrade; it cannot open the
 old operator, promote or satisfy the actual TEST saved-link gate.
 
-No actual new executing choice has been dispatched. Source merge and CI
-are not activation authority; the actual new operation requires
-separate explicit authorization, independent current native readbacks
-and a genuine successful workflow outcome. Preserve all ordinary
-TEST/PROD install, promotion and window controls.
+After explicit authorization, actual protected TEST first attempt
+[53297001089](https://github.com/niobium-nz/intelliman/actions/runs/53297001089)
+at merged source `0251b2b58000c9b257d8c0d3a3a91b3250d6eff2`
+completed successfully. Its categorical result was
+`reconciled-stopped-only`, one receipt written, 20 revisions and zero
+observed replicas. It did not qualify an installation, promotion,
+operator start, continuity, binding or authority. The old recovered
+publication and the fresh current catalog are different immutable common
+schema images; the old recovery is not an install of the fresh catalog.
+No account/group or QR operation was performed.
+
+Independent reopening of that actual successful public native receipt
+exposed a downstream source-transport refusal: the exact immutable
+`azure_activation.py` source (20,561 bytes) encoded above the generic
+metadata string limit. Only the fixed original recovery-source file
+routes now admit their separately bounded native base64 file content;
+all other fields, routes and original ARM metadata retain the existing
+strict limits. The original decoding, exact byte count and both
+independently pinned Git blob/SHA256 digests remain mandatory. This is
+receipt interpretation, not a new recovery or native provider read.
+
+#### Ordinary TEST/common stopped upgrade revision list
+
+The existing ordinary TEST `preview` and `install` paths must not use
+the earlier flattened CLI page prefix as a complete inventory: the
+known provider terminal-empty-after-full shape was independently
+observed by the historical diagnostic and recovery. The
+[private ordinary revision-list reader](../../scripts/ci/poc_operator_install_revision_pages.py)
+uses the same fixed TEST/common onboarding app, original certificate-
+validating HTTPS GET/body framing, unique native/client request identities,
+page/byte/node/deadline bounds and exact unfiltered provider continuation
+grammar. It admits an empty terminal page only after nonempty entirely
+full prior pages, exact distinct cursors and an absent continuation
+member. First/short/continuing/null/ambiguous empty pages refuse.
+
+This is list acquisition, not stopped or installation admission. Unlike
+the historical stopped reader, it preserves real transitional nonzero
+replicas and separately scoped canonical siblings of malformed but
+decoded complete original pages for the unchanged ordinary controller.
+A failed chain delivers only incomplete observations once, never a
+complete prefix, and never erases earlier positive ownership/replica
+evidence. No extra retry/fallback, route, change to ordinary controller
+lineage, auth, power or containment, PROD/legacy/other role, or
+historical recovery source is introduced. The
+[intercepted ordinary tests](../../scripts/ci/test_poc_operator_install_revision_pages.py)
+are source-only; source merge and CI do not perform a new preview,
+upgrade, account/group check or real WhatsApp operation.

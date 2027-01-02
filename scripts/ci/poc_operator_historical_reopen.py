@@ -133,6 +133,11 @@ class _ReceiptPlan:
                       "/contents/"+native.MARKER+"?ref="+current["source"]))|
            frozenset("/contents/"+path+"?ref="+coords.source_commit
              for path in (*_PINS,native.RECIPE,*(p for _,p in native.MODULES))))
+        # Only these exact original recovery-source file routes are read
+        # with the already established 256 KiB _blob limit and dual pins.
+        # Do not extend the metadata exception to directory listings, run
+        # metadata, other source refs, or original ARM observations.
+        self.source_files={"/contents/"+path+"?ref="+coords.source_commit:path for path in _PINS}
         self.count=0
 
     def get(self,path):
@@ -143,7 +148,27 @@ class _ReceiptPlan:
         # do not treat normalized transport as an original ARM observation.
         value=self.fetcher(path[1:])
         raw=json.dumps(value,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")
-        return native._strict_json(raw)
+        _need(0<len(raw)<=native._MAX_METADATA)
+        if path not in self.source_files:
+            return native._strict_json(raw)
+        # Native contents responses can encode a source file larger than
+        # the generic metadata lexical string limit. Validate the bounded
+        # exact top-level file envelope, then apply the unchanged generic
+        # strict parser to every field except its one base64 string.
+        # The caller's _blob validates canonical original decoding, size
+        # and Git digest, followed by independently pinned Git/SHA256.
+        _need(type(value) is dict and value.get("type")=="file"
+              and value.get("path")==self.source_files[path]
+              and value.get("encoding")=="base64" and native._hex(value.get("sha"),40)
+              and type(value.get("size")) is int and 0<value["size"]<=256*1024
+              and type(value.get("content")) is str and len(value["content"])<=400*1024)
+        content=value["content"]
+        _need(len(content.replace("\n",""))==4*((value["size"]+2)//3))
+        envelope=dict(value);envelope["content"]=""
+        checked=native._strict_json(json.dumps(envelope,separators=(",",":"),ensure_ascii=True,
+                                                allow_nan=False).encode("ascii"))
+        checked["content"]=content
+        return checked
 
     def fetch(self,path):
         _need(type(path) is str and not path.startswith("/"))

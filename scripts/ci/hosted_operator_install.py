@@ -1042,8 +1042,9 @@ class Controller:
 
 
 class Native:
-    def __init__(self, model, report_phase=lambda _: None):
+    def __init__(self, model, report_phase=lambda _: None, revision_reader=None):
         self.model = model
+        self.revision_reader = revision_reader
         self.report_phase = best_effort_phase(report_phase)
         self.tag_path = model.app_id + "/providers/Microsoft.Resources/tags/default"
 
@@ -1067,7 +1068,8 @@ class Native:
         self.report_phase("read-native-revisions")
         def observe_incomplete(rows):
             observe_revisions(app, rows)
-        revisions = azure.get_list(self.model.app_id + "/revisions", APP_API, observe_incomplete)
+        revisions = (azure.get_list(self.model.app_id + "/revisions", APP_API, observe_incomplete)
+                     if self.revision_reader is None else self.revision_reader(observe_incomplete, self.report_phase))
         observe_revisions(app, revisions)  # preserve each positively scoped active row now
         self.report_phase("read-native-environment")
         environment = azure.read_resource(self.model.environment_id, APP_API)
@@ -1117,7 +1119,8 @@ def main(report_phase=public_phase):
     mid = azure.read_resource(scope + "Microsoft.ManagedIdentity/userAssignedIdentities/intelliman-dispatcher-" + short + "-identity",
                               "2024-11-30")["properties"]
     report_phase("target-publication")
-    release = publication(Path(__file__).with_name("catalog-release.json").read_bytes())
+    catalog_raw = Path(__file__).with_name("catalog-release.json").read_bytes()
+    release = publication(catalog_raw)
     bootstrap = bundle("./catalog-operator-runtime.cjs")
     vendor_hash = hashlib.sha256(bootstrap.encode()).hexdigest()
     # Before any native mutation, prove this checked-out workflow's current
@@ -1147,7 +1150,8 @@ def main(report_phase=public_phase):
         # A Page-only operator can still be prepared. This readback does not
         # prove the missing role, and there is no implicit grant.
         pass
-    native = Native(model, report_phase=report_phase)
+    from poc_operator_install_revision_pages import ordinary_reader
+    native = Native(model, report_phase=report_phase, revision_reader=ordinary_reader(model, operation, catalog_raw))
     report_phase("initial-native-inventory")
     observed = native.inspect()
     report_phase("receipt-tag-selection")
