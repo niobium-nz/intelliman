@@ -260,7 +260,13 @@ def _nonfinite(_):
 
 
 def _parse(body):
-    value = json.loads(body.raw.decode("utf-8", "strict"), object_pairs_hook=_unique,
+    return _parse_raw(body.raw)
+
+
+def _parse_raw(raw):
+    # Callers must have checked their full supplied byte pins and preflighted
+    # all bodies before materializing JSON. No source acquisition here.
+    value = json.loads(raw.decode("utf-8", "strict"), object_pairs_hook=_unique,
                        parse_float=_finite, parse_constant=_nonfinite)
     # Reject JSON escaped unpaired surrogates as well as invalid physical UTF-8.
     # Bounded by the already checked token/depth/scalar limits.
