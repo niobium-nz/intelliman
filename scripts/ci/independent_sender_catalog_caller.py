@@ -148,7 +148,7 @@ def _validate_env(expected,env):
     return role_token,directories
 
 
-def _event(expected,env,context):
+def _event_raw(env,context):
     # Read only the owning runner's fixed event file, pin original bytes and
     # stable inode/epoch. Actual native event/intent authority is still a
     # separate requirement on the future protected bootstrap.
@@ -169,14 +169,19 @@ def _event(expected,env,context):
             _require(os.read(fd,1)==b"" and epoch(before)==epoch(os.fstat(fd))==epoch(os.stat("event.json",dir_fd=directory,follow_symlinks=False)))
         finally:os.close(fd)
     finally:os.close(directory)
-    _require(checkout._directory(path.parent)==directory_epoch and _sha(raw)==expected.event_sha256)
-    value=native._json(bytes(raw));sender=value.get("sender") if type(value) is dict else None
+    _require(checkout._directory(path.parent)==directory_epoch)
+    return bytes(raw),epoch(before)
+
+
+def _event(expected,env,context):
+    raw,observed=_event_raw(env,context);_require(_sha(raw)==expected.event_sha256)
+    value=native._json(raw);sender=value.get("sender") if type(value) is dict else None
     _require(type(value) is dict and value.get("ref") in ("main","refs/heads/main") and value.get("workflow")==native._WORKFLOW
              and native._same_repo(value.get("repository")) and type(sender) is dict and native._id(sender.get("id"))
              and sender["id"]==expected.actor_id and sender.get("login")==expected.actor_login and sender.get("type")=="User"
              and value.get("inputs")=={"target_environment":"test","operation":_OPERATION,"expected_source":expected.source_commit,
                                           "owner_intent_sha256":expected.owner_intent_sha256})
-    return expected.event_sha256,epoch(before)
+    return expected.event_sha256,observed
 
 
 def _process_guard():
@@ -204,8 +209,11 @@ def _storage_bearer(expected,deadline):
     return transport._token(native._json(native._bounded_command(args,env,_bound(deadline))),16384)
 
 
-def _observe(expected,release_bytes,env):
-    deadline=time.monotonic()+transport._MAX_DEADLINE
+def _observe(expected,release_bytes,env,deadline=None):
+    maximum=time.monotonic()+transport._MAX_DEADLINE
+    if deadline is not None:_require(type(deadline) is float and 0 < deadline <= maximum)
+    deadline=maximum if deadline is None else deadline
+    transport._remaining(deadline)
     release_source=_expected(expected,release_bytes);snapshot=_snapshot(env);context=_validate_env(expected,snapshot)
     event=_event(expected,snapshot,context);gh_token=context[0]
     key=(expected.workflow_id,expected.run_id,expected.job_id);_require(key not in _attempted);_attempted.add(key)
@@ -256,10 +264,10 @@ def _observe(expected,release_bytes,env):
                                      (original_permission,final_permission),captured)
 
 
-def _call(expected,release_bytes,env):
+def _call(expected,release_bytes,env,*,deadline=None):
     """Private source seam only; no actual invocation or source authority."""
     try:
-        return _observe(expected,release_bytes,env)
+        return _observe(expected,release_bytes,env,deadline)
     except Exception:
         pass
     del expected,release_bytes,env
