@@ -104,3 +104,44 @@ both source/pin checks, complete replay, no retry and drift on either
 fence. Actual native read, existing saved account/group recheck, any
 reconciliation or upgrade, and workflow integration remain separate.
 No operation is added to the existing workflow by this source.
+
+
+### Private historical native bootstrap (source only)
+
+The prospective [historical bootstrap](../../scripts/ci/poc_operator_historical_bootstrap.py)
+separates the source/event and current native caller gates from the normal
+operator workflow. It exposes no workflow choice or entrypoint yet. A later
+reviewed manual TEST branch must supply the exact protected current source,
+first attempt, historical operation, 30-minute input (no open window), and
+empty origin. The original bounded runner event file must agree with the
+native repository, main branch, workflow, actor and exact inputs; there is
+no arbitrary event path or account selector. See the documented
+[manual-dispatch payload](https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_dispatch).
+The future pre-login step requires the fresh owner-only private runner HOME
+and its nested Azure configuration directory; the same existing OIDC login
+and cleanup must use only those directories. Full local Git history and
+clean original source, no partial/sparse/replace/alternate resolution or lazy
+fetch, and the current canonical catalog and reconstructed vendor bytes are
+checked before and after native fences. Historical code is never executed.
+
+The separate bounded native metadata plan accepts only the current fixed
+repository/main/workflow/run/attempt/job/source blobs and TEST policy and
+approval reads. It does not widen the existing operator or sender metadata
+plans. The original actor, native current first attempt and exact active
+step must match; the existing branch-only or distinct eligible reviewer
+policy check must actually pass, not be inferred from a token or local
+permission. A missing or inconsistent policy/read permission refuses. The
+pre-login check performs no Azure command; the later management helper
+binds the exact independently checked current source/pin/vendor/role and
+calls the fixed historical diagnostic once, never the current-model
+fallback. Only the result's closed public identity and categorical counts
+are returned; no raw data/identities, credential or private digest leaves
+this helper. All actual/provenance/completeness/currentness/continuity/
+installed/binding/authority flags stay false. An explicit native gate and
+separately reviewed activation remain required; no workflow, Azure call,
+public ciphertext transfer, saved-account/group recheck or operation is
+added here. Invented-only
+[bootstrap regressions](../../scripts/ci/test_poc_operator_historical_bootstrap.py)
+cover original event and source, both current native gate fences, one
+intercepted historical call and no fallback, categorical output, and
+fail-closed scope/approval/source drift.
