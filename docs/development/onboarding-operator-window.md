@@ -103,21 +103,20 @@ fixtures cover the separate entry, exact failed origin and publication,
 both source/pin checks, complete replay, no retry and drift on either
 fence. Actual native read, existing saved account/group recheck, any
 reconciliation or upgrade, and workflow integration remain separate.
-No operation is added to the existing workflow by this source.
+The historical diagnostic itself adds no operation; see the separate manual workflow integration below.
 
 
-### Private historical native bootstrap (source only)
+### Private historical native bootstrap and fixed manual integration
 
 The prospective [historical bootstrap](../../scripts/ci/poc_operator_historical_bootstrap.py)
 separates the source/event and current native caller gates from the normal
-operator workflow. It exposes no workflow choice or entrypoint yet. A later
-reviewed manual TEST branch must supply the exact protected current source,
+operator workflow. The separate fixed manual TEST branch must supply the exact protected current source,
 first attempt, historical operation, 30-minute input (no open window), and
 empty origin. The original bounded runner event file must agree with the
 native repository, main branch, workflow, actor and exact inputs; there is
 no arbitrary event path or account selector. See the documented
 [manual-dispatch payload](https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_dispatch).
-The future pre-login step requires the fresh owner-only private runner HOME
+The pre-login step requires the fresh owner-only private runner HOME
 and its nested Azure configuration directory; the same existing OIDC login
 and cleanup must use only those directories. Full local Git history and
 clean original source, no partial/sparse/replace/alternate resolution or lazy
@@ -138,10 +137,33 @@ fallback. Only the result's closed public identity and categorical counts
 are returned; no raw data/identities, credential or private digest leaves
 this helper. All actual/provenance/completeness/currentness/continuity/
 installed/binding/authority flags stay false. An explicit native gate and
-separately reviewed activation remain required; no workflow, Azure call,
-public ciphertext transfer, saved-account/group recheck or operation is
-added here. Invented-only
+separately reviewed activation remain required; no actual Azure call,
+public ciphertext transfer, saved-account/group recheck or observation has
+been established. Invented-only
 [bootstrap regressions](../../scripts/ci/test_poc_operator_historical_bootstrap.py)
 cover original event and source, both current native gate fences, one
 intercepted historical call and no fallback, categorical output, and
 fail-closed scope/approval/source drift.
+
+
+Only the manual protected TEST `inspect-historical-native-inventory` choice
+selects this historical model; it requires exact current nonempty source,
+first attempt, 30-minute input and empty origin, and does not open a window.
+The existing schedule and other operator choices retain their old sparse
+checkout and program. The new choice fetches full local history, executes
+the [fixed entry](../../scripts/ci/poc_operator_historical_entry.py) from
+the exact protected Git blob with an isolated no-site/no-bytecode interpreter,
+checks every flat tracked CI source file against its original Git blob and
+loads only the already verified immutable Python bytes (no checkout path
+imports or pycache). The native owner-only HOME and nested Azure config are
+created before the existing pinned OIDC login; only these two values are
+propagated through the original empty runner step command file. The same
+private cache remains through the provider login post-cleanup. The final
+management branch invokes the reviewed historical bootstrap exactly once;
+there is no current-model fallback, raw output, retry, power, account or
+message operation. Source merge and CI alone do not establish an actual
+observation or authorize a new execution. Follow the separate current native
+activation and source/role/policy gate before any historical-only diagnostic.
+[Invented loader/workflow regressions](../../scripts/ci/test_poc_operator_historical_entry.py)
+cover exact tracked source, rejected shadows, immutable imports, owner-only
+runner propagation and the unchanged legacy branch.

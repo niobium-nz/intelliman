@@ -16,7 +16,7 @@ on:
       operation:
         description: Inspect, open, close a cancelled owner window, reconcile, or verify linked TEST
         type: choice
-        options: [inspect, inspect-stopped, open, close-completed-owner-window, reconcile-expired, renew-certificate, verify-linked-test, verify-linked-test-groups]
+        options: [inspect, inspect-stopped, open, close-completed-owner-window, reconcile-expired, renew-certificate, verify-linked-test, verify-linked-test-groups, inspect-historical-native-inventory]
         default: inspect
         required: true
       window_minutes:
@@ -49,7 +49,10 @@ jobs:
       (github.event_name == 'schedule' || inputs.target_environment == 'test' || inputs.target_environment == 'prod') &&
       (github.event_name == 'schedule' || inputs.expected_source == '' || inputs.expected_source == github.sha) &&
       ((inputs.operation != 'verify-linked-test' && inputs.operation != 'verify-linked-test-groups') || (github.event_name == 'workflow_dispatch' &&
-       inputs.target_environment == 'test' && inputs.window_minutes == '30'))
+       inputs.target_environment == 'test' && inputs.window_minutes == '30')) &&
+      (inputs.operation != 'inspect-historical-native-inventory' || (github.event_name == 'workflow_dispatch' &&
+       inputs.target_environment == 'test' && inputs.expected_source != '' && inputs.expected_source == github.sha &&
+       inputs.window_minutes == '30' && inputs.originating_run_id == ''))
     name: Manage only the same-environment authenticated operator window
     environment: ${{ github.event_name == 'schedule' && 'test' || inputs.target_environment }}
     runs-on: ubuntu-24.04
@@ -86,7 +89,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          fetch-depth: ${{ inputs.operation == 'inspect-historical-native-inventory' && '0' || '1' }}
+          sparse-checkout: ${{ inputs.operation != 'inspect-historical-native-inventory' && 'scripts/ci' || '' }}
       - name: Confirm exact source and installed hosted-operator inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +101,7 @@ jobs:
             test "$EXPECTED_PARENT_SOURCE" = "$GITHUB_SHA"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           fi
-          case "$OPERATION" in inspect|inspect-stopped|open|close-completed-owner-window|reconcile-expired|renew-certificate|verify-linked-test|verify-linked-test-groups) ;; *) exit 1 ;; esac
+          case "$OPERATION" in inspect|inspect-stopped|open|close-completed-owner-window|reconcile-expired|renew-certificate|verify-linked-test|verify-linked-test-groups|inspect-historical-native-inventory) ;; *) exit 1 ;; esac
           if [[ "$OPERATION" == close-completed-owner-window ]]; then
             [[ "$ORIGINATING_RUN_ID" =~ ^[1-9][0-9]{0,17}$ && "$SELECTED_ENVIRONMENT" = "${STAGE,,}" ]]
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
@@ -112,6 +116,20 @@ jobs:
             echo 'The hosted-operator installation/pinned identity configuration is not present. No start, stop, or cloud sign-in attempted.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          if [[ "$OPERATION" == inspect-historical-native-inventory ]]; then
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$STAGE" = TEST
+            test "$SELECTED_ENVIRONMENT" = test
+            test "$EXPECTED_PARENT_SOURCE" = "$GITHUB_SHA"
+            test "$WINDOW_MINUTES" = 30
+            test -z "$ORIGINATING_RUN_ID"
+            [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+            test "$(command -v az)" = /usr/bin/az
+            # Execute the exact tracked entry blob, not a worktree-selected script.
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+              /usr/bin/git --no-replace-objects --no-pager cat-file blob "$GITHUB_SHA:scripts/ci/poc_operator_historical_entry.py" | \
+              /usr/bin/python3 -I -S -B - preflight
+          fi
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -124,4 +142,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 -B -E -s scripts/ci/azure_onboarding_window.py
+          if [[ "$OPERATION" == inspect-historical-native-inventory ]]; then
+            [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+            test "$(command -v az)" = /usr/bin/az
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+              /usr/bin/git --no-replace-objects --no-pager cat-file blob "$GITHUB_SHA:scripts/ci/poc_operator_historical_entry.py" | \
+              /usr/bin/python3 -I -S -B - observe
+          else
+            python3 -B -E -s scripts/ci/azure_onboarding_window.py
+          fi
