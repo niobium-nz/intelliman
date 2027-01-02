@@ -18,7 +18,7 @@ import uuid
 from azure_test_source_admission import protected_context, verify_branch
 from checked_release_pin import MAX_RECORD
 from hosted_operator_policy import Expected, exact_operator_ids
-from hosted_release import KEYS, installed_release_record
+from hosted_release import KEYS, failed_install_record, installed_release_record
 from independent_sender_native_caller import (
     _account, _az, _basic_env, _bounded_command, _directory, _guid, _id,
     _remaining, _same_repo, _trusted_executable,
@@ -42,6 +42,8 @@ _WORKFLOW = ".github/workflows/onboarding-operator-window.yml"
 _WORKFLOW_NAME = "Open or reconcile authenticated onboarding operator"
 _JOB = "Manage only the same-environment authenticated operator window"
 _TITLE = "Onboarding operator (test / inspect-native-inventory)"
+_HISTORICAL_OPERATION = "inspect-historical-native-inventory"
+_HISTORICAL_TITLE = "Onboarding operator (test / inspect-historical-native-inventory)"
 _STEPS = ("Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
           "Confirm exact source and installed hosted-operator inputs",
           "Run azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906",
@@ -65,6 +67,38 @@ _ENV_KEYS = ("GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GIT
              "ONBOARDING_OPERATOR_OBJECT_IDS")
 _SOURCE_FILES = (_RELEASE, _WORKFLOW, MARKER, RECIPE, *(path for _, path in MODULES))
 _GIT = "/usr/bin/git"
+
+
+@dataclass(frozen=True, slots=True)
+class _HistoricalAnchor:
+    install_run: int
+    install_source: str
+    install_workflow_id: int
+    install_job: int
+    install_workflow_blob: str
+    release_blob: str
+    release_sha256: str
+    publication_run: int
+    publication_source: str
+    publication_workflow_id: int
+    publication_jobs: tuple[int, int]
+    vendor_blobs: tuple[tuple[str, str], ...]
+
+
+# Independent public metadata of the single original failed TEST attempt,
+# not any origin or release selected by the caller or observed live tags.
+_HISTORY = _HistoricalAnchor(
+    52262432113, "0fc1b85a0fb610c34a55683a38a9dfefb4bb022c", 467796122, 161619371624,
+    "3ffe0c7544b2aba415c35d8b078af4fa1d653e9d",
+    "4819077b825e21b44fe73dffc89f5b484c2c26a9",
+    "a56950b50c0fa88573d2dc10f69ad7f253238e3e8f070ff074b31122ec108a50",
+    52256841238, "0cbd59b7efca74eb39ffa56456e3e63abb82ab45", 454829223,
+    (161600925720, 161601950742),
+    ((RECIPE, "b03c86424f285b04dde49cc9e5910d588b2b4020"),
+     (MODULES[0][1], "3050aa47d42d677ab444c7c5892a13353ab5d048"),
+     (MODULES[1][1], "78ac1a8f5acc35c535bc4fea6e90c39eb1c98271"),
+     (MODULES[2][1], "d3d2fc07d53b320af53cb6ca0e73d33b7cb0f435")),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +130,49 @@ class _UnqualifiedObservation:
     response_count: int
     stopped_model_candidate: bool
     installed_receipt_category: str
+
+    @property
+    def actual_provenance_verified(self): return False
+
+    @property
+    def actual_completeness_verified(self): return False
+
+    @property
+    def actual_currentness_verified(self): return False
+
+    @property
+    def actual_stopped_release_verified(self): return False
+
+    @property
+    def actual_binding_verified(self): return False
+
+    @property
+    def authority_verified(self): return False
+
+
+@dataclass(frozen=True, slots=True)
+class _UnqualifiedHistoricalObservation:
+    source_commit: str
+    run_id: int
+    attempted_source_commit: str
+    attempted_run_id: int
+    terminal_category: str
+    revision_count: int
+    observed_replica_count: int
+    response_count: int
+    historical_receipt_category: str
+
+    @property
+    def sample_category(self): return "historical-attempt-model-stopped-candidate"
+
+    @property
+    def current_selected_model_candidate(self): return False
+
+    @property
+    def actual_installed_receipt_verified(self): return False
+
+    @property
+    def actual_continuity_verified(self): return False
 
     @property
     def actual_provenance_verified(self): return False
@@ -156,7 +233,7 @@ def _snapshot(env):
     return {key: env.get(key) for key in _ENV_KEYS}
 
 
-def _validate_env(expected, env):
+def _validate_env(expected, env, historical=False):
     _require(all(type(v) is str or (k == "TEST_CANDIDATE_SHA" and v is None) for k,v in env.items()))
     values = {"GITHUB_ACTIONS":"true", "GITHUB_REPOSITORY":_REPO, "GITHUB_REPOSITORY_ID":str(_REPO_ID),
               "GITHUB_REF":"refs/heads/main", "GITHUB_REF_PROTECTED":"true", "GITHUB_SHA":expected.source_commit,
@@ -167,7 +244,7 @@ def _validate_env(expected, env):
               "STAGE":"TEST", "RESOURCE_GROUP":_GROUP, "LOCATION":_REGION, "AZURE_RESOURCE_PREFIX":"intelliman",
               "EXPECTED_TENANT":expected.tenant, "EXPECTED_SUBSCRIPTION":expected.subscription,
               "EXPECTED_CLIENT":expected.client, "AZURE_CONFIG_DIR":expected.azure_config_dir,
-              "HOME":expected.isolated_home, "OPERATION":"inspect-native-inventory", "WINDOW_MINUTES":"30",
+              "HOME":expected.isolated_home, "OPERATION":(_HISTORICAL_OPERATION if historical else "inspect-native-inventory"), "WINDOW_MINUTES":"30",
               "EXPECTED_PARENT_SOURCE":expected.source_commit, "ORIGINATING_RUN_ID":"",
               "SELECTED_ENVIRONMENT":"test", "ONBOARDING_STABLE_HOSTNAME":_STABLE,
               "ONBOARDING_ENTRA_CLIENT_ID":expected.application_client}
@@ -206,8 +283,9 @@ def _verify_checkout(expected, raw, record, deadline):
 
 class _Metadata:
     """Private fixed-role request budget/set. No arbitrary repository or URLs."""
-    def __init__(self, expected, record, token, deadline):
+    def __init__(self, expected, record, token, deadline, historical=False):
         self.expected, self.record, self.token, self.deadline = expected, dict(record), token, deadline
+        self.historical = historical
         self.count = 0
         self.installed = None
 
@@ -220,6 +298,14 @@ class _Metadata:
         for source in (e.source_commit,r["source"]):
             exact.add("/contents/scripts/ci?ref="+source)
             exact.update("/contents/"+f+"?ref="+source for f in _SOURCE_FILES)
+        if self.historical:
+            for run_id in (_HISTORY.install_run,_HISTORY.publication_run):
+                route = f"/actions/runs/{run_id}"
+                exact.update((route,route+"/attempts/1",route+"/attempts/1/jobs?per_page=100"))
+            exact.update("/contents/"+f+"?ref="+_HISTORY.install_source
+                         for f in (_RELEASE,_INSTALL,*(path for path,_ in _HISTORY.vendor_blobs)))
+            exact.update(("/contents/scripts/ci?ref="+_HISTORY.publication_source,
+                          "/contents/"+MARKER+"?ref="+_HISTORY.publication_source))
         if self.installed is not None:
             source,run_id = self.installed
             route = f"/actions/runs/{run_id}/attempts/1"
@@ -357,7 +443,7 @@ def _native(expected,plan,raw):
                  and _id(value.get("workflow_id")) and value["workflow_id"]==expected.workflow_id
                  and value.get("path")==_WORKFLOW and value.get("head_branch")=="main"
                  and value.get("head_sha")==expected.source_commit and value.get("event")=="workflow_dispatch"
-                 and value.get("display_title")==_TITLE and type(value.get("run_attempt")) is int
+                 and value.get("display_title")==(_HISTORICAL_TITLE if plan.historical else _TITLE) and type(value.get("run_attempt")) is int
                  and value["run_attempt"]==1 and value.get("status")=="in_progress"
                  and "conclusion" in value and value["conclusion"] is None
                  and _same_repo(value.get("repository")) and _same_repo(value.get("head_repository")))
@@ -430,6 +516,115 @@ def _checked_publication(plan,record):
     # Old images with no positive common schema cannot use this caller.
     _require(source_schema(record["source"],plan.fetch)==COMMON)
     return (record["source"],record["run"],record["attempt"],record["image"],record["image_id"])
+
+
+def _historical_checkout(expected, current, deadline):
+    # Independently reopen the exact original Git objects, never execute
+    # them. Current freshness is already verified by _verify_checkout.
+    h = _HISTORY
+    _require(h.install_run not in (expected.run_id,current["run"],h.publication_run)
+             and h.publication_run not in (expected.run_id,current["run"])
+             and h.publication_source != current["source"])
+    env = _basic_env(expected.isolated_home) | {"GIT_CONFIG_NOSYSTEM":"1",
+           "GIT_CONFIG_GLOBAL":os.devnull, "GIT_OPTIONAL_LOCKS":"0",
+           "GIT_NO_LAZY_FETCH":"1", "GIT_ALLOW_PROTOCOL":""}
+    git = _trusted_executable(_GIT)
+    def run(*args):
+        return _bounded_command((git, "--no-replace-objects", *args), env, deadline)
+    for ref in (h.install_source,h.publication_source):
+        _require(run("cat-file","-t",ref)==b"commit\n"
+                 and run("merge-base","--is-ancestor",ref,expected.source_commit)==b"")
+    _require(run("merge-base","--is-ancestor",h.publication_source,h.install_source)==b""
+             and run("diff","--quiet","--no-ext-diff","--no-textconv",h.publication_source,
+                     h.install_source,"--",*INPUTS)==b"")
+    raw = run("show",h.install_source+":"+_RELEASE)
+    _require(type(raw) is bytes and 0<len(raw)<=MAX_RECORD and _sha(raw)==h.release_sha256
+             and git_digest(raw)==h.release_blob
+             and run("rev-parse",h.install_source+":"+_INSTALL)==(h.install_workflow_blob+"\n").encode("ascii"))
+    record = publication(raw)
+    _require(record["source"]==h.publication_source and record["run"]==h.publication_run
+             and record["attempt"]==1 and record["image"]!=current["image"]
+             and record["image_id"]!=current["image_id"])
+    for path,blob in h.vendor_blobs:
+        for source in (h.install_source,expected.source_commit):
+            _require(run("rev-parse",source+":"+path)==(blob+"\n").encode("ascii"))
+    return raw,record
+
+
+def _historical_failed_run(value):
+    h = _HISTORY
+    _require(type(value) is dict and _id(value.get("id")) and value["id"]==h.install_run
+             and _id(value.get("workflow_id")) and value["workflow_id"]==h.install_workflow_id
+             and value.get("path")==_INSTALL and value.get("head_branch")=="main"
+             and value.get("head_sha")==h.install_source and value.get("event")=="workflow_dispatch"
+             and value.get("display_title")=="Hosted operator installation (test / install)"
+             and type(value.get("run_attempt")) is int and value["run_attempt"]==1
+             and value.get("status")=="completed" and value.get("conclusion")=="failure"
+             and _same_repo(value.get("repository")) and _same_repo(value.get("head_repository")))
+    return (h.install_run,h.install_source,h.install_workflow_id,1,"failure")
+
+
+def _historical_metadata(expected,plan,raw,record):
+    h = _HISTORY
+    _require(plan.historical and _sha(raw)==h.release_sha256 and git_digest(raw)==h.release_blob)
+    path = f"/actions/runs/{h.install_run}"
+    original = _historical_failed_run(plan.get(path))
+    # This per-fence cache holds only independently fetched original public
+    # metadata. Repeated semantic checks cannot add routes or re-observe ARM.
+    seen = {}
+    class Read:
+        @staticmethod
+        def get(path):
+            if path not in seen:
+                seen[path] = plan.get(path)
+            return seen[path]
+        @staticmethod
+        def fetch(path):
+            return Read.get("/"+path)
+    _require(_historical_failed_run(Read.get(path+"/attempts/1"))==original)
+    jobs = _jobs(Read.get(path+"/attempts/1/jobs?per_page=100"))
+    _require(len(jobs)==1)
+    job = jobs[0]
+    _require(job.get("id")==h.install_job and _id(job.get("run_id")) and job["run_id"]==h.install_run
+             and job.get("name")=="Install or verify exact stopped hosted operator"
+             and type(job.get("run_attempt")) is int and job["run_attempt"]==1
+             and job.get("head_sha")==h.install_source and job.get("head_branch")=="main"
+             and job.get("status")=="completed" and job.get("conclusion")=="failure")
+    steps = _steps(job)
+    required = (_STEPS[0],"Verify existing checked public image and one-time identity configuration",
+                _STEPS[2],"Apply only exact stopped operator upgrade")
+    found = [_one_step(steps,name) for name in required]
+    _require([step["number"] for step in found]==sorted(step["number"] for step in found)
+             and all(step.get("status")=="completed" and step.get("conclusion")==decision
+                     for step,decision in zip(found,("success","success","success","failure"))))
+    _require(_blob(Read,_RELEASE,h.install_source,MAX_RECORD)==raw
+             and git_digest(_blob(Read,_INSTALL,h.install_source,65536))==h.install_workflow_blob)
+    for file,blob in h.vendor_blobs:
+        _require(git_digest(_blob(Read,file,h.install_source,256*1024))==blob)
+    _require(verified_vendor_sha256(h.install_source,Read.fetch)==expected.vendor_sha256
+             and failed_install_record(h.install_run,"TEST",record,expected.vendor_sha256,Read.fetch)==h.install_source)
+    published = _checked_publication(Read,record)
+    publication_path = f"/actions/runs/{h.publication_run}"
+    def prior_publication(value):
+        _require(type(value) is dict and _id(value.get("id")) and value["id"]==h.publication_run
+                 and _id(value.get("workflow_id")) and value["workflow_id"]==h.publication_workflow_id
+                 and value.get("head_sha")==h.publication_source and value.get("head_branch")=="main"
+                 and value.get("event")=="workflow_dispatch" and value.get("path")==_PUBLICATION
+                 and type(value.get("run_attempt")) is int and value["run_attempt"]==1
+                 and value.get("status")=="completed" and value.get("conclusion")=="success"
+                 and _same_repo(value.get("repository")) and _same_repo(value.get("head_repository")))
+    prior_publication(Read.get(publication_path+"/attempts/1"))
+    prior_publication(plan.get(publication_path))
+    published_jobs = _jobs(Read.get(publication_path+"/attempts/1/jobs?per_page=100"))
+    _require(len(published_jobs)==2 and
+             {j["id"] for j in published_jobs}==set(h.publication_jobs)
+             and all(j.get("name")==name for j in published_jobs
+                     for jid,name in zip(h.publication_jobs,("Build and check all three roles","Publish the tested image to Docker Hub"))
+                     if j["id"]==jid))
+    _require(_historical_failed_run(plan.get(path))==original)
+    return (original,h.install_job,tuple(step["number"] for step in found),h.install_workflow_blob,
+            h.release_sha256,h.release_blob,published,h.publication_workflow_id,h.publication_jobs,
+            expected.vendor_sha256)
 
 
 def _identity(expected,bearer,deadline):
@@ -568,7 +763,8 @@ def _installed(plan,record,model,tags):
         _require(_hex(source,40) and type(run_key) is str and re.fullmatch(r"[1-9][0-9]{0,17}/1",run_key)
                  and vendor==model.vendor_bootstrap_sha256)
         run_id = int(run_key.split("/")[0])
-        _require(run_id not in (plan.expected.run_id,record["run"]))
+        _require(run_id not in (plan.expected.run_id,record["run"])
+                 and (not plan.historical or run_id!=_HISTORY.install_run))
         plan.installed = (source,run_id)
         # Verify exact immutable installed source record bytes as a blob and
         # match public selection, not the currently observed template alone.
@@ -596,38 +792,49 @@ def _installed(plan,record,model,tags):
         plan.installed = None
 
 
-def _observe(expected,raw,env):
+def _observe(expected,raw,env,historical=False):
     deadline = time.monotonic()+_DEADLINE
     record = _check_expected(expected,raw)
     snapshot = _snapshot(env)
-    checked = _validate_env(expected,snapshot)
+    checked = _validate_env(expected,snapshot,historical)
     def unchanged():
-        _require(_snapshot(env)==snapshot and _validate_env(expected,snapshot)==checked)
+        _require(_snapshot(env)==snapshot and _validate_env(expected,snapshot,historical)==checked)
         _remaining(deadline)
-    plan = _Metadata(expected,record,checked[0],deadline)
+    plan = _Metadata(expected,record,checked[0],deadline,historical)
     unchanged()
     _verify_checkout(expected,raw,record,deadline)
     native = _native(expected,plan,raw)
     published = _checked_publication(plan,record)
     _require(verified_vendor_sha256(expected.source_commit,plan.fetch)==expected.vendor_sha256)
+    selected, historical_raw, historical_native = record, None, None
+    if historical:
+        historical_raw,selected = _historical_checkout(expected,record,deadline)
+        historical_native = _historical_metadata(expected,plan,historical_raw,selected)
     account = _account(expected,deadline)
     unchanged()
     bearer = _az(expected,"bearer",deadline)
     _require(type(bearer) is str and 0<len(bearer)<=16384 and _BEARER.fullmatch(bearer))
     identity = _identity(expected,bearer,deadline)
     model = Expected(f"/subscriptions/{expected.subscription}/resourceGroups/{_GROUP}/providers/",
-                     "TEST",record["image"],expected.tenant,expected.application_client,
+                     "TEST",selected["image"],expected.tenant,expected.application_client,
                      expected.operator_principals,identity[0],expected.vendor_sha256,schema=COMMON,configured_stable_host=_STABLE)
     caller_ref = _digest("caller",(native,expected.source_commit,expected.workflow_blob_sha,
                                   expected.release_record_sha256,published,expected.observation_identity_sha256))
+    observation,release_ref = expected.observation_identity_sha256,expected.release_record_sha256
+    if historical:
+        caller_ref = _digest("historical-caller",(caller_ref,historical_native))
+        release_ref = _digest("historical-target",(expected.release_record_sha256,_sha(historical_raw),historical_native))
+        observation = _digest("historical-observation",(observation,release_ref,caller_ref))
     account_ref = _digest("account",(caller_ref,account,identity))
-    scope = inventory._ReadScope(model,expected.observation_identity_sha256,caller_ref,account_ref,expected.release_record_sha256)
+    scope = inventory._ReadScope(model,observation,caller_ref,account_ref,release_ref)
     unchanged()
     _require(_account(expected,deadline)==account and _native(expected,plan,raw)==native)
+    if historical:
+        _require(_historical_failed_run(plan.get(f"/actions/runs/{_HISTORY.install_run}"))==historical_native[0])
     unchanged()
     result = inventory._capture(scope,bearer)
     tags = _capture_receipts(scope,result)
-    installed = _installed(plan,record,model,tags)
+    installed = _installed(plan,selected,model,tags)
     end_identity = _identity(expected,bearer,deadline)
     del bearer
     _require(end_identity[0]==identity[0] and end_identity[2]!=identity[2] and end_identity[3]!=identity[3])
@@ -636,7 +843,14 @@ def _observe(expected,raw,env):
              and _checked_publication(plan,record)==published
              and verified_vendor_sha256(expected.source_commit,plan.fetch)==expected.vendor_sha256)
     _verify_checkout(expected,raw,record,deadline)
+    if historical:
+        _require(_historical_checkout(expected,record,deadline)==(historical_raw,selected)
+                 and _historical_metadata(expected,plan,historical_raw,selected)==historical_native)
     unchanged()
+    if historical:
+        return _UnqualifiedHistoricalObservation(expected.source_commit,expected.run_id,_HISTORY.install_source,
+                     _HISTORY.install_run,result.terminal_category,result.revision_count,
+                     result.observed_replica_count,len(result.receipts),installed)
     return _UnqualifiedObservation(expected.source_commit,expected.run_id,result.terminal_category,result.revision_count,
                                    result.observed_replica_count,len(result.receipts),True,installed)
 
@@ -645,6 +859,16 @@ def _call(expected,raw,env):
     """Future private source seam only; no caller/workflow/admission today."""
     try:
         return _observe(expected,raw,env)
+    except Exception:
+        pass
+    del expected,raw,env
+    raise ValueError(_FAILURE) from None
+
+
+def _call_historical(expected,raw,env):
+    """Separate fixed historical diagnostic; never fall back from _call."""
+    try:
+        return _observe(expected,raw,env,True)
     except Exception:
         pass
     del expected,raw,env

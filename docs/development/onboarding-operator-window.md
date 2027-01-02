@@ -63,3 +63,44 @@ An independently verified real execution is still required; source tests
 are invented only. The existing stopped-release and linked-account gates,
 including the unavailable hosted raw export, are unchanged. No workflow
 activation or operation is authorized by this source.
+
+
+### Separate fixed historical attempted-target diagnostic
+
+For the prior PoC reuse question, the refreshed legacy optional catalog
+selects an existing compatible public image (publication
+[52412156421](https://github.com/niobium-nz/intelliman/actions/runs/52412156421)),
+not evidence of its installation. The original failed TEST install
+[52262432113](https://github.com/niobium-nz/intelliman/actions/runs/52262432113)
+attempt 1 selected a distinct immutable historical record. Its earlier
+aggregate Stopped observation and incomplete revision prefix do not establish
+a current model, complete replica inventory or lease state. The modern
+catalog must still pass current freshness; the historical record must pass
+compatibility at its own attempted source, not as the current selection.
+
+The same private source module includes a separate fixed
+`_call_historical` seam for that single reviewed original case, with its
+own prospective operation/title and no caller-provided historical origin,
+fallback or current desired-image self-selection. It verifies immutable
+local and native historical source/record/installer/vendor identities,
+original exact failed run/attempt/job/steps and existing checked historical
+publication, independently of the current protected source and fresh
+catalog. The original failed attempt cannot qualify a successful
+installation. Both anchor and current protected context are rechecked
+around a single same-role original-byte collector, reusing its unchanged
+complete stopped model and replica/lease verification. A mismatched
+historical model refuses without another collection or current fallback.
+
+The fixed result category is historical-attempt-model-stopped-candidate,
+never a current-selected model or successful installation. Separately
+classified receipt candidates are not historical failure promotion. Output
+is categorical and bounded counts plus public source/run identity; no raw
+account, tags, native IDs, source body or private digest is returned. All
+actual provenance, completeness, currentness, continuity, installed,
+binding and authority remain unverified. Invented
+[test_poc_operator_historical_native.py](../../scripts/ci/test_poc_operator_historical_native.py)
+fixtures cover the separate entry, exact failed origin and publication,
+both source/pin checks, complete replay, no retry and drift on either
+fence. Actual native read, existing saved account/group recheck, any
+reconciliation or upgrade, and workflow integration remain separate.
+No operation is added to the existing workflow by this source.
